@@ -173,6 +173,70 @@ impl<'a> Timer<'a> {
         self.drive()
     }
 
+    /// Renew a declined ordinary scheduling interrupt on its original line.
+    /// The accepted capture proves this processor independently of the
+    /// ordinary dispatcher stack. Complete the prior clear before enabling
+    /// the new comparison; an unconfirmed step stays in the timer record.
+    pub fn retry_interrupt(
+        &mut self,
+        receipt: &TimerReceipt<'_>,
+        delay: core::time::Duration,
+        next_wait: Option<Deadline<'_>>,
+    ) -> Result<(), Failure> {
+        if receipt.interrupt().cause() != Cause::Timer
+            || receipt.processor().get() as u64 != self.local.hart()
+        {
+            return Err(Failure::Context);
+        }
+        if matches!(self.state, State::Uncertain(Effect::Programming(_))) {
+            return self.confirm_native_effect();
+        }
+        let clock = self.counter.clock();
+        let now = clock
+            .sample_on_interrupt(receipt.interrupt())
+            .ok_or(Failure::Context)?
+            .count();
+        let target = receipt
+            .retry_deadline(clock, delay, next_wait)
+            .and_then(|deadline| clock.count_for(deadline))
+            .ok_or(Failure::Scope)?;
+        let program = self.state.prepare_retry(now, target)?;
+        if self.local.enabled() {
+            return Err(Failure::Unconfirmed);
+        }
+        self.confirm_native_effect()?;
+        self.state = program;
+        self.drive()
+    }
+
+    fn confirm_native_effect(&mut self) -> Result<(), Failure> {
+        let event = match self.state {
+            State::Uncertain(Effect::Programming(program)) => match program.step {
+                ProgramStep::Compare => {
+                    let observed = self.comparator.read_comparison();
+                    Event::Compared(
+                        (observed == Some(program.requested))
+                            .then_some(())
+                            .ok_or(Failure::Unconfirmed),
+                    )
+                }
+                ProgramStep::Enable => Event::Enabled(self.local.enabled()),
+            },
+            State::Uncertain(Effect::Clearing(clear)) => match clear.step {
+                ClearStep::Mask => Event::Masked(!self.local.enabled()),
+                ClearStep::Compare => Event::Compared(
+                    (self.comparator.read_comparison() == Some(u64::MAX))
+                        .then_some(())
+                        .ok_or(Failure::Unconfirmed),
+                ),
+            },
+            State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
+            _ => return Err(Failure::Busy),
+        };
+        self.state.advance(event)?;
+        self.drive()
+    }
+
     fn drive(&mut self) -> Result<(), Failure> {
         loop {
             let event = match self.state {
@@ -202,7 +266,7 @@ impl<'a> Timer<'a> {
             return Err(Failure::Unconfirmed);
         }
         for _ in 0..OBSERVATIONS {
-            if !self.pending()? {
+            if !self.local.pending() {
                 return Ok(true);
             }
             core::hint::spin_loop();
@@ -334,31 +398,7 @@ impl AbsoluteTimer for Timer<'_> {
 
     fn confirm_effect(&mut self) -> Result<(), Failure> {
         self.context()?;
-        let event = match self.state {
-            State::Uncertain(Effect::Programming(program)) => match program.step {
-                ProgramStep::Compare => {
-                    let observed = self.comparator.read_comparison();
-                    Event::Compared(
-                        (observed == Some(program.requested))
-                            .then_some(())
-                            .ok_or(Failure::Unconfirmed),
-                    )
-                }
-                ProgramStep::Enable => Event::Enabled(self.local.enabled()),
-            },
-            State::Uncertain(Effect::Clearing(clear)) => match clear.step {
-                ClearStep::Mask => Event::Masked(!self.local.enabled()),
-                ClearStep::Compare => Event::Compared(
-                    (self.comparator.read_comparison() == Some(u64::MAX))
-                        .then_some(())
-                        .ok_or(Failure::Unconfirmed),
-                ),
-            },
-            State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
-            _ => return Err(Failure::Busy),
-        };
-        self.state.advance(event)?;
-        self.drive()
+        self.confirm_native_effect()
     }
 
     unsafe fn clear(&mut self) -> Result<(), Failure> {

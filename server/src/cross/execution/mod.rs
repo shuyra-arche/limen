@@ -9,14 +9,16 @@ mod establishment;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod fund;
+mod schedule;
 mod segment;
 mod termination;
 mod wait;
 pub use admission::{submit, withdraw_ready};
 pub use control::{
-    Inspection, ObservedEnd, Stop, inspect_members_with_permit, inspect_with_permit,
-    share_permit_to_cage, stop_deadline_with_permit, stop_with_permit, submit_with_permit,
-    transfer_permit_to_cage,
+    FundedStackRelease, Inspection, ObservedEnd, Stop, inspect_members_with_permit,
+    inspect_with_permit, share_permit_to_cage, stop_deadline_with_permit,
+    stop_funded_ready_with_permit, stop_preempted_with_permit, stop_with_permit,
+    submit_with_permit, transfer_permit_to_cage,
 };
 pub use creation::immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
@@ -30,10 +32,11 @@ pub use establishment::{
     EstablishError, EstablishFailure, attach, establish, establish_with_stacks,
 };
 pub use fund::{
-    FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
-    advance_funded_period, attach_fund, create_funded, create_funded_segment, enter_funded,
-    service_funded_deadlines, vacate_funded,
+    DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
+    advance_funded_period, attach_fund, begin_fund_detach, create_funded, create_funded_segment,
+    detach_fund, enter_funded, service_funded_deadlines, vacate_funded, vacate_funded_with_sign,
 };
+pub use schedule::{Schedule, schedule};
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
 pub use wait::{

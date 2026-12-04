@@ -168,6 +168,24 @@ impl State {
         result
     }
 
+    /// Validate the entire next program while its expired predecessor still
+    /// owns the clear. A rejected target leaves that exact IRQ retryable.
+    #[cfg(any(test, all(limen_target, target_arch = "riscv64")))]
+    fn prepare_retry(self, now: u64, target: u64) -> Result<Self, Failure> {
+        match self {
+            Self::Clearing(Clearing {
+                prior: Prior::Armed(_),
+                ..
+            })
+            | Self::AwaitingClear(Prior::Armed(_))
+            | Self::Uncertain(Effect::Clearing(Clearing {
+                prior: Prior::Armed(_),
+                ..
+            })) => Self::program(None, now, target),
+            _ => Err(Failure::Busy),
+        }
+    }
+
     fn program(previous: Option<u64>, now: u64, target: u64) -> Result<Self, Failure> {
         if target == u64::MAX || target <= now {
             return Err(Failure::Range);

@@ -3,14 +3,14 @@
 use super::{DurationBounds, LocalTiming, Sample};
 
 #[must_use]
-pub(crate) struct PreparedMeter<'timing, 'clock, Occupancy> {
-    timing: &'timing LocalTiming<'clock>,
+pub(crate) struct PreparedMeter<'clock, Occupancy> {
+    timing: LocalTiming<'clock>,
     occupancy: Occupancy,
 }
 
 #[must_use]
-pub(crate) struct Meter<'timing, 'clock, Occupancy> {
-    prepared: PreparedMeter<'timing, 'clock, Occupancy>,
+pub(crate) struct Meter<'clock, Occupancy> {
+    prepared: PreparedMeter<'clock, Occupancy>,
     start: Sample<'clock>,
 }
 
@@ -26,9 +26,12 @@ enum Evidence {
     Uncertain,
 }
 
-impl<'timing, 'clock, Occupancy: Copy> PreparedMeter<'timing, 'clock, Occupancy> {
-    pub(crate) fn new(timing: &'timing LocalTiming<'clock>, occupancy: Occupancy) -> Self {
-        Self { timing, occupancy }
+impl<'clock, Occupancy: Copy> PreparedMeter<'clock, Occupancy> {
+    pub(crate) fn new(timing: &LocalTiming<'clock>, occupancy: Occupancy) -> Self {
+        Self {
+            timing: timing.measurement(),
+            occupancy,
+        }
     }
 
     pub(crate) fn occupancy(&self) -> Occupancy {
@@ -36,10 +39,7 @@ impl<'timing, 'clock, Occupancy: Copy> PreparedMeter<'timing, 'clock, Occupancy>
     }
 
     /// Retain the original preparation when the opening observation fails.
-    pub(crate) fn start(
-        self,
-        sample: Sample<'clock>,
-    ) -> Result<Meter<'timing, 'clock, Occupancy>, Self> {
+    pub(crate) fn start(self, sample: Sample<'clock>) -> Result<Meter<'clock, Occupancy>, Self> {
         if !self.timing.accepts(sample) {
             return Err(self);
         }
@@ -59,7 +59,7 @@ impl<'timing, 'clock, Occupancy: Copy> PreparedMeter<'timing, 'clock, Occupancy>
     }
 }
 
-impl<'clock, Occupancy: Copy> Meter<'_, 'clock, Occupancy> {
+impl<'clock, Occupancy: Copy> Meter<'clock, Occupancy> {
     pub(crate) fn occupancy(&self) -> Occupancy {
         self.prepared.occupancy()
     }

@@ -57,27 +57,27 @@ impl Interrupt<'_> {
 /// Consume the accepted capture to request one native return redirection.
 /// The original occupancy and stop permission are checked by Execution.
 pub(in crate::metal::processor) fn request_return(
-    receipt: TimerReceipt<'_>,
+    receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,
 ) -> bool {
-    let interrupt = receipt.into_interrupt();
+    let interrupt = receipt.interrupt_mut();
     interrupt.cause() == Cause::Timer && select_return(interrupt, span, dispatcher, retain)
 }
 
 /// Only the software-line receiver can acknowledge the original capture.
 /// The dispatcher independently verifies the exact running occupancy.
 pub(in crate::metal::processor::execution) fn request_ipi_return(
-    interrupt: Interrupt<'_>,
+    mut interrupt: Interrupt<'_>,
     span: &Range<usize>,
     dispatcher: &'static Continuation,
 ) -> bool {
-    interrupt.cause() == Cause::Software && select_return(interrupt, span, dispatcher, None)
+    interrupt.cause() == Cause::Software && select_return(&mut interrupt, span, dispatcher, None)
 }
 
 fn select_return(
-    interrupt: Interrupt<'_>,
+    interrupt: &mut Interrupt<'_>,
     span: &Range<usize>,
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,

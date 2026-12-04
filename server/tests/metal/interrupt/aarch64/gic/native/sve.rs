@@ -53,19 +53,19 @@ fn install(streaming: bool) -> bool {
     tile
 }
 
-fn after(_: TimerReceipt<'_>) {
+fn after(_: &mut LocalTimer<'_, '_, 'static>, _: TimerReceipt<'_>) {
     let mut prior = [u16::MAX; 2];
     unsafe { overwrite(prior.as_mut_ptr()) };
     assert_eq!(prior, [0; 2]);
 }
 
-fn after_streaming(receipt: TimerReceipt<'_>) {
+fn after_streaming(timer: &mut LocalTimer<'_, '_, 'static>, receipt: TimerReceipt<'_>) {
     let state: usize;
     unsafe {
         asm!("mrs {}, S3_3_C4_C2_2", out(reg) state, options(nostack));
     }
     assert_eq!(state, 0);
-    after(receipt);
+    after(timer, receipt);
     unsafe {
         asm!(
             ".arch_extension sme",
@@ -81,7 +81,8 @@ fn after_streaming(receipt: TimerReceipt<'_>) {
 pub(super) fn check(timer: &mut LocalTimer<'_, '_, 'static>, until: u64, profile: Vector) {
     let streaming = profile == Vector::Sme128;
     let tile = install(streaming);
-    let after: fn(TimerReceipt<'_>) = if streaming { after_streaming } else { after };
+    let after: fn(&mut LocalTimer<'_, '_, 'static>, TimerReceipt<'_>) =
+        if streaming { after_streaming } else { after };
     super::timer::capture(timer, Some(after), |returned| {
         assert!(unsafe {
             interruptible(

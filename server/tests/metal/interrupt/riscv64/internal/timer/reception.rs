@@ -14,7 +14,7 @@ use limen_server::metal::{
     processor::treaty::{Interrupt, RuntimeTrap, Sources},
 };
 
-type AfterReceipt = for<'frame> fn(TimerReceipt<'frame>);
+type AfterReceipt = for<'frame> fn(&mut Timer<'_>, TimerReceipt<'frame>);
 
 struct Active<'timer> {
     timer: *mut Timer<'timer>,
@@ -44,7 +44,7 @@ fn interrupt(owner: &TimerReception, interrupt: Interrupt<'_>) {
     if let Some(receipt) = unsafe { (&mut *active.timer).accept_interrupt(interrupt) }.unwrap() {
         owner.captured.store(true, Ordering::Release);
         if let Some(after) = active.after {
-            after(receipt);
+            after(unsafe { &mut *active.timer }, receipt);
         }
     }
 }

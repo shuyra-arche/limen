@@ -90,6 +90,18 @@ impl<Binding: 'static> Units<Binding> {
             _ => Err(Error::NotLive),
         }
     }
+    /// One preallocated reply word accompanies this Unit's exclusive stack.
+    /// Only its own funded departure writes it, before that Unit can resume.
+    pub(crate) fn funded_wait_reply(
+        &mut self,
+        id: UnitId,
+    ) -> Result<&'static core::sync::atomic::AtomicBool, Error> {
+        match &self.record(id)?.state {
+            State::Live(bound) => Ok(bound.material.stack.funded_wait_reply()),
+            _ => Err(Error::NotLive),
+        }
+    }
+
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.record(id)?.state {
             State::Live(bound) | State::Ending { binding: bound, .. } => {
@@ -118,7 +130,9 @@ impl<Binding: 'static> Units<Binding> {
         Ok(())
     }
 
-    pub(crate) fn needs_resume(&mut self, id: UnitId) -> Result<bool, Error> {
+    /// A retained stack or an undelivered wait result belongs to this Unit
+    /// across withdrawal and any subsequent admission.
+    pub(crate) fn has_continuation(&mut self, id: UnitId) -> Result<bool, Error> {
         Ok(matches!(&self.record(id)?.state, State::Live(bound) if bound.material.resume.is_some()))
     }
 

@@ -74,6 +74,10 @@ impl<'tree, 'map> Ppi<'tree, 'map> {
         frame.ppi_index(self).is_ok() && self.intid == intid
     }
 
+    pub(in crate::metal::interrupt::aarch64) fn completed(&self) -> bool {
+        self.state == PpiState::Completed
+    }
+
     pub(in crate::metal::interrupt::aarch64) fn permits_programming(
         &self,
         replacement: bool,

@@ -225,7 +225,7 @@ semihosting is enabled to report completion.
 | --- | --- |
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
-| Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. A timer interrupts A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields and A resumes. |
+| Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. A timer interrupts A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields. A resumes and waits on an empty Copy queue. B fills its single slot and returns; revoking B’s PUSH still allows A to receive the accepted byte under its own PULL, finish and reap. |
 | Copy | `kernel-guest:execution-lifecycle` verifies Bytes and sealed Cell payload delivery, inline promotion, original-head recovery, independent receipts and the allocator's original physical refund. |
 | Sign | `kernel-guest:sign-tick-grants` exercises independent listener revocation, Cage grant delivery, STOP, withdrawal, closure and reuse. The three architecture-specific `sign-deadline` guests also exercise authorized finite waits. |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |

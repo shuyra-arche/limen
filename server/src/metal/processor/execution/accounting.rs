@@ -1,6 +1,6 @@
 //! Resident timing and receipts for the original funded dispatcher.
 
-use core::cell::{OnceCell, Ref, RefCell, RefMut};
+use core::cell::{Ref, RefCell, RefMut};
 
 use crate::metal::{
     chrono::treaty::{LocalTiming, Meter, MeterReceipt, PreparedMeter, Sample, StopBounds},
@@ -11,26 +11,32 @@ use super::continuation::Continuation;
 
 type Comparator = &'static mut dyn StopTimer<Failure = StopFailure>;
 
+#[derive(Clone, Copy)]
+pub(crate) enum MeterExit {
+    Returned(u64),
+    Deadline(u64),
+}
+
 struct Active<Occupancy> {
-    meter: Meter<'static, 'static, Occupancy>,
+    meter: Meter<'static, Occupancy>,
     context: &'static Continuation,
-    result: Option<u64>,
+    result: Option<MeterExit>,
 }
 
 pub(crate) struct Closed<Occupancy> {
     pub(crate) receipt: MeterReceipt<Occupancy>,
-    pub(crate) result: Option<u64>,
+    pub(crate) result: Option<MeterExit>,
 }
 
 enum State<Occupancy> {
     Idle,
-    Armed(PreparedMeter<'static, 'static, Occupancy>),
+    Armed(PreparedMeter<'static, Occupancy>),
     Measuring(Active<Occupancy>),
     Closed(Closed<Occupancy>),
 }
 
 pub(crate) struct Accounting<Occupancy> {
-    timing: OnceCell<Qualification>,
+    timing: RefCell<Option<Qualification>>,
     timer: RefCell<Option<Comparator>>,
     state: RefCell<State<Occupancy>>,
 }
@@ -43,7 +49,7 @@ pub(crate) struct Qualification {
 impl<Occupancy> Accounting<Occupancy> {
     pub(super) const fn new() -> Self {
         Self {
-            timing: OnceCell::new(),
+            timing: RefCell::new(None),
             timer: RefCell::new(None),
             state: RefCell::new(State::Idle),
         }
@@ -52,17 +58,23 @@ impl<Occupancy> Accounting<Occupancy> {
 
 impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
     pub(crate) fn available(&self) -> bool {
-        self.timing.get().is_none() && self.timer.borrow().is_none() && self.idle()
+        self.timing.borrow().is_none() && self.timer.borrow().is_none() && self.idle()
     }
 
     pub(crate) fn attach(&self, timer: Comparator, timing: LocalTiming<'static>, stop: StopBounds) {
         assert!(self.available());
-        assert!(self.timing.set(Qualification { timing, stop }).is_ok());
+        *self.timing.borrow_mut() = Some(Qualification { timing, stop });
         *self.timer.borrow_mut() = Some(timer);
     }
 
-    pub(crate) fn qualification(&self) -> Option<&Qualification> {
-        self.timing.get()
+    pub(crate) fn detach(&self) -> Comparator {
+        assert!(self.idle());
+        self.timing.borrow_mut().take().expect("attached timing");
+        self.timer.borrow_mut().take().expect("attached comparator")
+    }
+
+    pub(crate) fn qualification(&self) -> Option<Ref<'_, Qualification>> {
+        Ref::filter_map(self.timing.borrow(), Option::as_ref).ok()
     }
 
     pub(crate) fn timer(&self) -> Option<RefMut<'_, Comparator>> {
@@ -93,7 +105,7 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         occupancy: Occupancy,
         context: &'static Continuation,
         sample: Option<Sample<'static>>,
-    ) -> Result<(), PreparedMeter<'static, 'static, Occupancy>> {
+    ) -> Result<(), PreparedMeter<'static, Occupancy>> {
         let mut state = self.state.borrow_mut();
         let State::Armed(prepared) = core::mem::replace(&mut *state, State::Idle) else {
             unreachable!("original armed occupancy");
@@ -111,7 +123,7 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         Ok(())
     }
 
-    pub(super) fn cancel(&self, prepared: PreparedMeter<'static, 'static, Occupancy>) {
+    pub(super) fn cancel(&self, prepared: PreparedMeter<'static, Occupancy>) {
         assert!(self.idle());
         *self.state.borrow_mut() = State::Closed(Closed {
             receipt: prepared.unused(),
@@ -122,7 +134,7 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
     pub(super) fn record_return(
         &self,
         occupancy: Occupancy,
-        value: u64,
+        result: MeterExit,
     ) -> Option<&'static Continuation> {
         let mut state = self.state.borrow_mut();
         let State::Measuring(active) = &mut *state else {
@@ -131,7 +143,7 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         if active.meter.occupancy() != occupancy || active.result.is_some() {
             return None;
         }
-        active.result = Some(value);
+        active.result = Some(result);
         Some(active.context)
     }
 

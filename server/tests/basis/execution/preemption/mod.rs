@@ -1,5 +1,8 @@
 //! The same FIFO executes a timer-preemptible Unit and a cooperative peer.
 
+mod delivery;
+mod stop;
+
 use core::{
     ops::Range,
     sync::atomic::{AtomicU8, Ordering},
@@ -10,16 +13,43 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error},
-    metal::interrupt::treaty::TimerReceipt,
+    cross::execution::{self as handoff, Current, Error, Schedule},
+    metal::{
+        chrono::treaty::Deadline,
+        interrupt::treaty::{Reminder, TimerReceipt},
+        processor::treaty::Preemption,
+    },
 };
 
 static STAGE: AtomicU8 = AtomicU8::new(0);
 static OUTSIDE_WAIT: AtomicU8 = AtomicU8::new(1);
+static FIRST_DECLINED: AtomicU8 = AtomicU8::new(1);
+// Initialized on the resident dispatcher with IRQs masked. Only this
+// processor reads it, from the installed non-nesting timer hook.
+static mut NEXT_WAIT: Option<Deadline<'static>> = None;
 static A_WAIT: AtomicU8 = AtomicU8::new(1);
 static B_WAIT: AtomicU8 = AtomicU8::new(1);
 
-pub(super) fn receipt(execution: &Resident, receipt: TimerReceipt<'_>) {
+pub(super) fn schedule<T: Reminder>(
+    runtime: &'static Resident,
+    timer: &mut T,
+    deadline: Deadline<'_>,
+) where
+    T::Failure: core::fmt::Debug,
+{
+    let Schedule::Dispatch { next_wait } =
+        super::super::tick_deadline::schedule(runtime, &delivery::SET, timer, deadline).unwrap()
+    else {
+        panic!("Ready work requires an armed dispatch");
+    };
+    unsafe { (&raw mut NEXT_WAIT).write(next_wait) };
+}
+
+pub(super) fn receipt(
+    execution: &Resident,
+    receipt: TimerReceipt<'_>,
+    mut retry: impl FnMut(&TimerReceipt<'_>, core::time::Duration, Option<Deadline<'static>>) -> bool,
+) {
     match STAGE.load(Ordering::Acquire) {
         0 => {
             // The registered prefix ends immediately after IRQ enable. All
@@ -27,7 +57,20 @@ pub(super) fn receipt(execution: &Resident, receipt: TimerReceipt<'_>) {
             assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(false));
             OUTSIDE_WAIT.store(0, Ordering::Release);
         }
-        1 => assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true)),
+        1 => match execution.dispatchers.preempt(receipt).unwrap() {
+            Preemption::Retry(receipt) => {
+                let wait = unsafe { (&raw const NEXT_WAIT).read() };
+                // Invalid intervals consume neither the receipt nor the
+                // ability to settle this exact expiry and program its retry.
+                assert!(!retry(&receipt, core::time::Duration::ZERO, wait));
+                assert!(retry(&receipt, core::time::Duration::from_millis(40), wait));
+                assert!(!retry(&receipt, core::time::Duration::from_secs(2), wait));
+                FIRST_DECLINED.store(0, Ordering::Release);
+            }
+            Preemption::ReturnRequested => assert_eq!(FIRST_DECLINED.load(Ordering::Acquire), 0),
+            Preemption::Inactive => panic!("registered entry lost its scheduling span"),
+        },
+        4 => assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true)),
         2 => {
             // B executes exactly the same machine instructions, but only A
             // registered the span. B must return directly from this IRQ.
@@ -48,12 +91,16 @@ fn outside(current: &mut Current) -> u64 {
 fn first(current: &mut Current) -> u64 {
     let original = current.occupancy().unwrap();
     assert_eq!(STAGE.swap(1, Ordering::AcqRel), 0);
+    // The first accepted tick is outside the registered PC range. Stay in
+    // this occupancy and enter that range only when the IRQ armed a retry.
+    super::wait_outside(&FIRST_DECLINED);
     super::preemption_wait(&A_WAIT);
     let resumed = current.occupancy().unwrap();
     assert_eq!(original.admission(), resumed.admission());
     assert_eq!(original.processor(), resumed.processor());
     assert_ne!(original, resumed);
     assert_eq!(STAGE.swap(3, Ordering::AcqRel), 2);
+    delivery::receive(current);
     0xa
 }
 
@@ -63,6 +110,7 @@ fn peer(current: &mut Current) -> u64 {
     A_WAIT.store(0, Ordering::Release);
     current.yield_now().unwrap();
     assert_eq!(STAGE.swap(4, Ordering::AcqRel), 3);
+    delivery::publish();
     0xb
 }
 
@@ -97,6 +145,7 @@ pub(super) fn check(
         Ok(End::Returned { value: 0 })
     );
 
+    let sender = delivery::open();
     let a = unsafe { handoff::create_preemptible(&execution.units, first, span.clone()) }.unwrap();
     let b = unsafe { handoff::create(&execution.units, peer) }.unwrap();
     let a_admission = handoff::submit(&execution.units, &execution.room, a).unwrap();
@@ -131,7 +180,14 @@ pub(super) fn check(
     assert_eq!(STAGE.load(Ordering::Acquire), 2);
     vacate(yielded);
 
-    for (prior, value) in [(stopped, 0xa), (yielded, 0xb)] {
+    let waiting = enter(execution);
+    assert_eq!(waiting.unit(), a);
+    assert_eq!(waiting.admission(), a_admission);
+    assert_ne!(waiting, stopped);
+    vacate(waiting);
+    assert_eq!(delivery::service(execution), 0);
+
+    let finish = |prior: Occupancy, value| {
         let returned = enter(execution);
         assert_eq!(returned.unit(), prior.unit());
         assert_eq!(returned.admission(), prior.admission());
@@ -143,9 +199,17 @@ pub(super) fn check(
             execution.units.reap(returned.unit()),
             Ok(End::Returned { value })
         );
-    }
+    };
+    finish(yielded, 0xb);
+    // The accepted message outlives both its sender and the revoked Push grant.
+    delivery::revoke(sender);
+    assert_eq!(delivery::service(execution), 1);
+    assert_eq!(delivery::service(execution), 0);
+    finish(waiting, 0xa);
+    delivery::close();
     assert_eq!(STAGE.load(Ordering::Acquire), 4);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    stop::check(execution, span, &mut dispatch_with_timer);
 }
 
 fn enter(execution: &'static Resident) -> Occupancy {

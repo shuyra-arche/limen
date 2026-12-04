@@ -22,7 +22,7 @@ use limen_server::{
 
 use super::{EXECUTION, RECEPTION, hpet, receive_next};
 
-#[path = "preemption.rs"]
+#[path = "preemption/mod.rs"]
 mod preemption;
 
 const PREEMPT: u8 = 4;
@@ -46,7 +46,11 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     let receipt = receipt.expect("actual expired one-shot receipt");
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
     if mode == PREEMPT {
-        preemption::receipt(execution, receipt);
+        preemption::receipt(execution, receipt, |receipt, delay, wait| {
+            RECEPTION
+                .owner()
+                .with_timer(|timer| timer.retry_interrupt(receipt, delay, wait).is_ok())
+        });
         return;
     }
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
@@ -170,18 +174,38 @@ pub(super) fn check(execution: &'static Resident) {
         (&raw const limen_test_x86_recover_enabled).addr(),
         |dispatch| {
             let previous = RECEPTION.owner().captured.load(Ordering::Acquire);
-            arm();
+            let deadline = hpet()
+                .clock()
+                .sample()
+                .unwrap()
+                .after(Duration::from_millis(120))
+                .unwrap();
+            RECEPTION.owner().with_timer(|timer| {
+                preemption::schedule(execution, timer, deadline);
+            });
             let leave = dispatch();
-            assert_eq!(
-                RECEPTION.owner().captured.load(Ordering::Acquire),
-                previous + 1
-            );
+            assert!(RECEPTION.owner().captured.load(Ordering::Acquire) > previous);
             drain();
             leave
         },
     );
     MODE.store(0, Ordering::Relaxed);
-    write("PASS x86-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+    write(
+        "PASS x86-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
+}
+
+fn wait_outside(gate: &AtomicU8) {
+    unsafe {
+        asm!(
+            "sti",
+            "2: cmp byte ptr [{gate}], 0",
+            "jne 2b",
+            "cli",
+            gate = in(reg) gate.as_ptr(),
+            options(nostack),
+        )
+    };
 }
 
 fn preemption_wait(gate: &AtomicU8) {

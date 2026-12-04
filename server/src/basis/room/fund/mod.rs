@@ -23,12 +23,24 @@ pub(crate) struct Fund {
     pub(crate) schedule: Schedule<'static>,
     pub(crate) sign: SignId,
     periods: Periods,
+    accepting_units: bool,
+}
+
+/// Stack retained by the last settled funded departure of this admission.
+/// A reservation returned unused leaves the previous stack unchanged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FundedStack {
+    Unentered,
+    Interrupted,
+    Deadline,
 }
 
 #[derive(Clone, Copy)]
 enum Departure {
-    Resumable,
+    Interrupted,
+    Unused,
     Returned,
+    Deadline,
 }
 
 impl RoomState {
@@ -47,6 +59,7 @@ impl RoomState {
             schedule,
             sign,
             periods,
+            accepting_units: true,
         });
         self.install_participant(fund.participant, participant);
     }
@@ -59,6 +72,90 @@ impl RoomState {
             .filter(|slot| slot.processor == processor && slot.queue == Queue::Funded(id))
             .ok_or(Error::Gone)?;
         Ok(slot.fund.as_ref().expect("funded participant"))
+    }
+
+    pub(super) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
+        let participant = self
+            .participants
+            .get(id.participant.slot)
+            .and_then(Option::as_ref)
+            .filter(|participant| participant.queue == Queue::Funded(id))
+            .ok_or(Error::Gone)?;
+        let fund = participant.fund.as_ref().expect("funded participation");
+        if !fund.accepting_units || fund.periods.exhausted() {
+            return Err(Error::State);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_fund_detach(&mut self, id: FundId) -> Result<(), Error> {
+        let participant = self
+            .participants
+            .get_mut(id.participant.slot)
+            .and_then(Option::as_mut)
+            .filter(|participant| participant.queue == Queue::Funded(id))
+            .ok_or(Error::Gone)?;
+        participant
+            .fund
+            .as_mut()
+            .expect("funded participation")
+            .accepting_units = false;
+        Ok(())
+    }
+
+    pub(crate) fn retiring_stack(
+        &self,
+        processor: ProcessorId,
+        id: FundId,
+        original: Occupancy,
+    ) -> Result<FundedStack, Error> {
+        let fund = self.fund(processor, id)?;
+        if original.participation != id.participant || original.processor != processor {
+            return Err(Error::Gone);
+        }
+        if fund.accepting_units || fund.periods.has_charge() {
+            return Err(Error::Busy);
+        }
+        let slot = self.check_ready_after(original)?;
+        Ok(self.units[slot].as_ref().expect("exact Ready").funded_stack)
+    }
+
+    pub(crate) fn check_fund_detach(
+        &self,
+        processor: ProcessorId,
+        id: FundId,
+    ) -> Result<(), Error> {
+        let fund = self.fund(processor, id)?;
+        if fund.accepting_units
+            || fund.periods.has_charge()
+            || self
+                .units
+                .iter()
+                .flatten()
+                .any(|entry| entry.queue == Queue::Funded(id))
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    /// The same guarded check established that no original admission or charge
+    /// remains. Removing this attachment closes the current account and
+    /// returns the unused supply for windows that never opened.
+    pub(crate) fn detach_fund(
+        &mut self,
+        processor: ProcessorId,
+        id: FundId,
+    ) -> Result<&'static mut [PeriodRecord], Error> {
+        self.check_fund_detach(processor, id)?;
+        let participant = self.participants[id.participant.slot]
+            .take()
+            .expect("original Fund");
+        Ok(participant
+            .fund
+            .expect("funded participation")
+            .periods
+            .into_records())
     }
 
     pub(crate) fn check_funded(&self, id: FundId, occupancy: Occupancy) -> Result<(), Error> {
@@ -162,13 +259,19 @@ impl RoomState {
         let index = occupancy.participation;
         let settlement = self.periods(index).settlement(occupancy, evidence)?;
         match (departure, destination) {
-            (Departure::Resumable, Some(LeaveDestination::Ready)) => {
+            (Departure::Interrupted | Departure::Unused, Some(LeaveDestination::Ready)) => {
                 self.request_leave(occupancy, LeaveDestination::Ready)?;
             }
             (Departure::Returned, Some(LeaveDestination::Release)) => {
                 self.request_leave(occupancy, LeaveDestination::Release)?;
             }
-            (Departure::Returned, None) => {
+            (
+                Departure::Deadline,
+                Some(destination @ (LeaveDestination::Ready | LeaveDestination::Wait(_))),
+            ) => {
+                self.request_leave(occupancy, destination)?;
+            }
+            (Departure::Deadline, None) => {
                 let entry = self.units[slot].as_ref().expect("occupied Unit");
                 if !matches!(
                     entry.placement,
@@ -185,6 +288,14 @@ impl RoomState {
         self.commit_leave(occupancy)
             .expect("exact funded departure");
         self.periods_mut(index).settle(settlement);
+        if let Some(entry) = &mut self.units[slot] {
+            match departure {
+                Departure::Interrupted => entry.funded_stack = FundedStack::Interrupted,
+                Departure::Deadline => entry.funded_stack = FundedStack::Deadline,
+                Departure::Unused => {}
+                Departure::Returned => unreachable!("returned funded admission released"),
+            }
+        }
         Ok(settlement)
     }
 

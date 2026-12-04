@@ -69,53 +69,86 @@ pub unsafe fn service_wait_deadlines<
     timer: &mut R,
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, DeadlineError<R::Failure>> {
-    let service = || -> Result<(), Error> {
-        check_dispatchers(room, dispatchers)?;
-        let (processor, _) = dispatchers.resident_dispatcher()?;
-        if processor.get() != sign.clock.processor() {
-            return Err(Error::Timing);
-        }
-        set.with_turn(units, room, Some(sign), |held| {
-            check_index(held, set, sign)?;
-            settle_observed_deadlines(
-                held,
-                room,
-                sign,
-                budget.get(),
-                |held, wait, original, deadline, lower| {
-                    let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
-                    tocks.expire(wait, original, deadline, lower)?;
-                    tocks
-                        .clear_deadline(wait, original, deadline)
-                        .expect("original comparison");
-                    tocks.release_member(
-                        Member {
-                            wait,
-                            index: DEADLINE_MEMBER,
-                        },
-                        original,
-                    );
-                    Ok(())
-                },
-            )
+    settle_wait_deadlines(units, room, dispatchers, set, sign, budget)
+        .map_err(DeadlineError::Execution)?
+        .program(sign, timer, None)
+}
+
+pub(in crate::cross::execution) struct DeadlineWork {
+    pub(in crate::cross::execution) next: Option<u64>,
+    due: bool,
+    recheck: bool,
+}
+
+impl DeadlineWork {
+    pub(in crate::cross::execution) fn program<R: Reminder, const D: usize>(
+        self,
+        sign: &Sign<'_, D, Occupancy>,
+        timer: &mut R,
+        dispatch: Option<u64>,
+    ) -> Result<DeadlineProgress, DeadlineError<R::Failure>> {
+        let next = self.next.into_iter().chain(dispatch).min();
+        let timer = program_deadlines(sign, timer, next, self.due)?;
+        Ok(match timer {
+            DeadlineProgress::Idle | DeadlineProgress::Armed if self.recheck => {
+                DeadlineProgress::Recheck
+            }
+            other => other,
         })
-    };
-    service().map_err(DeadlineError::Execution)?;
-    let progress =
-        progress(units, room, set, Some(sign), budget.get()).map_err(DeadlineError::Execution)?;
-    let (next, due) = set
-        .with_turn(units, room, Some(sign), |held| {
-            check_index(held, set, sign)?;
-            let deadlines = held.access(&sign.deadlines).expect("Sign");
-            Ok((deadlines.earliest(), deadlines.due().is_some()))
-        })
-        .map_err(DeadlineError::Execution)?;
-    let timer = program_deadlines(sign, timer, next, due)?;
-    Ok(match timer {
-        DeadlineProgress::Idle | DeadlineProgress::Armed if progress.recheck => {
-            DeadlineProgress::Recheck
-        }
-        other => other,
+    }
+}
+
+pub(in crate::cross::execution) fn settle_wait_deadlines<
+    const C: usize,
+    const M: usize,
+    const D: usize,
+>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    set: &WaitSet<C, M>,
+    sign: &Sign<'_, D, Occupancy>,
+    budget: NonZeroUsize,
+) -> Result<DeadlineWork, Error> {
+    check_dispatchers(room, dispatchers)?;
+    let (processor, _) = dispatchers.resident_dispatcher()?;
+    if processor.get() != sign.clock.processor() {
+        return Err(Error::Timing);
+    }
+    set.with_turn(units, room, Some(sign), |held| {
+        check_index(held, set, sign)?;
+        settle_observed_deadlines(
+            held,
+            room,
+            sign,
+            budget.get(),
+            |held, wait, original, deadline, lower| {
+                let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
+                tocks.expire(wait, original, deadline, lower)?;
+                tocks
+                    .clear_deadline(wait, original, deadline)
+                    .expect("original comparison");
+                tocks.release_member(
+                    Member {
+                        wait,
+                        index: DEADLINE_MEMBER,
+                    },
+                    original,
+                );
+                Ok(())
+            },
+        )
+    })?;
+    let progress = progress(units, room, set, Some(sign), budget.get())?;
+    let (next, due) = set.with_turn(units, room, Some(sign), |held| {
+        check_index(held, set, sign)?;
+        let deadlines = held.access(&sign.deadlines).expect("Sign");
+        Ok((deadlines.earliest(), deadlines.due().is_some()))
+    })?;
+    Ok(DeadlineWork {
+        next,
+        due,
+        recheck: progress.recheck,
     })
 }
 

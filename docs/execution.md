@@ -94,21 +94,44 @@ Unit stays Ready and the caller receives `Unsupported`. On the current
 RV64 Direct profile, individual interrupt sources other than the supervisor
 timer must be masked at entry.
 
-The timer owner arms its comparator and passes an accepted scheduling tick
-to `DispatchSet::request_preempt`. If the captured
-instruction is in range, the native return takes the processor to its resident
-dispatcher with the Unit's complete frame saved. Settling that occupancy
-with `vacate` puts the Unit at the tail of the same Ready queue used by
-`Current::yield_now`. An already-ready compatible peer runs ahead of it.
-The next dispatch of the suspended Unit restores the interrupted instruction
-on its original processor.
+The resident dispatcher calls `cross::execution::schedule` with its
+WaitSet, Sign, reminder and desired dispatch deadline. Each pass services
+bounded Tock work. If Room has a compatible Ready Unit, it programs the
+earlier of the scheduling and Sign deadlines on the original reminder.
+The caller releases its timer borrow before ordinary `enter`. If the queue
+is empty, the scheduling deadline is omitted. The caller keeps the native
+timer and notification routes available and rechecks the returned
+`IdleObservation` at its platform's sleep boundary. A physical expiry
+still owed must reach the original receiver before the next comparison.
 
-The timer owner selects the interval and arranges the next tick. A tick
-outside the registered range lets the Unit continue. A maximum dispatch
-latency would also need a bound on time spent outside that range, time with
-interrupts masked, and rearming after a missed opportunity. Tests that need
-a specific handoff order can continue to use cooperative entry and
-`Current::yield_now`.
+On an accepted timer IRQ, `DispatchSet::preempt` checks the actual
+occupancy and interrupted PC. A registered Unit whose PC missed the span
+returns the live receipt to its receiver. The original receiver uses
+`retry_interrupt` with a positive interval and the earliest Sign deadline
+observed for the dispatch. A future wait still limits that comparison. A
+due wait retains its Sign registration until ordinary service can run.
+The IRQ never acquires a Unit, Room or Sign Turn. A failed native rearm
+retains its hardware state. The platform must handle that failure before
+depending on this timer for another scheduling opportunity.
+
+When the PC is in range, native return saves the Unit's complete frame.
+The dispatcher resumes on its own stack and settles the exact occupancy.
+The Unit joins the tail of the same Ready queue used by `Current::yield_now`.
+An already-ready compatible peer runs ahead of it, and its next dispatch
+restores the interrupted instruction on the original processor. The
+timer owner chooses the interval. A dispatch-latency guarantee would also
+need bounds for time spent outside the permitted span, interrupt masking
+and native delivery. Cooperative entry remains available for tests that
+need a specific handoff order.
+
+A real machine departure can precede the Room decision. Until settlement,
+the original occupancy still belongs to the dispatcher. For a registered
+ordinary suspension, `stop_preempted_with_permit` checks the original
+processor, occupancy and STOP grant. The caller must also prove the
+interrupted stack can be retired. Before Vacate the dispatcher consumes
+the original stopped receipt. After Vacate it can stop only the immediately
+following Ready generation while the captured frame remains suspended.
+A later cooperative Yield cannot reuse that evidence.
 
 The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
 `Context` with its original `ExecutionRef` and exact native association.
@@ -393,8 +416,10 @@ Unit also retains its ExecutionRef and any Cage binding. Its next dispatch
 rechecks the original memory environment, including Fixed projection
 qualification where applicable. An active extension lease, an RV64 fault
 binding or an asynchronously suspended native frame precludes this withdrawal.
-Dormant stop rejects a retained stack even if a fresh admission is withdrawn
-before running.
+The ordinary dormant-stop operation returns `Busy` for a retained stack,
+including after withdrawal of a later admission. A caller holding the
+Unit's STOP grant can end a withdrawn cooperative continuation when its
+entry contract permits retirement at that suspension point.
 `withdraw_wait` closes an admission parked on the supplied set and selects
 Cancelled if the wait is still armed. Submitting the Unit after settlement
 issues a new admission, and the resumed wait returns the original outcome
@@ -588,8 +613,29 @@ The approved span must preserve local machine controls and allow
 suspension at any reachable interrupt point. Start and terminal paths
 remain masked and fit the admitted bounds. Funded Units in this profile
 use native budget suspension or return. The original comparator can also
-cover the original Sign. A deadline wait from a funded Unit requires the
-single-dispatcher profile and the same qualified Sign and clock.
+cover the original Sign. A funded deadline wait uses the original Sign and clock. In a shared
+dispatcher scope the Unit records the deadline in its local Meter and leaves
+without acquiring a Turn. On the dispatcher stack `vacate_funded_with_sign`
+checks the original Charge, closed Meter and Leave and commits the Sign
+registration and Room placement together. A full Sign returns that Unit to
+Ready with its own prepaid capacity reply, even if its target count passes
+before it next runs. The single-dispatcher path can still register its
+deadline on the qualified masked tail.
+
+`begin_fund_detach` closes new Unit admissions for this exact participation.
+Already admitted Units can use only the remaining original windows and quota.
+If a Unit is Ready after the last quota expires, `stop_funded_ready_with_permit`
+can retire the immediate Ready successor on the original dispatcher. It checks
+the closing Fund, original occupancy, STOP holding and the kind of stack left
+by settlement. An interrupted stack and a cooperative deadline reply each
+require an explicit release proof. The original Sign must settle an armed
+wait first. Cancellation consumes no additional budget.
+After all Unit admissions, Charges, Meter and native return receipts,
+Sign registrations and comparator effects have settled, `detach_fund`
+closes the remaining account and returns the comparator, period records
+and unused future window supply. The exact spent, free and excess amounts
+remain readable in each issued period. A stale
+Fund identity cannot admit a Unit to a later attachment on the same processor.
 Period advance closes the old account using its exact key and retains its
 settlement. Each funded participation has its own schedule and comparator.
 The RV64 and AArch64 guests exercise actual interrupt and settlement
@@ -689,10 +735,13 @@ Room admission and the cancellation decision share one protected scope.
 `finish_end` retires the unused continuation, and `reap` returns the
 cancellation outcome and releases the slot.
 
-This execution path covers cooperative supervisor Units on an independently
-provisioned, finite set of resident Executors. The native lifecycle guest
-exercises direct supervision, participation rounds, Tick delivery and
-withdrawal on each supported architecture. [Verification guide](../server/tests/README.md)
+The native lifecycle guest exercises direct supervision, participation rounds,
+Tick delivery and withdrawal on each supported architecture. The
+`sign-deadline` guest follows a fixed-local Unit through a declined tick,
+a later preemption and a wait on an empty Copy FIFO. A peer sends one byte
+and ends. The first Unit receives the byte after the sender's PUSH grant
+has been revoked, then returns its own end value. The dispatcher reaps both
+Units and recovers the queue slots. [Verification guide](../server/tests/README.md)
 
 See [Room](https://github.com/shuyra-arche/document-limen/blob/69129bd17f899b7ab7b70eae6cacfad612d86754/server/basis/room/README.md)
 and [cooperative switching](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/metal/execution/cooperative.md)

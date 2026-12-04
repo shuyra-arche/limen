@@ -45,9 +45,14 @@ pub fn issue(capture: limen_server::metal::processor::treaty::Interrupt<'_>) {
     let _ = unsafe { limen_server::metal::interrupt::treaty::TimerReceipt::accepted(capture) };
 }
 
-#[cfg(contract = "timer-receipt-extract-scope")]
-pub fn extract(receipt: limen_server::metal::interrupt::treaty::TimerReceipt<'_>) {
-    let _ = receipt.into_interrupt();
+#[cfg(contract = "timer-receipt-borrow-scope")]
+pub fn borrow(receipt: &limen_server::metal::interrupt::treaty::TimerReceipt<'_>) {
+    let _ = receipt.interrupt();
+}
+
+#[cfg(contract = "timer-receipt-borrow-mut-scope")]
+pub fn borrow_mut(receipt: &mut limen_server::metal::interrupt::treaty::TimerReceipt<'_>) {
+    let _ = receipt.interrupt_mut();
 }
 
 #[cfg(contract = "stop-source-unqualified")]

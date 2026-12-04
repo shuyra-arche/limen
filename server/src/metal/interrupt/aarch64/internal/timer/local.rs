@@ -1,5 +1,7 @@
 //! The original virtual comparator and its exclusively borrowed receiver.
 
+use core::time::Duration;
+
 use super::{Failure, ReceptionFailure, State, VirtualTimer};
 use crate::metal::{
     chrono::treaty::{Clock, Deadline},
@@ -46,6 +48,18 @@ impl<'scope, 'tree, 'map> LocalTimer<'scope, 'tree, 'map> {
     /// Observe the actual comparator's pending level before IAR.
     pub fn pending(&self) -> Result<bool, ReceptionFailure> {
         self.timer.pending().map_err(ReceptionFailure::Comparator)
+    }
+
+    /// Renew this comparator after its original IRQ completed and the
+    /// interrupted Unit could not yet hand off to its dispatcher.
+    pub fn retry_interrupt(
+        &mut self,
+        receipt: &TimerReceipt<'_>,
+        delay: Duration,
+        next_wait: Option<Deadline<'_>>,
+    ) -> Result<(), ReceptionFailure> {
+        self.timer
+            .retry_interrupt(self.receiver, receipt, delay, next_wait)
     }
 
     fn received(&self) -> Result<(), ReceptionFailure> {

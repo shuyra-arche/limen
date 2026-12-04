@@ -12,6 +12,7 @@ struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
 pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
+    funded_wait_accepted: core::sync::atomic::AtomicBool,
     supplied_range: Option<core::ops::Range<usize>>,
 }
 
@@ -24,6 +25,7 @@ impl Storage {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
+            funded_wait_accepted: core::sync::atomic::AtomicBool::new(false),
             supplied_range: None,
         }
     }
@@ -93,6 +95,10 @@ pub(super) struct StackLease {
 }
 
 impl StackLease {
+    pub(super) fn funded_wait_reply(&self) -> &'static core::sync::atomic::AtomicBool {
+        &self.storage.funded_wait_accepted
+    }
+
     pub(super) fn range(&self) -> core::ops::Range<usize> {
         self.storage.stack_range()
     }

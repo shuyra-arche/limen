@@ -25,10 +25,19 @@ use crate::{
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
         processor::treaty::extension::{ClaimError, Supply},
         processor::treaty::{
-            self, DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery,
+            self, DispatchSet, LocalExecution, MeterExit, ProcessorId, Terminal, TimerRecovery,
         },
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct FundEntry {
+    pub(super) id: FundId,
+    pub(super) sign: SignId,
+    pub(super) closes: u64,
+    pub(super) wait_accepted: &'static core::sync::atomic::AtomicBool,
+}
 
 pub struct FundConfig<'clock> {
     /// First certified ordinary window. The supplied record count fixes the
@@ -231,6 +240,76 @@ pub fn attach_fund(
     }
 }
 
+/// Close this funded participation to new Unit admissions. Units admitted
+/// before this transition retain their original schedule, quota and Sign.
+pub fn begin_fund_detach(room: &Room, fund: FundId) -> Result<(), FundError> {
+    room.state
+        .acquire(|state| state.begin_fund_detach(fund))
+        .map_err(Error::from)?
+        .map_err(Error::from)?;
+    Ok(())
+}
+
+/// Linear supplies released by the original funded dispatcher. Each closed
+/// period record retains its immutable account until its owner reuses it.
+pub struct DetachedFund {
+    pub comparator: &'static mut dyn StopTimer<Failure = StopFailure>,
+    pub periods: &'static mut [PeriodRecord],
+}
+
+/// Retire a fully settled finite schedule on its original dispatcher.
+/// A live admission, outstanding Charge, unsettled timer or Sign registration
+/// retains the original Fund and all its supplies for a later retry.
+pub fn detach_fund<const N: usize>(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+) -> Result<DetachedFund, FundError> {
+    let (processor, local) = dispatcher(room, dispatchers)?;
+    check_local()?;
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&room.state).expect("Room owner");
+    plan.insert(&sign.deadlines).expect("Sign owner");
+    let detached = plan
+        .acquire(TurnMode::Slow, |held| -> Result<_, FundError> {
+            let (room, deadlines) = held
+                .access_pair(&room.state, &sign.deadlines)
+                .expect("Room and Sign");
+            if room.fund(processor, fund).map_err(Error::from)?.sign != sign.identity() {
+                return Err(Error::Timing.into());
+            }
+            room.check_fund_detach(processor, fund)
+                .map_err(Error::from)?;
+            if deadlines.earliest().is_some()
+                || deadlines.due().is_some()
+                || deadlines.mixed()
+                || local.running().is_some()
+                || local.stopped().is_some()
+                || !local.accounting().idle()
+            {
+                return Err(Error::Busy.into());
+            }
+            {
+                let timer = local.accounting().timer().ok_or(Error::Gone)?;
+                if timer.pending_effect()?.is_some() || timer.confirmed_deadline()?.is_some() {
+                    return Err(Error::Busy.into());
+                }
+            }
+            let periods = room
+                .detach_fund(processor, fund)
+                .expect("Fund checked under this Turn");
+            let comparator = local.accounting().detach();
+            Ok(DetachedFund {
+                comparator,
+                periods,
+            })
+        })
+        .map_err(Error::from)??;
+    Ok(detached)
+}
+
 pub(super) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
     if !treaty::stop_ready() || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
@@ -240,7 +319,7 @@ pub(super) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
     };
     let Some(context) = running
         .local
-        .record_metered_return(running.occupancy, value)
+        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
     else {
         terminal.reject(format_args!("FAIL Fund terminal occupation"));
     };
@@ -449,7 +528,7 @@ pub fn enter_funded<const N: usize>(
             return Err(Error::Busy.into());
         }
     }
-    let Some((candidate, period, ceiling, (opens, shuts))) = room
+    let Some((candidate, period, ceiling, (opens, shuts), closes)) = room
         .state
         .acquire(|room| {
             let configuration = room.fund(processor, fund)?;
@@ -461,7 +540,13 @@ pub fn enter_funded<const N: usize>(
                 .schedule
                 .window(fund, period)
                 .ok_or(crate::basis::room::Error::Gone)?;
-            Ok(Some((candidate, period, ceiling, window)))
+            Ok(Some((
+                candidate,
+                period,
+                ceiling,
+                window,
+                configuration.schedule.closes(),
+            )))
         })
         .map_err(Error::from)?
         .map_err(Error::from)?
@@ -494,6 +579,7 @@ pub fn enter_funded<const N: usize>(
         let confirmed = timer.coverage()?;
         Ok(with_unit_room(units, room, |units, room| {
             room.check_candidate_ready(candidate)?;
+            let wait_accepted = units.funded_wait_reply(candidate.unit())?;
             let (binding, context) = units.live(candidate.unit())?;
             if binding.queue != Queue::Funded(fund) {
                 return Err(Error::Gone);
@@ -517,10 +603,11 @@ pub fn enter_funded<const N: usize>(
                 entry,
                 begin..end,
                 binding.extension.is_some(),
+                wait_accepted,
             ))
         })?)
     })();
-    let (occupancy, context, entry, span, segment) = match prepared {
+    let (occupancy, context, entry, span, segment, wait_accepted) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             // No Charge or Start committed. Keep any native effect and
@@ -535,7 +622,12 @@ pub fn enter_funded<const N: usize>(
         dispatchers: dispatchers.records,
         terminal,
         entry,
-        funded: Some(fund),
+        funded: Some(FundEntry {
+            id: fund,
+            sign: sign.identity(),
+            closes,
+            wait_accepted,
+        }),
         stoppable: false,
         segment,
     };
@@ -577,20 +669,114 @@ pub fn vacate_funded(
     fund: FundId,
     occupancy: Occupancy,
 ) -> Result<ChargeSettlement, FundError> {
+    settle_funded::<0>(units, room, dispatchers, fund, occupancy, None)
+}
+
+/// Settle the original Charge, Meter and Leave, using the original Sign for
+/// a deferred funded wait. A deferred wait with the wrong Sign leaves the receipts available.
+pub fn vacate_funded_with_sign<const N: usize>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+    sign: &Sign<'_, N, Occupancy>,
+) -> Result<ChargeSettlement, FundError> {
+    settle_funded(units, room, dispatchers, fund, occupancy, Some(sign))
+}
+
+fn settle_funded<const N: usize>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+    sign: Option<&Sign<'_, N, Occupancy>>,
+) -> Result<ChargeSettlement, FundError> {
     check_local()?;
-    let (_, local) = dispatcher(room, dispatchers)?;
+    room.check_scope(units.scope).map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers)?;
     let leave = local
         .stopped()
         .filter(|leave| leave.occupancy() == occupancy)
         .ok_or(Error::Gone)?;
     let closed = local.accounting().closed(occupancy).ok_or(Error::Gone)?;
+    if let Some(MeterExit::Deadline(count)) = closed.result {
+        let sign = sign.ok_or(Error::Unsupported)?;
+        if leave.suspended() || leave.unused() || leave.discarded() {
+            return Err(Error::State.into());
+        }
+        // A retry may supply different identifiers. Do not change its timer
+        // or Sign before checking the original local owners.
+        room.state
+            .acquire(|room| {
+                room.check_funded(fund, occupancy)?;
+                if room.fund(processor, fund)?.sign != sign.identity() {
+                    return Err(crate::basis::room::Error::Timing);
+                }
+                Ok(())
+            })
+            .map_err(Error::from)?
+            .map_err(Error::from)?;
+        confirm_timer(&local)?;
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&units.state).expect("Unit owner");
+        plan.insert(&room.state).expect("Room owner");
+        plan.insert(&sign.deadlines).expect("Sign owner");
+        let result = plan
+            .acquire(TurnMode::Slow, |held| {
+                let units = held.access(&units.state).expect("original Unit");
+                if units.live(occupancy.unit())?.0.queue != Queue::Funded(fund) {
+                    return Err(Error::Gone);
+                }
+                let wait_accepted = units.funded_wait_reply(occupancy.unit())?;
+                let (room, deadlines) = held
+                    .access_pair(&room.state, &sign.deadlines)
+                    .expect("Room and Sign");
+                room.check_funded(fund, occupancy)?;
+                let now = sign.clock.sample().ok_or(Error::Timing)?.count();
+                let registration = if now < count && deadlines.has_capacity() {
+                    Some(
+                        deadlines
+                            .arm(occupancy, count)
+                            .map_err(|_| Error::Capacity)?,
+                    )
+                } else {
+                    None
+                };
+                let destination =
+                    registration.map_or(LeaveDestination::Ready, LeaveDestination::Wait);
+                match room.settle_funded(fund, leave, &closed.receipt, Some(destination)) {
+                    Ok(settled) => {
+                        wait_accepted.store(
+                            now >= count || registration.is_some(),
+                            core::sync::atomic::Ordering::Release,
+                        );
+                        drop(closed);
+                        local.settle_meter(leave);
+                        Ok(settled)
+                    }
+                    Err(error) => {
+                        if let Some(registration) = registration {
+                            deadlines
+                                .unarm(registration, occupancy)
+                                .expect("just reserved");
+                        }
+                        Err(error.into())
+                    }
+                }
+            })
+            .map_err(Error::from)??;
+        return Ok(result);
+    }
     let destination = match (
         closed.result,
         leave.suspended() || leave.unused(),
         leave.discarded(),
     ) {
         (None, true, false) => Some(LeaveDestination::Ready),
-        (Some(_), false, false) => Some(LeaveDestination::Release),
+        (Some(MeterExit::Returned(_)), false, false) => Some(LeaveDestination::Release),
         // Cooperative Wait already published its exact destination with
         // Sign before physically leaving the Unit.
         (None, false, false) => None,
@@ -607,7 +793,7 @@ pub fn vacate_funded(
             return Err(Error::Gone);
         }
         let result = room.settle_funded(fund, leave, &closed.receipt, destination)?;
-        if let Some(value) = closed.result {
+        if let Some(MeterExit::Returned(value)) = closed.result {
             units
                 .begin_end(occupancy.unit(), End::Returned { value })
                 .expect("original live Unit");

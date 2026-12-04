@@ -12,6 +12,7 @@ use super::Deadline;
 use super::{Clock, Sample};
 
 /// Bounds supplied by the trusted owner of the local timing profile.
+#[derive(Clone)]
 pub struct TimingBounds {
     pub minimum_hertz: NonZeroU64,
     pub maximum_hertz: NonZeroU64,
@@ -161,6 +162,18 @@ impl TimingBounds {
 pub struct LocalTiming<'clock> {
     clock: &'clock Clock,
     bounds: TimingBounds,
+}
+
+#[cfg(any(limen_target, test))]
+impl<'clock> LocalTiming<'clock> {
+    /// Keep the exact clock and its immutable measurement bounds through a
+    /// Meter's lifetime without retaining the dispatcher's attachment slot.
+    pub(crate) fn measurement(&self) -> Self {
+        Self {
+            clock: self.clock,
+            bounds: self.bounds.clone(),
+        }
+    }
 }
 
 #[cfg(limen_target)]

@@ -21,9 +21,9 @@ mod wait;
 #[cfg(limen_target)]
 pub use execution::Room;
 #[cfg(any(limen_target, test))]
-pub(crate) use fund::Schedule;
-#[cfg(any(limen_target, test))]
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+#[cfg(any(limen_target, test))]
+pub(crate) use fund::{FundedStack, Schedule};
 #[cfg(any(limen_target, test))]
 pub use state::{Admissions, IdleObservation, Participants};
 #[cfg(any(limen_target, test))]

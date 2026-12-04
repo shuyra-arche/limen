@@ -63,12 +63,12 @@ impl Interrupt<'_> {
 /// Request a single return after the original timer receiver accepted the
 /// live vector. Only the common execution owner can supply the continuation.
 pub(in crate::metal::processor) fn request_return(
-    receipt: TimerReceipt<'_>,
+    receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,
 ) -> bool {
-    let irq = receipt.into_interrupt();
+    let irq = receipt.interrupt_mut();
     if !irq.is_current() || !irq._native.frame.valid_for(span) || irq._native.returning.is_some() {
         return false;
     }
