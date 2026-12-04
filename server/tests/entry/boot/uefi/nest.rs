@@ -28,7 +28,7 @@ use limen_server::{
             self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
             SpanStorage,
         },
-        pend::{self, PendId, DirectSlot},
+        pend::{self, DirectSlot, PendId},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -139,7 +139,9 @@ fn use_closing_space(current: &mut Current) -> u64 {
     );
     assert_eq!(
         transfer,
-        Err(DeliveryError::Cage(cage::Error::Pend(pend::Error::DistributionClosed)))
+        Err(DeliveryError::Cage(cage::Error::Pend(
+            pend::Error::DistributionClosed
+        )))
     );
     assert_eq!(probe.peer.receipts().result(probe.peer_receive), Ok(None));
     source.release(probe.handles[0], Fast).unwrap();
@@ -341,9 +343,7 @@ fn check_open_receipt_retirement(
     owner.forget(kept).unwrap();
     source.release(kept_handle, Fast).unwrap();
     holding.release().unwrap();
-    OPEN_RECEIPT_ROOT
-        .reclaim(holding.pend_id(), Fast)
-        .unwrap();
+    OPEN_RECEIPT_ROOT.reclaim(holding.pend_id(), Fast).unwrap();
     space.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));

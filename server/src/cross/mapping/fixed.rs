@@ -7,7 +7,7 @@ use crate::{
             NestLocator, NestManagement, Phase, Placement, Progress, ProjectionId, ProjectionPhase,
             ProjectionProgress,
         },
-        pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
         identity::treaty::Slot,
@@ -357,7 +357,7 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
-        let mut workspace = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
+        let mut workspace = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("Nest owner");
         self.payload.source.source.plan(&mut plan)?;
@@ -410,7 +410,7 @@ impl Custody<'_, '_> {
         })??;
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
-        let mut ws = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH }>::new();
+        let mut ws = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(binding.state()).expect("Nest");
         self.payload.source.source.plan(&mut plan)?;

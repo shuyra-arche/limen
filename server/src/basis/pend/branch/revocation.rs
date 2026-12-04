@@ -1,6 +1,6 @@
 //! Bounded discovery. Resource owners settle their own accepted effects.
 
-use core::any::TypeId;
+use core::{any::TypeId, num::NonZeroU64};
 
 use crate::metal::{
     identity::treaty::{Generation, Slot as IdentitySlot},
@@ -12,50 +12,28 @@ use super::{Admission, Branch, BranchLocator, Error, MAX_DEPTH, Sweep, index};
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UseTarget(TargetIdentity);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TargetIdentity {
-    Scoped {
-        kind: TypeId,
-        scope: usize,
-        scope_generation: Generation,
-        slot: IdentitySlot,
-        generation: Generation,
-    },
-    SourceObservation {
-        slot_address: usize,
-        source_generation: core::num::NonZeroU64,
-        observation_generation: core::num::NonZeroU64,
-    },
+pub(crate) struct UseTarget {
+    kind: TypeId,
+    scope: usize,
+    scope_generation: NonZeroU64,
+    slot: usize,
+    generation: NonZeroU64,
 }
 
 impl UseTarget {
     pub(crate) fn new<K: 'static>(
         scope: usize,
-        scope_generation: Generation,
-        slot: IdentitySlot,
-        generation: Generation,
+        scope_generation: impl Into<NonZeroU64>,
+        slot: impl Into<usize>,
+        generation: impl Into<NonZeroU64>,
     ) -> Self {
-        Self(TargetIdentity::Scoped {
+        Self {
             kind: TypeId::of::<K>(),
             scope,
-            scope_generation,
-            slot,
-            generation,
-        })
-    }
-
-    pub(crate) fn source_observation(
-        slot_address: usize,
-        source_generation: core::num::NonZeroU64,
-        observation_generation: core::num::NonZeroU64,
-    ) -> Self {
-        Self(TargetIdentity::SourceObservation {
-            slot_address,
-            source_generation,
-            observation_generation,
-        })
+            scope_generation: scope_generation.into(),
+            slot: slot.into(),
+            generation: generation.into(),
+        }
     }
 
     pub(crate) fn identity<K: 'static>(
@@ -63,18 +41,16 @@ impl UseTarget {
         scope: usize,
         scope_generation: Generation,
     ) -> Option<(IdentitySlot, Generation)> {
-        match self.0 {
-            TargetIdentity::Scoped {
-                kind,
-                scope: original,
-                scope_generation: epoch,
-                slot,
-                generation,
-            } if kind == TypeId::of::<K>() && original == scope && epoch == scope_generation => {
-                Some((slot, generation))
-            }
-            _ => None,
+        if self.kind != TypeId::of::<K>()
+            || self.scope != scope
+            || self.scope_generation != scope_generation.into()
+        {
+            return None;
         }
+        Some((
+            IdentitySlot::new(self.slot)?,
+            self.generation.try_into().ok()?,
+        ))
     }
 }
 
@@ -349,11 +325,12 @@ impl Sweep {
                 }
                 let candidate = record.select();
                 if let (Candidate::Settled, Some((parent, edge))) = (&candidate, via) {
-                    let original_parent = record
-                        .parent
-                        .as_mut()
-                        .filter(|original| original.branch == parent && original.indexed)
-                        .ok_or(Error::Receiver)?;
+                    let super::Ancestry::Derived(original_parent) = &mut record.ancestry else {
+                        return Err(Error::Receiver);
+                    };
+                    if original_parent.branch != parent || !original_parent.indexed {
+                        return Err(Error::Receiver);
+                    }
                     original_parent.indexed = false;
                     let original = parent.get(held).expect("protected parent edge");
                     assert!(original.children.contains(edge.ordinal, target));
@@ -412,7 +389,7 @@ impl Sweep {
                         }
                         let child = edge.value.get(held)?;
                         if !child
-                            .parent
+                            .retirement_parent()
                             .is_some_and(|parent| parent.branch == target && parent.indexed)
                         {
                             return Err(Error::Receiver);

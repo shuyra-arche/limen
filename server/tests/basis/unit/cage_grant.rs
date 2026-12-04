@@ -154,7 +154,7 @@ pub(super) fn check() {
     }
     INPUT.acquire(|input| *input = None).unwrap();
     owner.revoke(Fast).unwrap();
-    assert!(owner.advance(Fast).unwrap());
+    assert_eq!(owner.advance(Fast).unwrap(), cage::ObjectProgress::Detached);
     let returned = OBJECT.returned().unwrap().unwrap();
     let child = returned.take().unwrap();
     returned.retire(Fast).unwrap();

@@ -1,8 +1,8 @@
 //! The publishing directory owns typed custody until the prepaid return
 //! position has accepted it. Old Pend roots retain only their Origin slot.
-use super::{CageOwner, CageRef, CageStorage, Error, Generation, Phase};
+use super::{CageOwner, CageRef, CageStorage, Error, Phase};
 use crate::{
-    basis::pend::{Origin, OriginSlot},
+    basis::pend::{Origin, OriginSlot, Sweep},
     metal::sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
     },
@@ -72,6 +72,13 @@ impl PartialEq for Entry {
 }
 impl Eq for Entry {}
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObjectProgress {
+    Pending,
+    AwaitUse(Sweep),
+    Detached,
+}
+
 /// Management qualification for precisely one publication in the original directory.
 pub struct Published<T: 'static> {
     home: CageRef,
@@ -94,11 +101,10 @@ impl<T: Send + 'static> Published<T> {
         plan.acquire(mode, |held| Ok(self.origin.revoke(held)?))?
     }
 
-    /// Advance an already revoked publication. True means its original typed
-    /// owner can take the returned object, even if old holders still exist.
-    pub fn advance(&self, mode: TurnMode) -> Result<bool, Error> {
+    /// Advance an already revoked publication or identify the sweep awaiting a domain handoff.
+    pub fn advance(&self, mode: TurnMode) -> Result<ObjectProgress, Error> {
         if self.slot.is_returned(self.origin)? {
-            return Ok(true);
+            return Ok(ObjectProgress::Detached);
         }
         let entry = Entry {
             origin: self.origin,
@@ -157,9 +163,62 @@ impl<T> ObjectSlot<T> {
     }
 }
 
+impl<T: Send + 'static> ObjectSlot<T> {
+    pub(in crate::basis) fn plan_publication(
+        &'static self,
+        home: CageRef,
+        plan: &mut TurnPlan<'_, '_>,
+    ) {
+        home.plan(plan);
+        self.plan(plan);
+        self.origin.plan(plan);
+    }
+
+    /// Reserve all directory and Origin capacity before the domain constructor
+    /// consumes its private material. The commit keeps the same protection.
+    pub(in crate::basis) fn publish_with<E: From<Error>>(
+        &'static self,
+        home: CageRef,
+        held: &mut TurnAccess<'_>,
+        construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, E>,
+    ) -> Result<Published<T>, E> {
+        let directory = home.locked(held)?;
+        directory.check_open()?;
+        let index = directory
+            .objects
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        if !matches!(held.access(&self.custody), Some(Custody::Vacant)) {
+            return Err(Error::Installed.into());
+        }
+        self.origin.next_generation(held).map_err(Error::from)?;
+        let object = construct(held)?;
+        let origin = self.origin.publish(held).expect("preflighted Origin");
+        *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
+        home.locked(held).expect("protected directory").objects[index] = Some(Entry {
+            origin,
+            custody: self,
+        });
+        Ok(Published {
+            home,
+            slot: self,
+            origin,
+        })
+    }
+}
+
+impl<T> Published<T> {
+    pub(in crate::basis) fn origin(&self) -> Origin {
+        self.origin
+    }
+}
+
 impl Entry {
-    fn advance(self, home: CageRef, mode: TurnMode) -> Result<bool, Error> {
-        self.origin.advance(mode)?;
+    fn advance(self, home: CageRef, mode: TurnMode) -> Result<ObjectProgress, Error> {
+        if let Some(sweep) = self.origin.advance(mode)? {
+            return Ok(ObjectProgress::AwaitUse(sweep));
+        }
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         home.plan(&mut plan);
@@ -168,14 +227,14 @@ impl Entry {
         plan.acquire(mode, |held| {
             let state = home.locked(held)?;
             let Some(index) = state.objects.iter().position(|e| *e == Some(self)) else {
-                return Ok(true);
+                return Ok(ObjectProgress::Detached);
             };
             if !self.origin.drained(held)? {
-                return Ok(false);
+                return Ok(ObjectProgress::Pending);
             }
             self.custody.detach(held, self.origin)?;
             home.locked(held).expect("protected directory").objects[index] = None;
-            Ok(true)
+            Ok(ObjectProgress::Detached)
         })?
     }
 }
@@ -192,40 +251,13 @@ impl CageOwner {
         let home = self.reference();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        home.plan(&mut plan);
+        slot.plan_publication(home, &mut plan);
         let _ = plan.insert(&storage.state);
-        slot.plan(&mut plan);
-        slot.origin.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let directory = home.locked(held)?;
-            directory.check_open()?;
-            let index = directory
-                .objects
-                .iter()
-                .position(Option::is_none)
-                .ok_or(Error::Capacity)?;
-            if !matches!(held.access(&slot.custody), Some(Custody::Vacant)) {
-                return Err(Error::Installed);
-            }
-            let child = held.access(&storage.state).ok_or(Error::Protection)?;
-            if child.phase != Phase::Vacant {
-                return Err(Error::Installed);
-            }
-            Generation::next(child.generation).ok_or(Error::Exhausted)?;
-            let origin = slot.origin.publish(held)?;
-            let child = storage
-                .initialize(
-                    held.access(&storage.state).expect("protected child"),
-                    Phase::Open,
-                )
-                .expect("preflighted fresh Cage");
-            *held.access(&slot.custody).expect("protected custody") =
-                Custody::Resident(origin, CageOwner(child));
-            home.locked(held).expect("protected directory").objects[index] = Some(Entry {
-                origin,
-                custody: slot,
-            });
-            Ok(Published { home, slot, origin })
+            slot.publish_with(home, held, |held| {
+                let child = held.access(&storage.state).ok_or(Error::Protection)?;
+                storage.initialize(child, Phase::Open).map(CageOwner)
+            })
         })?
     }
 
@@ -256,7 +288,7 @@ impl CageOwner {
 }
 
 impl CageRef {
-    pub(super) fn advance_object(self, mode: TurnMode) -> Result<(), Error> {
+    pub(super) fn advance_object(self, mode: TurnMode) -> Result<Option<Sweep>, Error> {
         let entry = self.storage.state.acquire(|s| {
             self.check(s)?;
             if s.phase != Phase::Shutting {
@@ -282,11 +314,11 @@ impl CageRef {
                 entry.origin.revoke(held)?;
                 Ok::<_, Error>(true)
             })??;
-            if present {
-                entry.advance(self, mode)?;
+            if present && let ObjectProgress::AwaitUse(sweep) = entry.advance(self, mode)? {
+                return Ok(Some(sweep));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

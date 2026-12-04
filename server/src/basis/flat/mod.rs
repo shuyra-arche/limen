@@ -13,6 +13,7 @@ use crate::metal::{
 
 mod authority;
 mod construction;
+pub use construction::{FlatObject, FlatObjectSlot};
 mod content;
 mod conversion;
 mod holding;
@@ -65,6 +66,7 @@ pub use identity::FlatId;
 pub enum Error {
     Acquire(TurnAcquireError),
     Cell(cell::Error),
+    Cage(super::cage::Error),
     Content(ContentError),
     Pend(pend::Error),
     Source(crate::metal::memory::allocator::treaty::Error),
@@ -74,6 +76,12 @@ pub enum Error {
     Scope,
     Gone,
     Shut,
+}
+
+impl From<super::cage::Error> for Error {
+    fn from(error: super::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<TurnAcquireError> for Error {

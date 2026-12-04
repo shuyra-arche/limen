@@ -312,9 +312,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn use_target(&self, wait: TockId) -> crate::basis::pend::UseTarget {
-        crate::basis::pend::UseTarget::source_observation(
-            ptr::from_ref(&self.records[wait.slot]).addr(),
+        crate::basis::pend::UseTarget::new::<TockId>(
+            ptr::from_ref(self).addr(),
             NonZeroU64::MIN,
+            wait.slot,
             wait.generation,
         )
     }

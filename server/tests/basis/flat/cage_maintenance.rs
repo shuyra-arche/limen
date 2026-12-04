@@ -3,7 +3,7 @@ use std::boxed::Box;
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress},
-        flat::{FlatRetirement, FlatRight, FlatSlot, HoldingStorage},
+        flat::{FlatObjectSlot, FlatRight, FlatSlot, HoldingStorage},
         pend::DirectSlot,
     },
     cross::cage::CageSource,
@@ -14,15 +14,46 @@ use super::{Error, TurnMode, share_maintenance_to_cage};
 
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
+    crate::metal::processor::executor::local::supply::<6>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(HoldingStorage::<2>::new()));
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
-    let retirement = Box::leak(Box::new(FlatRetirement::new()));
-    let (flat, issuer, delete) = slot
-        .publish(
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let child_slot = Box::leak(Box::new(crate::basis::cage::ObjectSlot::new()));
+    let child_object = home
+        .publish_cage(Box::leak(Box::new(CageStorage::new())), child_slot, mode)
+        .unwrap();
+    let position = Box::leak(Box::new(FlatObjectSlot::new()));
+    // One fewer executor node must leave the domain and directory reusable.
+    let candidate = &*slot;
+    let prepaid = &*position;
+    std::thread::scope(|scope| {
+        let home = &home;
+        scope
+            .spawn(move || {
+                crate::metal::processor::executor::local::supply::<5>();
+                assert!(matches!(
+                    candidate.publish_in(
+                        home,
+                        prepaid,
+                        PageCount::new(2),
+                        PageSize::new(4096).unwrap(),
+                        mode
+                    ),
+                    Err(crate::basis::flat::Error::Acquire(
+                        crate::metal::sync::treaty::TurnAcquireError::Capacity
+                    ))
+                ));
+            })
+            .join()
+            .unwrap();
+    });
+    let (flat, issuer, published) = slot
+        .publish_in(
+            &home,
+            position,
             PageCount::new(2),
             PageSize::new(4096).unwrap(),
-            retirement,
             mode,
         )
         .unwrap();
@@ -71,7 +102,38 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     root.reclaim(revoker.pend_id(), mode).unwrap();
     wrong.reclaim(release_revoker.pend_id(), mode).unwrap();
 
-    flat.begin_delete(delete, mode).unwrap();
+    published.seal(mode).unwrap();
+    assert!(matches!(
+        issuer.issue(&flat, root, full, FlatRight::Maintain, mode),
+        Err(crate::basis::flat::Error::Pend(
+            crate::basis::pend::Error::DistributionClosed
+        ))
+    ));
+    // The other object still issues into its own open Origin.
+    let bind_slot = Box::leak(Box::new(DirectSlot::new()));
+    let (bind, _) = child_object.issue_bind(bind_slot, mode).unwrap();
+    bind.release().unwrap();
+    bind_slot.reclaim(bind.pend_id(), mode).unwrap();
+    home.begin_close().unwrap();
+    for _ in 0..32 {
+        if home.advance_close(mode).unwrap() == CloseProgress::Retired {
+            break;
+        }
+    }
+    let returned = position.returned().unwrap().unwrap();
+    let (original, delete) = returned.take().unwrap().into_parts();
+    assert_eq!(original.id(), flat.id());
+    assert!(
+        issuer
+            .issue(&original, root, full, FlatRight::Maintain, mode)
+            .is_err()
+    );
+    returned.retire(mode).unwrap();
+    let child_return = child_slot.returned().unwrap().unwrap();
+    assert!(child_return.take().is_ok());
+    child_return.retire(mode).unwrap();
+
+    original.begin_delete(delete, mode).unwrap();
     assert_eq!(flat.advance_retirement(delete, mode), Ok(None));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), mode)

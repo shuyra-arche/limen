@@ -14,7 +14,7 @@ pub(crate) use branch::Registration;
 pub(crate) use branch::UseTarget;
 pub(super) use branch::derive;
 pub use branch::{BranchRevoker, Sweep};
-pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
+pub(crate) use branch::{CHAIN_TURNS, Discovery, MAX_DEPTH, PreparedUse};
 pub(crate) use branch::{ShutBranch, ShutObservation};
 pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;

@@ -1,6 +1,6 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
-use super::{BranchLocator, BranchRevoker, Error, MAX_DEPTH, Registration};
+use super::{BranchLocator, BranchRevoker, CHAIN_TURNS, Error, Registration};
 use crate::{
     basis::pend::{DirectSlot, HOLDING_TURNS, HoldingAccess},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -32,7 +32,7 @@ impl BranchRevoker {
         if core::ptr::addr_eq(self.target.0.storage, receiver) {
             return Err(Error::Receiver);
         }
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
+        let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
         self.authority.plan_chain(&mut plan)?;
         self.target.plan(&mut plan);

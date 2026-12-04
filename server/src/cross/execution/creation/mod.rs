@@ -34,7 +34,7 @@ use state::Stage;
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
 
 pub(super) const UNIT_PROJECTION_TURNS: usize =
-    1 + UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::MAX_DEPTH);
+    1 + UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::CHAIN_TURNS);
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.

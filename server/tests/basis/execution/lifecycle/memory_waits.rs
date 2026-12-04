@@ -4,12 +4,13 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
+        cage::{CageStorage, CloseProgress},
         cell::{
             AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
             MaintenanceObservation, MaintenancePhase,
         },
         flat::{
-            self, Flat, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            self, Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
             HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, MaintenanceOutcome,
             MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero,
@@ -39,7 +40,8 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
-static DELETE: FlatRetirement = FlatRetirement::new();
+static HOME: CageStorage = CageStorage::new();
+static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static ZERO: MaintenanceZero = MaintenanceZero::new();
@@ -187,8 +189,9 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
-    let (flat, issuer, delete) = slot
-        .publish(pages, PageSize::new(4096).unwrap(), &DELETE, Fast)
+    let home = HOME.create().unwrap();
+    let (flat, issuer, _) = slot
+        .publish_in(&home, &OBJECT, pages, PageSize::new(4096).unwrap(), Fast)
         .unwrap();
     let rights = [
         FlatRight::Hold,
@@ -217,10 +220,22 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
     assert_eq!(original.allocation, allocation);
     assert_eq!(original.physical, physical);
     returned.acknowledge().unwrap();
-    for grant in [hold, current, successor, release] {
-        grant.release().unwrap();
+    home.begin_close().unwrap();
+    let close = HOME.resume_close().unwrap().unwrap();
+    for _ in 0..32 {
+        if close.advance_close(Fast).unwrap() == CloseProgress::Retired {
+            break;
+        }
     }
-    flat.begin_delete(delete, Fast).unwrap();
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let (original, delete) = returned.take().unwrap().into_parts();
+    assert_eq!(original.id(), flat.id());
+    for (slot, grant) in GRANTS.iter().zip([hold, current, successor, release]) {
+        grant.release().unwrap();
+        slot.reclaim(grant.pend_id(), Fast).unwrap();
+    }
+    returned.retire(Fast).unwrap();
+    original.begin_delete(delete, Fast).unwrap();
     assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)

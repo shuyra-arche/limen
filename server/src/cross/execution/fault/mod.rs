@@ -326,7 +326,8 @@ impl<'a> Stopped<'a> {
         let request = target
             .nest()
             .prepare_request(target.terms, continuation.permit)?;
-        let mut space = TurnWorkspace::<{ 10 + pend::HOLDING_TURNS + 2 * pend::MAX_DEPTH }>::new();
+        let mut space =
+            TurnWorkspace::<{ 10 + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");

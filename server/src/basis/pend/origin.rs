@@ -40,15 +40,23 @@ impl OriginSlot {
         let _ = plan.insert(&self.0);
     }
 
+    pub(in crate::basis) fn next_generation(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Generation, Error> {
+        let state = held.access(&self.0).ok_or(Error::Protection)?;
+        if state.phase != Phase::Vacant {
+            return Err(Error::Installed);
+        }
+        Generation::next(state.generation).ok_or(Error::Exhausted)
+    }
+
     pub(in crate::basis) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<Origin, Error> {
-        let s = held.access(&self.0).ok_or(Error::Protection)?;
-        if s.phase != Phase::Vacant {
-            return Err(Error::Installed);
-        }
-        let generation = Generation::next(s.generation).ok_or(Error::Exhausted)?;
+        let generation = self.next_generation(held)?;
+        let s = held.access(&self.0).expect("protected Origin");
         s.generation = Some(generation);
         s.phase = Phase::Open;
         Ok(Origin {
@@ -115,7 +123,7 @@ impl Origin {
         let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
         let result = receiver.publish(held, permit)?;
         let root = result.0.0.pend.branch();
-        root.get(held).expect("published root").origin = Some(self);
+        root.get(held).expect("published root").attach_origin(self);
         let state = self.state(held).expect("protected Origin");
         state.roots[position] = Some(root);
         state.retained = retained;
@@ -162,7 +170,7 @@ impl Origin {
 
     /// Hand off one root or advance its existing bounded sweep. A stale
     /// candidate is harmless when another closer or its reclaimer wins.
-    pub(in crate::basis) fn advance(self, mode: TurnMode) -> Result<(), Error> {
+    pub(in crate::basis) fn advance(self, mode: TurnMode) -> Result<Option<Sweep>, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
@@ -180,7 +188,7 @@ impl Origin {
             }))
         })??;
         let Some((pos, root)) = candidate else {
-            return Ok(());
+            return Ok(None);
         };
         let mut plan = work.plan();
         self.plan(&mut plan);
@@ -205,10 +213,11 @@ impl Origin {
                         Ok::<_, Error>(())
                     })??;
                 }
+                Ok(SweepProgress::AwaitUse) => return Ok(Some(Sweep(root))),
                 Ok(_) | Err(Error::Receiver) => {}
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
+        Ok(None)
     }
 }

@@ -184,12 +184,45 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     ));
     assert_eq!(receiver.receipts().result(receive), Ok(None));
 
+    // Seal still admits ordinary use. The domain keeps its exact registration.
+    let mut plan = work.plan();
+    leaf.plan(&mut plan).unwrap();
+    let use_target = pend::UseTarget::new::<super::CageBind>(
+        0,
+        super::Generation::FIRST,
+        0usize,
+        super::Generation::FIRST,
+    );
+    let registered = plan
+        .acquire(Slow, |held| leaf.register_use(held, use_target))
+        .unwrap()
+        .unwrap();
     let close = storage.resume_close().unwrap().unwrap();
+    let mut handed_off = false;
     for _ in 0..64 {
-        if close.advance_close(Slow).unwrap() == CloseProgress::Retired {
-            break;
+        match close.advance_close(Slow).unwrap() {
+            CloseProgress::AwaitUse(sweep) => {
+                assert_eq!(sweep.pend_id(), root.pend_id());
+                assert!(slot.returned().unwrap().is_none());
+                let pend::Discovery::Use(original) = sweep.discover(Slow).unwrap() else {
+                    panic!("lost registered use")
+                };
+                assert!(original == registered);
+                let mut plan = work.plan();
+                registered.plan_branch(&mut plan);
+                plan.acquire(Slow, |held| {
+                    assert!(registered.check_handoff(held).unwrap());
+                    registered.acknowledge_handoff(held);
+                    registered.unregister(held).unwrap();
+                })
+                .unwrap();
+                handed_off = true;
+            }
+            CloseProgress::Retired => break,
+            CloseProgress::Pending => {}
         }
     }
+    assert!(handed_off);
     let replacement = storage.create().unwrap();
     let returned = slot.returned().unwrap().unwrap();
     let child = returned.take().unwrap();

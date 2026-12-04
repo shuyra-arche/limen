@@ -200,7 +200,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let admission = self.prepare_request(terms, permit)?;
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS + pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         admission.plan(&mut plan)?;
         plan.acquire(mode, |held| admission.commit(held))?
@@ -343,7 +343,7 @@ impl Nest {
             // its new descriptor in the same commit as this generation.
             return Err(Error::Scope);
         }
-        let mut space = TurnWorkspace::<{ 4 + 2 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 4 + 2 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
         plan.acquire(mode, |held| retry.commit(held, false))?

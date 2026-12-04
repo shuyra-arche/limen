@@ -16,7 +16,7 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget},
+        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     },
     metal::{
         identity::treaty::{Key, Slot},

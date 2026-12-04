@@ -558,7 +558,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
             child_slot
                 .state()
                 .acquire(|slot| {
-                    let original_parent = slot.branch.parent.unwrap();
+                    let original_parent = slot.branch.retirement_parent().unwrap();
                     assert_eq!(original_parent.branch.id(), parent.pend_id());
                     assert!(!original_parent.indexed);
                 })
@@ -583,4 +583,24 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     assert_eq!(child.release(), Err(Error::Receiver));
     replacement.release().unwrap();
     original.reclaim(parent.pend_id(), TurnMode::Slow).unwrap();
+}
+
+#[test]
+fn use_target_preserves_the_owner_kind_and_full_generation_width() {
+    use core::num::NonZeroU64;
+    let slot = crate::metal::identity::treaty::Slot::new(0).unwrap();
+    let wide = NonZeroU64::new(1 + u64::from(u32::MAX)).unwrap();
+    let first = UseTarget::new::<u8>(7, Generation::FIRST, slot, Generation::FIRST);
+    let later = UseTarget::new::<u8>(7, Generation::FIRST, slot, wide);
+    assert_ne!(first, later);
+    assert_eq!(
+        first.identity::<u8>(7, Generation::FIRST),
+        Some((slot, Generation::FIRST))
+    );
+    assert!(later.identity::<u8>(7, Generation::FIRST).is_none());
+    assert_ne!(
+        later,
+        UseTarget::new::<u16>(7, Generation::FIRST, slot, wide)
+    );
+    assert_ne!(later, UseTarget::new::<u8>(7, wide, slot, wide));
 }

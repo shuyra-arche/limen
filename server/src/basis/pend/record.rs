@@ -218,7 +218,7 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     fn origin(&self, generation: Generation) -> Result<Option<super::Origin>, Error> {
         self.state.acquire(|slot| {
             slot.pend(generation)?;
-            Ok(slot.branch.origin)
+            Ok(slot.branch.origin())
         })?
     }
 
@@ -362,7 +362,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
                 if matches!(self.ledger, Ledger::Pooled { .. }) {
                     return Err(Error::Installed);
                 }
-                if self.branch.parent().is_some() || self.branch.origin.is_some() {
+                if self.branch.parent().is_some() || self.branch.origin().is_some() {
                     return Err(Error::References);
                 }
             }
@@ -622,7 +622,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             depth: state.branch.depth(),
         }
         .branch();
-        let origin = state.branch.origin;
+        let origin = state.branch.origin();
         let parent = state.branch.retirement_parent();
         if let Some(origin) = origin {
             origin.check_reclaim(held)?;

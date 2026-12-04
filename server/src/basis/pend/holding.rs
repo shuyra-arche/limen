@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use super::branch::{Registration, UseTarget};
-use super::{branch::MAX_DEPTH, record::DirectSlot};
+use super::{branch::CHAIN_TURNS, record::DirectSlot};
 
 use super::{
     Error,
@@ -16,8 +16,8 @@ use super::{
     reference::{HoldingLocator, StorageBorrow},
 };
 
-/// A separate holding position and all records in its ancestry.
-pub(crate) const HOLDING_TURNS: usize = 2 + MAX_DEPTH;
+/// A separate holding position and the full authorization path.
+pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 
 /// Exactly one contribution to the original Pend's holding count. Moving it
 /// between positions preserves that contribution. Only Pend may create it

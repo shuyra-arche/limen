@@ -5,7 +5,7 @@ use super::{
     TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
-    BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget,
+    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget,
 };
 use limen_treaty::model::ByteLength;
 
@@ -183,7 +183,7 @@ impl ByteRequest {
             Step::Pending(slot, source, edge) => (slot, source, edge),
             Step::Finished(result) => return Ok(result),
         };
-        let mut ws = TurnWorkspace::<{ 3 + MAX_DEPTH }>::new();
+        let mut ws = TurnWorkspace::<{ 3 + CHAIN_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.0).expect("consumer");
         slot.plan(&mut plan);

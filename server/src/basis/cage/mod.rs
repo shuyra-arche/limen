@@ -32,7 +32,7 @@ mod binding;
 mod construction;
 mod handle;
 mod object;
-pub use object::{ObjectSlot, Published, ReturnedObject};
+pub use object::{ObjectProgress, ObjectSlot, Published, ReturnedObject};
 mod permit;
 mod receive;
 mod retirement;

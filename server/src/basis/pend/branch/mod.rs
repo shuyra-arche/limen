@@ -30,6 +30,8 @@ use super::{
 
 /// Maximum number of branch records in an admission chain.
 pub(crate) const MAX_DEPTH: usize = 4;
+/// A full authorization path includes each Pend record and its publishing Origin.
+pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 1;
 
 const CHILDREN: usize = 4;
 
@@ -61,10 +63,16 @@ impl Parent {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Ancestry {
+    Private,
+    Origin(super::Origin),
+    Derived(Parent),
+}
+
 pub(super) struct Branch {
-    pub(super) origin: Option<super::Origin>,
     admission: Admission,
-    parent: Option<Parent>,
+    ancestry: Ancestry,
     retained_children: usize,
     children: Index<BranchLocator, CHILDREN>,
     child_after: u64,
@@ -75,9 +83,8 @@ pub(super) struct Branch {
 
 impl Branch {
     pub(super) const OPEN: Self = Self {
-        origin: None,
         admission: Admission::Open,
-        parent: None,
+        ancestry: Ancestry::Private,
         retained_children: 0,
         children: Index::new(),
         child_after: 0,
@@ -92,16 +99,18 @@ impl Branch {
 
     pub(super) fn with_parent(parent: Option<BranchLocator>) -> Self {
         Self {
-            parent: parent.map(|branch| Parent {
-                branch,
-                indexed: true,
+            ancestry: parent.map_or(Ancestry::Private, |branch| {
+                Ancestry::Derived(Parent {
+                    branch,
+                    indexed: true,
+                })
             }),
             ..Self::OPEN
         }
     }
 
     pub(super) fn parent(&self) -> Option<BranchLocator> {
-        self.parent.map(|parent| parent.branch)
+        self.retirement_parent().map(|parent| parent.branch)
     }
 
     pub(super) fn depth(&self) -> u8 {
@@ -113,11 +122,26 @@ impl Branch {
     }
 
     pub(super) fn retirement_parent(&self) -> Option<Parent> {
-        self.parent
+        match self.ancestry {
+            Ancestry::Derived(parent) => Some(parent),
+            _ => None,
+        }
+    }
+
+    pub(super) fn origin(&self) -> Option<super::Origin> {
+        match self.ancestry {
+            Ancestry::Origin(origin) => Some(origin),
+            _ => None,
+        }
+    }
+
+    pub(super) fn attach_origin(&mut self, origin: super::Origin) {
+        assert!(matches!(self.ancestry, Ancestry::Private));
+        self.ancestry = Ancestry::Origin(origin);
     }
 
     pub(super) fn detached_parent(&self) -> Option<BranchLocator> {
-        let parent = self.parent?;
+        let parent = self.retirement_parent()?;
         (!parent.indexed).then_some(parent.branch)
     }
 
@@ -189,7 +213,7 @@ impl BranchLocator {
         for _ in 0..self.depth() {
             let branch = current.ok_or(Error::Receiver)?.get(held)?;
             branch.check_open()?;
-            origin = branch.origin;
+            origin = branch.origin();
             current = branch.parent();
         }
         if current.is_some() {
@@ -236,7 +260,14 @@ pub struct BranchRevoker {
 
 /// Exact locator for an admitted revocation. Recovered from the original
 /// branch record, it can advance settlement without fresh revoke authority.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Sweep(pub(super) BranchLocator);
+
+impl core::fmt::Debug for Sweep {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Sweep").field(&self.pend_id()).finish()
+    }
+}
 
 impl Sweep {
     pub fn pend_id(&self) -> PendId {
@@ -260,7 +291,7 @@ impl BranchRevoker {
         if self.target.0.storage.is_shut(self.target.0.generation)? {
             return Ok(Sweep(self.target));
         }
-        let mut work = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
+        let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();
         let mut plan = work.plan();
         self.target.plan(&mut plan);
         self.authority.plan_chain(&mut plan)?;

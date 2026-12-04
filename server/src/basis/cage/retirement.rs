@@ -10,6 +10,7 @@ use super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CloseProgress {
     Pending,
+    AwaitUse(crate::basis::pend::Sweep),
     Retired,
 }
 
@@ -50,8 +51,15 @@ impl CageClose {
     /// Process one handle, one receive record, or final reclamation. Busy
     /// leaves the original cursor and actual holdings available to a successor.
     pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
+        let sweep = self.0.advance_object(mode)?;
+        match (sweep, self.advance_tables(mode)?) {
+            (Some(original), CloseProgress::Pending) => Ok(CloseProgress::AwaitUse(original)),
+            (_, progress) => Ok(progress),
+        }
+    }
+
+    fn advance_tables(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
         let reference = self.0;
-        reference.advance_object(mode)?;
         let pending = reference.storage.state.acquire(|state| {
             reference.check(state)?;
             if state.phase != Phase::Shutting {

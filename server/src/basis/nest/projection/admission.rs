@@ -76,7 +76,7 @@ impl Nest {
     }
 }
 
-pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * MAX_DEPTH;
+pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * CHAIN_TURNS;
 
 impl NestLocator {
     pub(crate) fn require_context(
