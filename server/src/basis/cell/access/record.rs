@@ -1,5 +1,8 @@
 //! Exact ordinary, table and maintenance Cell access records.
-use super::super::*;
+use super::super::{
+    AccessPreparation, ByteRange, CellAccess, CellId, CellOrigin, Error, Key, Rights, fmt, pend,
+    ptr,
+};
 
 /// Identifies one registered use in an exact Cell instance, not a permit
 /// or the identity of the owner that consumes the use.
@@ -85,6 +88,14 @@ impl<S> AccessRecord<S> {
 }
 
 impl AccessRecord {
+    pub(super) fn narrow(&mut self) -> Result<(), Error> {
+        if !matches!(self.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
+            return Err(Error::Access);
+        }
+        self.rights = Rights::READ;
+        Ok(())
+    }
+
     pub(in crate::basis::cell) fn check_consumer(
         &self,
         access: &CellAccess,

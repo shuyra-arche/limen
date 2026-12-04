@@ -3,9 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, Cell, CellAccess, CellId, CellPermit, CellRef, CellSlot,
-    CellTurn, Error, Rights, Role, SlotBody, TableMaterial, TableOwner, TableRecord, TableSlot,
-    full_range,
+    AccessId, AccessPhase, AccessRecord, Allocation, Cell, CellAccess, CellId, CellPermit, CellRef,
+    CellSlot, CellTurn, Error, MappedRange, RetainedRange, Rights, Role, SlotBody, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -21,6 +20,29 @@ use crate::{
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+
+pub(super) struct TableSlot {
+    pub(super) record: Option<TableRecord>,
+    pub(super) access: Option<AccessRecord<AccessPhase>>,
+}
+
+pub(super) struct TableRecord {
+    pub(super) allocation: Allocation,
+    pub(super) storage: TableMaterial,
+    pub(super) owner: TableOwner,
+}
+
+/// Original custodian of a dedicated table page, scoped to one supply generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis) struct TableOwner {
+    pub(in crate::basis) scope: usize,
+    pub(in crate::basis) generation: Generation,
+}
+
+pub(super) enum TableMaterial {
+    Exclusive(MappedRange<'static>),
+    Retained(RetainedRange<'static>),
+}
 
 impl CellSlot {
     pub(super) fn preflight_table(

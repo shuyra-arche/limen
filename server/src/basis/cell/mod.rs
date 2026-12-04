@@ -17,22 +17,13 @@ use crate::metal::{
 
 use super::pend::{self, LeafAuthorization, initial::Handle};
 
+mod identity;
+pub use identity::{CellId, CellRegion};
+mod ordinary;
+use ordinary::{Admission, OrdinaryMaterial, OrdinaryRecord, OrdinarySlot};
 pub mod table;
 use crate::metal::identity::treaty::Slot;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CellId {
-    slot: usize,
-    generation: Generation,
-}
-
-/// A byte interval in an exact Cell generation. This value identifies a
-/// target; physical access still requires a live grant and an accepted use.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CellRegion {
-    pub cell: CellId,
-    pub bytes: ByteRange,
-}
+use table::{TableOwner, TableSlot};
 
 struct State {
     generation: Option<Generation>,
@@ -42,29 +33,6 @@ struct State {
 enum SlotBody {
     Ordinary(OrdinarySlot),
     Table(TableSlot),
-}
-
-struct OrdinarySlot {
-    record: Option<OrdinaryRecord>,
-    accesses: OrdinaryAccesses,
-}
-
-struct OrdinaryRecord {
-    allocation: Allocation,
-    storage: OrdinaryMaterial,
-    admission: Admission,
-    last_maintenance: Option<Generation>,
-}
-
-struct TableSlot {
-    record: Option<TableRecord>,
-    access: Option<AccessRecord<AccessPhase>>,
-}
-
-struct TableRecord {
-    allocation: Allocation,
-    storage: TableMaterial,
-    owner: TableOwner,
 }
 
 impl State {
@@ -97,45 +65,11 @@ impl State {
     }
 }
 
-impl OrdinarySlot {
-    fn record(&self) -> Result<&OrdinaryRecord, Error> {
-        self.record.as_ref().ok_or(Error::Scope)
-    }
-
-    fn record_mut(&mut self) -> Result<&mut OrdinaryRecord, Error> {
-        self.record.as_mut().ok_or(Error::Scope)
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Admission {
-    Open,
-    Maintaining(maintenance::Maintenance),
-    Shut,
-}
-
-/// Original custodian of a dedicated table page, scoped to one supply generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) struct TableOwner {
-    pub(in crate::basis) scope: usize,
-    pub(in crate::basis) generation: Generation,
-}
-
 /// The dedicated first-use policy is not a different physical source.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Role {
     Ordinary,
     Table(TableOwner),
-}
-
-enum OrdinaryMaterial {
-    Retained(RetainedRange<'static>),
-    WithMaintenanceReceiver,
-}
-
-enum TableMaterial {
-    Exclusive(MappedRange<'static>),
-    Retained(RetainedRange<'static>),
 }
 
 fn full_range(physical: PhysicalRange) -> ByteRange {
@@ -235,16 +169,6 @@ pub(in crate::basis) struct CellRef {
 #[must_use]
 pub(crate) struct Cell(CellRef);
 
-/// The first Read/Write ceiling covers this exact instance and range.
-/// Its role restricts dedicated table access to the original table node.
-#[derive(Clone, Copy)]
-pub struct CellPermit {
-    cell: CellId,
-    role: Role,
-    range: ByteRange,
-    rights: Rights,
-}
-
 /// Linear evidence of the registered use, independent of its issuing permit.
 #[must_use]
 pub(crate) struct CellAccess {
@@ -307,8 +231,8 @@ pub(in crate::basis) use construction::InitializedCell;
 pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;
-pub use access::PhysicalGrant;
 pub use access::{AccessCursor, AccessDiscovery};
+pub use access::{CellPermit, PhysicalGrant};
 pub use disposition::CellReturn;
 pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
@@ -318,7 +242,6 @@ mod access;
 pub use access::AccessConsumer;
 pub(crate) use access::Audience;
 use access::Preparation;
-pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;

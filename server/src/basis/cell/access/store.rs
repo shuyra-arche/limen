@@ -1,5 +1,9 @@
 //! Prepaid access positions owned by one Cell.
-use super::super::*;
+use super::super::{
+    AccessConsumer, AccessId, AccessPreparation, AccessRecord, AccessState, ByteRange, CellAccess,
+    CellId, CellOrigin, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot,
+    maintenance, ptr,
+};
 
 /// Explicitly supplied ordinary Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
@@ -21,15 +25,18 @@ impl<const CAPACITY: usize> Default for AccessStorage<CAPACITY> {
     }
 }
 
+enum Usage {
+    NonExclusive { retained: usize },
+    Exclusive,
+}
+
 pub(in crate::basis::cell) struct OrdinaryAccesses {
     scope: usize,
     entries: GenerationTable<'static, usize, AccessRecord>,
-    retained: usize,
-    exclusive: bool,
+    usage: Usage,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
-    pub(in crate::basis::cell) exception: Option<maintenance::access::Exception>,
-    pub(in crate::basis::cell) exception_generation: Option<Generation>,
+    pub(in crate::basis::cell) exception: maintenance::access::ExceptionSlot,
 }
 
 impl OrdinaryAccesses {
@@ -48,10 +55,8 @@ impl OrdinaryAccesses {
         Ok(Self {
             scope,
             entries,
-            retained: 0,
-            exclusive: false,
-            exception: None,
-            exception_generation: None,
+            usage: Usage::NonExclusive { retained: 0 },
+            exception: Default::default(),
         })
     }
 
@@ -63,9 +68,9 @@ impl OrdinaryAccesses {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     ) -> Result<CellAccess, Error> {
-        if self.exclusive {
+        let Usage::NonExclusive { retained } = &mut self.usage else {
             return Err(Error::Occupied);
-        }
+        };
         let reservation = self.entries.reserve().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
@@ -81,7 +86,7 @@ impl OrdinaryAccesses {
         self.entries
             .publish(reservation, record)
             .expect("original reserved access position");
-        self.retained += 1;
+        *retained += 1;
         Ok(access)
     }
 
@@ -100,7 +105,7 @@ impl OrdinaryAccesses {
             return Err(Error::Scope);
         }
         record.check(access)?;
-        debug_assert!(!self.exclusive);
+        debug_assert!(matches!(self.usage, Usage::NonExclusive { .. }));
         self.remove(key);
         Ok(())
     }
@@ -110,10 +115,54 @@ impl OrdinaryAccesses {
         Key::new(self.scope, id.slot(), id.generation())
     }
 
-    pub(in crate::basis::cell) fn original(
-        &mut self,
+    pub(super) fn prepared(
+        &self,
         id: AccessId,
-    ) -> Result<&mut AccessRecord, Error> {
+        receiver: &AccessPreparation,
+        source: &CellOrigin,
+    ) -> Result<&AccessRecord, Error> {
+        let record = self.original(id)?;
+        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && core::ptr::eq(s, source))
+        {
+            return Err(Error::Scope);
+        }
+        Ok(record)
+    }
+
+    pub(super) fn check_prepared(
+        &self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellOrigin,
+        range: ByteRange,
+        rights: Rights,
+    ) -> Result<(), Error> {
+        self.original(access.id)?
+            .check_prepared_ordinary(access, receiver, source, range, rights)
+    }
+
+    pub(super) fn accepted(
+        &self,
+        access: &CellAccess,
+        consumer: AccessConsumer,
+    ) -> Result<&AccessRecord, Error> {
+        let record = self.original(access.id)?;
+        record.check_consumer(access, consumer)?;
+        Ok(record)
+    }
+
+    fn original(&self, id: AccessId) -> Result<&AccessRecord, Error> {
+        self.entries
+            .get(self.key(id))
+            .filter(|record| record.id == id)
+            .ok_or(Error::Scope)
+    }
+
+    pub(in crate::basis::cell) fn narrow(&mut self, id: AccessId) -> Result<(), Error> {
+        self.original_mut(id)?.narrow()
+    }
+
+    fn original_mut(&mut self, id: AccessId) -> Result<&mut AccessRecord, Error> {
         let key = self.key(id);
         self.entries
             .get_mut(key)
@@ -131,12 +180,17 @@ impl OrdinaryAccesses {
         consumer: AccessConsumer,
         exclusive: bool,
     ) -> Result<(), Error> {
-        if self.exclusive || (exclusive && self.retained != 1) {
+        let Usage::NonExclusive { retained } = self.usage else {
+            return Err(Error::Occupied);
+        };
+        if exclusive && retained != 1 {
             return Err(Error::Occupied);
         }
-        self.original(access.id)?
+        self.original_mut(access.id)?
             .accept_ordinary(access, receiver, source, range, rights, consumer)?;
-        self.exclusive = exclusive;
+        if exclusive {
+            self.usage = Usage::Exclusive;
+        }
         Ok(())
     }
 
@@ -146,10 +200,6 @@ impl OrdinaryAccesses {
         assert_eq!(record.id, access);
         assert!(matches!(record.state, AccessState::Accepted(_)));
         self.remove(key);
-        if self.exclusive {
-            assert_eq!(self.retained, 0);
-            self.exclusive = false;
-        }
     }
 
     fn remove(&mut self, key: Key<usize>) {
@@ -158,7 +208,10 @@ impl OrdinaryAccesses {
         self.entries
             .release(reclamation)
             .expect("settled access position");
-        self.retained -= 1;
+        match &mut self.usage {
+            Usage::NonExclusive { retained } => *retained -= 1,
+            Usage::Exclusive => self.usage = Usage::NonExclusive { retained: 0 },
+        }
     }
 
     pub(in crate::basis::cell) fn capacity(&self) -> usize {
@@ -173,11 +226,11 @@ impl OrdinaryAccesses {
     }
 
     pub(in crate::basis::cell) fn ordinary_empty(&self) -> bool {
-        self.retained == 0
+        matches!(self.usage, Usage::NonExclusive { retained: 0 })
     }
 
     pub(in crate::basis::cell) fn is_empty(&self) -> bool {
-        if self.exception.is_some() {
+        if self.exception.current().is_some() {
             return false;
         }
         self.ordinary_empty()

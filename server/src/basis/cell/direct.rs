@@ -1,5 +1,9 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
-use super::*;
+use super::{
+    AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, AccessRequest,
+    ByteRange, CellOrigin, CellSlot, Error, OrdinaryMaterial, PhysicalRange, Rights, TurnLock,
+    TurnMode, TurnWorkspace, pend, ptr,
+};
 use crate::basis::pend::{
     BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget,
 };

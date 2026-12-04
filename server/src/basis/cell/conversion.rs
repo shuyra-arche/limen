@@ -174,7 +174,7 @@ pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
 /// only during the joint Turn in which that slot was preflighted.
 pub(in crate::basis) struct ConversionOutput<'held> {
     slot: &'static CellSlot,
-    publication: OrdinaryPublication,
+    publication: OrdinaryPublication<'held>,
     turn: PhantomData<&'held mut ()>,
 }
 
