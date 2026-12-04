@@ -4,7 +4,7 @@ use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
     cell::{self, Cell},
-    pend::{self, DirectSlot, HoldingAccess, HoldingLocator},
+    pend::{self, HoldingAccess, HoldingLocator},
 };
 use crate::metal::{
     identity::treaty::Generation,

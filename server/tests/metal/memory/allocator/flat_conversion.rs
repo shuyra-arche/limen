@@ -182,7 +182,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     spending.release().unwrap();
     let occupied = allowance.balance().unwrap();
     let (flat, issuer, delete) = flat_slot::<HOLDINGS>()
-        .publish(
+        .publish_test_flat::<8>(
             PageCount::new(2),
             PageSize::new(PAGE).unwrap(),
             flat_retirement(),
@@ -206,7 +206,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let split_receipt = Box::leak(Box::new(FlatConversion::new()));
     let returning = Box::leak(Box::new(CellReturn::new()));
 
-    let outcome = if NODES < 10 || HOLDINGS < 2 {
+    let outcome = if NODES < 11 || HOLDINGS < 2 {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
         flat::interleave_split(
@@ -219,8 +219,8 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
     };
-    if NODES < 10 || HOLDINGS < 2 {
-        let expected = if NODES < 10 {
+    if NODES < 11 || HOLDINGS < 2 {
+        let expected = if NODES < 11 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
         } else {
             flat::Error::Capacity
@@ -291,7 +291,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         let left = quiesce(&flat, split_outputs[0].held, left_control, successor);
         let right = quiesce(&flat, split_outputs[1].held, right_control, successor);
         let merge_receipt = Box::leak(Box::new(FlatConversion::new()));
-        let outcome = if NODES < 12 {
+        let outcome = if NODES < 13 {
             flat.merge(
                 [left, right],
                 initial_slot,
@@ -309,7 +309,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
                 Fast,
             )
         };
-        if NODES < 12 {
+        if NODES < 13 {
             assert_eq!(
                 outcome,
                 Err(flat::Error::Acquire(TurnAcquireError::Capacity))
@@ -403,14 +403,14 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
 
 #[test]
 fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
-    std::thread::spawn(round_trip::<9, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<12, 1>).join().unwrap();
+    std::thread::spawn(round_trip::<10, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<13, 1>).join().unwrap();
 }
 
 #[test]
 fn flat_conversion_retains_original_results_and_exact_refunds() {
-    std::thread::spawn(round_trip::<10, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<12, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<11, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let occupied = allowance.balance().unwrap();
 
         let (flat, issuer, delete) = flat_slot::<3>()
-            .publish(
+            .publish_test_flat::<8>(
                 PageCount::new(4),
                 PageSize::new(PAGE).unwrap(),
                 flat_retirement(),

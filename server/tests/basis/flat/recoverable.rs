@@ -1,5 +1,6 @@
 use super::*;
-use crate::basis::flat::{DirectSlot, FlatIssuer, FlatRight, HoldingStorage, Phase};
+use crate::basis::flat::{FlatRight, HoldingStorage, Phase};
+use crate::basis::pend::DirectSlot;
 use std::boxed::Box;
 
 #[test]
@@ -129,11 +130,22 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             ),
             Err(Error::Scope)
         );
-        let ordinary = FlatIssuer {
-            flat: id,
-            pages,
-            origin: None,
-        };
+        // Only the genuine constructor of an ordinary Flat can issue its roles.
+        let other = Box::leak(Box::new(
+            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+        ));
+        let home = Box::leak(Box::new(crate::basis::cage::CageStorage::new()))
+            .create()
+            .unwrap();
+        let (_, ordinary, _) = other
+            .publish_in(
+                home.directory(),
+                Box::leak(Box::new(crate::basis::flat::FlatObjectSlot::new())),
+                pages,
+                granule,
+                mode,
+            )
+            .unwrap();
         let recipient = Box::leak(Box::new(DirectSlot::new()));
         assert!(matches!(
             ordinary.issue(&flat, recipient, extent, FlatRight::Hold, mode),
@@ -147,7 +159,10 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let receipt = delete.receipt().unwrap().unwrap();
         assert_eq!(receipt.flat(), id);
         delete.acknowledge(receipt, mode).unwrap();
-        let (later, _, _) = slot.publish(pages, granule, owner, mode).unwrap();
+        let (later, _) = slot
+            .create_private(pages, granule, owner, mode)
+            .unwrap()
+            .into_parts();
         assert_ne!(later.id(), flat.id());
         // The original resource and its DELETE receiver have both been reused.
         // Replay needs only constructor and issuer history, even after revocation.

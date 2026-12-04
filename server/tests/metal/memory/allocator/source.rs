@@ -1030,11 +1030,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let mut cursor = if transfer {
         let granule = PageSize::new(PAGE).unwrap();
         let (left, left_issuer, _) = flat_slot::<1>()
-            .publish(PageCount::new(1 << 40), granule, flat_retirement(), Fast)
+            .publish_test_flat::<12>(PageCount::new(1 << 40), granule, flat_retirement(), Fast)
             .unwrap();
         let right_slot = flat_slot::<1>();
         let (right, issuer, delete) = right_slot
-            .publish(PageCount::new(2), granule, flat_retirement(), Fast)
+            .publish_test_flat::<12>(PageCount::new(2), granule, flat_retirement(), Fast)
             .unwrap();
         let at = PageOffset::new((1 << 40) - 1);
         let left_window = PageRange::new(at, PageOffset::new(1 << 40)).unwrap();
@@ -1718,7 +1718,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
         let receipt = delete.receipt().unwrap().expect("durable Flat retirement");
         let (reopened, _, successor_delete) = right_slot
-            .publish(PageCount::new(2), granule, flat_retirement(), Fast)
+            .publish_test_flat::<12>(PageCount::new(2), granule, flat_retirement(), Fast)
             .unwrap();
         assert_ne!(reopened.id(), right.id());
         assert_eq!(right.phase(), Err(flat::Error::Gone));
@@ -3056,24 +3056,24 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<9, false>)
+    std::thread::spawn(check_maintenance_copy::<11, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<8, false>)
+    std::thread::spawn(check_maintenance_copy::<10, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * (1 + MAX_DEPTH) }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * (2 + MAX_DEPTH) }, true>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * (1 + MAX_DEPTH) }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * (2 + MAX_DEPTH) }, true>)
         .join()
         .unwrap();
 }
@@ -3162,10 +3162,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     assert!(!source_physical.overlaps(target_physical));
     let granule = PageSize::new(PAGE).unwrap();
     let (source_flat, source_issuer, _) = flat_slot::<1>()
-        .publish(PageCount::new(1), granule, flat_retirement(), Fast)
+        .publish_test_flat::<12>(PageCount::new(1), granule, flat_retirement(), Fast)
         .unwrap();
     let (target_flat, target_issuer, _) = flat_slot::<1>()
-        .publish(PageCount::new(1), granule, flat_retirement(), Fast)
+        .publish_test_flat::<12>(PageCount::new(1), granule, flat_retirement(), Fast)
         .unwrap();
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
     let (source_hold, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Hold);
@@ -3270,7 +3270,8 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     let mut history = None;
-    let required = if DEEP { 7 + 2 * (1 + MAX_DEPTH) } else { 9 };
+    // Both Cells use different Flat originals, so both root locks participate.
+    let required = if DEEP { 7 + 2 * (2 + MAX_DEPTH) } else { 11 };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),

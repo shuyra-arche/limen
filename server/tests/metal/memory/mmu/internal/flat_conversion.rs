@@ -1,4 +1,6 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -122,8 +124,11 @@ pub(super) unsafe fn check(
 
     let slot: &'static FlatSlot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
-    let (flat, issuer, delete) = slot
-        .publish(
+    let (home, position) = flat_home::supply!(3 + 3 * 2);
+    let (flat, issuer, _, delete) = slot
+        .publish_supervised(
+            home.directory(),
+            position,
             PageCount::new(2),
             PageSize::new(PAGE).unwrap(),
             &RETIREMENT,

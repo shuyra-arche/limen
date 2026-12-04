@@ -1,4 +1,6 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
@@ -448,8 +450,16 @@ pub(crate) unsafe fn check(
     let candidate_cell_slot =
         candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
 
-    let (stage, stage_issuer, stage_delete) = stage_slot
-        .publish(pages, granule, &STAGE_RETURN, Fast)
+    let (home, position) = flat_home::supply!(5);
+    let (stage, stage_issuer, _, stage_delete) = stage_slot
+        .publish_supervised(
+            home.directory(),
+            position,
+            pages,
+            granule,
+            &STAGE_RETURN,
+            Fast,
+        )
         .unwrap();
     let (stage_cell, stage_allocation) = unsafe {
         publish_data(

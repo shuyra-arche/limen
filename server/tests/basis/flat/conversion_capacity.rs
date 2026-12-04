@@ -1,4 +1,6 @@
 //! Exercise both maximum-fanout transactions on one target-owned allocation.
+#[path = "native_destination.rs"]
+mod flat_home;
 use core::{fmt::Write, mem::MaybeUninit};
 use limen_server::{
     basis::{
@@ -131,8 +133,11 @@ pub(crate) fn check(boot: &Boot<'_>) {
     };
     let slot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
-    let (flat, issuer, delete) = slot
-        .publish(
+    let (home, position) = flat_home::supply!(5);
+    let (flat, issuer, _, delete) = slot
+        .publish_supervised(
+            home.directory(),
+            position,
             PageCount::new(PARTS as u64),
             PageSize::new(PAGE).unwrap(),
             &RETIREMENT,
@@ -288,8 +293,8 @@ pub(crate) fn check(boot: &Boot<'_>) {
         FlatConversion<32>,
         ConversionReceipt<32>,
         [ConversionSource; 32],
-        TurnWorkspace<48>,
-        TurnWorkspace<234>
+        TurnWorkspace<50>,
+        TurnWorkspace<267>
     );
     writeln!(
         out,

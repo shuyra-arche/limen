@@ -11,7 +11,6 @@ use limen_treaty::model::{PageCount, PageRange};
 pub enum FlatRight {
     Maintain,
     Release,
-    Delete,
     Select,
     Hold,
     Transfer,
@@ -33,7 +32,7 @@ pub struct FlatPermit {
 pub struct FlatIssuer {
     pub(super) flat: FlatId,
     pub(super) pages: PageCount,
-    pub(super) origin: Option<crate::basis::cage::Origin>,
+    pub(super) origin: crate::basis::cage::Origin,
 }
 
 impl FlatIssuer {
@@ -45,19 +44,14 @@ impl FlatIssuer {
         right: FlatRight,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        if self.flat != flat.id
-            || range.end().get() > self.pages.get()
-            || right == FlatRight::Delete
-        {
+        if self.flat != flat.id || range.end().get() > self.pages.get() {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&flat.slot.state).expect("original Flat issuer");
         receiver.plan_publication(&mut plan);
-        if let Some(origin) = self.origin {
-            origin.plan(&mut plan);
-        }
+        self.origin.plan(&mut plan);
         let permit = FlatPermit {
             flat: self.flat,
             range,
@@ -67,10 +61,7 @@ impl FlatIssuer {
             let state = flat.locked(held)?;
             state.check_open()?;
             state.check_ordinary()?;
-            Ok(match self.origin {
-                Some(origin) => origin.issue(held, receiver, permit)?,
-                None => receiver.publish(held, permit)?,
-            })
+            Ok(self.origin.issue(held, receiver, permit)?)
         })?
     }
 }

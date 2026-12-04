@@ -156,7 +156,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, _) = slot
-        .publish(
+        .publish_test_flat::<4>(
             PageCount::new(1),
             PageSize::new(PAGE).unwrap(),
             retirement,

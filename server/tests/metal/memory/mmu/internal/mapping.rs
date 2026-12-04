@@ -1,4 +1,6 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -1242,8 +1244,16 @@ unsafe fn check_cell_closure(
     let left_slot = unsafe {
         (&mut *(&raw mut LEFT_FLAT)).write(FlatSlot::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
     };
-    let (left, left_issuer, left_delete) = left_slot
-        .publish(PageCount::new(1 << 32), granule, &LEFT_RETIREMENT, Fast)
+    let (home, position) = flat_home::supply!(6);
+    let (left, left_issuer, _, left_delete) = left_slot
+        .publish_supervised(
+            home.directory(),
+            position,
+            PageCount::new(1 << 32),
+            granule,
+            &LEFT_RETIREMENT,
+            Fast,
+        )
         .unwrap();
     let left_window = PageRange::new(PageOffset::new(0), PageOffset::new(1 << 32)).unwrap();
     let left_grants = OrdinaryGrants {
@@ -1274,8 +1284,16 @@ unsafe fn check_cell_closure(
     let right_slot = unsafe {
         (&mut *(&raw mut RIGHT_FLAT)).write(FlatSlot::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
     };
-    let (right, issuer, delete) = right_slot
-        .publish(PageCount::new(8), granule, &RIGHT_RETIREMENT, Fast)
+    let (home, position) = flat_home::supply!(8);
+    let (right, issuer, _, delete) = right_slot
+        .publish_supervised(
+            home.directory(),
+            position,
+            PageCount::new(8),
+            granule,
+            &RIGHT_RETIREMENT,
+            Fast,
+        )
         .unwrap();
     let right_window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
     let right_hold = ordinary_grant(&right, &issuer, &RIGHT_HOLD, right_window, FlatRight::Hold);
@@ -2334,6 +2352,7 @@ unsafe fn check_copy_and_zero(
     staging_flat.begin_delete(staging_delete, Fast).unwrap();
     stage_control.release().unwrap();
     stage_successor.release().unwrap();
+    let (home, position) = flat_home::supply!(8);
     let (closing_flat, closing) = RIGHT_RETIREMENT.resume().unwrap().unwrap();
     assert_eq!(closing_flat.id(), staging_flat.id());
     assert_eq!(closing_flat.phase(), Ok(FlatPhase::Shutting));
@@ -2344,7 +2363,9 @@ unsafe fn check_copy_and_zero(
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Shutting));
     assert_eq!(
         flat_slot
-            .publish(
+            .publish_supervised(
+                home.directory(),
+                position,
                 PageCount::new(8),
                 PageSize::new(4096).unwrap(),
                 &REISSUE_RETIREMENT,
@@ -2355,6 +2376,12 @@ unsafe fn check_copy_and_zero(
     );
     assert_eq!(closing_flat.advance_retirement(closing, Fast), Ok(None));
     assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
+    STAGING_CONTROL
+        .reclaim(stage_control.pend_id(), Fast)
+        .unwrap();
+    STAGING_SUCCESSOR
+        .reclaim(stage_successor.pend_id(), Fast)
+        .unwrap();
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Retired));
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
@@ -2413,9 +2440,12 @@ unsafe fn check_flat_reuse(
 ) {
     let original_closed = original.delete.receipt().unwrap().unwrap();
     assert_eq!(original_closed.flat(), old_held.flat);
-    let (flat, issuer, delete) = original
+    let (home, position) = flat_home::supply!(8);
+    let (flat, issuer, _, delete) = original
         .slot
-        .publish(
+        .publish_supervised(
+            home.directory(),
+            position,
             PageCount::new(8),
             PageSize::new(4096).unwrap(),
             &REISSUE_RETIREMENT,

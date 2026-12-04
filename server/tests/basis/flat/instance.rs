@@ -1,6 +1,24 @@
 use super::*;
 use std::boxed::Box;
 
+impl FlatSlot {
+    /// Physical test supply for an ordinary Flat with an independently appointed DELETE position.
+    pub(crate) fn publish_test_flat<const ROOTS: usize>(
+        &'static self,
+        pages: PageCount,
+        granule: PageSize,
+        retirement: &'static FlatRetirement,
+        mode: TurnMode,
+    ) -> Result<(Flat, FlatIssuer, FlatDelete), Error> {
+        use crate::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
+        let home = Box::leak(Box::new(CageStorage::new())).create()?;
+        let index = Box::leak(Box::new(ObjectRoots::<ROOTS>::new()));
+        let position = Box::leak(Box::new(ObjectSlot::with_roots(index)));
+        self.publish_supervised(home.directory(), position, pages, granule, retirement, mode)
+            .map(|(flat, issuer, _, delete)| (flat, issuer, delete))
+    }
+}
+
 #[test]
 fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     std::thread::spawn(|| {
@@ -29,10 +47,13 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
                 .unwrap()
         );
 
-        let (original, _, delete) = slot.publish(pages, granule, first, TurnMode::Fast).unwrap();
+        let (original, delete) = slot
+            .create_private(pages, granule, first, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
         assert_eq!(candidate.id(), original.id());
         assert!(matches!(
-            slot.publish(pages, granule, second, TurnMode::Fast),
+            slot.create_private(pages, granule, second, TurnMode::Fast),
             Err(Error::Conflict)
         ));
         assert_eq!(original.phase(), Ok(Phase::Open));
@@ -46,9 +67,10 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         let receipt = delete.receipt().unwrap().unwrap();
 
         // A new instance does not consume the old independent receipt.
-        let (next, _, next_delete) = slot
-            .publish(pages, granule, second, TurnMode::Fast)
-            .unwrap();
+        let (next, next_delete) = slot
+            .create_private(pages, granule, second, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
         assert_ne!(next.id(), original.id());
         assert_eq!(
             next.id().generation,

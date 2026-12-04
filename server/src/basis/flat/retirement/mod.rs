@@ -3,7 +3,7 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, FlatRight, HeldAt, Holding, MaintenanceReceiver, RecoveryRole, State, TurnMode,
+    Error, Flat, HeldAt, Holding, MaintenanceReceiver, RecoveryRole, State, TurnMode,
     TurnWorkspace,
     content::{ContentBoundary, ContentDisposition},
     holding::reference::{HoldingPlan, HoldingRef},
@@ -12,7 +12,7 @@ use crate::basis::cell::{CellId, MaintenanceId, MaintenancePhase};
 
 mod record;
 mod returning;
-use record::{DeleteHolding, Record};
+use record::{DeleteAuthority, Record};
 pub use record::{DeleteReceipt, FlatDelete, FlatRetirement, RecoveryDeleteReceiver};
 pub use returning::FlatReturn;
 
@@ -156,8 +156,7 @@ impl Flat {
         )
     }
 
-    /// Accept DELETE under the resident, full-range original holding.
-    /// The accepted record is sufficient to resume once that root ends.
+    /// Accept the exact retirement owner or its appointed recoverable DELETE role.
     pub fn begin_delete(&self, delete: FlatDelete, mode: TurnMode) -> Result<(), Error> {
         if delete.flat != self.id {
             return Err(Error::Scope);
@@ -171,40 +170,28 @@ impl Flat {
                 return Err(Error::Gone);
             }
             match *record {
-                Record::Held { holding, .. } => Ok(Some(holding)),
+                Record::Held { authority, .. } => Ok(Some(authority)),
                 Record::Shutting(_) => Ok(None),
                 _ => Err(Error::Gone),
             }
         })??;
-        match original {
-            Some(DeleteHolding::Ordinary(holding)) => holding.plan(&mut plan)?,
-            Some(DeleteHolding::Recoverable(holding)) => holding.plan(&mut plan)?,
-            None => {}
+        if let Some(DeleteAuthority::Recoverable(holding)) = original {
+            holding.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            let (binding, holding) = match *delete.record(held)? {
-                Record::Held { binding, holding } => (binding, holding),
+            let (binding, authority) = match *delete.record(held)? {
+                Record::Held { binding, authority } => (binding, authority),
                 Record::Shutting(_) => return Ok(()),
                 Record::Retired(_) => return Err(Error::Gone),
                 Record::Vacant => unreachable!("validated retirement record"),
             };
             self.locked(held)?.check_open()?;
-            let full = PageOffset::new(0)
-                .range(self.pages)
-                .expect("nonempty Flat extent");
-            match holding {
-                DeleteHolding::Ordinary(holding) => {
-                    self.locked(held)?.check_ordinary()?;
-                    let permit = holding.resolve(held)?;
-                    if permit.flat != self.id
-                        || permit.range != full
-                        || permit.right != FlatRight::Delete
-                    {
-                        return Err(Error::Scope);
-                    }
-                    holding.release_locked(held)?;
-                }
-                DeleteHolding::Recoverable(holding) => {
+            match authority {
+                DeleteAuthority::Private => self.locked(held)?.check_ordinary()?,
+                DeleteAuthority::Recoverable(holding) => {
+                    let full = PageOffset::new(0)
+                        .range(self.pages)
+                        .expect("nonempty Flat extent");
                     self.check_recovery_role_locked(held, &holding, RecoveryRole::Delete, full)?;
                     holding.release_and_acknowledge_locked(held)?;
                 }

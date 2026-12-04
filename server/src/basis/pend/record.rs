@@ -722,13 +722,6 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
 }
 
 impl<Permit: Copy> DirectSlot<Permit> {
-    pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        slot.placement.next_generation()?;
-        slot.next_record(self.borrows.load(Ordering::Acquire))?;
-        Ok(())
-    }
-
     pub(crate) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,

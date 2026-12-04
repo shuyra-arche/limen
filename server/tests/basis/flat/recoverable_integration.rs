@@ -242,7 +242,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         );
         assert_eq!(access.observe(), Ok(None));
         let (ordinary, issuer, ordinary_delete) = flat_slot::<1>()
-            .publish(
+            .publish_test_flat::<4>(
                 PageCount::new(1),
                 PageSize::new(PAGE).unwrap(),
                 flat_retirement(),

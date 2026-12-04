@@ -92,7 +92,7 @@ impl Placement {
             granule,
             slot: self.flat,
         };
-        let delete = self.retirement.publish(held, &flat, full);
+        let delete = self.retirement.publish(held, &flat);
         Ok(Snapshot {
             slot: self.flat,
             held: held_at,

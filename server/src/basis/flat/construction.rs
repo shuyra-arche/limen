@@ -10,16 +10,62 @@ use crate::{
 };
 use core::ptr;
 
-/// Private custody of an ordinary Flat generation and its independent DELETE
-/// receiver. Only the typed return position can hand this pair to its successor.
-pub struct FlatObject {
+/// Private custody of an ordinary Flat generation. The constructor may keep
+/// the independent DELETE receiver here or appoint a separate supervisor.
+pub struct FlatObject<D = FlatDelete> {
     flat: Flat,
-    delete: FlatDelete,
+    delete: D,
 }
 
 impl FlatObject {
     pub fn into_parts(self) -> (Flat, FlatDelete) {
         (self.flat, self.delete)
+    }
+}
+
+impl<D: Send + 'static> FlatObject<D> {
+    /// Move this private or returned generation into a new sharing cycle.
+    pub fn publish_in(
+        self,
+        home: Directory<'_>,
+        position: &'static ObjectSlot<Self>,
+        mode: TurnMode,
+    ) -> Result<(Flat, FlatIssuer, Published<Self>), (Self, Error)> {
+        let slot = self.flat.slot;
+        let id = self.flat.id;
+        let pages = self.flat.pages;
+        let granule = self.flat.granule;
+        let mut original = Some(self);
+        let mut work = TurnWorkspace::<5>::new();
+        let mut plan = work.plan();
+        plan.insert(&slot.state).expect("original Flat slot");
+        position.plan_publication(home, &mut plan);
+        let result = plan.acquire(mode, |held| {
+            let state = held.access(&slot.state).expect("original Flat slot");
+            state.check_instance(id)?;
+            state.check_open()?;
+            let published = position.publish_with(home, held, |_| {
+                Ok::<_, Error>(original.take().expect("private Flat"))
+            })?;
+            Ok((
+                Flat {
+                    id,
+                    pages,
+                    granule,
+                    slot,
+                },
+                FlatIssuer {
+                    flat: id,
+                    pages,
+                    origin: published.origin(),
+                },
+                published,
+            ))
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (original.expect("unpublished Flat"), error))
     }
 }
 
@@ -71,30 +117,24 @@ impl FlatSlot {
         })
     }
 
-    /// Publish the new instance and its original independent full-range
-    /// DELETE owner in the same commit.
-    pub fn publish(
+    /// Create the private instance and its prepaid independent termination position.
+    pub fn create_private(
         &'static self,
         pages: PageCount,
         granule: PageSize,
         retirement: &'static FlatRetirement,
         mode: TurnMode,
-    ) -> Result<(Flat, FlatIssuer, FlatDelete), Error> {
-        let mut work = TurnWorkspace::<4>::new();
+    ) -> Result<FlatObject, Error> {
+        let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("original Flat slot");
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let FlatObject { flat, delete } = self.construct(held, pages, granule, retirement)?;
-            let issuer = FlatIssuer {
-                flat: flat.id,
-                pages,
-                origin: None,
-            };
-            Ok((flat, issuer, delete))
+            self.construct(held, pages, granule, retirement)
         })?
     }
 
+    /// The original Cage holds the complete object including its private DELETE authority.
     pub fn publish_in(
         &'static self,
         home: Directory<'_>,
@@ -103,32 +143,68 @@ impl FlatSlot {
         granule: PageSize,
         mode: TurnMode,
     ) -> Result<(Flat, FlatIssuer, Published<FlatObject>), Error> {
-        let mut work = TurnWorkspace::<7>::new();
+        self.publish_object(
+            home,
+            &position.object,
+            pages,
+            granule,
+            &position.retirement,
+            mode,
+            |delete| (delete, ()),
+        )
+        .map(|(flat, issuer, published, ())| (flat, issuer, published))
+    }
+
+    /// The constructor explicitly appoints a separate DELETE supervisor. The
+    /// Cage holds the unique disposition for any subsequent sharing cycle.
+    pub fn publish_supervised(
+        &'static self,
+        home: Directory<'_>,
+        position: &'static ObjectSlot<FlatObject<()>>,
+        pages: PageCount,
+        granule: PageSize,
+        retirement: &'static FlatRetirement,
+        mode: TurnMode,
+    ) -> Result<(Flat, FlatIssuer, Published<FlatObject<()>>, FlatDelete), Error> {
+        self.publish_object(home, position, pages, granule, retirement, mode, |delete| {
+            ((), delete)
+        })
+    }
+
+    fn publish_object<D: Send, R>(
+        &'static self,
+        home: Directory<'_>,
+        object: &'static ObjectSlot<FlatObject<D>>,
+        pages: PageCount,
+        granule: PageSize,
+        retirement: &'static FlatRetirement,
+        mode: TurnMode,
+        appoint: impl FnOnce(FlatDelete) -> (D, R),
+    ) -> Result<(Flat, FlatIssuer, Published<FlatObject<D>>, R), Error> {
+        let mut work = TurnWorkspace::<6>::new();
         let mut plan = work.plan();
-        position.object.plan_publication(home, &mut plan);
+        object.plan_publication(home, &mut plan);
         plan.insert(&self.state).expect("original Flat slot");
-        position.retirement.plan_publication(&mut plan);
+        retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let published = position.object.publish_with(home, held, |held| {
-                self.construct(held, pages, granule, &position.retirement)
+            let (published, (flat, receipt)) = object.publish_with_receipt(home, held, |held| {
+                let FlatObject { flat, delete } =
+                    self.construct(held, pages, granule, retirement)?;
+                let (delete, receipt) = appoint(delete);
+                let reference = Flat {
+                    id: flat.id,
+                    pages,
+                    granule,
+                    slot: self,
+                };
+                Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
             })?;
-            let id = held
-                .access(&self.state)
-                .expect("protected Flat")
-                .instance()?
-                .id;
-            let binding = Flat {
-                id,
-                pages,
-                granule,
-                slot: self,
-            };
             let issuer = FlatIssuer {
-                flat: id,
+                flat: flat.id,
                 pages,
-                origin: Some(published.origin()),
+                origin: published.origin(),
             };
-            Ok((binding, issuer, published))
+            Ok((flat, issuer, published, receipt))
         })?
     }
 
@@ -139,8 +215,7 @@ impl FlatSlot {
         granule: PageSize,
         retirement: &'static FlatRetirement,
     ) -> Result<FlatObject, Error> {
-        let full = PageRange::new(PageOffset::new(0), PageOffset::new(pages.get()))
-            .ok_or(Error::Capacity)?;
+        PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).ok_or(Error::Capacity)?;
         retirement.preflight_publication(held)?;
         let state = held.access(&self.state).expect("original Flat slot");
         let id = self.next_identity(state)?;
@@ -151,7 +226,7 @@ impl FlatSlot {
             granule,
             slot: self,
         };
-        let delete = retirement.publish(held, &flat, full);
+        let delete = retirement.publish(held, &flat);
         Ok(FlatObject { flat, delete })
     }
 

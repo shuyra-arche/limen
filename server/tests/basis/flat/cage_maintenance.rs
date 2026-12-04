@@ -2,7 +2,7 @@ use std::boxed::Box;
 
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress},
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         flat::{FlatObjectSlot, FlatRight, FlatSlot, HoldingStorage},
         pend::DirectSlot,
     },
@@ -32,7 +32,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         let home = &home;
         scope
             .spawn(move || {
-                crate::metal::processor::executor::local::supply::<5>();
+                crate::metal::processor::executor::local::supply::<4>();
                 assert!(matches!(
                     candidate.publish_in(
                         home.directory(),
@@ -122,14 +122,33 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         }
     }
     let returned = position.returned().unwrap().unwrap();
-    let (original, delete) = returned.take().unwrap().into_parts();
-    assert_eq!(original.id(), flat.id());
+    let original = returned.take().unwrap();
+    returned.retire(mode).unwrap();
+    let next = Box::leak(Box::new(ObjectSlot::new()));
+    let (original, _) = original
+        .publish_in(home.directory(), next, mode)
+        .err()
+        .unwrap();
+    let (binding, next_issuer, publication) = original
+        .publish_in(owner.directory(), next, mode)
+        .ok()
+        .unwrap();
+    assert_eq!(binding.id(), flat.id());
     assert!(
         issuer
-            .issue(&original, root, full, FlatRight::Maintain, mode)
+            .issue(&binding, root, full, FlatRight::Maintain, mode)
             .is_err()
     );
-    returned.retire(mode).unwrap();
+    let (renewed, _) = next_issuer
+        .issue(&binding, root, full, FlatRight::Maintain, mode)
+        .unwrap();
+    renewed.release().unwrap();
+    root.reclaim(renewed.pend_id(), mode).unwrap();
+    publication.revoke(mode).unwrap();
+    assert_eq!(publication.advance(mode).unwrap(), ObjectProgress::Detached);
+    let next_return = next.returned().unwrap().unwrap();
+    let (original, delete) = next_return.take().unwrap().into_parts();
+    next_return.retire(mode).unwrap();
     let child_return = child_slot.returned().unwrap().unwrap();
     assert!(child_return.take().is_ok());
     child_return.retire(mode).unwrap();
