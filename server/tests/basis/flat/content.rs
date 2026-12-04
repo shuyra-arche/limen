@@ -491,7 +491,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         let plan = index
-            .plan_prepare(before.held, &holding, Phase::Shutting, stable(after), discard)
+            .plan_prepare(
+                before.held,
+                &holding,
+                Phase::Shutting,
+                stable(after),
+                discard,
+            )
             .unwrap();
         let (discarded, discard_proof, _) =
             publish_prepared(&mut index, &mut holding, plan, discard);
