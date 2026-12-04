@@ -124,23 +124,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         // The accepted wait becomes Ready only when Sign actually settles
         // it after final close. The Capacity continuation is already Ready.
         assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
-        loop {
-            match handoff::service_funded_deadlines(
-                room,
-                dispatchers,
-                fund,
-                local.sign(),
-                NonZeroUsize::MIN,
-            ) {
-                Ok(DeadlineProgress::Idle) => break,
-                Ok(DeadlineProgress::Recheck)
-                | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => continue,
-                Ok(DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt) => {
-                    receive_idle(local)
-                }
-                Err(error) => panic!("final Sign service: {error:?}"),
-            }
-        }
+        drain(local, fund);
     }
     assert_eq!(stop(old, proof(first), control), Err(Error::Gone));
     assert_eq!(
@@ -227,6 +211,29 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     control.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: RETURNED }));
     CONTROL[index].reclaim(role.branch_id(), Slow).unwrap();
+    // This short entry returned while its original stop comparison was still
+    // armed. The owner must settle that effect before releasing the timer.
+    drain(local, fund);
     let detached = handoff::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
     assert_eq!(detached.periods[0].settlement().unwrap().spent, paid.spent);
+}
+
+fn drain(local: &'static Local, fund: FundId) {
+    let execution = execution();
+    let (room, dispatchers) = (&execution.room, &execution.dispatchers);
+    loop {
+        match handoff::service_funded_deadlines(
+            room,
+            dispatchers,
+            fund,
+            local.sign(),
+            NonZeroUsize::MIN,
+        ) {
+            Ok(DeadlineProgress::Idle) => break,
+            Ok(DeadlineProgress::Recheck)
+            | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => continue,
+            Ok(DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt) => receive_idle(local),
+            Err(error) => panic!("final Sign service: {error:?}"),
+        }
+    }
 }
