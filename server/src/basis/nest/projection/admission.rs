@@ -175,7 +175,9 @@ impl NestLocator {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    super::Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
+                    super::Placement::Reserved(span)
+                        if state.address.spans.is_recoverable(span)? =>
+                    {
                         Some(self.slot)
                     }
                     _ => None,
@@ -460,8 +462,7 @@ impl<const N: usize> ContextViews<N> {
     }
 
     fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
-        if state.projection_count(binding.context())? != self.projections.iter().flatten().count()
-        {
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count() {
             return Err(Error::Busy);
         }
         let mut next = state.context_projection(binding.context())?;
@@ -572,8 +573,7 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if state.projection_count(binding.context())? != self.projections.iter().flatten().count()
-        {
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count() {
             return Err(Error::Busy);
         }
         for view in self.projections.iter().flatten() {

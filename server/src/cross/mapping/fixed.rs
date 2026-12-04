@@ -319,8 +319,7 @@ impl Custody<'_, '_> {
             if state.context_unit_count(context)? != 0 {
                 return Err(Error::Busy);
             }
-            if state.projection_count(context)? >= crate::basis::nest::projection::UNIT_VIEW_LIMIT
-            {
+            if state.projection_count(context)? >= crate::basis::nest::projection::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             super::projection::publish_map(

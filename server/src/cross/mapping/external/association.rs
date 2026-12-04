@@ -736,8 +736,7 @@ impl Custody {
             {
                 return Err(Error::Shut);
             }
-            if state.has_projection_exclusion(source.id(), projection)
-            {
+            if state.has_projection_exclusion(source.id(), projection) {
                 return Err(Error::Busy);
             }
             let range =
@@ -783,8 +782,7 @@ impl Nest {
         }
         self.state.acquire(|state| {
             state.settle_exclusion(duty)?;
-            if !state.has_source_exclusions(source.id())
-            {
+            if !state.has_source_exclusions(source.id()) {
                 local.guarded_nest = None;
             }
             Ok(())

@@ -247,7 +247,8 @@ impl SpanIndex {
 
 impl super::super::Nest {
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        self.state.acquire(|state| state.address.spans.observe(id))?
+        self.state
+            .acquire(|state| state.address.spans.observe(id))?
     }
 
     pub fn begin_release_span(&self, id: SpanId) -> Result<(), Error> {

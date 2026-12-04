@@ -897,14 +897,34 @@ pub(super) fn check(
         )
         .unwrap();
     assert_eq!(
-        unsafe { owner.map(Placement::Reserved(reused), va, &REOPEN_ACCESS, access, Fast) },
+        unsafe {
+            owner.map(
+                Placement::Reserved(reused),
+                va,
+                &REOPEN_ACCESS,
+                access,
+                Fast,
+            )
+        },
         Err(nest::Error::Conflict)
     );
     assert_eq!(REOPEN_ACCESS.observe(), Ok(Some(access)));
     nest.settle_requester_exclusion(duty, source).unwrap();
-    assert!(owner.missing_table(Placement::Reserved(reused), va, Fast).is_ok());
-    let next = unsafe { owner.map(Placement::Reserved(reused), va, &REOPEN_ACCESS, access, Fast) }
-        .unwrap();
+    assert!(
+        owner
+            .missing_table(Placement::Reserved(reused), va, Fast)
+            .is_ok()
+    );
+    let next = unsafe {
+        owner.map(
+            Placement::Reserved(reused),
+            va,
+            &REOPEN_ACCESS,
+            access,
+            Fast,
+        )
+    }
+    .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(next, Fast) },
         Ok(ProjectionProgress::Active)
@@ -914,7 +934,12 @@ pub(super) fn check(
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.nest().mapping_at(owner.id(), va.into()).unwrap().unwrap().id,
+        owner
+            .nest()
+            .mapping_at(owner.id(), va.into())
+            .unwrap()
+            .unwrap()
+            .id,
         next.mapping()
     );
     owner.nest().begin_unmap(next.mapping()).unwrap();

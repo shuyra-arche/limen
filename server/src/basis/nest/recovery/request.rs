@@ -94,7 +94,10 @@ impl super::super::State {
     }
 
     pub(crate) fn has_mapping_origin_capacity(&self) -> bool {
-        self.recovery.requests.iter().any(|entry| entry.origin.is_none())
+        self.recovery
+            .requests
+            .iter()
+            .any(|entry| entry.origin.is_none())
     }
 
     /// Called at the original joint publication after all admission and
@@ -108,18 +111,24 @@ impl super::super::State {
         new_mapping: bool,
     ) {
         if new_mapping {
-            self.recovery.requests
+            self.recovery
+                .requests
                 .iter_mut()
                 .find(|entry| entry.origin.is_none())
                 .expect("prepaid mapping origin")
                 .origin = Some((projection.mapping(), input.held, input.publication));
         }
-        self.request(attempt).expect("original attempt").decision =
-            RecoveryDecision::Published { input, projection, revision };
+        self.request(attempt).expect("original attempt").decision = RecoveryDecision::Published {
+            input,
+            projection,
+            revision,
+        };
     }
 
     pub(in crate::basis::nest) fn settle_mapping_origin(&mut self, mapping: MappingId) {
-        if let Some(entry) = self.recovery.requests
+        if let Some(entry) = self
+            .recovery
+            .requests
             .iter_mut()
             .find(|entry| entry.origin.is_some_and(|origin| origin.0 == mapping))
         {
@@ -128,14 +137,16 @@ impl super::super::State {
     }
 
     fn original_request(&mut self, id: RecoveryRequestId) -> Result<&mut Request, Error> {
-        self.recovery.requests
+        self.recovery
+            .requests
             .get_mut(id.0.slot().index())
             .and_then(|s| s.current.as_mut())
             .filter(|r| r.attempt.request == id)
             .ok_or(Error::Gone)
     }
     pub(super) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
-        self.recovery.requests
+        self.recovery
+            .requests
             .iter()
             .filter_map(|e| e.current)
             .find(|r| r.terms.span == span && r.grant.is_some())
@@ -151,7 +162,8 @@ impl super::super::State {
             return Ok(false);
         };
         let original = self
-            .recovery.requests
+            .recovery
+            .requests
             .get_mut(key.slot().index())
             .and_then(|s| s.current.as_mut())
             .filter(|r| r.attempt.request.0 == key && r.grant == Some(grant))
@@ -204,7 +216,11 @@ impl Nest {
         let (source, reservation) = self.state.acquire(|state| {
             Ok::<_, Error>((
                 state.check_recovery_address(terms)?.source,
-                state.address.spans.authorization(terms.span)?.ok_or(Error::State)?,
+                state
+                    .address
+                    .spans
+                    .authorization(terms.span)?
+                    .ok_or(Error::State)?,
             ))
         })??;
         Ok(RequestAdmission {
@@ -223,7 +239,8 @@ impl Nest {
     ) -> Result<Option<(RecoveryAttempt, RecoveryAddress, RecoveryDecision)>, Error> {
         self.state.acquire(|state| {
             Ok(state
-                .recovery.requests
+                .recovery
+                .requests
                 .get(index)
                 .ok_or(Error::Capacity)?
                 .current
@@ -241,7 +258,8 @@ impl Nest {
     ) {
         let state = held.access(&self.state).expect("original Nest");
         if let Some(r) = state
-            .recovery.requests
+            .recovery
+            .requests
             .get_mut(id.0.slot().index())
             .and_then(|s| s.current.as_mut())
             && r.attempt.request == id
@@ -254,7 +272,8 @@ impl Nest {
 
     pub(crate) fn cancel_original_request(&self, id: RecoveryRequestId) -> Result<(), Error> {
         let attempt = self.state.acquire(|s| {
-            s.recovery.requests
+            s.recovery
+                .requests
                 .get(id.0.slot().index())
                 .and_then(|entry| entry.current)
                 .filter(|r| r.attempt.request == id)
@@ -338,7 +357,8 @@ impl Nest {
                 original,
                 source: state.check_recovery_address(original.terms)?.source,
                 reservation: state
-                    .address.spans
+                    .address
+                    .spans
                     .authorization(original.terms.span)?
                     .ok_or(Error::State)?,
                 grant: original.grant.ok_or(Error::Shut)?,
@@ -411,8 +431,9 @@ impl Nest {
             if let Some(g) = grant {
                 g.unregister(held).map_err(Error::Pend)?;
             }
-            held.access(&self.state).expect("request").recovery.requests[attempt.request.0.slot().index()]
-                .current = None;
+            held.access(&self.state).expect("request").recovery.requests
+                [attempt.request.0.slot().index()]
+            .current = None;
             Ok(())
         })?
     }
@@ -459,7 +480,8 @@ impl<'nest> RequestAdmission<'nest> {
         let state = held.access(&nest.state).expect("original Nest");
         state.check_recovery_address(terms)?;
         let (at, cell) = state
-            .recovery.requests
+            .recovery
+            .requests
             .iter()
             .enumerate()
             .find(|(_, e)| e.current.is_none() && e.generation.is_none_or(|g| !g.exhausted()))
@@ -477,7 +499,11 @@ impl<'nest> RequestAdmission<'nest> {
             request: RecoveryRequestId(key),
             generation: Generation::FIRST,
         };
-        let slot = &mut held.access(&nest.state).expect("original Nest").recovery.requests[at];
+        let slot = &mut held
+            .access(&nest.state)
+            .expect("original Nest")
+            .recovery
+            .requests[at];
         slot.generation = Some(generation);
         slot.current = Some(Request {
             attempt,

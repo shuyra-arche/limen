@@ -24,8 +24,7 @@ pub(super) fn source_shut(
     match held
         .access(binding.state())
         .expect("original Nest")
-        .spans
-        .observe(span)
+        .span_observation(span)
     {
         Ok(original) => Ok(original.phase == SpanPhase::Shutting),
         Err(nest::Error::Gone) => Ok(true),

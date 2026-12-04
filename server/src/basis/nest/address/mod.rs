@@ -9,11 +9,11 @@ use crate::basis::pend::Registration;
 use limen_treaty::model::NestRange;
 
 pub use exclusion::{Exclusion, ExclusionStorage};
-pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
-pub(crate) use mapping::MappingSource;
-pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use mapping::MappingIndex;
+pub(crate) use mapping::MappingSource;
+pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
 use span::SpanIndex;
+pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
 /// All three independent address facts share the original Nest Turn.
 pub(super) struct Address {
@@ -65,10 +65,7 @@ impl State {
         self.address.spans.reserve(nest, range)
     }
 
-    pub(crate) fn span_authorization(
-        &mut self,
-        id: SpanId,
-    ) -> Result<Option<Registration>, Error> {
+    pub(crate) fn span_authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
         self.address.spans.authorization(id)
     }
 

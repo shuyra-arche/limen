@@ -114,7 +114,8 @@ impl ContextRef {
             .map_err(Error::Pend)?;
         held.access(binding.state())
             .expect("original installed Nest")
-            .address.spans
+            .address
+            .spans
             .publish(position, id, range, Some(registration));
         Ok(id)
     }

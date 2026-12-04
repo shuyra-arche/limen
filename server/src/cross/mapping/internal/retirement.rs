@@ -353,9 +353,10 @@ impl Custody<'_, '_> {
         if self.payload.work.has_preparation() || self.payload.root.has_pending_edit() {
             return Err(Error::Busy);
         }
-        let has_source = self.locator().state().acquire(|state| {
-            Ok::<_, Error>(state.has_recovery_source(id))
-        })??;
+        let has_source = self
+            .locator()
+            .state()
+            .acquire(|state| Ok::<_, Error>(state.has_recovery_source(id)))??;
         if has_source {
             self.binding().settle_recovery_source(id, TurnMode::Slow)?;
         }

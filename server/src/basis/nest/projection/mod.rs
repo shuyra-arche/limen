@@ -8,7 +8,8 @@ mod retirement;
 use super::{
     AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId, Nest,
     NestId, NestLocator, Phase, Placement, ProjectionRetirement, ProtectCompletion, ProtectId,
-    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State, address::mapping::Mapping,
+    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State,
+    address::mapping::Mapping,
 };
 use crate::{
     basis::{
@@ -420,7 +421,11 @@ impl State {
         while let Some(id) = cursor {
             let view = self.projection_index.original(id)?;
             if view.projection.phase() != ProjectionPhase::Active
-                || !self.address.mappings.original(id.mapping())?.admits_project()
+                || !self
+                    .address
+                    .mappings
+                    .original(id.mapping())?
+                    .admits_project()
             {
                 return Err(Error::Busy);
             }

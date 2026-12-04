@@ -208,7 +208,10 @@ impl Nest {
             if state.drain_rootless_context(id)? {
                 return Ok(Progress::Pending);
             }
-            if !state.address.spans.is_empty() || !state.address.mappings.is_empty() || state.has_exclusions() {
+            if !state.address.spans.is_empty()
+                || !state.address.mappings.is_empty()
+                || state.has_exclusions()
+            {
                 return Ok(Progress::Pending);
             }
             state.record = None;

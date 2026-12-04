@@ -170,7 +170,8 @@ impl State {
         if let Some(next) = original.next {
             self.contexts.associations.original_mut(next).previous = original.previous;
         }
-        self.contexts.associations.records[slot.index()] = Entry::Vacant(self.contexts.associations.vacant);
+        self.contexts.associations.records[slot.index()] =
+            Entry::Vacant(self.contexts.associations.vacant);
         self.contexts.associations.vacant = Some(slot);
     }
 }

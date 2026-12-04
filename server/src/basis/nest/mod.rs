@@ -15,15 +15,15 @@ mod retirement;
 use crate::basis::pend::UseTarget;
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::NestRange;
 
 use address::Address;
 pub(crate) use address::MappingSource;
 pub use address::{
-    Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement,
-    SpanId, SpanObservation, SpanPhase, SpanStorage,
+    Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement, SpanId,
+    SpanObservation, SpanPhase, SpanStorage,
 };
 pub use authority::{NestReserve, RevocationProgress};
 pub use completion::{
@@ -32,11 +32,11 @@ pub use completion::{
 };
 pub use construction::{NestClose, NestManagement};
 use context::Contexts;
-pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
+pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};

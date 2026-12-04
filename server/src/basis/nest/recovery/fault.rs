@@ -25,12 +25,14 @@ impl ContextRef {
     ) -> Result<FaultCandidate, Error> {
         self.state().acquire(|state| {
             let (source, span) = state
-                .recovery.sources
+                .recovery
+                .sources
                 .iter()
                 .flatten()
                 .find_map(|source| {
                     state
-                        .address.spans
+                        .address
+                        .spans
                         .observe(source.id)
                         .ok()
                         .filter(|span| span.range.contains(address))

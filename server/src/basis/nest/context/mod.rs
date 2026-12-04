@@ -11,8 +11,8 @@ pub use members::MemberStorage;
 pub(crate) use members::{ExecutionRef, PreparedExecution};
 
 use super::{ContextId, Error, Nest, NestId, NestLocator, Phase, State};
-use crate::metal::sync::treaty::{TurnAccess, TurnLock};
 use crate::metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextObservation {
@@ -183,7 +183,10 @@ impl super::State {
         &mut self,
         id: ContextId,
     ) -> Result<Option<CustodyPosition>, Error> {
-        Ok(self.context_record(id)?.custody.map(|slot| CustodyPosition::new(id, slot)))
+        Ok(self
+            .context_record(id)?
+            .custody
+            .map(|slot| CustodyPosition::new(id, slot)))
     }
     pub(crate) fn prepare_context(&mut self, nest: NestId) -> Result<ContextId, Error> {
         if self.record(nest)?.phase != Phase::Open {
@@ -192,8 +195,7 @@ impl super::State {
         self.contexts.index.next_id(nest)
     }
     pub(crate) fn publish_context(&mut self, id: ContextId, slot: Slot) {
-        self.contexts.index
-            .publish(id, Some(slot));
+        self.contexts.index.publish(id, Some(slot));
     }
     pub(crate) fn check_custody(&mut self, id: ContextId, slot: Slot) -> Result<(), Error> {
         if self.context_record(id)?.custody != Some(slot) {
@@ -447,4 +449,3 @@ impl ContextRef {
         Ok(())
     }
 }
-

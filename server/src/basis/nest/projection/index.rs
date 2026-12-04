@@ -135,7 +135,8 @@ impl State {
         span: Option<Registration>,
     ) {
         let mapping = self
-            .address.mappings
+            .address
+            .mappings
             .original(id.mapping())
             .expect("retained address");
         let previous = mapping.projection_head;
@@ -189,7 +190,8 @@ impl State {
             record.context_next,
         );
         let mapping = self
-            .address.mappings
+            .address
+            .mappings
             .original(id.mapping())
             .expect("retained address");
         mapping.views.settle();

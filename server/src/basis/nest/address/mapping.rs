@@ -68,10 +68,12 @@ impl super::super::State {
             return Ok((false, None));
         }
         let slot = self
-            .address.spans
+            .address
+            .spans
             .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
         let next = self
-            .address.mappings
+            .address
+            .mappings
             .entries
             .published_at(slot)
             .and_then(|(_, mapping)| {
@@ -110,7 +112,10 @@ impl super::super::State {
         self.address.mappings.position(range)
     }
 
-    pub(crate) fn prepare_mapping(&self, context: super::super::ContextId) -> Result<ProjectionId, Error> {
+    pub(crate) fn prepare_mapping(
+        &self,
+        context: super::super::ContextId,
+    ) -> Result<ProjectionId, Error> {
         let mapping = self.address.mappings.prepare(context.nest())?;
         self.projection_index.prepare(mapping, context)
     }
@@ -494,7 +499,8 @@ impl Nest {
             receiver.attach(held, id, ())?;
             held.access(binding.state())
                 .expect("original Nest")
-                .address.mappings
+                .address
+                .mappings
                 .original(id)
                 .expect("validated original Mapping")
                 .retirement = Some(receiver);
@@ -532,7 +538,8 @@ impl Nest {
             receipt.attach(held, id, ())?;
             let state = held.access(&self.state).expect("Nest");
             state
-                .address.mappings
+                .address
+                .mappings
                 .original(id)
                 .expect("original Mapping")
                 .retirement = Some(receipt);
@@ -552,12 +559,17 @@ impl Nest {
 }
 
 impl super::super::State {
-    pub(in crate::basis::nest) fn close_next_source_mapping(&mut self, id: SpanId) -> Result<(), Error> {
+    pub(in crate::basis::nest) fn close_next_source_mapping(
+        &mut self,
+        id: SpanId,
+    ) -> Result<(), Error> {
         let pos = self
-            .address.spans
+            .address
+            .spans
             .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
         let map = self
-            .address.mappings
+            .address
+            .mappings
             .entries
             .published_at(pos)
             .and_then(|(_, m)| (m.placement == Placement::Reserved(id)).then_some(m.id));

@@ -1,7 +1,7 @@
 //! Prepaid discovery of the exact Unit generations admitted to one Context.
 
-use super::{ContextId, ContextRef, Nest};
 use super::super::{Phase, State};
+use super::{ContextId, ContextRef, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     metal::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
@@ -220,7 +220,8 @@ impl State {
             return Err(Error::Shut);
         }
         let position = self
-            .contexts.members
+            .contexts
+            .members
             .as_mut()
             .map(Members::reserve)
             .transpose()?;
@@ -252,7 +253,8 @@ impl State {
         context.preparing_units -= 1;
         context.units += 1;
         let position = position.map(|reservation| {
-            self.contexts.members
+            self.contexts
+                .members
                 .as_mut()
                 .expect("prepared member directory")
                 .publish(reservation, binding.context(), unit)
@@ -265,7 +267,8 @@ impl State {
             binding, position, ..
         } = prepared;
         if let Some(position) = position {
-            self.contexts.members
+            self.contexts
+                .members
                 .as_mut()
                 .expect("prepared member directory")
                 .cancel(position);
@@ -331,4 +334,3 @@ impl ExecutionRef {
         self.binding
     }
 }
-

@@ -46,7 +46,8 @@ impl Nest {
         self.state.acquire(|state| {
             state.record(nest)?;
             state
-                .address.exclusions
+                .address
+                .exclusions
                 .get(position)
                 .copied()
                 .ok_or(Error::Capacity)
@@ -57,7 +58,8 @@ impl Nest {
 impl State {
     pub(crate) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
         if self
-            .address.exclusions
+            .address
+            .exclusions
             .iter()
             .flatten()
             .any(|duty| duty.range.overlaps(range))
@@ -72,14 +74,16 @@ impl State {
     }
 
     pub(crate) fn has_context_exclusions(&self, context: ContextId) -> bool {
-        self.address.exclusions
+        self.address
+            .exclusions
             .iter()
             .flatten()
             .any(|duty| duty.projection.context() == context)
     }
 
     pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
-        self.address.exclusions
+        self.address
+            .exclusions
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)
@@ -118,7 +122,8 @@ impl State {
     }
 
     pub(crate) fn check_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
-        self.address.exclusions
+        self.address
+            .exclusions
             .contains(&Some(duty))
             .then_some(())
             .ok_or(Error::Gone)
@@ -129,7 +134,8 @@ impl State {
     pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
         self.record(duty.projection.mapping().nest())?;
         let position = self
-            .address.exclusions
+            .address
+            .exclusions
             .iter()
             .position(|entry| *entry == Some(duty))
             .ok_or(Error::Gone)?;

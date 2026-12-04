@@ -31,10 +31,14 @@ impl super::State {
         if let Some(id) = mapping {
             self.address.mappings.close(id)?;
         }
-        let span = self.address.spans.next_retirement().and_then(|(id, phase, range)| {
-            (phase == super::SpanPhase::Open || !self.address.mappings.overlaps(range))
-                .then_some((id, phase))
-        });
+        let span = self
+            .address
+            .spans
+            .next_retirement()
+            .and_then(|(id, phase, range)| {
+                (phase == super::SpanPhase::Open || !self.address.mappings.overlaps(range))
+                    .then_some((id, phase))
+            });
         self.drain_rootless_context(nest)?;
         Ok((mapping, span))
     }

@@ -1,9 +1,9 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
 pub mod delivery;
-mod view;
 pub(crate) mod fault;
 pub(super) mod publication;
 pub(crate) mod request;
+mod view;
 use super::{ContextRef, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
@@ -127,7 +127,8 @@ impl Nest {
         self.state.acquire(|state| {
             state.record(nest)?;
             Ok(state
-                .recovery.sources
+                .recovery
+                .sources
                 .get(position)
                 .ok_or(Error::Capacity)?
                 .map(|r| RecoveryObservation {
@@ -174,7 +175,8 @@ impl ContextRef {
         let at = held
             .access(self.state())
             .expect("original Nest")
-            .recovery.sources
+            .recovery
+            .sources
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
@@ -199,7 +201,8 @@ impl ContextRef {
         let (at, original) = binding.state().acquire(|state| {
             state.address.spans.observe(id)?;
             state
-                .recovery.sources
+                .recovery
+                .sources
                 .iter()
                 .enumerate()
                 .find_map(|(i, r)| r.filter(|r| r.id == id).map(|r| (i, r.source)))
@@ -236,7 +239,8 @@ impl ContextRef {
                 .map_err(Error::Flat)?;
             held.access(binding.state())
                 .expect("original Nest")
-                .recovery.sources[at] = None;
+                .recovery
+                .sources[at] = None;
             Ok(SourceExit::Released)
         })??;
         match pending {
@@ -273,11 +277,16 @@ impl super::State {
         }
     }
     pub(crate) fn has_recovery_source(&self, id: SpanId) -> bool {
-        self.recovery.sources.iter().flatten().any(|source| source.id == id)
+        self.recovery
+            .sources
+            .iter()
+            .flatten()
+            .any(|source| source.id == id)
     }
 
     pub(super) fn recovery_for(&self, id: SpanId) -> Result<Recovery, Error> {
-        self.recovery.sources
+        self.recovery
+            .sources
             .iter()
             .flatten()
             .find(|r| r.id == id)
