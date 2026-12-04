@@ -230,9 +230,7 @@ impl Flat {
                 let control = self.recovery_control(held, boundary.held, current)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -310,9 +308,7 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -379,9 +375,7 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;

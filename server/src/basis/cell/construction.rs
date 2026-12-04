@@ -90,7 +90,6 @@ impl CellSlot {
     }
 }
 
-
 /// The original allocation with all private bytes initialized. The
 /// actual bytes are initialized outside all ordinary Turns.
 #[must_use]

@@ -3,8 +3,8 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, FlatRight, HeldAt, Holding, MaintenanceReceiver, RecoveryRole, State,
-    TurnMode, TurnWorkspace,
+    Error, Flat, FlatRight, HeldAt, Holding, MaintenanceReceiver, RecoveryRole, State, TurnMode,
+    TurnWorkspace,
     content::{ContentBoundary, ContentDisposition},
     holding::reference::{HoldingPlan, HoldingRef},
 };
@@ -248,7 +248,13 @@ impl Flat {
                 return Ok(None);
             };
             let recoverable = state.check_ordinary().is_err();
-            if recoverable && holding.content.as_ref().map(|content| content.disposition()) != Some(ContentDisposition::Candidate) {
+            if recoverable
+                && holding
+                    .content
+                    .as_ref()
+                    .map(|content| content.disposition())
+                    != Some(ContentDisposition::Candidate)
+            {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);

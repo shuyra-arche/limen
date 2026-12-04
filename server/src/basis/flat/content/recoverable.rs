@@ -3,8 +3,8 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::super::{
-    Contract, Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
-    TurnLock, TurnMode, TurnWorkspace,
+    Contract, Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State,
+    TurnAccess, TurnLock, TurnMode, TurnWorkspace,
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
@@ -272,7 +272,10 @@ impl State {
             return Err(Error::Scope);
         };
         let holding = self.holdings.original_mut(expected)?;
-        Ok((&mut contract.content, holding.content.as_mut().ok_or(Error::Scope)?))
+        Ok((
+            &mut contract.content,
+            holding.content.as_mut().ok_or(Error::Scope)?,
+        ))
     }
 
     pub(in crate::basis::flat) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {

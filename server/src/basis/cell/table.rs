@@ -3,8 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn,
-    CellRef, Error, Rights, Role, SlotBody, TableMaterial, TableOwner, TableRecord, TableSlot,
+    AccessId, AccessPhase, AccessRecord, Cell, CellAccess, CellId, CellPermit, CellRef, CellSlot,
+    CellTurn, Error, Rights, Role, SlotBody, TableMaterial, TableOwner, TableRecord, TableSlot,
     full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
@@ -23,7 +23,10 @@ use crate::{
 };
 
 impl CellSlot {
-    pub(super) fn preflight_table(&'static self, held: &mut TurnAccess<'_>) -> Result<CellId, Error> {
+    pub(super) fn preflight_table(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<CellId, Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.is_live() {
             return Err(Error::Occupied);

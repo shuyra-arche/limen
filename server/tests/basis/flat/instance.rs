@@ -23,7 +23,11 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             )
             .ok()
             .unwrap();
-        assert!(slot.state.acquire(|state| state.instance.is_none()).unwrap());
+        assert!(
+            slot.state
+                .acquire(|state| state.instance.is_none())
+                .unwrap()
+        );
 
         let (original, _, delete) = slot.publish(pages, granule, first, TurnMode::Fast).unwrap();
         assert_eq!(candidate.id(), original.id());
@@ -42,15 +46,23 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         let receipt = delete.receipt().unwrap().unwrap();
 
         // A new instance does not consume the old independent receipt.
-        let (next, _, next_delete) = slot.publish(pages, granule, second, TurnMode::Fast).unwrap();
+        let (next, _, next_delete) = slot
+            .publish(pages, granule, second, TurnMode::Fast)
+            .unwrap();
         assert_ne!(next.id(), original.id());
-        assert_eq!(next.id().generation, Generation::next(Some(original.id().generation)).unwrap());
+        assert_eq!(
+            next.id().generation,
+            Generation::next(Some(original.id().generation)).unwrap()
+        );
         assert_eq!(original.phase(), Err(Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
         delete.acknowledge(receipt, TurnMode::Fast).unwrap();
         assert_eq!(next.phase(), Ok(Phase::Open));
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
-        assert_eq!(next.advance_retirement(next_delete, TurnMode::Fast), Ok(None));
+        assert_eq!(
+            next.advance_retirement(next_delete, TurnMode::Fast),
+            Ok(None)
+        );
         next_delete
             .acknowledge(next_delete.receipt().unwrap().unwrap(), TurnMode::Fast)
             .unwrap();

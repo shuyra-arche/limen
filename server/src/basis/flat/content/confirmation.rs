@@ -159,8 +159,7 @@ impl Flat {
                 return Err(Error::Scope);
             }
             let (content, holding) = state.content_and_holding(boundary.held)?;
-            let preparation =
-                content.plan_prepare(holding, state.phase(), stable, spec)?;
+            let preparation = content.plan_prepare(holding, state.phase(), stable, spec)?;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let mut completed = None;
             issue_plan.publish(|held, issue| {
@@ -203,9 +202,7 @@ impl Flat {
                 self.content_extent(),
             )?;
             let state = self.locked(held)?;
-            Ok(state
-                .content_index()?
-                .inspect(decision, state.phase())?)
+            Ok(state.content_index()?.inspect(decision, state.phase())?)
         })?
     }
 

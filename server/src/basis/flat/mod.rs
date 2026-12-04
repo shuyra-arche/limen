@@ -243,7 +243,8 @@ impl State {
         cell: Cell,
         request: MaintenanceRequestId,
     ) -> HeldAt {
-        self.recovery_contract().expect("preflighted Recoverable Flat");
+        self.recovery_contract()
+            .expect("preflighted Recoverable Flat");
         self.holdings.publish(insertion, cell, Some(request))
     }
 
