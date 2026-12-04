@@ -8,13 +8,13 @@ mod copy;
 mod delivery;
 
 use crate::basis::copy::Bytes;
-use copy::CopyTarget;
 pub(crate) use copy::CopyDelivery;
 pub use copy::CopyReceive;
-#[cfg(limen_target)]
-pub use copy::PayloadResult;
+use copy::CopyTarget;
 #[cfg(limen_target)]
 use copy::PayloadPositions;
+#[cfg(limen_target)]
+pub use copy::PayloadResult;
 
 #[cfg(limen_target)]
 pub(crate) use delivery::{Delivery, InitialDelivery};
@@ -87,6 +87,7 @@ impl Reservation {
 #[derive(Clone, Copy)]
 pub(super) enum Received {
     Grant(LocalHandle),
+    #[cfg(limen_target)]
     Initial(InitialHandles),
     Bytes {
         target: CopyTarget,
@@ -103,6 +104,7 @@ impl Received {
     fn shape(self) -> Shape {
         match self {
             Self::Grant(_) => Shape::Grant,
+            #[cfg(limen_target)]
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes { target, .. } => Shape::Bytes(target),
             #[cfg(limen_target)]
@@ -517,6 +519,7 @@ impl CageReceipts {
                 Audience::Owner,
                 Shape::Initial(receive.count),
             )? {
+                #[cfg(limen_target)]
                 Some(Received::Initial(result)) => Ok(Some(result)),
                 None => Ok(None),
                 Some(_) => unreachable!("checked receive shape"),
