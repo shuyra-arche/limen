@@ -630,11 +630,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
-    /// Check the native return relationship before the Room commits occupancy.
-    /// Actual coverage belongs to the trusted dispatcher, not this check.
-    ///
-    /// # Safety
-    /// The caller owns the inactive context and the current local dispatcher.
     /// Check whether this local dispatcher can retain a complete native frame.
     /// A retained frame is processor-local and therefore cannot migrate.
     pub(crate) fn preemption_ready(

@@ -23,8 +23,11 @@ pub(super) fn dispatcher(
     Ok(dispatchers.current_dispatcher()?)
 }
 
-/// Run one ready Unit until it yields or returns on its own stack.
-/// The original admission remains occupied until `vacate`.
+/// Run one ready Unit until it yields, returns, or is preempted by an
+/// accepted local timer. Eligible fixed-local Units retain their complete
+/// native frame; migratable, stoppable and native-segment Units keep their
+/// existing explicit cooperative or span-qualified contracts. The original
+/// admission remains occupied until `vacate`.
 pub fn enter(
     units: &'static UnitPool,
     room: &'static Room,

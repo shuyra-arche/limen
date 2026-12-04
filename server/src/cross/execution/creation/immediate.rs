@@ -28,9 +28,12 @@ use crate::{
 /// The caller supplies a trusted supervisor entry whose compiler and
 /// callees fit the eligible prepaid Unit stack (16 KiB by default). They
 /// preserve the established translation and trap configuration,
-/// processor-local registers, and the selected backend's
-/// interrupt and extension restrictions. Any local borrow must allow suspension at
-/// `yield_now`. The Unit stays on the constructing processor.
+/// processor-local registers, and the selected backend's interrupt and
+/// extension restrictions. Every live value and borrow must remain valid
+/// across both cooperative yield and full native-frame suspension at any
+/// supervisor instruction outside local protection. Shared invariants must
+/// use synchronization that prevents same-processor interrupt delivery while
+/// held. The Unit stays on the constructing processor.
 pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), None, None)
@@ -143,10 +146,12 @@ impl Current {
 ///
 /// # Safety
 ///
-/// The entry must satisfy `create` except for affinity. Every live value
-/// at Yield must allow transfer to another processor. The entry must release
-/// processor-local borrows and protection before Yield and reacquire local state
-/// on the destination processor.
+/// The entry has the same stack, ABI and native-state requirements as
+/// `create`, but remains cooperative-only: an asynchronous native frame is
+/// processor-local and is not admitted for migration. Every live value at
+/// Yield must allow transfer to another processor. The entry must release
+/// processor-local borrows and protection before Yield and reacquire local
+/// state on the destination processor.
 pub unsafe fn create_migratable(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
     create_unit(units, entry, None, None, None)
 }
@@ -272,9 +277,10 @@ fn publish_bound_context(
 /// Publish a fixed-local Unit bound to this original installed Nest.
 ///
 /// # Safety
-/// The entry satisfies `create`, and the caller appoints the exact live Nest
-/// and any Cage for this Unit. The trusted native continuation must preserve
-/// the original installed Nest until the Unit leaves.
+/// The entry satisfies `create`, including its asynchronous suspension
+/// contract, and the caller appoints the exact live Nest and any Cage for this
+/// Unit. The trusted native continuation must preserve the original installed
+/// Nest until the Unit leaves.
 pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,

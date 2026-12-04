@@ -77,11 +77,25 @@ Duplicate and exhausted stack requests fail before publishing a binding.
 
 Trusted Unit entries must fit their stack and preserve the selected supervisor
 execution profile. `create` pins the Unit to its creating processor.
-`create_migratable` requires a trusted entry that can resume on any attached
-compatible processor and yields without retaining processor-local resources.
+When that processor has an installed RuntimeTrap, ordinary fixed-local Units
+without terminal-stop or native-segment contracts are admitted for asynchronous
+preemption. The timer Hook passes its accepted TimerReceipt to
+`DispatchSet::request_preempt`; a successful request retains the complete
+native frame and returns to the resident dispatcher. Room vacates that exact
+occupancy to the tail of the ordinary Ready queue, so an already-ready Unit
+runs first. The original frame can resume only on its original processor.
+`create_migratable` remains cooperative-only: it can resume on any attached
+compatible processor after Yield and must not retain processor-local resources.
 The fixed-local profile uses `create_local` to bind each Unit to an exact
 installed Nest and optional Cage. Dispatch rechecks that Unit’s original
 Nest before admitting an occupancy. The matching End returns its reference.
+
+An explicit `Current::yield_now` remains available for production work and
+deterministic tests. It uses the same Room Ready queue and settlement path as
+timer preemption; the two mechanisms differ only in how the Unit returns to
+the dispatcher. The timer owner, not Room, chooses the quantum and rearms its
+original comparator. A timer received while local protection masks interrupts
+is delivered after that protection is released.
 
 The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
 `Context` with its original `ExecutionRef` and exact native association.
@@ -454,6 +468,14 @@ A stale Occupancy or out-of-span instruction leaves the original frame
 unchanged. Only the
 restored dispatcher publishes the departure, and Room closes the original
 Unit on Vacate.
+
+The ordinary fixed-local path uses the same complete-frame retention without
+requiring a caller-supplied code span. Its saved suspension records the exact
+processor and full supervisor span, preventing an explicitly span-qualified
+continuation from being resumed under a broader preemption contract. This
+automatic path is disabled for migratable Units, stoppable Units and native
+extension segments. A funded occupancy continues to use its own Charge, Meter
+and budget-stop contract.
 
 A covered, fixed-local recoverable entry also permits preserving the
 complete interrupted frame of the original Unit. Arm retains all X0–X30,
