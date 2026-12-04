@@ -259,6 +259,7 @@ impl Custody<'_, '_> {
                 return Err(Error::Shut);
             }
             placement.check(state, self.id(), range)?;
+            state.allows_new_effect(range)?;
             if placement == Placement::Standalone {
                 state.check_reservation(range)?;
             }

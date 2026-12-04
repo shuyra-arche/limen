@@ -40,7 +40,8 @@ impl State {
         {
             return Err(Error::Scope);
         }
-        self.allows_new_effect(range)?;
+        // Reservations own logical coordinates, not native effects. A retained
+        // exclusion is checked when a new effect is admitted.
         if self.mappings.overlaps(range) {
             return Err(Error::Conflict);
         }

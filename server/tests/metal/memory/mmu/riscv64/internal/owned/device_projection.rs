@@ -852,13 +852,19 @@ pub(super) fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
-    assert_eq!(owner.reserve_span(duty.range), Err(nest::Error::Conflict));
+    // A logical reservation may coexist with the old native exclusion.
+    // Table supply / new effects must still honor that exact exclusion.
+    let reused = owner.reserve_span(duty.range).unwrap();
+    assert_eq!(
+        owner.missing_table(Placement::Reserved(reused), va, Fast),
+        Err(nest::Error::Conflict)
+    );
     nest.settle_requester_exclusion(duty, source).unwrap();
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
         Err(nest::Error::Gone)
     );
-    let reused = owner.reserve_span(duty.range).unwrap();
+    assert!(owner.missing_table(Placement::Reserved(reused), va, Fast).is_ok());
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
