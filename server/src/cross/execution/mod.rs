@@ -20,7 +20,7 @@ pub use control::{
 };
 pub use creation::immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
-    create_stoppable, create_supervised, create_with_context_permit,
+    create_preemptible, create_stoppable, create_supervised, create_with_context_permit,
 };
 pub use current::Current;
 #[cfg(target_arch = "riscv64")]

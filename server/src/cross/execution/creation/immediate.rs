@@ -1,5 +1,7 @@
 //! Trusted construction completed in one joint Turn, without retained request history.
 
+use core::ops::Range;
+
 use super::{UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
@@ -34,6 +36,34 @@ use crate::{
 pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), None, None)
+}
+
+/// Create a fixed-local Direct Unit with a resident native preemption span.
+/// Ordinary dispatch may suspend and resume the Unit there on a scheduling tick.
+///
+/// # Safety
+/// The entry must satisfy `create`. Appoint the exact half-open range of
+/// resident instructions safe for asynchronous suspension throughout the
+/// Unit's lifetime. At every possible capture PC, preserve the native
+/// profile and keep all linear obligations settled or independently owned
+/// even if the Unit is never scheduled again. No guard, exclusive machine
+/// control or borrow needed by the dispatcher or another Unit may be held.
+/// Keep the code, stack and original processor available across recovery.
+/// Order publication before enabling IRQ delivery. Outside the appointed
+/// span, enable delivery only in code qualified for ordinary IRQ return.
+/// Restore the backend's required interrupt mask before cooperative handoff.
+pub unsafe fn create_preemptible(
+    units: &UnitPool,
+    entry: Entry,
+    span: Range<usize>,
+) -> Result<UnitId, Error> {
+    if span.start == 0 || span.is_empty() {
+        return Err(Error::State);
+    }
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let mut binding = ordinary_binding(entry, Some(processor));
+    binding.span = Some((span.start, span.end));
+    publish_unit(units, binding)
 }
 
 /// Appoint a Direct Unit whose cooperative suspension points can be terminal.

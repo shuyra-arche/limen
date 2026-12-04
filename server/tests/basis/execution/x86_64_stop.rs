@@ -22,6 +22,10 @@ use limen_server::{
 
 use super::{EXECUTION, RECEPTION, hpet, receive_next};
 
+#[path = "preemption.rs"]
+mod preemption;
+
+const PREEMPT: u8 = 4;
 const OUTSIDE: u8 = 1;
 const STALE: u8 = 2;
 const STOP: u8 = 3;
@@ -41,6 +45,10 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     }
     let receipt = receipt.expect("actual expired one-shot receipt");
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
+    if mode == PREEMPT {
+        preemption::receipt(execution, receipt);
+        return;
+    }
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
         execution.dispatchers.request_stop(receipt, occupancy),
@@ -155,12 +163,36 @@ pub(super) fn check(execution: &'static Resident) {
     }
     write("PASS x86-native-stop outside=2 stale=1 cancelled=1 leaves=4\n");
     check_recovery(execution);
+    MODE.store(PREEMPT, Ordering::Relaxed);
+    preemption::check(
+        execution,
+        recovery_span(),
+        (&raw const limen_test_x86_recover_enabled).addr(),
+        |dispatch| {
+            let previous = RECEPTION.owner().captured.load(Ordering::Acquire);
+            arm();
+            let leave = dispatch();
+            assert_eq!(
+                RECEPTION.owner().captured.load(Ordering::Acquire),
+                previous + 1
+            );
+            drain();
+            leave
+        },
+    );
+    MODE.store(0, Ordering::Relaxed);
+    write("PASS x86-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+}
+
+fn preemption_wait(gate: &AtomicU8) {
+    unsafe { recoverable(gate.as_ptr()) };
 }
 
 unsafe extern "C" {
     static limen_test_x86_discard_begin: u8;
     static limen_test_x86_discard_end: u8;
     static limen_test_x86_recover_begin: u8;
+    static limen_test_x86_recover_enabled: u8;
     static limen_test_x86_recover_end: u8;
 }
 
@@ -431,6 +463,8 @@ unsafe extern "sysv64" fn recoverable(gate: *const u8) {
         ".global limen_test_x86_recover_begin",
         "limen_test_x86_recover_begin:",
         "sti",
+        ".global limen_test_x86_recover_enabled",
+        "limen_test_x86_recover_enabled:",
         "2: movzx ecx, byte ptr [rdi]",
         "jrcxz 3f",
         "pause",

@@ -92,7 +92,7 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
             .unwrap();
             let candidate = room.nominate(processor).unwrap().unwrap();
             assert_eq!(candidate.unit(), unit);
-            room.occupy_candidate(candidate).unwrap()
+            room.occupy_candidate(candidate, false).unwrap()
         })
         .unwrap();
     (sample, occupancy)

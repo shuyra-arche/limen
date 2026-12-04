@@ -177,6 +177,25 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .ok_or(DispatchError::Unsupported)
     }
 
+    /// Apply an accepted scheduling tick to the interrupted ordinary Unit.
+    /// Only the PC span appointed by `create_preemptible` permits capture.
+    /// The resident dispatcher publishes Leave after native return. A false
+    /// result leaves the current frame running. The timer owner handles
+    /// acknowledgement, rearming and its own scheduling policy.
+    pub fn request_preempt(&self, receipt: TimerReceipt<'_>) -> Result<bool, DispatchError> {
+        let local = current_in_interrupt(self.records, &receipt).ok_or(DispatchError::Context)?;
+        let Stop::Allowed {
+            retain: Some(TimerRecovery::SchedulingTick(_)),
+            ..
+        } = local.record.stop.get()
+        else {
+            return Ok(false);
+        };
+        Ok(local
+            .running()
+            .is_some_and(|occupancy| local.request_stop(occupancy, receipt)))
+    }
+
     /// Park the faulting instruction only inside the original Unit's
     /// explicitly recoverable span. The report becomes visible on Leave.
     #[cfg(target_arch = "riscv64")]
@@ -341,6 +360,21 @@ const DISPATCH_BYTES: usize = 64 * 1024;
 #[cfg(not(target_arch = "riscv64"))]
 const DISPATCH_BYTES: usize = 32 * 1024;
 
+/// Which timer request may select a full-frame return for this occupancy.
+#[derive(Clone, Copy)]
+pub(crate) enum TimerRecovery {
+    Targeted(&'static Continuation),
+    SchedulingTick(&'static Continuation),
+}
+
+impl TimerRecovery {
+    fn continuation(self) -> &'static Continuation {
+        match self {
+            Self::Targeted(context) | Self::SchedulingTick(context) => context,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Stop {
     Closed,
@@ -353,7 +387,7 @@ enum Stop {
     Allowed {
         start: usize,
         end: usize,
-        retain: Option<&'static Continuation>,
+        retain: Option<TimerRecovery>,
     },
     Returning(Departure),
 }
@@ -660,23 +694,24 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
     ///
     /// The caller owns the exact occupancy and Unit continuation and has
-    /// confirmed stop coverage on the current processor before calling.
-    /// All saved resources stay valid while the continuation is suspended.
+    /// qualified the native return path. Targeted callers also own the
+    /// required stop coverage. All saved resources stay valid while suspended.
     /// Every dynamic use of the span must be valid to suspend. The span
     /// and its stack remain resident until final departure is settled.
     pub(crate) unsafe fn enter_recoverable(
         &self,
         occupancy: Occupancy,
-        context: &'static Continuation,
+        recovery: TimerRecovery,
         argument: *const (),
         span: Range<usize>,
     ) {
+        let context = recovery.continuation();
         assert!(can_switch() && unsafe { self.permits_recovery(context, &span) });
         let suspended = unsafe { context.take_suspension() };
         self.record.stop.set(Stop::Allowed {
             start: span.start,
             end: span.end,
-            retain: Some(context),
+            retain: Some(recovery),
         });
         self.transfer(occupancy, |dispatcher| unsafe {
             match suspended {
@@ -752,8 +787,14 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
         let Stop::Allowed { start, end, retain } = self.record.stop.get() else {
             return false;
         };
+        let continuation = retain.map(TimerRecovery::continuation);
         if self.running() != Some(occupancy)
-            || !request_return(receipt, &(start..end), &self.record.dispatcher, retain)
+            || !request_return(
+                receipt,
+                &(start..end),
+                &self.record.dispatcher,
+                continuation,
+            )
         {
             return false;
         }

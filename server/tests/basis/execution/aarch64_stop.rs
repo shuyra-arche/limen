@@ -26,6 +26,9 @@ use limen_server::{
 
 use super::reception;
 
+#[path = "preemption.rs"]
+mod preemption;
+
 const OUTSIDE: u8 = 1;
 const STALE: u8 = 2;
 const STOP: u8 = 3;
@@ -148,6 +151,31 @@ pub(super) fn check(
     );
     write("PASS arm-native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
     check_recovery(execution, clock, timer);
+    preemption::check(
+        execution,
+        recovery_span(),
+        (&raw const limen_test_arm_recover_enabled).addr(),
+        |dispatch| {
+            let start = clock.sample().unwrap();
+            LIMIT.store(start.count() + 5 * clock.frequency().get(), Relaxed);
+            timer
+                .arm_at(start.after(Duration::from_millis(20)).unwrap())
+                .unwrap();
+            let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
+            assert!(timer.confirmed_deadline().unwrap().is_none());
+            assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
+            leave
+        },
+    );
+    write("PASS arm-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+}
+
+fn preemption_receipt(receipt: TimerReceipt<'_>) {
+    preemption::receipt(unsafe { (&raw const EXECUTION).read() }.unwrap(), receipt);
+}
+
+fn preemption_wait(gate: &AtomicU8) {
+    unsafe { recoverable(gate.as_ptr(), 0, LIMIT.load(Relaxed)) };
 }
 
 #[inline(never)]
@@ -256,6 +284,7 @@ static INTERLEAVED: AtomicU8 = AtomicU8::new(0);
 
 unsafe extern "C" {
     static limen_test_arm_recover_begin: u8;
+    static limen_test_arm_recover_enabled: u8;
     static limen_test_arm_recover_end: u8;
 }
 
@@ -483,6 +512,8 @@ unsafe extern "C" fn recoverable(gate: *const u8, stage: u8, until: u64) {
         ".global limen_test_arm_recover_begin",
         "limen_test_arm_recover_begin:",
         "msr daifclr, #2",
+        ".global limen_test_arm_recover_enabled",
+        "limen_test_arm_recover_enabled:",
         "isb",
         "2: ldarb w8, [x0]",
         "eor w8, w8, w1",

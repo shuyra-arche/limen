@@ -77,11 +77,38 @@ Duplicate and exhausted stack requests fail before publishing a binding.
 
 Trusted Unit entries must fit their stack and preserve the selected supervisor
 execution profile. `create` pins the Unit to its creating processor.
-`create_migratable` requires a trusted entry that can resume on any attached
-compatible processor and yields without retaining processor-local resources.
+Its ordinary entry returns control by yielding, waiting or finishing.
+`create_preemptible` registers a fixed-local Direct entry and one half-open
+range of resident instruction addresses. The caller must establish that the
+Unit can safely leave at every reachable instruction in that range. This
+includes the interrupted stack, live borrows and any outstanding cleanup.
+`create_migratable` admits a trusted cooperative entry that can resume on
+any compatible attached processor after yielding its processor-local resources.
 The fixed-local profile uses `create_local` to bind each Unit to an exact
 installed Nest and optional Cage. Dispatch rechecks that Unit’s original
 Nest before admitting an occupancy. The matching End returns its reference.
+
+Ordinary `enter` checks the installed trap and native execution profile
+before occupying a Unit with a registered span. If that check fails, the
+Unit stays Ready and the caller receives `Unsupported`. On the current
+RV64 Direct profile, individual interrupt sources other than the supervisor
+timer must be masked at entry.
+
+The timer owner arms its comparator and passes an accepted scheduling tick
+to `DispatchSet::request_preempt`. If the captured
+instruction is in range, the native return takes the processor to its resident
+dispatcher with the Unit's complete frame saved. Settling that occupancy
+with `vacate` puts the Unit at the tail of the same Ready queue used by
+`Current::yield_now`. An already-ready compatible peer runs ahead of it.
+The next dispatch of the suspended Unit restores the interrupted instruction
+on its original processor.
+
+The timer owner selects the interval and arranges the next tick. A tick
+outside the registered range lets the Unit continue. A maximum dispatch
+latency would also need a bound on time spent outside that range, time with
+interrupts masked, and rearming after a missed opportunity. Tests that need
+a specific handoff order can continue to use cooperative entry and
+`Current::yield_now`.
 
 The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
 `Context` with its original `ExecutionRef` and exact native association.
@@ -472,9 +499,9 @@ complete interrupted frame of the original Unit. Arm retains all X0–X30,
 SP_EL1, ELR/SPSR, FPCR/FPSR and Q0–Q31, together with the original
 processor identity. Both native IRQ return and resumed suspension use
 the same assembly frame restore; the independent IRQ stack is restored
-before returning. An ordinary ABI dispatch cannot enter an asynchronously
-suspended Unit. A new covered occupancy must match the saved processor
-and admitted span; the previous Leave is settled to Ready, not released.
+before returning. For a suspension from `enter_recoverable`, a new recoverable
+occupancy must qualify the saved processor and instruction again. The
+dispatcher settles the previous Leave to Ready before resuming the Unit.
 x86_64 retains the integer slots, RIP, RSP, selectors, RFLAGS and the
 complete aligned base FXSAVE image. Both IRQ return and retained-frame
 resume use the same call-free IRETQ restore, without placing a call

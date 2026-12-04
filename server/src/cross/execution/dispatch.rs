@@ -7,7 +7,7 @@ use crate::{
         unit::{End, KernelProfile, UnitId},
     },
     metal::{
-        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal},
+        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
@@ -23,7 +23,8 @@ pub(super) fn dispatcher(
     Ok(dispatchers.current_dispatcher()?)
 }
 
-/// Run one ready Unit until it yields or returns on its own stack.
+/// Run one ready Unit until it yields, returns or a scheduling tick
+/// suspends it inside its appointed `create_preemptible` span.
 /// The original admission remains occupied until `vacate`.
 pub fn enter(
     units: &'static UnitPool,
@@ -69,24 +70,36 @@ pub fn enter(
         {
             return Err(Error::State);
         }
-        if unsafe { context.suspended() }
-            || binding.extension.as_ref().is_some_and(|lease| {
-                let supply = lease.supply();
-                supply.recovery().is_some() || !supply.permits(id)
-            })
-        {
+        let span = binding.span.map(|(start, end)| start..end);
+        if let Some(span) = &span {
+            // Only create_preemptible appoints a span on the ordinary queue.
+            // Its binding survives yield, interception and redispatch.
+            if binding.affinity != Some(id)
+                || !crate::metal::processor::treaty::stop_ready()
+                || !unsafe { local.permits_recovery(context, span) }
+            {
+                return Err(Error::Unsupported);
+            }
+        } else if unsafe { context.suspended() } {
+            return Err(Error::Unsupported);
+        }
+        if binding.extension.as_ref().is_some_and(|lease| {
+            let supply = lease.supply();
+            supply.recovery().is_some() || !supply.permits(id)
+        }) {
             return Err(Error::Unsupported);
         }
         let entry = binding.entry;
         Ok((
-            room.occupy_candidate(candidate)?,
+            room.occupy_candidate(candidate, span.is_some())?,
             context,
             entry,
             binding.extension.is_some(),
             binding.stoppable,
+            span,
         ))
     };
-    let (occupancy, context, entry, segment, stoppable) = match (memory, native) {
+    let (occupancy, context, entry, segment, stoppable, span) = match (memory, native) {
         (Some(binding), Some(native)) if native.root().is_none() => {
             occupy_fixed(units, room, binding, unit, occupy)?
         }
@@ -114,7 +127,18 @@ pub fn enter(
     };
     // Room retains this exact occupancy until this processor completes the
     // leave. The initial continuation copies Start before it can suspend.
-    unsafe { local.enter(occupancy, context, (&raw const start).cast()) };
+    let argument = (&raw const start).cast();
+    unsafe {
+        match span {
+            Some(span) => local.enter_recoverable(
+                occupancy,
+                TimerRecovery::SchedulingTick(context),
+                argument,
+                span,
+            ),
+            None => local.enter(occupancy, context, argument),
+        }
+    };
     Ok(Some(occupancy))
 }
 
@@ -200,6 +224,7 @@ unsafe fn enter_with_stop(
         let (binding, context) = units.live(unit)?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
         if binding.stoppable
+            || binding.span.is_some()
             || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
             || binding.affinity != Some(id)
@@ -232,7 +257,12 @@ unsafe fn enter_with_stop(
         if discard {
             local.enter_discardable(occupancy, context, (&raw const start).cast(), span);
         } else {
-            local.enter_recoverable(occupancy, context, (&raw const start).cast(), span);
+            local.enter_recoverable(
+                occupancy,
+                TimerRecovery::Targeted(context),
+                (&raw const start).cast(),
+                span,
+            );
         }
     }
     Ok(Some(occupancy))

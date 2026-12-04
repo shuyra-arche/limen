@@ -18,7 +18,7 @@ fn state() -> RoomState {
 fn dispatch(state: &mut RoomState, processor: ProcessorId, expected: UnitId) -> Occupancy {
     let candidate = state.nominate(processor).unwrap().unwrap();
     assert_eq!(candidate.unit(), expected);
-    state.occupy_candidate(candidate).unwrap()
+    state.occupy_candidate(candidate, false).unwrap()
 }
 
 #[test]
@@ -103,6 +103,34 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     state.cancel_ready(unit).unwrap();
     assert!(!state.admitted(unit));
     assert_eq!(state.begin_stop(unit, false), Ok(()));
+}
+
+#[test]
+fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut state = state();
+    state.attach(processor).unwrap();
+    state
+        .submit(unit, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    let slot = state.unit_slot(unit).unwrap();
+    let Placement::Ready(ready) = &mut state.units[slot].as_mut().unwrap().placement else {
+        panic!("original Ready");
+    };
+    ready.id = OccupancyId(NonZeroU64::MAX);
+
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    assert_eq!(
+        state.occupy_candidate(candidate, true),
+        Err(Error::Capacity)
+    );
+    assert_eq!(state.nominate(processor).unwrap(), Some(candidate));
+    let occupancy = state.occupy_candidate(candidate, false).unwrap();
+    state
+        .request_leave(occupancy, LeaveDestination::Release)
+        .unwrap();
+    state.commit_leave(occupancy).unwrap();
 }
 
 #[test]
@@ -238,7 +266,7 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
         .unwrap();
     assert_ne!(original, replacement);
     assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
-    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+    assert_eq!(state.occupy_candidate(candidate, false), Err(Error::Busy));
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     let round = state.participation(processor).unwrap();
@@ -246,7 +274,7 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
     state.check_detach(round, processor).unwrap();
     state.commit_detach(round);
     state.attach(processor).unwrap();
-    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+    assert_eq!(state.occupy_candidate(candidate, false), Err(Error::Busy));
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     assert_eq!(state.check_candidate_ready(candidate), Ok(()));
@@ -258,7 +286,7 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
         .request_leave(occupied, LeaveDestination::Ready)
         .unwrap();
     state.commit_leave(occupied).unwrap();
-    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+    assert_eq!(state.occupy_candidate(candidate, false), Err(Error::Busy));
     let current = dispatch(&mut state, processor, unit);
     assert_eq!(current.admission(), replacement);
     assert_ne!(current, occupied);

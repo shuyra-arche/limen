@@ -24,7 +24,9 @@ use crate::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
         processor::treaty::extension::{ClaimError, Supply},
-        processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId, Terminal},
+        processor::treaty::{
+            self, DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery,
+        },
     },
 };
 
@@ -554,7 +556,14 @@ pub fn enter_funded<const N: usize>(
         vacate_funded(units, room, dispatchers, fund, occupancy)?;
         return Err(Error::Timing.into());
     }
-    unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
+    unsafe {
+        local.enter_recoverable(
+            occupancy,
+            TimerRecovery::Targeted(context),
+            (&raw const start).cast(),
+            span,
+        )
+    };
     // This is the first ordinary read on the physically restored
     // dispatcher. Receipt and original clock stay paired through retry.
     local.close_meter(occupancy, timing.sample());
