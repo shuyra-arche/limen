@@ -1,6 +1,6 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
-use super::super::maintenance::{MaintenanceId, RoundProgress};
+use super::super::maintenance::MaintenanceId;
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin,
     CellSlot, Error, State, TurnMode,
@@ -96,10 +96,7 @@ impl AccessCursor {
             (Gate::Maintenance(id), Admission::Maintaining(maintenance))
                 if maintenance.id == id =>
             {
-                match maintenance.progress {
-                    RoundProgress::Draining { next } => Ok(next),
-                    _ => Err(Error::Access),
-                }
+                maintenance.discovery_position()
             }
             (Gate::Maintenance(_), _) => Err(Error::Scope),
             _ => Err(Error::Access),
@@ -126,7 +123,7 @@ impl AccessCursor {
                 else {
                     unreachable!("validated maintenance cursor");
                 };
-                maintenance.progress = RoundProgress::Draining { next };
+                maintenance.acknowledge_discovery(position)?;
             }
         }
         Ok(())

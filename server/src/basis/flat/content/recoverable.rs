@@ -3,8 +3,8 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::super::{
-    Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
-    TurnLock, TurnMode, TurnWorkspace,
+    Contract, Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State,
+    TurnAccess, TurnLock, TurnMode, TurnWorkspace,
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
@@ -74,14 +74,11 @@ pub type RecoveryConsent = first_issue::Consent<FlatId, RecoveryPermit>;
 pub type RecoveryHolding = first_issue::Holding<FlatId, RecoveryPermit>;
 pub type RecoveryReference = first_issue::Reference<FlatId, RecoveryPermit>;
 
-pub(in crate::basis::flat) enum Disposition {
-    Ordinary,
-    Recoverable {
-        issue: IssueId,
-        content: ContentIndex,
-        retirement: &'static FlatRetirement,
-        span: Option<crate::basis::nest::SpanId>,
-    },
+pub(in crate::basis::flat) struct RecoveryContract {
+    pub(in crate::basis::flat) issue: IssueId,
+    pub(in crate::basis::flat) content: ContentIndex,
+    pub(in crate::basis::flat) retirement: &'static FlatRetirement,
+    pub(in crate::basis::flat) span: Option<crate::basis::nest::SpanId>,
 }
 
 /// Prepaid private metadata for one exact upcoming generation. It remains
@@ -202,12 +199,12 @@ impl RecoverableConstruction {
                 flat_slot.install(
                     state,
                     self.flat.id,
-                    Disposition::Recoverable {
+                    Contract::Recoverable(RecoveryContract {
                         issue,
                         content,
                         retirement,
                         span: None,
-                    },
+                    }),
                 );
                 delete =
                     Some(retirement.publish_recovery(held, &self.flat, accepted[DELETE_POSITION]));
@@ -228,18 +225,28 @@ impl RecoverableConstruction {
 }
 
 impl State {
-    pub(super) fn content_index(&self) -> Result<&ContentIndex, Error> {
-        match &self.disposition {
-            Disposition::Recoverable { content, .. } => Ok(content),
-            Disposition::Ordinary => Err(Error::Scope),
+    pub(in crate::basis::flat) fn recovery_contract(&self) -> Result<&RecoveryContract, Error> {
+        match &self.instance()?.contract {
+            Contract::Recoverable(contract) => Ok(contract),
+            Contract::Ordinary => Err(Error::Scope),
         }
     }
 
-    pub(super) fn content_index_mut(&mut self) -> Result<&mut ContentIndex, Error> {
-        match &mut self.disposition {
-            Disposition::Recoverable { content, .. } => Ok(content),
-            Disposition::Ordinary => Err(Error::Scope),
+    pub(in crate::basis::flat) fn recovery_contract_mut(
+        &mut self,
+    ) -> Result<&mut RecoveryContract, Error> {
+        match &mut self.instance_mut()?.contract {
+            Contract::Recoverable(contract) => Ok(contract),
+            Contract::Ordinary => Err(Error::Scope),
         }
+    }
+
+    pub(super) fn content_index(&self) -> Result<&ContentIndex, Error> {
+        Ok(&self.recovery_contract()?.content)
+    }
+
+    pub(super) fn content_index_mut(&mut self) -> Result<&mut ContentIndex, Error> {
+        Ok(&mut self.recovery_contract_mut()?.content)
     }
 
     pub(in crate::basis::flat) fn content_and_holding(
@@ -259,21 +266,20 @@ impl State {
         &mut self,
         expected: HeldAt,
     ) -> Result<(&mut ContentIndex, &mut ContentHolding), Error> {
-        if !expected.in_scope(self.id) {
-            return Err(Error::Scope);
-        }
-        let Disposition::Recoverable { content, .. } = &mut self.disposition else {
+        self.check_holding_scope(expected)?;
+        let instance = self.instance.as_mut().ok_or(Error::Gone)?;
+        let Contract::Recoverable(contract) = &mut instance.contract else {
             return Err(Error::Scope);
         };
         let holding = self.holdings.original_mut(expected)?;
-        Ok((content, holding.content.as_mut().ok_or(Error::Scope)?))
+        Ok((
+            &mut contract.content,
+            holding.content.as_mut().ok_or(Error::Scope)?,
+        ))
     }
 
     pub(in crate::basis::flat) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {
-        match self.disposition {
-            Disposition::Recoverable { retirement, .. } => Ok(retirement),
-            Disposition::Ordinary => Err(Error::Scope),
-        }
+        Ok(self.recovery_contract()?.retirement)
     }
 }
 
@@ -290,10 +296,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
     ) -> Result<IssueId, Error> {
-        match self.locked(held)?.disposition {
-            Disposition::Recoverable { issue, .. } => Ok(issue),
-            Disposition::Ordinary => Err(Error::Scope),
-        }
+        Ok(self.locked(held)?.recovery_contract()?.issue)
     }
 
     pub(in crate::basis) fn check_recovery_role_locked(
@@ -365,7 +368,7 @@ impl Flat {
         if permit.flat != self.id || !permit.extent.covers(holding.range) {
             return Err(Error::Scope);
         }
-        match (state.instance.phase(), permit.role, content.disposition()) {
+        match (state.phase(), permit.role, content.disposition()) {
             (Phase::Open, RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain, _) => {
                 Ok(())
             }

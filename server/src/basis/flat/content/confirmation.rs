@@ -160,7 +160,7 @@ impl Flat {
             }
             let (content, holding) = state.content_and_holding(boundary.held)?;
             let preparation =
-                content.plan_prepare(holding, state.instance.phase(), stable, spec)?;
+                content.plan_prepare(boundary.held, holding, state.phase(), stable, spec)?;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let mut completed = None;
             issue_plan.publish(|held, issue| {
@@ -168,7 +168,7 @@ impl Flat {
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted content and Holding");
-                let decision = content.publish_prepared(holding, preparation, issue);
+                let decision = content.publish_prepared(boundary.held, holding, preparation, issue);
                 let result = ContentConfirmationReceipt {
                     issue,
                     spec,
@@ -203,9 +203,7 @@ impl Flat {
                 self.content_extent(),
             )?;
             let state = self.locked(held)?;
-            Ok(state
-                .content_index()?
-                .inspect(decision, state.instance.phase())?)
+            Ok(state.content_index()?.inspect(decision, state.phase())?)
         })?
     }
 
@@ -235,7 +233,7 @@ impl Flat {
             let state = self.locked(held)?;
             Ok(state
                 .content_index()?
-                .discover(cursor, budget, state.instance.phase())?)
+                .discover(cursor, budget, state.phase())?)
         })?
     }
 
@@ -259,8 +257,19 @@ impl Flat {
                 self.content_extent(),
             )?;
             let state = self.locked(held)?;
-            let phase = state.instance.phase();
-            Ok(state.content_index_mut()?.acknowledge(expected, phase)?)
+            let phase = state.phase();
+            state.content_index_mut()?.acknowledge(expected, phase)?;
+            // A cancelled opening decision may still name an original live
+            // Holding. Detach only its exact link, not a newer decision or
+            // the independently retained current publication.
+            if let Ok(original) = state.original_mut(expected.spec.boundary.held) {
+                original
+                    .content
+                    .as_mut()
+                    .expect("original Recoverable Holding")
+                    .forget(expected.id);
+            }
+            Ok(())
         })?
     }
 }

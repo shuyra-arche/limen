@@ -212,11 +212,8 @@ impl HoldingIndex {
             serial,
             range,
             cell,
-            maintenance: candidate.map(|request| MaintenanceBinding {
-                request,
-                receiver: None,
-            }),
-            content: candidate.map(|_| ContentHolding::candidate(at)),
+            maintenance: candidate.map(MaintenanceBinding::new),
+            content: candidate.map(|_| ContentHolding::candidate()),
         };
         assert!(self.entries.publish(reservation, holding).is_ok());
         self.tree.insert(key.slot(), position);
@@ -280,12 +277,14 @@ impl HoldingIndex {
     }
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
+        let original = self.original(expected).expect("original Holding");
         assert!(
-            self.original(expected)
-                .expect("original Holding")
-                .maintenance
-                .is_none(),
+            original.maintenance.is_none(),
             "settle original maintenance before removing its Holding"
+        );
+        assert!(
+            original.content.is_none(),
+            "settle original content before removing its Holding"
         );
         let key = expected.holding.0;
         self.tree.remove(key.slot());

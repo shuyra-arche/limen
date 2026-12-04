@@ -165,48 +165,20 @@ fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
         CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
     ));
     let table = Box::leak(Box::new(CellSlot::for_table()));
-    let owner = TableOwner {
-        scope: 1,
-        generation: Generation::FIRST,
-    };
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();
     ordinary.plan(&mut plan);
     table.plan(&mut plan);
     plan.acquire(TurnMode::Fast, |held| {
-        assert!(matches!(
-            ordinary.preflight_publication(held, Role::Table(owner)),
-            Err(Error::Scope)
-        ));
-        assert!(matches!(
-            table.preflight_publication(held, Role::Ordinary),
-            Err(Error::Scope)
-        ));
-        let ordinary_id = ordinary
-            .preflight_publication(held, Role::Ordinary)
-            .unwrap()
-            .id;
-        let table_id = table
-            .preflight_publication(held, Role::Table(owner))
-            .unwrap()
-            .id;
+        assert!(matches!(ordinary.preflight_table(held), Err(Error::Scope)));
+        assert!(matches!(table.preflight_ordinary(held), Err(Error::Scope)));
+        let ordinary_id = ordinary.preflight_ordinary(held).unwrap().id;
+        let table_id = table.preflight_table(held).unwrap();
         assert_ne!(ordinary_id, table_id);
         assert_eq!(ordinary_id.generation, Generation::FIRST);
         assert_eq!(table_id.generation, Generation::FIRST);
-        assert_eq!(
-            ordinary
-                .preflight_publication(held, Role::Ordinary)
-                .unwrap()
-                .id,
-            ordinary_id
-        );
-        assert_eq!(
-            table
-                .preflight_publication(held, Role::Table(owner))
-                .unwrap()
-                .id,
-            table_id
-        );
+        assert_eq!(ordinary.preflight_ordinary(held).unwrap().id, ordinary_id);
+        assert_eq!(table.preflight_table(held).unwrap(), table_id);
     })
     .unwrap();
 }

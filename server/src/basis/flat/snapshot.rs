@@ -10,7 +10,7 @@ use crate::{
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    Disposition, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
+    Contract, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
 };
 
 /// The preallocated resource owners which receive the snapshot together.
@@ -80,7 +80,7 @@ impl Placement {
             initial.publish_snapshot(held, initialized.take().expect("unpublished snapshot"));
         let reference = cell.reference();
         let state = held.access(&self.flat.state).expect("preflighted Flat");
-        self.flat.install(state, id, Disposition::Ordinary);
+        self.flat.install(state, id, Contract::Ordinary);
         let insert = state
             .prepare(full)
             .expect("empty Flat with prepaid Holding storage");

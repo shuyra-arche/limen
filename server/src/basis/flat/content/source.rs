@@ -188,10 +188,7 @@ impl Flat {
     pub fn recovery_span(&self) -> Result<Option<crate::basis::nest::SpanId>, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            match &state.disposition {
-                super::recoverable::Disposition::Recoverable { span, .. } => Ok(*span),
-                _ => Err(Error::Scope),
-            }
+            Ok(state.recovery_contract()?.span)
         })?
     }
 }
@@ -226,10 +223,7 @@ impl BoundSource {
     ) -> Result<&'a mut Option<crate::basis::nest::SpanId>, Error> {
         let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
         state.check_instance(self.flat)?;
-        match &mut state.disposition {
-            super::recoverable::Disposition::Recoverable { span, .. } => Ok(span),
-            _ => Err(Error::Scope),
-        }
+        Ok(&mut state.recovery_contract_mut()?.span)
     }
 
     pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {

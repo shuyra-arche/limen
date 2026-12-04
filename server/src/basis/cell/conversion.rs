@@ -5,8 +5,8 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    AccessId, Admission, Cell, CellId, CellRef, CellSlot, ControlRef, Error, Generation,
-    MaintenanceId, OrdinaryMaterial, OrdinaryRecord, Role, State, TurnAccess,
+    AccessId, Cell, CellRef, CellSlot, ControlRef, Error, MaintenanceId, OrdinaryMaterial,
+    OrdinaryPublication, OrdinaryRecord, State, TurnAccess,
 };
 use crate::metal::memory::{
     access::treaty::ram::{RetainedRange, RetainedSnapshot},
@@ -174,7 +174,7 @@ pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
 /// only during the joint Turn in which that slot was preflighted.
 pub(in crate::basis) struct ConversionOutput<'held> {
     slot: &'static CellSlot,
-    id: CellId,
+    publication: OrdinaryPublication,
     turn: PhantomData<&'held mut ()>,
 }
 
@@ -187,10 +187,10 @@ pub(in crate::basis) fn check_outputs<'held, const OUT: usize>(
         if slots[..index].iter().any(|prior| ptr::eq(*prior, slot)) {
             return Err(Error::Scope);
         }
-        let publication = slot.preflight_publication(held, Role::Ordinary)?;
+        let publication = slot.preflight_ordinary(held)?;
         outputs[index] = Some(ConversionOutput {
             slot,
-            id: publication.id,
+            publication,
             turn: PhantomData,
         });
     }
@@ -206,25 +206,7 @@ impl<'held> ConversionOutput<'held> {
         allocation: Allocation,
         storage: RetainedRange<'static>,
     ) -> Cell {
-        let state = held.access(&self.slot.0).expect("preflighted output Cell");
-        assert_eq!(Generation::next(state.generation), Some(self.id.generation));
-        let physical = allocation.physical();
-        assert_eq!(storage.physical(), physical);
-        let original = CellRef {
-            slot: self.slot,
-            id: self.id,
-            allocation: allocation.id(),
-            physical,
-        };
-        let slot = state.ordinary_mut().expect("preflighted output Cell");
-        assert!(slot.record.is_none() && slot.accesses.is_empty());
-        slot.record = Some(OrdinaryRecord {
-            allocation,
-            storage: OrdinaryMaterial::Retained(storage),
-            admission: Admission::Open,
-            last_maintenance: None,
-        });
-        state.generation = Some(self.id.generation);
-        Cell(original)
+        self.slot
+            .install_ordinary(held, self.publication, allocation, storage, None)
     }
 }

@@ -40,13 +40,22 @@ impl HoldingRef {
         Ok(())
     }
 
-    fn set_receiver(self, held: &mut TurnAccess<'_>, receiver: Option<MaintenanceReceiver>) {
+    fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
         self.locked(held)
             .expect("preflighted Holding")
             .maintenance
             .as_mut()
             .expect("preflighted maintenance")
-            .receiver = receiver;
+            .attach(receiver);
+    }
+
+    fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
+        self.locked(held)
+            .expect("preflighted Holding")
+            .maintenance
+            .as_mut()
+            .expect("preflighted maintenance")
+            .detach(receiver);
     }
 }
 
@@ -255,6 +264,7 @@ impl<const N: usize> Operation<N> {
         if !matches!(self.position(held), Position::Empty) {
             return Err(Error::Conflict);
         }
+        access::check_distinct(&cells)?;
         let mut plans = [const { None }; N];
         for (index, (side, cell)) in sides.into_iter().zip(cells).enumerate() {
             side.holding.check_receiver(held, cell, None)?;
@@ -265,7 +275,7 @@ impl<const N: usize> Operation<N> {
         let accesses = array::from_fn::<_, N, _>(|index| {
             let access = cells[index]
                 .publish_access(held, plans.next().flatten().expect("preflighted Cell"));
-            sides[index].holding.set_receiver(held, Some(receiver));
+            sides[index].holding.attach_receiver(held, receiver);
             access
         });
         let ids = accesses.each_ref().map(PreparedAccess::id);
@@ -476,7 +486,7 @@ impl<const N: usize> Operation<N> {
             _ => unreachable!("preflighted active receiver"),
         }
         for side in sides {
-            side.holding.set_receiver(held, None);
+            side.holding.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Settled(Receipt {
             sides: history,

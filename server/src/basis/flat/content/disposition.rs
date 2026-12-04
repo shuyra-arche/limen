@@ -4,13 +4,14 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset};
 
 use super::super::{
     Error, Flat, FlatDelete, FlatRetirement, HeldAt, MaintenanceControl, MaintenanceRequest,
-    MaintenanceRequestId, MaintenanceResult, Phase, TurnAccess, TurnMode, TurnWorkspace,
+    MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
     maintenance::request::Control,
 };
 use super::{
     ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
     ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference,
-    RecoveryRole, index::ContentCancellation,
+    RecoveryRole,
+    index::{ContentCancellation, ContentCommit},
 };
 use crate::{
     basis::{
@@ -23,6 +24,44 @@ use crate::{
     metal::memory::allocator::treaty::MappedStorage,
 };
 
+impl State {
+    fn finish_content_release(&mut self, at: HeldAt, commit: ContentCommit<'_>) {
+        assert!(commit.releases(), "original content release");
+        let (index, holding) = self
+            .content_and_holding_mut(at)
+            .expect("preflighted content release");
+        index.publish_commit(at, holding, commit);
+        self.detach_content(at);
+    }
+
+    pub(in crate::basis::flat) fn finish_candidate_withdrawal(
+        &mut self,
+        at: HeldAt,
+        cancellation: Option<ContentCancellation>,
+    ) {
+        let (index, holding) = self
+            .content_and_holding_mut(at)
+            .expect("preflighted Candidate withdrawal");
+        assert_eq!(holding.disposition(), ContentDisposition::Candidate);
+        if let Some(cancellation) = cancellation {
+            index.publish_cancel(at, holding, cancellation);
+        }
+        self.detach_content(at);
+    }
+
+    // The original content obligation is settled before the address index
+    // can return the sole Cell. All steps remain in the same Flat Turn.
+    fn detach_content(&mut self, at: HeldAt) {
+        let content = &mut self.original_mut(at).expect("original Holding").content;
+        assert!(
+            content
+                .as_ref()
+                .is_some_and(|content| content.prepared.is_none())
+        );
+        *content = None;
+    }
+}
+
 impl Flat {
     pub(in crate::basis::flat) fn plan_content_access_locked(
         &self,
@@ -34,7 +73,7 @@ impl Flat {
             return Ok(None);
         }
         let (content, holding) = state.content_and_holding(boundary.held)?;
-        Ok(content.plan_cancel(holding, boundary)?)
+        Ok(content.plan_cancel(boundary.held, holding, boundary)?)
     }
 
     pub(in crate::basis::flat) fn publish_content_access_locked(
@@ -49,7 +88,7 @@ impl Flat {
                 .expect("preflighted original Flat")
                 .content_and_holding_mut(boundary.held)
                 .expect("preflighted original content");
-            content.publish_cancel(holding, cancellation);
+            content.publish_cancel(boundary.held, holding, cancellation);
         }
     }
 
@@ -136,7 +175,7 @@ impl Flat {
                     current.reference().physical(),
                 );
                 let state = self.locked(held).expect("preflighted original Flat");
-                let published = state.holdings.publish(placement, cell, Some(ticket));
+                let published = state.publish_candidate(placement, cell, ticket);
                 assert_eq!(published, at);
                 ticket.start_independent(
                     held,
@@ -230,15 +269,14 @@ impl Flat {
                 let control = self.recovery_control(held, boundary.held, current)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
+                    boundary.held,
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -259,7 +297,7 @@ impl Flat {
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted original content");
-                content.publish_commit(holding, commit);
+                content.publish_commit(boundary.held, holding, commit);
                 Ok(())
             },
         )
@@ -301,7 +339,7 @@ impl Flat {
                 if !matches!(
                     role,
                     RecoveryRole::CurrentRelease | RecoveryRole::SettlementRelease
-                ) || (state.instance.phase() == Phase::Shutting
+                ) || (state.phase() == Phase::Shutting
                     && role != RecoveryRole::SettlementRelease)
                 {
                     return Err(Error::Scope);
@@ -310,15 +348,14 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
+                    boundary.held,
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -336,10 +373,7 @@ impl Flat {
                     MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
-                let (content, holding) = state
-                    .content_and_holding_mut(boundary.held)
-                    .expect("preflighted original content");
-                content.publish_commit(holding, commit);
+                state.finish_content_release(boundary.held, commit);
                 let disposition = state.remove(boundary.held);
                 returning.receive(held, disposition);
                 Ok(())
@@ -379,9 +413,7 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state
-                    .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -389,8 +421,9 @@ impl Flat {
                     return Err(Error::Scope);
                 }
                 let commit = content.plan_commit(
+                    boundary.held,
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -408,12 +441,8 @@ impl Flat {
                     MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
-                let (content, holding) = state
-                    .content_and_holding_mut(boundary.held)
-                    .expect("preflighted original content");
-                content.publish_commit(holding, commit);
-                let disposition = state.remove(boundary.held);
-                state.instance = crate::basis::flat::Instance::Shutting(extent.end());
+                state.finish_content_release(boundary.held, commit);
+                let disposition = state.settle_retirement_holding(boundary.held, extent);
                 returning.receive(held, disposition);
                 Ok(())
             },
@@ -449,7 +478,7 @@ impl Flat {
                 if holding.disposition() != ContentDisposition::Candidate {
                     return Err(Error::Scope);
                 }
-                let cancellation = content.plan_cancel(holding, boundary)?;
+                let cancellation = content.plan_cancel(boundary.held, holding, boundary)?;
                 self.finish_maintenance_held(
                     held,
                     boundary.held,
@@ -461,12 +490,7 @@ impl Flat {
                     MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
-                if let Some(cancellation) = cancellation {
-                    let (content, holding) = state
-                        .content_and_holding_mut(boundary.held)
-                        .expect("preflighted original content");
-                    content.publish_cancel(holding, cancellation);
-                }
+                state.finish_candidate_withdrawal(boundary.held, cancellation);
                 let disposition = state.remove(boundary.held);
                 returning.receive(held, disposition);
                 Ok(())

@@ -8,10 +8,9 @@ use crate::{
 use super::{
     ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
     ContentError, ContentEvidenceBinding, ContentExit, ContentHolding, ContentPublication,
-    ContentSpec, ContentState, FlatId, Phase, ResolvedContentEvidence, admit_action,
+    ContentSpec, ContentState, FlatId, HeldAt, Phase, ResolvedContentEvidence, admit_action,
 };
 
-#[path = "history.rs"]
 mod history;
 pub use history::{ContentHistoryCursor, ContentHistoryDiscovery};
 
@@ -76,7 +75,6 @@ pub(super) struct ContentPreparation {
     spec: ContentSpec,
     original: ContentDisposition,
     previous: Option<ContentDecisionId>,
-    cancel: Option<ContentDecisionId>,
 }
 
 /// The plan must be consumed under the same protection as its checks.
@@ -84,6 +82,15 @@ pub(super) struct ContentCommit<'held> {
     decision: ContentDecision,
     original: ContentDisposition,
     evidence: ResolvedContentEvidence<'held>,
+}
+
+impl ContentCommit<'_> {
+    pub(super) fn releases(&self) -> bool {
+        matches!(
+            self.decision.state,
+            ContentState::Preserved(_) | ContentState::Discarded
+        )
+    }
 }
 
 /// The plan must be consumed under the same protection as its checks.
@@ -109,12 +116,10 @@ impl ContentIndex {
         self.retained == 0
     }
 
-    fn check_holding(
-        &self,
-        holding: &ContentHolding,
-        boundary: ContentBoundary,
-    ) -> Result<(), ContentError> {
-        if holding.held != boundary.held || !boundary.held.in_scope(self.flat) {
+    // The supplied identity comes from lookup of the exact original Holding
+    // under the Flat Turn. ContentHolding need not store a second HeldAt.
+    fn check_boundary(&self, held: HeldAt, boundary: ContentBoundary) -> Result<(), ContentError> {
+        if held != boundary.held || !held.in_scope(self.flat) {
             return Err(ContentError::Scope);
         }
         Ok(())
@@ -151,25 +156,31 @@ impl ContentIndex {
     /// maintenance identity under the same joint protection.
     pub(super) fn plan_prepare(
         &self,
+        held: HeldAt,
         holding: &ContentHolding,
         phase: Phase,
         stable: MaintenancePhase,
         spec: ContentSpec,
     ) -> Result<ContentPreparation, ContentError> {
-        self.check_holding(holding, spec.boundary)?;
+        self.check_boundary(held, spec.boundary)?;
         Self::check_stable(spec, stable)?;
         let original = holding.disposition();
         admit_action(phase, original, spec.action)?;
         let previous = holding.prepared;
-        let cancel = match previous.and_then(|id| self.records.get(id.0)) {
-            Some(record) if record.observed(phase).state == ContentState::Prepared => {
+        if let Some(id) = previous {
+            let record = self.original(id)?;
+            if record.decision.spec.boundary != spec.boundary
+                || record.original != original
+                || record.decision.state != ContentState::Prepared
+            {
+                return Err(ContentError::Scope);
+            }
+            if record.observed(phase).state == ContentState::Prepared {
                 return Err(ContentError::Busy);
             }
-            Some(record) if record.decision.state == ContentState::Prepared => {
-                Some(record.decision.id)
-            }
-            _ => None,
-        };
+            // Only the now-effectively-cancelled original preparation may
+            // be superseded. Acknowledgment detaches its exact Holding link.
+        }
         self.records.check_reserve(1).map_err(|error| match error {
             ReserveError::IdentityExhausted => ContentError::Exhausted,
             _ => ContentError::Capacity,
@@ -178,7 +189,6 @@ impl ContentIndex {
             spec,
             original,
             previous,
-            cancel,
         })
     }
 
@@ -186,18 +196,19 @@ impl ContentIndex {
     /// All other involved owners must already have preflighted their writes.
     pub(super) fn publish_prepared(
         &mut self,
+        held: HeldAt,
         holding: &mut ContentHolding,
         plan: ContentPreparation,
         issue: IssueId,
     ) -> ContentDecisionId {
-        assert_eq!(holding.held, plan.spec.boundary.held);
+        assert_eq!(held, plan.spec.boundary.held);
         assert_eq!(holding.disposition(), plan.original);
         assert_eq!(holding.prepared, plan.previous);
         let reservation = self
             .records
             .reserve()
             .expect("preflighted content capacity");
-        if let Some(cancel) = plan.cancel {
+        if let Some(cancel) = plan.previous {
             self.change_state(cancel, ContentState::Cancelled);
         }
         let id = ContentDecisionId(reservation.key());
@@ -219,6 +230,7 @@ impl ContentIndex {
     /// Resolve the exact evidence before any real Cell/Open/Release write.
     pub(super) fn plan_commit<'held>(
         &self,
+        held: HeldAt,
         holding: &ContentHolding,
         phase: Phase,
         stable: MaintenancePhase,
@@ -227,7 +239,7 @@ impl ContentIndex {
         exit: ContentExit,
         evidence: ResolvedContentEvidence<'held>,
     ) -> Result<ContentCommit<'held>, ContentError> {
-        self.check_holding(holding, boundary)?;
+        self.check_boundary(held, boundary)?;
         let record = self.original(id)?;
         let mut decision = record.observed(phase);
         if decision.spec.boundary != boundary
@@ -264,9 +276,14 @@ impl ContentIndex {
 
     /// Commit together with the Cell gate, Holding disposition or removal,
     /// return position where applicable, and the original request result.
-    pub(super) fn publish_commit(&mut self, holding: &mut ContentHolding, plan: ContentCommit<'_>) {
+    pub(super) fn publish_commit(
+        &mut self,
+        held: HeldAt,
+        holding: &mut ContentHolding,
+        plan: ContentCommit<'_>,
+    ) {
         let decision = plan.decision;
-        assert_eq!(holding.held, decision.spec.boundary.held);
+        assert_eq!(held, decision.spec.boundary.held);
         assert_eq!(holding.disposition(), plan.original);
         assert_eq!(holding.prepared, Some(decision.id));
         assert!(
@@ -286,16 +303,19 @@ impl ContentIndex {
     /// exact prepared decision in the same transaction as the Cell change.
     pub(in crate::basis::flat) fn plan_cancel(
         &self,
+        held: HeldAt,
         holding: &ContentHolding,
         boundary: ContentBoundary,
     ) -> Result<Option<ContentCancellation>, ContentError> {
-        self.check_holding(holding, boundary)?;
-        let Some(record) = holding.prepared.and_then(|id| self.records.get(id.0)) else {
-            // A close may already have made the decision terminal and its
-            // reader acknowledged history; the exact old id is then inert.
+        self.check_boundary(held, boundary)?;
+        let Some(id) = holding.prepared else {
             return Ok(None);
         };
-        if record.decision.spec.boundary != boundary || record.original != holding.disposition() {
+        let record = self.original(id)?;
+        if record.decision.spec.boundary != boundary
+            || record.original != holding.disposition()
+            || record.decision.state != ContentState::Prepared
+        {
             return Err(ContentError::Scope);
         }
         Ok(Some(ContentCancellation(record.decision)))
@@ -303,11 +323,12 @@ impl ContentIndex {
 
     pub(super) fn publish_cancel(
         &mut self,
+        held: HeldAt,
         holding: &mut ContentHolding,
         plan: ContentCancellation,
     ) {
         let decision = plan.0;
-        assert_eq!(holding.held, decision.spec.boundary.held);
+        assert_eq!(held, decision.spec.boundary.held);
         assert_eq!(holding.prepared, Some(decision.id));
         self.change_state(decision.id, ContentState::Cancelled);
         holding.prepared = None;

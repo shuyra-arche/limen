@@ -128,13 +128,6 @@ enum Role {
     Table(TableOwner),
 }
 
-/// Only a category checked against this slot's fixed access store may be published.
-#[derive(Clone, Copy)]
-struct Publication {
-    id: CellId,
-    role: Role,
-}
-
 enum OrdinaryMaterial {
     Retained(RetainedRange<'static>),
     WithMaintenanceReceiver,
@@ -202,105 +195,6 @@ impl CellSlot {
             .access_pair(owner, &self.0)
             .expect("original owner and Cell");
         (owner, CellTurn { slot: self, state })
-    }
-
-    pub(in crate::basis) fn publish(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        owner: TableOwner,
-        material: &mut Option<MappedStorage<'static>>,
-    ) -> Result<(Cell, CellPermit), Error> {
-        let role = Role::Table(owner);
-        let publication = self.preflight_publication(held, role)?;
-        Ok(self.publish_preflighted(
-            held,
-            publication,
-            Admission::Open,
-            material.take().expect("original issued material"),
-            Rights::READ_WRITE,
-        ))
-    }
-
-    fn preflight_publication(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        role: Role,
-    ) -> Result<Publication, Error> {
-        let scope = core::ptr::from_ref(self).addr();
-        let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if state.is_live() {
-            return Err(Error::Occupied);
-        }
-        let available = match (&state.body, role) {
-            (SlotBody::Ordinary(slot), Role::Ordinary) => slot.accesses.is_empty(),
-            (SlotBody::Table(slot), Role::Table(_)) => slot.access.is_none(),
-            _ => false,
-        };
-        if !available {
-            return Err(Error::Scope);
-        }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-        Ok(Publication {
-            role,
-            id: CellId {
-                slot: scope,
-                generation,
-            },
-        })
-    }
-
-    fn publish_preflighted(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        publication: Publication,
-        admission: Admission,
-        material: MappedStorage<'static>,
-        rights: Rights,
-    ) -> (Cell, CellPermit) {
-        let Publication { id, role } = publication;
-        assert_eq!(id.slot, ptr::from_ref(self).addr());
-        let state = held.access(&self.0).expect("preflighted Cell storage");
-        assert!(!state.is_live());
-        assert_eq!(Generation::next(state.generation), Some(id.generation));
-        let allocation = material.id();
-        let physical = material.physical();
-        let (issued, mapping) = material.into_parts();
-        match (&mut state.body, role) {
-            (SlotBody::Ordinary(slot), Role::Ordinary) => {
-                assert!(slot.accesses.is_empty());
-                slot.record = Some(OrdinaryRecord {
-                    allocation: issued,
-                    storage: OrdinaryMaterial::Retained(mapping.into_retained()),
-                    admission,
-                    last_maintenance: matches!(admission, Admission::Maintaining(_))
-                        .then_some(Generation::FIRST),
-                });
-            }
-            (SlotBody::Table(slot), Role::Table(owner)) => {
-                assert!(slot.access.is_none() && admission == Admission::Open);
-                slot.record = Some(TableRecord {
-                    allocation: issued,
-                    storage: TableMaterial::Exclusive(mapping),
-                    owner,
-                });
-            }
-            _ => unreachable!("preflighted Cell slot role"),
-        }
-        state.generation = Some(id.generation);
-        (
-            Cell(CellRef {
-                slot: self,
-                id,
-                allocation,
-                physical,
-            }),
-            CellPermit {
-                cell: id,
-                role,
-                range: full_range(physical),
-                rights,
-            },
-        )
     }
 }
 
@@ -428,6 +322,7 @@ pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;
+use construction::OrdinaryPublication;
 pub use origin::CellOrigin;
 use origin::Construction;
 pub mod direct;

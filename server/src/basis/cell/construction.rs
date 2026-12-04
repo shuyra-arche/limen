@@ -5,12 +5,90 @@ use core::marker::PhantomData;
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
-    Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    Admission, Allocation, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellRef, CellSlot,
+    Construction, Error, Generation, Handle, LeafAuthorization, MappedStorage, OrdinaryMaterial,
+    OrdinaryRecord, RetainedRange, Rights, Role, SlotBody, State, TurnAccess, TurnMode, TurnPlan,
+    TurnWorkspace, full_range,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
 use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
+
+/// Candidate identity in the original, still protected ordinary slot.
+/// Preflight consumes neither an instance generation nor physical material.
+#[derive(Clone, Copy)]
+pub(super) struct OrdinaryPublication {
+    pub(super) id: CellId,
+}
+
+impl CellSlot {
+    /// The fixed slot category is checked separately by the original publisher.
+    pub(super) fn publication_id(&self, state: &State) -> Result<CellId, Error> {
+        if state.is_live() {
+            return Err(Error::Occupied);
+        }
+        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        Ok(CellId {
+            slot: core::ptr::from_ref(self).addr(),
+            generation,
+        })
+    }
+
+    pub(super) fn preflight_ordinary(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<OrdinaryPublication, Error> {
+        let state = held.access(&self.0).ok_or(Error::Scope)?;
+        if state.is_live() {
+            return Err(Error::Occupied);
+        }
+        let SlotBody::Ordinary(slot) = &state.body else {
+            return Err(Error::Scope);
+        };
+        if !slot.accesses.is_empty() {
+            return Err(Error::Scope);
+        }
+        Ok(OrdinaryPublication {
+            id: self.publication_id(state)?,
+        })
+    }
+
+    /// The only ordinary instance installation, shared by initial construction
+    /// and conversion. Converted material has no new first-access grant.
+    pub(super) fn install_ordinary(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        publication: OrdinaryPublication,
+        allocation: Allocation,
+        storage: RetainedRange<'static>,
+        maintenance: Option<Maintenance>,
+    ) -> Cell {
+        let id = publication.id;
+        let state = held.access(&self.0).expect("preflighted ordinary Cell");
+        assert_eq!(self.publication_id(state), Ok(id));
+        let physical = allocation.physical();
+        assert_eq!(storage.physical(), physical);
+        let reference = CellRef {
+            slot: self,
+            id,
+            allocation: allocation.id(),
+            physical,
+        };
+        let ordinary = state.ordinary_mut().expect("preflighted ordinary slot");
+        assert!(ordinary.record.is_none() && ordinary.accesses.is_empty());
+        if let Some(round) = maintenance {
+            assert_eq!(round.id.cell, id);
+        }
+        ordinary.record = Some(OrdinaryRecord {
+            allocation,
+            storage: OrdinaryMaterial::Retained(storage),
+            admission: maintenance.map_or(Admission::Open, Admission::Maintaining),
+            last_maintenance: maintenance.map(|_| Generation::FIRST),
+        });
+        state.generation = Some(id.generation);
+        Cell(reference)
+    }
+}
 
 /// The original allocation with all private bytes initialized. The
 /// actual bytes are initialized outside all ordinary Turns.
@@ -48,7 +126,7 @@ impl InitializedCell {
 pub(in crate::basis) struct PreparedInitialCell<'held> {
     construction: &'static CellOrigin,
     slot: &'static CellSlot,
-    publication: super::Publication,
+    publication: OrdinaryPublication,
     allocation: AllocationId,
     physical: PhysicalRange,
     turn: PhantomData<&'held mut ()>,
@@ -155,7 +233,7 @@ impl CellOrigin {
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
-        let publication = slot.preflight_publication(held, Role::Ordinary)?;
+        let publication = slot.preflight_ordinary(held)?;
         Ok(PreparedInitialCell {
             construction: self,
             slot,
@@ -178,19 +256,31 @@ impl<'held> PreparedInitialCell<'held> {
         &self,
         held: &mut TurnAccess<'held>,
         initialized: InitializedCell,
-        admission: Admission,
+        maintenance: Option<Maintenance>,
+        rights: Rights,
     ) -> (Cell, CellPermit) {
-        let rights = match initialized.1 {
-            InitialAccess::ReadWrite => super::Rights::READ_WRITE,
-            InitialAccess::ReadExecute => super::Rights::READ_EXECUTE,
-        };
-        self.slot.publish_preflighted(
+        let (allocation, mapping) = initialized.into_material().into_parts();
+        let cell = self.slot.install_ordinary(
             held,
             self.publication,
-            admission,
-            initialized.into_material(),
+            allocation,
+            mapping.into_retained(),
+            maintenance,
+        );
+        let permit = CellPermit {
+            cell: cell.id(),
+            role: Role::Ordinary,
+            range: full_range(cell.physical()),
             rights,
-        )
+        };
+        (cell, permit)
+    }
+
+    fn initial_rights(initialized: &InitializedCell) -> Rights {
+        match initialized.1 {
+            InitialAccess::ReadWrite => Rights::READ_WRITE,
+            InitialAccess::ReadExecute => Rights::READ_EXECUTE,
+        }
     }
 
     fn assert_material(&self, initialized: &InitializedCell) {
@@ -200,7 +290,8 @@ impl<'held> PreparedInitialCell<'held> {
 
     fn publish_open(self, held: &mut TurnAccess<'held>, initialized: InitializedCell) -> CellId {
         self.assert_material(&initialized);
-        let (cell, permit) = self.publish_material(held, initialized, Admission::Open);
+        let rights = Self::initial_rights(&initialized);
+        let (cell, permit) = self.publish_material(held, initialized, None, rights);
         let original = cell.0;
         self.publish_construction(
             held,
@@ -219,13 +310,7 @@ impl<'held> PreparedInitialCell<'held> {
         initialized: InitializedCell,
     ) -> (Cell, CellPermit) {
         self.assert_material(&initialized);
-        let (cell, permit) = self.slot.publish_preflighted(
-            held,
-            self.publication,
-            Admission::Open,
-            initialized.into_material(),
-            super::Rights::READ,
-        );
+        let (cell, permit) = self.publish_material(held, initialized, None, Rights::READ);
         self.publish_construction(
             held,
             Construction {
@@ -251,8 +336,8 @@ impl<'held> PreparedInitialCell<'held> {
         self.assert_material(&initialized);
         let maintenance = Maintenance::initial(self.id(), control);
         let id = maintenance.id;
-        let (cell, permit) =
-            self.publish_material(held, initialized, Admission::Maintaining(maintenance));
+        let rights = Self::initial_rights(&initialized);
+        let (cell, permit) = self.publish_material(held, initialized, Some(maintenance), rights);
         self.publish_construction(
             held,
             Construction {

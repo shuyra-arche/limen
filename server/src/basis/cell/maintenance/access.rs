@@ -344,7 +344,7 @@ impl CellRef {
 
 /// Every side owns a distinct physical instance. Reject aliasing before a
 /// batch can consume the first preparation or return the first mapping.
-fn check_distinct<const N: usize>(cells: &[CellRef; N]) -> Result<(), Error> {
+pub(in crate::basis) fn check_distinct<const N: usize>(cells: &[CellRef; N]) -> Result<(), Error> {
     for (index, cell) in cells.iter().enumerate() {
         if cells[..index].iter().any(|prior| {
             ptr::eq(prior.slot(), cell.slot()) || prior.physical().overlaps(cell.physical())
