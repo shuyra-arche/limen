@@ -16,7 +16,9 @@ use slot::{Claim, Completion, SlotPosition, State};
 pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,
 };
-pub use slot::{Detached, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner};
+pub use slot::{
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner,
+};
 
 /// Largest value supported by this increment's by-value initializer.
 pub const VALUE_BYTES: usize = 512;

@@ -536,7 +536,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::{sync::mpsc::sync_channel, thread};
 
-    struct Record<'a>(&'a AtomicUsize);
+    struct Record<'a>(&'a AtomicUsize, [u32; 4]);
     impl Drop for Record<'_> {
         fn drop(&mut self) {
             let lock = TurnLock::new(());
@@ -559,7 +559,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     reserved
         .take()
         .unwrap()
-        .initialize(Stable::new(Record(&drops)))
+        .initialize(Stable::new(Record(&drops, [11, 13, 17, 19])))
         .publish(&mut occupied)
         .ok()
         .unwrap();
@@ -572,11 +572,21 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         })
         .unwrap();
     let address = ptr::from_ref(reference.get()).addr();
+    let field_address = reference.get().1[1..].as_ptr().addr();
+    let erased = retain(|| reference.try_retain())
+        .project(|record| &record.1 as &(dyn core::any::Any + Send + Sync));
+    assert!(erased.get().downcast_ref::<u64>().is_none());
+    assert_eq!(erased.get().downcast_ref::<[u32; 4]>().unwrap()[0], 11);
+    drop(erased);
+    let failed = retain(|| reference.try_retain());
+    assert!(std::panic::catch_unwind(|| failed.project::<[u32]>(|_| panic!("no view"))).is_err());
     let mut copies = Vec::new();
     for _ in 0..REFERENCE_LIMIT - 2 {
         copies.push(retain(|| reference.try_retain()));
     }
     assert_eq!(reference.try_retain().err(), Some(Error::References));
+    let projection = reference.project(|record| &record.1[1..]);
+    assert_eq!(projection.try_retain().err(), Some(Error::References));
     copies.clear();
     let detached = original
         .acquire(|original| original.take().unwrap().detach())
@@ -587,8 +597,9 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     thread::scope(|scope| {
         let old = scope.spawn(move || {
             // A holder can still retain while the base is detached.
-            let old = retain(|| reference.try_retain());
-            assert_eq!(ptr::from_ref(old.get()).addr(), address);
+            let old = retain(|| projection.try_retain());
+            assert_eq!(old.get().as_ptr().addr(), field_address);
+            assert_eq!(old.get(), &[13, 17, 19]);
             wait.recv().unwrap();
         });
         let mut work = TurnWorkspace::<2>::new();
@@ -644,7 +655,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     reserved
         .take()
         .unwrap()
-        .initialize(Stable::new(Record(&drops)))
+        .initialize(Stable::new(Record(&drops, [11, 13, 17, 19])))
         .publish(&mut occupied)
         .ok()
         .unwrap();
