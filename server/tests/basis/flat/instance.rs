@@ -1,0 +1,60 @@
+use super::*;
+use std::boxed::Box;
+
+#[test]
+fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
+    std::thread::spawn(|| {
+        crate::metal::processor::executor::local::supply::<4>();
+        let slot = Box::leak(Box::new(
+            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+        ));
+        let first = Box::leak(Box::new(FlatRetirement::new()));
+        let second = Box::leak(Box::new(FlatRetirement::new()));
+        let pages = PageCount::new(1);
+        let granule = PageSize::new(4096).unwrap();
+
+        // A prepared construction is a candidate, not an issued instance.
+        let candidate = slot
+            .prepare_recoverable(
+                pages,
+                granule,
+                false,
+                Box::leak(Box::new(ContentStorage::<1>::new())),
+            )
+            .ok()
+            .unwrap();
+        assert!(slot.state.acquire(|state| state.instance.is_none()).unwrap());
+
+        let (original, _, delete) = slot.publish(pages, granule, first, TurnMode::Fast).unwrap();
+        assert_eq!(candidate.id(), original.id());
+        assert!(matches!(
+            slot.publish(pages, granule, second, TurnMode::Fast),
+            Err(Error::Conflict)
+        ));
+        assert_eq!(original.phase(), Ok(Phase::Open));
+        original.begin_delete(delete, TurnMode::Fast).unwrap();
+        assert_eq!(original.phase(), Ok(Phase::Shutting));
+        assert_eq!(
+            original.advance_retirement(delete, TurnMode::Fast),
+            Ok(None)
+        );
+        assert_eq!(original.phase(), Ok(Phase::Retired));
+        let receipt = delete.receipt().unwrap().unwrap();
+
+        // A new instance does not consume the old independent receipt.
+        let (next, _, next_delete) = slot.publish(pages, granule, second, TurnMode::Fast).unwrap();
+        assert_ne!(next.id(), original.id());
+        assert_eq!(next.id().generation, Generation::next(Some(original.id().generation)).unwrap());
+        assert_eq!(original.phase(), Err(Error::Gone));
+        assert_eq!(delete.receipt(), Ok(Some(receipt)));
+        delete.acknowledge(receipt, TurnMode::Fast).unwrap();
+        assert_eq!(next.phase(), Ok(Phase::Open));
+        next.begin_delete(next_delete, TurnMode::Fast).unwrap();
+        assert_eq!(next.advance_retirement(next_delete, TurnMode::Fast), Ok(None));
+        next_delete
+            .acknowledge(next_delete.receipt().unwrap().unwrap(), TurnMode::Fast)
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+}

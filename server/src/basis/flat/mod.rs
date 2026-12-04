@@ -351,3 +351,7 @@ impl Flat {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/flat/instance.rs"]
+mod tests;

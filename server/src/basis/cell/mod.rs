@@ -323,8 +323,8 @@ pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Righ
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;
 pub use origin::CellOrigin;
-use origin::Construction;
 use construction::OrdinaryPublication;
+use origin::Construction;
 pub mod direct;
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 

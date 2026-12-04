@@ -5,8 +5,8 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    AccessId, Admission, Cell, CellRef, CellSlot, ControlRef, Error, MaintenanceId,
-    OrdinaryMaterial, OrdinaryPublication, OrdinaryRecord, State, TurnAccess,
+    AccessId, Admission, Cell, CellRef, CellSlot, ControlRef, Error, MaintenanceId, OrdinaryMaterial,
+    OrdinaryPublication, OrdinaryRecord, State, TurnAccess,
 };
 use crate::metal::memory::{
     access::treaty::ram::{RetainedRange, RetainedSnapshot},
