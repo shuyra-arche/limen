@@ -78,7 +78,7 @@ impl MaintenanceObservation {
 /// Progress between exception uses. An outstanding use is discovered from its
 /// independent prepaid exception slot and keeps its exact receiver and generation.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum RoundProgress {
+enum RoundProgress {
     Draining { next: usize },
     Synchronizing { after: Option<AccessId> },
     Quiescent { after: Option<AccessId> },
@@ -87,7 +87,7 @@ pub(super) enum RoundProgress {
 pub(super) struct Maintenance {
     pub(super) id: MaintenanceId,
     mode: MaintenanceMode,
-    pub(super) progress: RoundProgress,
+    progress: RoundProgress,
     current: ControlRef,
 }
 
@@ -136,6 +136,27 @@ impl CellSlot {
 }
 
 impl Maintenance {
+    pub(super) fn discovery_position(self) -> Result<usize, Error> {
+        match self.progress {
+            RoundProgress::Draining { next } => Ok(next),
+            _ => Err(Error::Access),
+        }
+    }
+
+    pub(super) fn acknowledge_discovery(&mut self, position: usize) -> Result<(), Error> {
+        let next = self.discovery_position()?;
+        if next > position {
+            return Ok(());
+        }
+        if next != position {
+            return Err(Error::Scope);
+        }
+        self.progress = RoundProgress::Draining {
+            next: next.checked_add(1).expect("bounded AccessStore cursor"),
+        };
+        Ok(())
+    }
+
     pub(super) fn initial(cell: CellId, current: ControlRef) -> Self {
         Self {
             id: MaintenanceId {

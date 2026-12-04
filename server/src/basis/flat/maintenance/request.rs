@@ -31,7 +31,7 @@ pub(in crate::basis::flat) struct Offer {
     successor: ControlObservation,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) enum Control {
     Consented {
         current: ControlObservation,
@@ -53,12 +53,28 @@ impl Control {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) struct Active {
     held: HeldAt,
     cell: CellId,
     round: MaintenanceId,
     pub(in crate::basis::flat) control: Control,
+}
+
+impl Active {
+    pub(super) fn receipt(
+        self,
+        after: Option<AccessId>,
+        result: MaintenanceResult,
+    ) -> MaintenanceReceipt {
+        MaintenanceReceipt {
+            held: self.held,
+            round: self.round,
+            after,
+            result,
+            taken_over: matches!(self.control, Control::TakenOver(_)),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -276,6 +292,7 @@ impl MaintenanceRequestId {
         let request = self
             .original(held)
             .expect("preflighted maintenance request");
+        assert!(matches!(request.phase, Phase::Consented(original) if original == offer));
         request.phase = Phase::Active(Active {
             held: offer.held,
             cell: offer.cell,
@@ -299,6 +316,7 @@ impl MaintenanceRequestId {
             .access(&self.request.0)
             .expect("preflighted maintenance request");
         assert!(matches!(request.phase, Phase::Empty) && request.observers == 0);
+        assert!(matches!(control, Control::Candidate(_) | Control::Delete(_)));
         assert_eq!(Generation::next(request.generation), Some(self.generation));
         request.generation = Some(self.generation);
         request.phase = Phase::Active(Active {
@@ -326,35 +344,32 @@ impl MaintenanceRequestId {
         }
     }
 
-    pub(in crate::basis::flat) fn record_takeover(
+    pub(super) fn record_takeover(
         self,
         held: &mut TurnAccess<'_>,
+        original: Active,
         successor: ControlObservation,
     ) {
         let request = self.original(held).expect("preflighted active request");
         let Phase::Active(active) = &mut request.phase else {
             unreachable!("preflighted active request");
         };
+        assert!(*active == original);
+        assert!(matches!(active.control, Control::Consented { successor: expected, .. } if expected == successor));
         active.control = Control::TakenOver(successor);
     }
 
-    pub(in crate::basis::flat) fn finish(
-        self,
-        held: &mut TurnAccess<'_>,
-        active: Active,
-        after: Option<AccessId>,
-        result: MaintenanceResult,
-    ) {
+    pub(super) fn finish(self, held: &mut TurnAccess<'_>, receipt: MaintenanceReceipt) {
         let request = self
             .original(held)
             .expect("preflighted maintenance request");
-        request.phase = Phase::Done(MaintenanceReceipt {
-            held: active.held,
-            round: active.round,
-            after,
-            result,
-            taken_over: matches!(active.control, Control::TakenOver(_)),
-        });
+        assert!(matches!(
+            request.phase,
+            Phase::Active(active) if active.held == receipt.held
+                && active.round == receipt.round
+                && matches!(active.control, Control::TakenOver(_)) == receipt.taken_over
+        ));
+        request.phase = Phase::Done(receipt);
     }
 
     /// Read the retained decision by its exact request identity. Looking up

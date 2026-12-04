@@ -306,7 +306,7 @@ impl Flat {
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
                     state.holdings.check_replacement([source.held], ranges)?;
-                    let active = self.check_exit(
+                    let exit = self.check_exit(
                         held,
                         source.held,
                         cell,
@@ -314,6 +314,7 @@ impl Flat {
                         source.after,
                         source.request,
                         Some(control::ordinary(source.control.reference())),
+                        super::MaintenanceResult::Converted,
                     )?;
                     let physical_source = source.physical();
                     let inputs =
@@ -321,14 +322,7 @@ impl Flat {
                     let output_slots = conversion::check_outputs(held, outputs)?;
                     let ready = allocator.preflight(held, inputs)?;
 
-                    self.finish_request(
-                        held,
-                        source.held,
-                        source.request,
-                        active,
-                        source.after,
-                        super::MaintenanceResult::Converted,
-                    );
+                    self.finish_request(held, exit);
                     let original = self
                         .locked(held)
                         .expect("original Flat")
@@ -469,9 +463,9 @@ impl Flat {
                     state
                         .holdings
                         .check_replacement(sources.map(|source| source.held), [range])?;
-                    let mut active = [None; N];
+                    let mut exits = [const { None }; N];
                     for (index, source) in sources.iter().enumerate() {
-                        active[index] = Some(self.check_exit(
+                        exits[index] = Some(self.check_exit(
                             held,
                             source.held,
                             cells[index],
@@ -479,6 +473,7 @@ impl Flat {
                             source.after,
                             source.request,
                             Some(control::ordinary(source.control.reference())),
+                            super::MaintenanceResult::Converted,
                         )?);
                     }
                     let witnesses: [_; N] =
@@ -487,15 +482,8 @@ impl Flat {
                     let [slot] = conversion::check_outputs(held, [output])?;
                     let ready = allocator.preflight(held, inputs)?;
 
-                    for (source, active) in sources.iter().zip(active) {
-                        self.finish_request(
-                            held,
-                            source.held,
-                            source.request,
-                            active.expect("preflighted exit"),
-                            source.after,
-                            super::MaintenanceResult::Converted,
-                        );
+                    for exit in exits {
+                        self.finish_request(held, exit.expect("preflighted exit"));
                     }
                     let state = self.locked(held).expect("original Flat");
                     let originals =

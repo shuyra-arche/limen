@@ -212,10 +212,7 @@ impl HoldingIndex {
             serial,
             range,
             cell,
-            maintenance: candidate.map(|request| MaintenanceBinding {
-                request,
-                receiver: None,
-            }),
+            maintenance: candidate.map(MaintenanceBinding::new),
             content: candidate.map(|_| ContentHolding::candidate(at)),
         };
         assert!(self.entries.publish(reservation, holding).is_ok());

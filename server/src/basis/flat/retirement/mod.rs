@@ -134,7 +134,7 @@ impl Flat {
                     };
                 };
                 let binding = binding.ok_or(Error::Conflict)?;
-                let receiver = binding.receiver;
+                let receiver = binding.receiver();
                 if let MaintenancePhase::Accessing { access } = phase {
                     cell.check_maintenance_receiver(
                         held,
@@ -148,7 +148,7 @@ impl Flat {
                 Ok(Some(RetirementMaintenance {
                     held: expected,
                     round,
-                    request: binding.request,
+                    request: binding.request(),
                     phase,
                     receiver,
                 }))
@@ -276,7 +276,7 @@ impl Flat {
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
                 (Some(binding), Some((round, MaintenancePhase::Quiescent { after }))) => {
-                    Ok(Some((binding.request, round, after)))
+                    Ok(Some((binding.request(), round, after)))
                 }
                 (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),
                 _ => Err(Error::Conflict),

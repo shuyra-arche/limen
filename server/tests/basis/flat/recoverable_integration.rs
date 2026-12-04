@@ -656,6 +656,15 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
             .unwrap();
         (ticket, maintenance)
     };
+    if !DELETE {
+        flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
+            .unwrap();
+        assert_eq!(ticket.takeover_recorded(), Ok(true));
+        assert_eq!(
+            flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast),
+            Err(flat::Error::Scope)
+        );
+    }
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
         Ok(MaintenancePhase::Synchronizing { after: None })
@@ -708,10 +717,35 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
         )
         .unwrap();
     } else {
+        // The original grant is still live, but no longer controls this round.
+        // Reject the stale controller without committing content or the exit.
+        assert_eq!(
+            flat.release_content(
+                boundary,
+                ticket,
+                current,
+                release,
+                confirmed.decision,
+                &saved,
+                Fast,
+            ),
+            Err(flat::Error::Scope)
+        );
+        assert_eq!(flat.inspect(held.start), Ok(Some(original)));
+        assert_eq!(
+            ticket.observe(),
+            Ok(MaintenanceRequestState::Active(maintenance))
+        );
+        assert_eq!(
+            flat.inspect_content(authority, confirmed.decision, Fast)
+                .unwrap()
+                .state,
+            ContentState::Prepared
+        );
         flat.release_content(
             boundary,
             ticket,
-            current,
+            successor,
             release,
             confirmed.decision,
             &saved,
@@ -741,6 +775,10 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
         panic!("original release outcome");
     };
     assert_eq!(outcome.result, MaintenanceResult::Released);
+    assert_eq!(outcome.held, held);
+    assert_eq!(outcome.round, maintenance);
+    assert_eq!(outcome.after, boundary.after);
+    assert_eq!(outcome.taken_over, !DELETE);
     ticket.acknowledge(outcome).unwrap();
     if !DELETE {
         flat.begin_delete(delete, Fast).unwrap();

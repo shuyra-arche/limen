@@ -42,8 +42,43 @@ pub use zero::MaintenanceZero;
 
 #[derive(Clone, Copy)]
 pub(super) struct MaintenanceBinding {
-    pub(super) request: MaintenanceRequestId,
-    pub(super) receiver: Option<MaintenanceReceiver>,
+    request: MaintenanceRequestId,
+    receiver: Option<MaintenanceReceiver>,
+}
+
+impl MaintenanceBinding {
+    pub(super) fn new(request: MaintenanceRequestId) -> Self {
+        Self {
+            request,
+            receiver: None,
+        }
+    }
+
+    pub(super) fn request(self) -> MaintenanceRequestId {
+        self.request
+    }
+
+    pub(super) fn receiver(self) -> Option<MaintenanceReceiver> {
+        self.receiver
+    }
+
+    fn attach(&mut self, receiver: MaintenanceReceiver) {
+        assert!(self.receiver.is_none(), "original empty receiver edge");
+        self.receiver = Some(receiver);
+    }
+
+    fn detach(&mut self, receiver: MaintenanceReceiver) {
+        assert!(self.receiver == Some(receiver), "original receiver edge");
+        self.receiver = None;
+    }
+}
+
+/// The checked logical exit of an exact physical boundary. It is consumed
+/// under the same uninterrupted Turn, also for multi-input conversion.
+pub(super) struct PreparedExit<'held> {
+    ticket: MaintenanceRequestId,
+    receipt: MaintenanceReceipt,
+    turn: core::marker::PhantomData<&'held mut ()>,
 }
 
 #[derive(Clone, Copy)]
@@ -182,10 +217,7 @@ impl Flat {
             .original_mut(at)
             .expect("preflighted Holding");
         assert!(original.maintenance.is_none());
-        original.maintenance = Some(MaintenanceBinding {
-            request,
-            receiver: None,
-        });
+        original.maintenance = Some(MaintenanceBinding::new(request));
     }
 
     pub(super) fn begin_consented(
@@ -222,7 +254,9 @@ impl Flat {
         {
             return Err(Error::Scope);
         }
-        Ok(ticket.active(held, at, cell.id(), round)?)
+        let active = ticket.active(held, at, cell.id(), round)?;
+        cell.check_maintenance_control(held, round, active.control.current().physical())?;
+        Ok(active)
     }
 
     pub(super) fn takeover_held(
@@ -242,26 +276,24 @@ impl Flat {
             return Err(Error::Scope);
         }
         cell.takeover_maintenance(held, round, current.physical(), successor.physical())?;
-        ticket.record_takeover(held, successor);
+        ticket.record_takeover(held, active, successor);
         Ok(())
     }
 
-    pub(super) fn check_exit(
+    pub(super) fn check_exit<'held>(
         &self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellRef,
         round: MaintenanceId,
         after: Option<AccessId>,
         ticket: MaintenanceRequestId,
         control: Option<ControlObservation>,
-    ) -> Result<Active, Error> {
+        result: MaintenanceResult,
+    ) -> Result<PreparedExit<'held>, Error> {
         let active = self.active_request(held, at, cell, round, ticket)?;
-        if let Some(control) = control {
-            if active.control.current() != control {
-                return Err(Error::Scope);
-            }
-            cell.check_maintenance_control(held, round, control.physical())?;
+        if control.is_some_and(|current| active.control.current() != current) {
+            return Err(Error::Scope);
         }
         if self
             .locked(held)?
@@ -274,22 +306,23 @@ impl Flat {
             return Err(Error::Conflict);
         }
         cell.check_maintenance_exit(held, round, after)?;
-        Ok(active)
+        Ok(PreparedExit {
+            ticket,
+            receipt: active.receipt(after, result),
+            turn: core::marker::PhantomData,
+        })
     }
 
-    pub(super) fn finish_request(
+    pub(super) fn finish_request<'held>(
         &self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        ticket: MaintenanceRequestId,
-        active: Active,
-        after: Option<AccessId>,
-        result: MaintenanceResult,
+        held: &mut TurnAccess<'held>,
+        exit: PreparedExit<'held>,
     ) {
+        let PreparedExit { ticket, receipt, .. } = exit;
         let original = self
             .locked(held)
             .expect("original Flat locked")
-            .original_mut(at)
+            .original_mut(receipt.held)
             .expect("preflighted Holding");
         let binding = original
             .maintenance
@@ -297,7 +330,7 @@ impl Flat {
             .expect("preflighted maintenance binding");
         assert_eq!(binding.request, ticket);
         assert!(binding.receiver.is_none());
-        ticket.finish(held, active, after, result);
+        ticket.finish(held, receipt);
     }
 
     pub(super) fn finish_maintenance_held(
@@ -311,13 +344,13 @@ impl Flat {
         control: Option<ControlObservation>,
         result: MaintenanceResult,
     ) -> Result<(), Error> {
-        let active = self.check_exit(held, at, cell, round, after, ticket, control)?;
+        let prepared = self.check_exit(held, at, cell, round, after, ticket, control, result)?;
         let exit = match result {
             MaintenanceResult::Opened => MaintenanceExit::Open,
             MaintenanceResult::Released | MaintenanceResult::Converted => MaintenanceExit::Shut,
         };
         cell.finish_maintenance_exit(held, round, after, exit)?;
-        self.finish_request(held, at, ticket, active, after, result);
+        self.finish_request(held, prepared);
         Ok(())
     }
 
