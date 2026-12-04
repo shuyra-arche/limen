@@ -119,7 +119,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     storage
         .state()
         .acquire(|slot| {
-            let index = &slot.branch.children;
+            let index = &slot.node().unwrap().children;
             let first = index
                 .next(&mut 0, super::index::EdgeState::Registered)
                 .unwrap();
@@ -567,7 +567,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
             child_slot
                 .state()
                 .acquire(|slot| {
-                    let original_parent = slot.branch.retirement_parent().unwrap();
+                    let original_parent = slot.node().unwrap().retirement_parent().unwrap();
                     assert_eq!(original_parent.branch.id(), parent.pend_id());
                     assert!(!original_parent.indexed);
                 })

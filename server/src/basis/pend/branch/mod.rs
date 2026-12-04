@@ -1,4 +1,6 @@
-//! Branch admission, immutable ancestry, and indexed revocation work.
+//! Node admission, immutable ancestry, and indexed revocation work.
+
+use core::num::NonZeroUsize;
 
 mod index;
 use index::Index;
@@ -73,7 +75,8 @@ pub(super) enum Ancestry {
     Derived(Parent),
 }
 
-pub(super) struct Branch {
+pub(super) struct Node {
+    holdings: Option<NonZeroUsize>,
     admission: Admission,
     pub(super) ancestry: Ancestry,
     retained_children: usize,
@@ -82,8 +85,9 @@ pub(super) struct Branch {
     schedule: revocation::Schedule,
 }
 
-impl Branch {
-    pub(super) const OPEN: Self = Self {
+impl Node {
+    const OPEN: Self = Self {
+        holdings: Some(NonZeroUsize::MIN),
         admission: Admission::Open,
         ancestry: Ancestry::Private,
         retained_children: 0,
@@ -94,6 +98,22 @@ impl Branch {
 
     pub(super) fn check_open(&self) -> Result<(), Error> {
         self.admission.check_open()
+    }
+
+    pub(super) fn holding_count(&self) -> usize {
+        self.holdings.map_or(0, NonZeroUsize::get)
+    }
+
+    pub(super) fn share(&mut self) -> Result<(), Error> {
+        let count = self.holdings.ok_or(Error::Exhausted)?;
+        self.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
+        Ok(())
+    }
+
+    pub(super) fn consume(&mut self) -> Result<(), Error> {
+        let count = self.holdings.ok_or(Error::Exhausted)?;
+        self.holdings = NonZeroUsize::new(count.get() - 1);
+        Ok(())
     }
 
     pub(super) fn with_parent(parent: Option<Parent>) -> Self {
@@ -178,7 +198,7 @@ impl PendLocator {
         Ok(Sweep(self))
     }
 
-    pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Branch, Error> {
+    pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Node, Error> {
         self.storage.branch(held, self.generation)
     }
 

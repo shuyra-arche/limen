@@ -10,12 +10,13 @@ pub(super) enum EdgeState {
 pub(super) struct Edge<T> {
     pub(super) ordinal: u64,
     pub(super) value: T,
-    state: EdgeState,
 }
 
 pub(super) struct Index<T, const N: usize> {
     last: u64,
     edges: [Option<Edge<T>>; N],
+    // Keep the per-position handoff tags adjacent so each edge avoids word padding.
+    states: [EdgeState; N],
 }
 
 pub(super) struct Position {
@@ -28,6 +29,7 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         Self {
             last: 0,
             edges: [None; N],
+            states: [EdgeState::Registered; N],
         }
     }
 
@@ -64,38 +66,35 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         assert!(self.edges[position.index].is_none());
         assert_eq!(self.last.checked_add(1), Some(position.ordinal));
         self.last = position.ordinal;
+        self.states[position.index] = EdgeState::Registered;
         self.edges[position.index] = Some(Edge {
             ordinal: self.last,
             value,
-            state: EdgeState::Registered,
         });
         self.last
     }
 
+    fn position(&self, ordinal: u64, value: T) -> Option<usize> {
+        self.edges.iter().position(|slot| {
+            slot.is_some_and(|edge| edge.ordinal == ordinal && edge.value == value)
+        })
+    }
+
     pub(super) fn contains(&self, ordinal: u64, value: T) -> bool {
-        self.edges
-            .iter()
-            .flatten()
-            .any(|edge| edge.ordinal == ordinal && edge.value == value)
+        self.position(ordinal, value).is_some()
     }
 
     pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
-        self.edges
-            .iter()
-            .flatten()
-            .find(|edge| edge.ordinal == ordinal && edge.value == value)
-            .map(|edge| edge.state)
+        self.position(ordinal, value)
+            .map(|index| self.states[index])
     }
 
     pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
-        let edge = self
-            .edges
-            .iter_mut()
-            .flatten()
-            .find(|edge| edge.ordinal == ordinal && edge.value == value)
+        let index = self
+            .position(ordinal, value)
             .expect("validated original edge under the same Turn");
-        assert!(edge.state == EdgeState::Registered);
-        edge.state = EdgeState::HandedOff;
+        assert!(self.states[index] == EdgeState::Registered);
+        self.states[index] = EdgeState::HandedOff;
     }
 
     pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> bool {
@@ -115,8 +114,9 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         let edge = self
             .edges
             .iter()
-            .flatten()
-            .filter(|edge| edge.state == state)
+            .zip(&self.states)
+            .filter(|(_, phase)| **phase == state)
+            .filter_map(|(edge, _)| edge.as_ref())
             .min_by_key(|edge| (edge.ordinal <= *cursor, edge.ordinal))
             .copied()?;
         *cursor = edge.ordinal;

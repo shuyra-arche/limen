@@ -2,35 +2,35 @@
 
 use crate::metal::identity::treaty::Generation;
 
-use super::{Admission, Error, Pend};
+use super::{Admission, Error};
 
 /// The shared gate and ledger for a compact, resident single holding.
 /// The original resource owner serializes changes to both in its Turn.
 pub(crate) struct LeafAuthorization<Permit> {
-    pend: Pend<Permit>,
+    permit: Option<Permit>,
     admission: Admission,
 }
 
 impl<Permit: Copy> LeafAuthorization<Permit> {
     pub(crate) fn held(permit: Permit) -> Self {
         Self {
-            pend: Pend::held(permit),
+            permit: Some(permit),
             admission: Admission::Open,
         }
     }
 
     pub(super) fn is_held(&self) -> bool {
-        self.pend.is_held()
+        self.permit.is_some()
     }
 
     pub(crate) fn resolve(&self) -> Result<Permit, Error> {
-        let permit = self.pend.resolve()?;
+        let permit = self.permit.ok_or(Error::Exhausted)?;
         self.admission.check_open()?;
         Ok(permit)
     }
 
     pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
-        self.pend.consume()
+        self.permit.take().ok_or(Error::Exhausted)
     }
 
     pub(crate) fn shut(&mut self) {

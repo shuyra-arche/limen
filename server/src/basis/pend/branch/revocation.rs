@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use super::index::EdgeState;
-use super::{Admission, Branch, Error, MAX_DEPTH, PendLocator, Sweep, index};
+use super::{Admission, Error, MAX_DEPTH, Node, PendLocator, Sweep, index};
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -226,7 +226,7 @@ enum Candidate {
     Settled,
 }
 
-impl Branch {
+impl Node {
     fn select(&mut self) -> Candidate {
         for _ in 0..3 {
             let lane = self.schedule.lane;

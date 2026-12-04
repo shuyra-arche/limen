@@ -3,7 +3,6 @@
 use core::any::TypeId;
 use core::{
     any::Any,
-    num::NonZeroUsize,
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -16,7 +15,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Ancestry, Branch},
+    branch::{Ancestry, Node},
     holding::{HoldingOwner, HoldingPosition},
     reference::RecordObservation,
 };
@@ -39,60 +38,39 @@ impl Admission {
     }
 }
 
-enum HoldingState {
-    Held(NonZeroUsize),
-    Exhausted,
-}
-
-/// Typed authorization ledger supplied by a resident position or its
-/// original Pool. Only a domain issuer may publish a value.
+/// One typed authorization record. Its common node and domain authority are
+/// constructed and reclaimed together in the original supplier's storage.
 pub struct Pend<Permit> {
+    node: Node,
     permit: Permit,
-    holding: HoldingState,
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    pub(super) fn held(permit: Permit) -> Self {
+    fn new(permit: Permit, parent: Option<branch::Parent>) -> Self {
         Self {
+            node: Node::with_parent(parent),
             permit,
-            holding: HoldingState::Held(NonZeroUsize::MIN),
         }
     }
 
     pub(super) fn is_held(&self) -> bool {
-        self.holding_count() != 0
-    }
-
-    pub(super) fn holding_count(&self) -> usize {
-        match self.holding {
-            HoldingState::Held(count) => count.get(),
-            HoldingState::Exhausted => 0,
-        }
+        self.node.holding_count() != 0
     }
 
     pub(super) fn resolve(&self) -> Result<Permit, Error> {
-        if !self.is_held() {
-            return Err(Error::Exhausted);
+        if self.is_held() {
+            Ok(self.permit)
+        } else {
+            Err(Error::Exhausted)
         }
-        Ok(self.permit)
     }
 
     pub(super) fn share(&mut self) -> Result<(), Error> {
-        let HoldingState::Held(count) = self.holding else {
-            return Err(Error::Exhausted);
-        };
-        self.holding = HoldingState::Held(count.checked_add(1).ok_or(Error::Capacity)?);
-        Ok(())
+        self.node.share()
     }
 
     pub(super) fn consume(&mut self) -> Result<Permit, Error> {
-        let HoldingState::Held(count) = self.holding else {
-            return Err(Error::Exhausted);
-        };
-        self.holding = match NonZeroUsize::new(count.get() - 1) {
-            Some(remaining) => HoldingState::Held(remaining),
-            None => HoldingState::Exhausted,
-        };
+        self.node.consume()?;
         Ok(self.permit)
     }
 }
@@ -163,7 +141,7 @@ pub(super) trait PendStorage: Any + Sync {
         &'static self,
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
-    ) -> Result<&'a mut Branch, Error>;
+    ) -> Result<&'a mut Node, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error>;
     fn references(&self) -> &AtomicUsize;
@@ -188,29 +166,26 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         &'static self,
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
-    ) -> Result<&'a mut Branch, Error> {
+    ) -> Result<&'a mut Node, Error> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        slot.pend(generation)?;
-        Ok(&mut slot.branch)
+        Ok(&mut slot.pend_mut(generation)?.node)
     }
 
     fn is_shut(&self, generation: Generation) -> Result<bool, Error> {
-        self.state.acquire(|slot| {
-            slot.pend(generation)?;
-            Ok(slot.branch.check_open().is_err())
-        })?
+        self.state
+            .acquire(|slot| Ok(slot.pend(generation)?.node.check_open().is_err()))?
     }
 
     fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error> {
         self.state.acquire(|slot| {
             let ledger = slot.pend(generation)?;
             if let Probe::Grant { require_holding } = probe {
-                slot.branch.check_open()?;
+                ledger.node.check_open()?;
                 if require_holding && !ledger.is_held() {
                     return Err(Error::Exhausted);
                 }
             }
-            Ok(slot.branch.ancestry)
+            Ok(ledger.node.ancestry)
         })?
     }
 
@@ -220,9 +195,10 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
 
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error> {
         self.state.acquire(|slot| {
+            let node = &slot.pend(generation)?.node;
             Ok(RecordObservation {
-                holdings: slot.pend(generation)?.holding_count(),
-                revoked: slot.branch.check_open() == Err(Error::Revoked),
+                holdings: node.holding_count(),
+                revoked: node.check_open() == Err(Error::Revoked),
             })
         })?
     }
@@ -339,10 +315,13 @@ pub(super) struct Slot<Permit: 'static, Placement> {
     pub(super) placement: Placement,
     generation: Option<Generation>,
     ledger: Ledger<Permit>,
-    pub(super) branch: Branch,
 }
 
 impl<Permit: Copy, Placement> Slot<Permit, Placement> {
+    pub(super) fn node(&self) -> Option<&Node> {
+        self.ledger.get().map(|record| &record.node)
+    }
+
     fn pend(&self, generation: Generation) -> Result<&Pend<Permit>, Error> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
@@ -358,10 +337,11 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
     }
 
     fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
-        if self.pend(generation)?.is_held() {
+        let node = &self.pend(generation)?.node;
+        if node.holding_count() != 0 {
             return Err(Error::Installed);
         }
-        if references != 0 || !self.branch.can_reclaim() {
+        if references != 0 || !node.can_reclaim() {
             return Err(Error::References);
         }
         Ok(())
@@ -369,12 +349,12 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
 
     fn next_record(&self, references: usize) -> Result<Generation, Error> {
         if let Some(generation) = self.generation {
-            if self.ledger.get().is_some() {
+            if let Some(node) = self.node() {
                 self.ready_to_reclaim(generation, references)?;
                 if matches!(self.ledger, Ledger::Pooled { .. }) {
                     return Err(Error::Installed);
                 }
-                if self.branch.parent().is_some() || self.branch.origin().is_some() {
+                if node.parent().is_some() || node.origin().is_some() {
                     return Err(Error::References);
                 }
             }
@@ -383,8 +363,8 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
     }
 }
 
-/// A permanent generation and branch anchor. Only the typed ledger is
-/// charged to the original Pool when pooled storage is selected.
+/// Generation and placement storage. A supplied pool owns the complete
+/// typed Pend, including its ancestry, holdings and revocation indices.
 pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     borrows: AtomicUsize,
@@ -431,7 +411,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 placement,
                 generation: None,
                 ledger: Ledger::Resident(None),
-                branch: Branch::OPEN,
             }),
             borrows: AtomicUsize::new(0),
             pool: None,
@@ -450,7 +429,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     record: None,
                     preparing: None,
                 },
-                branch: Branch::OPEN,
             }),
             borrows: AtomicUsize::new(0),
             pool: Some(pool),
@@ -502,7 +480,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             let prepared = preparing
                 .take()
                 .expect("original reservation")
-                .initialize(Pend::held(permit));
+                .initialize(Pend::new(permit, parent));
             assert!(
                 prepared
                     .publish_held(held, &self.state, |slot| {
@@ -516,15 +494,14 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         let slot = held.access(&self.state).expect("protected record");
         match &mut slot.ledger {
-            Ledger::Resident(record) => *record = Some(Pend::held(permit)),
+            Ledger::Resident(record) => *record = Some(Pend::new(permit, parent)),
             Ledger::Pooled { .. } => {}
         }
         slot.generation = Some(generation);
-        slot.branch = Branch::with_parent(parent);
         Ok(PendLocator {
             storage: self,
             generation,
-            depth: slot.branch.depth(),
+            depth: slot.node().expect("published Pend").depth(),
         })
     }
 
@@ -541,7 +518,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let generation = original.generation;
         let parent = self.state.acquire(|state| {
             state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
-            Ok::<_, Error>(state.branch.parent())
+            Ok::<_, Error>(state.pend(generation)?.node.parent())
         })??;
         self.reclaim_generation(generation, parent, mode)
     }
@@ -552,7 +529,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Permit: Send,
     {
         let generation = self.state.acquire(|slot| {
-            if slot.branch.origin().is_none() {
+            if slot.node().and_then(Node::origin).is_none() {
                 return Err(Error::Receiver);
             }
             slot.generation.ok_or(Error::Receiver)
@@ -590,7 +567,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Permit: Send,
     {
         let pending = self.state.acquire(|slot| {
-            let Some(parent) = slot.branch.detached_parent() else {
+            let Some(parent) = slot.node().and_then(Node::detached_parent) else {
                 return Ok(None);
             };
             let generation = slot.generation.expect("detached child generation");
@@ -639,16 +616,17 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     {
         let state = held.access(&self.state).ok_or(Error::Protection)?;
         state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
-        if state.branch.parent() != parent {
+        let node = &state.pend(generation)?.node;
+        if node.parent() != parent {
             return Err(Error::Receiver);
         }
         let target = PendLocator {
             storage: self,
             generation,
-            depth: state.branch.depth(),
+            depth: node.depth(),
         };
-        let origin = state.branch.origin();
-        let parent = state.branch.retirement_parent();
+        let origin = node.origin();
+        let parent = node.retirement_parent();
         if let Some(origin) = origin {
             origin.check_reclaim(held)?;
         }
@@ -677,8 +655,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         if let Some(origin) = origin {
             origin.release_root(held, target);
         }
-        let state = held.access(&self.state).expect("original protected record");
-        state.branch = Branch::OPEN;
         Ok(())
     }
 }
@@ -769,13 +745,16 @@ impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Place
             let Some(generation) = state.generation else {
                 return Ok(None);
             };
-            if state.ledger.get().is_none() || state.branch.check_open().is_ok() {
+            let Some(node) = state.node() else {
+                return Ok(None);
+            };
+            if node.check_open().is_ok() {
                 return Ok(None);
             }
             Ok(Some(Sweep(PendLocator {
                 storage: self,
                 generation,
-                depth: state.branch.depth(),
+                depth: node.depth(),
             })))
         })?
     }
