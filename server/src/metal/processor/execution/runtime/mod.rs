@@ -1,5 +1,7 @@
 //! Installed runtime entry, original capture and common return relation.
 
+use core::ops::Range;
+
 mod capture;
 mod installation;
 pub(crate) use capture::{Capture, Handler};
