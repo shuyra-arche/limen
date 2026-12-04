@@ -10,8 +10,8 @@ use crate::{
 #[cfg(limen_target)]
 use super::LocalHandle;
 use super::{
-    Audience, CageOwner, CageReceipts, CageRef, Error, LocalReceive, Material, ReceiveState, Shape,
-    State,
+    Audience, CageOwner, CageReceipts, CageRef, Error, LocalReceive, ReceiveState, Received,
+    Reservation, Shape, State,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,24 +40,11 @@ impl From<CopyReceive> for LocalReceive {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::basis::cage) struct CopyBytes {
-    target: CopyTarget,
-    bytes: Option<Bytes>,
-}
-
-impl CopyBytes {
-    pub(super) fn same_receiver(self, other: Self) -> bool {
-        self.target == other.target
-    }
-}
-
 #[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(in crate::basis::cage) struct PayloadPositions {
     pub(super) target: CopyTarget,
     pub(super) handles: [LocalHandle; 2],
-    pub(super) result: Option<PayloadRef>,
 }
 
 #[cfg(limen_target)]
@@ -78,10 +65,7 @@ impl PayloadResult {
 impl CopyReceive {
     fn shape(self) -> Shape {
         match self.kind {
-            Kind::Bytes => Shape::Bytes(CopyBytes {
-                target: self.target,
-                bytes: None,
-            }),
+            Kind::Bytes => Shape::Bytes(self.target),
             #[cfg(limen_target)]
             Kind::Payload => Shape::Payload(self.target),
         }
@@ -108,10 +92,7 @@ impl CageOwner {
 
     fn reserve_copy(&self, target: CopyTarget, kind: Kind) -> Result<CopyReceive, Error> {
         let shape = match kind {
-            Kind::Bytes => Shape::Bytes(CopyBytes {
-                target,
-                bytes: None,
-            }),
+            Kind::Bytes => Shape::Bytes(target),
             #[cfg(limen_target)]
             Kind::Payload => Shape::Payload(target),
         };
@@ -140,7 +121,7 @@ impl CageReceipts {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Material::Bytes(result)) => Ok(result.bytes),
+            Some(Received::Bytes { bytes, .. }) => Ok(Some(bytes)),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
@@ -152,20 +133,13 @@ impl CageReceipts {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Material::Payload(group)) => {
-                let [select, read] = group.handles;
-                Ok(Some(PayloadResult {
-                    select,
-                    read,
-                    original: group.result.expect("delivered payload"),
-                }))
-            }
+            Some(Received::Payload { result, .. }) => Ok(Some(result)),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
     }
 
-    fn copy_result(&self, receive: CopyReceive) -> Result<Option<Material>, Error> {
+    fn copy_result(&self, receive: CopyReceive) -> Result<Option<Received>, Error> {
         let reference = self.0;
         if reference.id() != receive.receipt.cage {
             return Err(Error::StaleReceive);
@@ -208,21 +182,20 @@ impl CopyDelivery {
         Ok(())
     }
 
-    fn original(self, state: &mut State) -> Result<Material, Error> {
+    fn original(self, state: &mut State) -> Result<Reservation, Error> {
         let original = state.delivery_destination(self.receive.receipt)?;
-        self.receive.shape().check(original)?;
+        self.receive.shape().check(original.shape())?;
         Ok(original)
     }
 
     pub(crate) fn publish_bytes(self, held: &mut TurnAccess<'_>, bytes: Bytes) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
-        let material = CopyBytes {
-            target: self.receive.target,
-            bytes: Some(bytes),
-        };
         *state
             .receive(self.receive.receipt)
-            .expect("original Bytes receipt") = ReceiveState::Delivered(Material::Bytes(material));
+            .expect("original Bytes receipt") = ReceiveState::Delivered(Received::Bytes {
+            target: self.receive.target,
+            bytes,
+        });
     }
 
     #[cfg(limen_target)]
@@ -231,7 +204,7 @@ impl CopyDelivery {
         held: &mut TurnAccess<'_>,
     ) -> Result<[Installation; 2], Error> {
         let state = self.cage.locked(held)?;
-        let Material::Payload(group) = self.original(state)? else {
+        let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);
         };
         let [a, b] = group.handles;
@@ -244,14 +217,20 @@ impl CopyDelivery {
     #[cfg(limen_target)]
     pub(in crate::basis) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
-        let Material::Payload(mut original) = self.original(state).expect("preflighted receive")
+        let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {
             unreachable!("preflighted Payload positions");
         };
-        original.result = Some(payload);
+        let [select, read] = original.handles;
         *state
             .receive(self.receive.receipt)
-            .expect("original Payload receipt") =
-            ReceiveState::Delivered(Material::Payload(original));
+            .expect("original Payload receipt") = ReceiveState::Delivered(Received::Payload {
+            target: original.target,
+            result: PayloadResult {
+                select,
+                read,
+                original: payload,
+            },
+        });
     }
 }

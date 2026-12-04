@@ -199,3 +199,36 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
         b"OK"
     );
 }
+
+#[test]
+fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation() {
+    let queue = resident(Queue::<1>::new());
+    let limits = Limits {
+        message_bytes: 4,
+        queued_bytes: 4,
+    };
+    let owner = queue.create(limits).unwrap();
+    let id = owner.id();
+    let (permit, _) = owner
+        .issue(Rights::ALL, resident(DirectSlot::new()), Slow)
+        .unwrap();
+
+    queue.delete(id, permit, Slow).unwrap();
+    queue.delete(id, permit, Slow).unwrap();
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueStatus::Shutting));
+    assert_eq!(queue.reserve(id, permit, 4, Slow), Err(Error::Shutting));
+    assert!(matches!(queue.create(limits), Err(Error::Conflict)));
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
+
+    let replacement = queue.create(limits).unwrap();
+    assert_ne!(replacement.id(), id);
+    assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
+    let (current, _) = replacement
+        .issue(Rights::ALL, resident(DirectSlot::new()), Slow)
+        .unwrap();
+    assert_eq!(
+        queue.peek(replacement.id(), current, Slow),
+        Ok(QueueStatus::Empty)
+    );
+}

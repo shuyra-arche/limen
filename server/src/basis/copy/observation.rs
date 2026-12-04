@@ -1,6 +1,6 @@
 //! FIFO head and reservation capacity under the original queue Turn.
 
-use core::ptr;
+use core::{num::NonZeroUsize, ptr};
 
 use crate::{
     basis::sign::{ObservationOwner, Tocks, WaitOutcome},
@@ -9,7 +9,7 @@ use crate::{
 
 use super::{
     Error, Queue, QueueId,
-    queue::{Entry, State},
+    queue::{Entry, Observers, State},
 };
 
 /// Prepaid local Tocks for one resident queue at a time. Its capacity is
@@ -105,7 +105,8 @@ impl<const N: usize> Queue<N> {
         let state = self.locked(held, id)?;
         if state
             .observers
-            .is_some_and(|(original, _)| original != owner)
+            .as_ref()
+            .is_some_and(|observers| observers.owner != owner)
         {
             return Err(Error::Busy);
         }
@@ -116,18 +117,30 @@ impl<const N: usize> Queue<N> {
     /// this queue generation. All readiness remains in the actual FIFO.
     pub(crate) fn retain_observation(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         let state = self.locked(held, id).expect("preflighted Copy queue");
-        let (original, count) = state.observers.get_or_insert((owner, 0));
-        assert_eq!(*original, owner);
-        *count += 1;
+        match &mut state.observers {
+            Some(observers) => {
+                assert_eq!(observers.owner, owner);
+                observers.retained = observers
+                    .retained
+                    .checked_add(1)
+                    .expect("bounded observer positions");
+            }
+            vacant @ None => {
+                *vacant = Some(Observers {
+                    owner,
+                    retained: NonZeroUsize::MIN,
+                });
+            }
+        }
     }
 
     pub(crate) fn release_observation(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         let state = self.locked(held, id).expect("retained Copy queue");
-        let (original, count) = state.observers.as_mut().expect("original observations");
-        assert_eq!(*original, owner);
-        *count -= 1;
-        if *count == 0 {
-            state.observers = None;
+        let observers = state.observers.as_mut().expect("original observations");
+        assert_eq!(observers.owner, owner);
+        match NonZeroUsize::new(observers.retained.get() - 1) {
+            Some(retained) => observers.retained = retained,
+            None => state.observers = None,
         }
     }
 }

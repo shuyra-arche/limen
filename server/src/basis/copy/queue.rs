@@ -61,17 +61,36 @@ pub(super) struct Position {
     pub(super) entry: Entry,
 }
 
+#[derive(Clone, Copy)]
+enum Phase {
+    Vacant {
+        previous: Option<Generation>,
+    },
+    Open {
+        generation: Generation,
+        limits: Limits,
+    },
+    Closing {
+        generation: Generation,
+    },
+    Exhausted,
+}
+
+#[cfg(limen_target)]
+pub(super) struct Observers {
+    pub(super) owner: usize,
+    pub(super) retained: core::num::NonZeroUsize,
+}
+
 pub(super) struct State<const N: usize> {
-    generation: Option<Generation>,
-    limits: Option<Limits>,
-    closing: bool,
+    phase: Phase,
     positions: [Position; N],
     order: [usize; N],
     len: usize,
     bytes: usize,
     scan: usize,
     #[cfg(limen_target)]
-    pub(super) observers: Option<(usize, usize)>,
+    pub(super) observers: Option<Observers>,
 }
 
 pub struct Queue<const N: usize>(pub(super) TurnLock<State<N>>);
@@ -85,9 +104,7 @@ pub struct QueueOwner<const N: usize> {
 impl<const N: usize> Queue<N> {
     pub const fn new() -> Self {
         Self(TurnLock::new(State {
-            generation: None,
-            limits: None,
-            closing: false,
+            phase: Phase::Vacant { previous: None },
             positions: [const {
                 Position {
                     generation: None,
@@ -113,13 +130,13 @@ impl<const N: usize> Queue<N> {
             return Err(Error::Capacity);
         }
         self.0.acquire(|state| {
-            if state.limits.is_some() {
-                return Err(Error::Conflict);
-            }
-            let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-            state.generation = Some(generation);
-            state.limits = Some(limits);
-            state.closing = false;
+            let previous = match state.phase {
+                Phase::Vacant { previous } => previous,
+                Phase::Exhausted => return Err(Error::Exhausted),
+                Phase::Open { .. } | Phase::Closing { .. } => return Err(Error::Conflict),
+            };
+            let generation = Generation::next(previous).ok_or(Error::Exhausted)?;
+            state.phase = Phase::Open { generation, limits };
             state.scan = 0;
             Ok(QueueOwner {
                 queue: self,
@@ -142,7 +159,7 @@ impl<const N: usize> Queue<N> {
     }
 
     pub(super) fn check(&self, state: &State<N>, id: QueueId) -> Result<(), Error> {
-        if !self.owns(id) || state.generation != Some(id.generation) || state.limits.is_none() {
+        if !self.owns(id) || state.generation() != Some(id.generation) {
             return Err(Error::Gone);
         }
         Ok(())
@@ -290,7 +307,7 @@ impl<const N: usize> Queue<N> {
         mode: TurnMode,
     ) -> Result<QueueStatus, Error> {
         self.with_right(id, permit, Rights::PEEK, mode, |state| {
-            if state.closing {
+            if state.closing() {
                 return Ok(QueueStatus::Shutting);
             }
             let Some(key) = state.front(id) else {
@@ -316,7 +333,7 @@ impl<const N: usize> Queue<N> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.with_right(id, permit, Rights::DELETE, mode, |state| {
-            state.closing = true;
+            state.close();
             Ok(())
         })
     }
@@ -389,15 +406,31 @@ impl<const N: usize> State<N> {
         Ok(position)
     }
 
-    pub(super) fn open(&self) -> Result<Limits, Error> {
-        if self.closing {
-            return Err(Error::Shutting);
+    fn generation(&self) -> Option<Generation> {
+        match self.phase {
+            Phase::Open { generation, .. } | Phase::Closing { generation } => Some(generation),
+            Phase::Vacant { .. } | Phase::Exhausted => None,
         }
-        self.limits.ok_or(Error::Gone)
+    }
+
+    pub(super) fn open(&self) -> Result<Limits, Error> {
+        match self.phase {
+            Phase::Open { limits, .. } => Ok(limits),
+            Phase::Closing { .. } => Err(Error::Shutting),
+            Phase::Vacant { .. } | Phase::Exhausted => Err(Error::Gone),
+        }
     }
 
     pub(super) fn closing(&self) -> bool {
-        self.closing
+        matches!(self.phase, Phase::Closing { .. })
+    }
+
+    fn close(&mut self) {
+        match self.phase {
+            Phase::Open { generation, .. } => self.phase = Phase::Closing { generation },
+            Phase::Closing { .. } => {}
+            Phase::Vacant { .. } | Phase::Exhausted => unreachable!("live queue"),
+        }
     }
 
     pub(super) fn has_observations(&self) -> bool {
@@ -408,8 +441,17 @@ impl<const N: usize> State<N> {
     }
 
     pub(super) fn retire(&mut self) {
-        assert!(self.closing && self.len == 0 && self.bytes == 0 && !self.has_observations());
-        self.limits = None;
+        let Phase::Closing { generation } = self.phase else {
+            unreachable!("closing queue");
+        };
+        assert!(self.len == 0 && self.bytes == 0 && !self.has_observations());
+        self.phase = if Generation::next(Some(generation)).is_some() {
+            Phase::Vacant {
+                previous: Some(generation),
+            }
+        } else {
+            Phase::Exhausted
+        };
     }
 
     pub(super) fn front(&self, id: QueueId) -> Option<Key<QueueId>> {
