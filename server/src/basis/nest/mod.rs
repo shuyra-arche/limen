@@ -24,6 +24,7 @@ pub(crate) use address::MappingSource;
 use address::Address;
 pub(crate) mod projection;
 pub(crate) mod recovery;
+use recovery::RecoveryState;
 pub use recovery::{FaultNotice, delivery};
 pub use recovery::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,

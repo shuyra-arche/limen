@@ -354,7 +354,7 @@ impl Custody<'_, '_> {
             return Err(Error::Busy);
         }
         let has_source = self.locator().state().acquire(|state| {
-            Ok::<_, Error>(state.recovery.iter().flatten().any(|r| r.id == id))
+            Ok::<_, Error>(state.has_recovery_source(id))
         })??;
         if has_source {
             self.binding().settle_recovery_source(id, TurnMode::Slow)?;

@@ -1086,7 +1086,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
-        let original = binding.state().acquire(|s| s.request(attempt).copied())??;
+        let original = binding.state().acquire(|s| s.request_snapshot(attempt))??;
         if original.terms.context != binding.context() {
             return Err(Error::Scope);
         }

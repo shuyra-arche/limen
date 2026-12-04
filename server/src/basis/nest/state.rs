@@ -10,8 +10,7 @@ pub struct Nest {
 
 pub(crate) struct State {
     pub(super) address: Address,
-    pub(crate) recovery: &'static mut [Option<recovery::Recovery>],
-    pub(crate) requests: &'static mut [recovery::request::Entry],
+    pub(super) recovery: RecoveryState,
     pub(crate) generation: Option<Generation>,
     pub(crate) record: Option<Record>,
     pub(super) contexts: Contexts,
@@ -88,8 +87,7 @@ impl Nest {
         Ok(Self {
             state: TurnLock::new(State {
                 address,
-                recovery: &mut [],
-                requests: &mut [],
+                recovery: RecoveryState::new(),
                 generation: None,
                 record: None,
                 contexts,

@@ -226,7 +226,7 @@ impl Nest {
 }
 impl super::super::super::State {
     fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery, Error> {
-        self.recovery
+        self.recovery.sources
             .iter_mut()
             .flatten()
             .find(|r| r.id == id)

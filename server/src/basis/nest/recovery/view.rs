@@ -161,7 +161,7 @@ impl super::super::State {
         crate::basis::flat::HeldAt,
         crate::basis::flat::ContentPublication,
     )> {
-        self.requests.iter().find_map(|e| {
+        self.recovery.requests.iter().find_map(|e| {
             e.origin
                 .filter(|v| v.0 == mapping)
                 .map(|(_, at, publication)| (at, publication))

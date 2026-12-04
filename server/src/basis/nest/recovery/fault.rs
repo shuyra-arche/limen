@@ -25,7 +25,7 @@ impl ContextRef {
     ) -> Result<FaultCandidate, Error> {
         self.state().acquire(|state| {
             let (source, span) = state
-                .recovery
+                .recovery.sources
                 .iter()
                 .flatten()
                 .find_map(|source| {

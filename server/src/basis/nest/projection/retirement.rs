@@ -119,13 +119,7 @@ impl NestLocator {
             finish(view.projection, &mut cell)?;
             state.unlink_projection(id);
             if last {
-                if let Some(record) = state
-                    .requests
-                    .iter_mut()
-                    .find(|e| e.origin.is_some_and(|v| v.0 == mapping_id))
-                {
-                    record.origin = None;
-                }
+                state.settle_mapping_origin(mapping_id);
                 state.address.mappings.settle(mapping_id);
             }
             for grant in grants.into_iter().flatten() {
