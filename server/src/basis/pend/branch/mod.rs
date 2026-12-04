@@ -15,7 +15,9 @@ mod revocation;
 pub(crate) use revocation::Discovery;
 #[cfg(limen_target)]
 pub(crate) use revocation::PreparedUse;
-pub(crate) use revocation::{Registration, UseTarget};
+#[cfg(any(limen_target, test))]
+pub(crate) use revocation::Registration;
+pub(crate) use revocation::UseTarget;
 #[cfg(limen_target)]
 mod observation;
 #[cfg(limen_target)]

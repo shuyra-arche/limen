@@ -269,11 +269,14 @@ impl<'a> Stopped<'a> {
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             room.check_unfunded(self.occupancy)?;
-            let tock = deadlines
+            let registration = deadlines
                 .arm(self.occupancy, state.deadline)
                 .map_err(|_| Error::Capacity)?;
-            if let Err(e) = room.request_leave(self.occupancy, LeaveDestination::Wait(tock)) {
-                deadlines.unarm(tock, self.occupancy).expect("just armed");
+            if let Err(e) = room.request_leave(self.occupancy, LeaveDestination::Wait(registration))
+            {
+                deadlines
+                    .unarm(registration, self.occupancy)
+                    .expect("just armed");
                 return Err(e.into());
             }
             room.vacate(receipt).expect("original fault receipt");
@@ -283,7 +286,7 @@ impl<'a> Stopped<'a> {
                 .expect("original Unit")
                 .step = FaultStep::Armed(FaultWait {
                 notice,
-                tock,
+                registration,
                 report: self.report,
             });
             local.settle(receipt);

@@ -18,7 +18,7 @@ use limen_server::{
 };
 
 type Grant = HoldingAccess<ContextPermit>;
-static SET: WaitSet<1, 1, 0, 0, 0> = WaitSet::new();
+static SET: WaitSet<1, 1> = WaitSet::new();
 static PARKED: TurnLock<Option<Occupancy>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<Arm>> = TurnLock::new(None);
 

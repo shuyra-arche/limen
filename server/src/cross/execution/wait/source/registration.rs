@@ -2,11 +2,10 @@
 
 use crate::{
     basis::{
-        copy::{CopyWaits, Queue, QueueId},
+        copy::QueueId,
         nest::mapping::projection::ProjectionAdmission,
         pend::{self, PreparedUse, Registration, ShutBranch, ShutObservation, UseTarget},
-        room::Occupancy,
-        sign::{Member, ObservationId, ObservationOwner, Tick, Tocks, WaitOutcome},
+        sign::{Member, RegistrationId, WaitOutcome},
         unit::{Observation, UnitId},
     },
     metal::{
@@ -15,24 +14,23 @@ use crate::{
     },
 };
 
-use super::{CopyInterest, Error, Source, UnitPool, memory};
+use super::{
+    CopyInterest, Error, FlatReceipt, NestCondition, QueueRegistrations, QueueSource, Source,
+    TickSource, UnitPool,
+};
 
 /// A private reservation, consumed either by publication or by rollback.
-pub(in crate::cross::execution::multiple) enum Prepared<
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-> {
+pub(in crate::cross::execution::wait) enum Prepared {
     Tick {
-        tick: &'static Tick<T, Occupancy>,
-        local: ObservationId,
+        tick: &'static dyn TickSource,
+        local: RegistrationId,
     },
     Copy {
-        queue: &'static Queue<Q>,
+        queue: &'static dyn QueueSource,
         id: QueueId,
-        waits: &'static CopyWaits<W, Occupancy>,
+        waits: &'static dyn QueueRegistrations,
         interest: CopyInterest,
-        local: ObservationId,
+        local: RegistrationId,
     },
     Unit {
         units: &'static UnitPool,
@@ -40,24 +38,25 @@ pub(in crate::cross::execution::multiple) enum Prepared<
         slot: Slot,
     },
     Pend(ShutBranch),
-    Memory(memory::Source),
+    Nest(NestCondition),
+    Flat(FlatReceipt),
+    Cell(crate::basis::cell::MaintenanceObservation),
 }
 
 /// An accepted source registration. Each variant carries only the identity
 /// required by that source's own settlement; no private reservation remains.
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::multiple) enum Link<const T: usize, const Q: usize, const W: usize>
-{
+pub(in crate::cross::execution::wait) enum Link {
     Tick {
-        tick: &'static Tick<T, Occupancy>,
-        local: ObservationId,
+        tick: &'static dyn TickSource,
+        local: RegistrationId,
     },
     Copy {
-        queue: &'static Queue<Q>,
+        queue: &'static dyn QueueSource,
         id: QueueId,
-        waits: &'static CopyWaits<W, Occupancy>,
+        waits: &'static dyn QueueRegistrations,
         interest: CopyInterest,
-        local: ObservationId,
+        local: RegistrationId,
     },
     Unit {
         units: &'static UnitPool,
@@ -68,39 +67,34 @@ pub(in crate::cross::execution::multiple) enum Link<const T: usize, const Q: usi
         branch: ShutBranch,
         observation: ShutObservation,
     },
-    Memory {
-        source: memory::Source,
-        grant: Option<Registration>,
+    Nest {
+        source: NestCondition,
+        grant: Registration,
     },
+    Flat(FlatReceipt),
+    Cell(crate::basis::cell::MaintenanceObservation),
 }
 
-impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
-    pub(in crate::cross::execution::multiple) fn reserve(
+impl Source {
+    pub(in crate::cross::execution::wait) fn reserve(
         &self,
         held: &mut TurnAccess<'_>,
         member: Member,
-    ) -> Result<Prepared<T, Q, W>, Error> {
+    ) -> Result<Prepared, Error> {
         Ok(match *self {
-            Self::Tick(tick) => {
-                let state = held.access(&tick.state).expect("Tick");
-                let id = ObservationOwner::Tick(state.identity());
-                Prepared::Tick {
-                    tick,
-                    local: state.tocks.link(id, member)?,
-                }
-            }
+            Self::Tick(tick) => Prepared::Tick {
+                tick,
+                local: tick.reserve(held, member)?,
+            },
             Self::Copy {
                 queue,
                 id,
                 waits,
                 interest,
             } => {
-                queue.check_observation(held, id, waits.owner())?;
-                let local = held
-                    .access(&waits.tocks)
-                    .expect("Copy observation owner")
-                    .link(waits.identity(id), member)?;
-                queue.retain_observation(held, id, waits.owner());
+                queue.check(held, id, waits.owner())?;
+                let local = waits.reserve(held, id, member)?;
+                queue.retain(held, id, waits.owner());
                 Prepared::Copy {
                     queue,
                     id,
@@ -126,44 +120,40 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                 }
                 Prepared::Pend(branch)
             }
-            Self::Memory(source) => {
+            Self::Nest(source) => {
                 source.retain(held)?;
-                Prepared::Memory(source)
+                Prepared::Nest(source)
             }
+            Self::Flat(receipt) => {
+                receipt.retain(held)?;
+                Prepared::Flat(receipt)
+            }
+            Self::Cell(observation) => Prepared::Cell(observation),
         })
     }
 }
 
-impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
+impl Prepared {
     pub(super) fn use_target(&self, held: &mut TurnAccess<'_>, tock_use: UseTarget) -> UseTarget {
         match self {
-            Self::Tick { tick, local } => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .use_target(*local),
-            Self::Copy { waits, local, .. } => {
-                held.access(&waits.tocks).expect("Copy").use_target(*local)
+            Self::Tick { tick, local } => tick.local(held).use_target(*local),
+            Self::Copy { waits, local, .. } => waits.local(held).use_target(*local),
+            Self::Unit { .. } | Self::Pend(_) | Self::Nest(_) | Self::Flat(_) | Self::Cell(_) => {
+                tock_use
             }
-            Self::Unit { .. } | Self::Pend(_) | Self::Memory(_) => tock_use,
         }
     }
 
-    pub(in crate::cross::execution::multiple) fn publish(
+    pub(in crate::cross::execution::wait) fn publish(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
         grant: Option<PreparedUse>,
-    ) -> Link<T, Q, W> {
+    ) -> Link {
         let grant = grant.map(|grant| grant.publish(held));
         match self {
             Self::Tick { tick, local } => {
-                bind(
-                    &mut held.access(&tick.state).expect("Tick").tocks,
-                    local,
-                    member,
-                    grant,
-                );
+                tick.local(held).publish(local, member, grant);
                 Link::Tick { tick, local }
             }
             Self::Copy {
@@ -173,12 +163,7 @@ impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
                 interest,
                 local,
             } => {
-                bind(
-                    held.access(&waits.tocks).expect("Copy"),
-                    local,
-                    member,
-                    grant,
-                );
+                waits.local(held).publish(local, member, grant);
                 Link::Copy {
                     queue,
                     id,
@@ -204,21 +189,22 @@ impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
                 branch,
                 observation: branch.register(held, grant.expect("original Shut observation use")),
             },
-            Self::Memory(source) => Link::Memory { source, grant },
+            Self::Nest(source) => Link::Nest {
+                source,
+                grant: grant.expect("original Context INSPECT use"),
+            },
+            Self::Flat(receipt) => Link::Flat(receipt),
+            Self::Cell(observation) => Link::Cell(observation),
         }
     }
 
-    pub(in crate::cross::execution::multiple) fn rollback(
+    pub(in crate::cross::execution::wait) fn rollback(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
     ) {
         match self {
-            Self::Tick { tick, local } => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .unlink(local, member, false),
+            Self::Tick { tick, local } => tick.local(held).rollback(local, member),
             Self::Copy {
                 queue,
                 id,
@@ -226,19 +212,26 @@ impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
                 local,
                 ..
             } => {
-                held.access(&waits.tocks)
-                    .expect("Copy")
-                    .unlink(local, member, false);
-                queue.release_observation(held, id, waits.owner());
+                waits.local(held).rollback(local, member);
+                queue.release(held, id, waits.owner());
             }
             Self::Unit { .. } | Self::Pend(_) => {}
-            Self::Memory(source) => source.release(held),
+            Self::Nest(source) => source.release(held),
+            Self::Flat(receipt) => receipt.release(held),
+            Self::Cell(_) => {}
         }
     }
 }
 
-impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
-    fn source(self) -> Source<T, Q, W> {
+impl Link {
+    pub(in crate::cross::execution::wait) fn service(&self) -> Result<(), Error> {
+        if let Self::Tick { tick, .. } = self {
+            tick.service()?;
+        }
+        Ok(())
+    }
+
+    fn source(self) -> Source {
         match self {
             Self::Tick { tick, .. } => Source::Tick(tick),
             Self::Copy {
@@ -255,11 +248,24 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
             },
             Self::Unit { units, unit, .. } => Source::Unit { units, unit },
             Self::Pend { branch, .. } => Source::Pend(branch),
-            Self::Memory { source, .. } => Source::Memory(source),
+            Self::Nest { source, .. } => Source::Nest(source),
+            Self::Flat(receipt) => Source::Flat(receipt),
+            Self::Cell(observation) => Source::Cell(observation),
         }
     }
 
-    pub(in crate::cross::execution::multiple) fn same(&self, other: &Self) -> bool {
+    pub(in crate::cross::execution::wait) fn retains_single_departure(&self) -> bool {
+        matches!(
+            self,
+            Self::Tick { .. }
+                | Self::Copy {
+                    interest: CopyInterest::Pull,
+                    ..
+                }
+        )
+    }
+
+    pub(in crate::cross::execution::wait) fn same(&self, other: &Self) -> bool {
         if !self.source().same(&other.source()) {
             return false;
         }
@@ -268,16 +274,17 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
             | (Self::Copy { local: a, .. }, Self::Copy { local: b, .. }) => a == b,
             (Self::Unit { slot: a, .. }, Self::Unit { slot: b, .. }) => a == b,
             (Self::Pend { observation: a, .. }, Self::Pend { observation: b, .. }) => a == b,
-            (Self::Memory { grant: a, .. }, Self::Memory { grant: b, .. }) => a == b,
+            (Self::Nest { grant: a, .. }, Self::Nest { grant: b, .. }) => a == b,
+            (Self::Flat(_), Self::Flat(_)) | (Self::Cell(_), Self::Cell(_)) => true,
             _ => false,
         }
     }
 
-    pub(in crate::cross::execution::multiple) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(in crate::cross::execution::wait) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.source().plan(plan);
     }
 
-    pub(in crate::cross::execution::multiple) fn probe(
+    pub(in crate::cross::execution::wait) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
         projection: &mut Option<ProjectionAdmission>,
@@ -285,28 +292,25 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
         self.source().probe(plan, projection)
     }
 
-    pub(in crate::cross::execution::multiple) fn condition(
+    pub(in crate::cross::execution::wait) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
         probe: Option<&ProjectionAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         match self {
-            Self::Memory { source, .. } => source.poll(held, probe),
+            Self::Nest { source, .. } => source.poll(held, probe),
+            Self::Flat(receipt) => receipt.poll(held),
             _ => self.source().condition(held, probe),
         }
     }
 
-    pub(in crate::cross::execution::multiple) fn locate(
+    pub(in crate::cross::execution::wait) fn locate(
         &self,
         member: Member,
     ) -> Result<Option<Registration>, Error> {
         Ok(match *self {
-            Self::Tick { tick, local } => tick
-                .state
-                .acquire(|state| state.tocks.linked_grant(local, member))??,
-            Self::Copy { waits, local, .. } => waits
-                .tocks
-                .acquire(|state| state.linked_grant(local, member))??,
+            Self::Tick { tick, local } => tick.locate(local, member)?,
+            Self::Copy { waits, local, .. } => waits.locate(local, member)?,
             Self::Unit { units, unit, slot } => Some(
                 units
                     .state
@@ -314,26 +318,20 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
                     .grant,
             ),
             Self::Pend { observation, .. } => Some(observation.grant()),
-            Self::Memory { grant, .. } => grant,
+            Self::Nest { grant, .. } => Some(grant),
+            Self::Flat(_) | Self::Cell(_) => None,
         })
     }
 
-    pub(in crate::cross::execution::multiple) fn check(
+    pub(in crate::cross::execution::wait) fn check(
         &self,
         held: &mut TurnAccess<'_>,
         member: Member,
         grant: Option<Registration>,
     ) -> Result<(), Error> {
         let exact = match *self {
-            Self::Tick { tick, local } => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .linked_grant(local, member)?,
-            Self::Copy { waits, local, .. } => held
-                .access(&waits.tocks)
-                .expect("Copy")
-                .linked_grant(local, member)?,
+            Self::Tick { tick, local } => tick.local(held).linked_grant(local, member)?,
+            Self::Copy { waits, local, .. } => waits.local(held).linked_grant(local, member)?,
             Self::Unit { units, unit, slot } => Some(
                 held.access(&units.state)
                     .expect("Unit")
@@ -347,7 +345,8 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
                 observation.check(held, branch)?;
                 Some(observation.grant())
             }
-            Self::Memory { grant, .. } => grant,
+            Self::Nest { grant, .. } => Some(grant),
+            Self::Flat(_) | Self::Cell(_) => None,
         };
         if exact != grant {
             return Err(Error::Gone);
@@ -355,7 +354,7 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
         Ok(())
     }
 
-    pub(in crate::cross::execution::multiple) fn retire(
+    pub(in crate::cross::execution::wait) fn retire(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
@@ -369,11 +368,7 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
             grant.unregister(held).expect("original linked branch");
         }
         match self {
-            Self::Tick { tick, local } => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .unlink(local, member, true),
+            Self::Tick { tick, local } => tick.local(held).retire(local, member),
             Self::Copy {
                 queue,
                 id,
@@ -381,10 +376,8 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
                 local,
                 ..
             } => {
-                held.access(&waits.tocks)
-                    .expect("Copy")
-                    .unlink(local, member, true);
-                queue.release_observation(held, id, waits.owner());
+                waits.local(held).retire(local, member);
+                queue.release(held, id, waits.owner());
             }
             Self::Unit { units, unit, slot } => {
                 held.access(&units.state).expect("Unit").remove_observation(
@@ -396,19 +389,10 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
                     },
                 )
             }
-            Self::Memory { source, .. } => source.release(held),
+            Self::Nest { source, .. } => source.release(held),
+            Self::Flat(receipt) => receipt.release(held),
+            Self::Cell(_) => {}
             Self::Pend { .. } => unreachable!("settled Pend observation"),
         }
-    }
-}
-
-fn bind<const N: usize>(
-    local: &mut Tocks<Occupancy, N>,
-    id: ObservationId,
-    member: Member,
-    grant: Option<Registration>,
-) {
-    if let Some(grant) = grant {
-        local.bind_link(id, member, grant);
     }
 }

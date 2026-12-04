@@ -5,29 +5,30 @@ use core::num::NonZeroUsize;
 use limen_server::{
     basis::{
         room::{self, AdmissionId, Occupancy},
-        sign::{Tick, TickError, TickOutcome},
+        sign::{Tick, TickError, WaitOutcome},
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error},
+    cross::execution::{self as handoff, Current, Error, WaitSet, WaitSource},
 };
 
-static TICK: Tick<1, Occupancy> = Tick::new();
-static OTHER: Tick<1, Occupancy> = Tick::new();
+static SET: WaitSet<1, 1> = WaitSet::new();
+static TICK: Tick<1> = Tick::new();
+static OTHER: WaitSet<1, 1> = WaitSet::new();
 
-fn wait(current: &mut Current) -> Result<TickOutcome, Error> {
+fn wait(current: &mut Current) -> Result<WaitOutcome, Error> {
     // The resident dispatcher services this Tick until every wait settles.
-    unsafe { current.wait_tick(&TICK) }
+    unsafe { current.wait_any(&SET, &[WaitSource::Tick(&TICK)]) }.map(|result| result.outcome)
 }
 
 fn listener(current: &mut Current) -> u64 {
     let first = current.occupancy().unwrap();
-    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    assert_eq!(wait(current), Ok(WaitOutcome::Event));
     assert_eq!(current.occupancy(), Ok(first));
     assert_eq!(TICK.lower(), Ok(true));
     assert_eq!(TICK.lower(), Ok(false));
 
     // This wait resolves after Vacate and runs on a fresh occupancy.
-    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    assert_eq!(wait(current), Ok(WaitOutcome::Event));
     let resumed = current.occupancy().unwrap();
     assert_ne!(resumed, first);
     assert_eq!(resumed.admission(), first.admission());
@@ -35,18 +36,18 @@ fn listener(current: &mut Current) -> u64 {
     assert_eq!(TICK.lower(), Ok(false));
 
     // Event won before both Withdraw and Vacate. Lower already consumed it.
-    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    assert_eq!(wait(current), Ok(WaitOutcome::Event));
     assert_eq!(TICK.lower(), Ok(false));
     let readmitted = current.occupancy().unwrap().admission();
     assert_ne!(readmitted, first.admission());
 
     // This admission was withdrawn. Only a new submission resumes the Unit.
-    assert_eq!(wait(current), Ok(TickOutcome::Cancelled));
+    assert_eq!(wait(current), Ok(WaitOutcome::Cancelled));
     assert_ne!(current.occupancy().unwrap().admission(), readmitted);
 
-    assert_eq!(wait(current), Ok(TickOutcome::SourceShut));
+    assert_eq!(wait(current), Ok(WaitOutcome::SourceShut));
     let last = current.occupancy().unwrap();
-    assert_eq!(wait(current), Ok(TickOutcome::SourceShut));
+    assert_eq!(wait(current), Ok(WaitOutcome::SourceShut));
     assert_eq!(current.occupancy(), Ok(last));
     1
 }
@@ -60,11 +61,11 @@ fn excess_waiter(current: &mut Current) -> u64 {
 
 fn service() -> usize {
     let runtime = execution();
-    handoff::service_tick(
+    handoff::service_waits(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
-        &TICK,
+        &SET,
         NonZeroUsize::MIN,
     )
     .unwrap()
@@ -93,16 +94,12 @@ fn enter() -> Result<Option<Occupancy>, Error> {
     )
 }
 
-fn withdraw(
-    tick: &Tick<1, Occupancy>,
-    original: Occupancy,
-    admission: AdmissionId,
-) -> Result<(), Error> {
+fn withdraw(set: &WaitSet<1, 1>, original: Occupancy, admission: AdmissionId) -> Result<(), Error> {
     let runtime = execution();
-    handoff::withdraw_tick(
+    handoff::withdraw_wait(
         &runtime.units,
         &runtime.room,
-        tick,
+        set,
         original.unit(),
         admission,
     )
@@ -122,7 +119,7 @@ fn check_terminal_stop(event_first: bool) {
     let admission = handoff::submit(units, room, unit).unwrap();
     let original = dispatch(unit);
     assert_eq!(
-        unsafe { handoff::stop_tick_wait(units, room, &OTHER, unit, admission) },
+        unsafe { handoff::stop_wait(units, room, &OTHER, unit, admission) },
         Err(Error::Gone)
     );
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
@@ -135,8 +132,8 @@ fn check_terminal_stop(event_first: bool) {
         vacate(original);
     }
 
-    unsafe { handoff::stop_tick_wait(units, room, &TICK, unit, admission) }.unwrap();
-    unsafe { handoff::stop_tick_wait(units, room, &TICK, unit, admission) }.unwrap();
+    unsafe { handoff::stop_wait(units, room, &SET, unit, admission) }.unwrap();
+    unsafe { handoff::stop_wait(units, room, &SET, unit, admission) }.unwrap();
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(handoff::submit(units, room, unit), Err(Error::UnitNotLive));
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
@@ -197,7 +194,7 @@ pub(super) fn check() {
     assert_ne!(leaving, parked);
     TICK.raise().unwrap();
     assert_eq!(service(), 0);
-    withdraw(&TICK, leaving, admitted).unwrap();
+    withdraw(&SET, leaving, admitted).unwrap();
     assert_eq!(TICK.lower(), Ok(true));
     assert_eq!(enter(), Err(Error::Busy));
     vacate(leaving);
@@ -210,9 +207,9 @@ pub(super) fn check() {
     let cancelled = dispatch(unit);
     assert_eq!(cancelled.admission(), readmitted);
     assert_eq!(withdraw(&OTHER, cancelled, readmitted), Err(Error::Gone));
-    assert_eq!(withdraw(&TICK, cancelled, admitted), Err(Error::Gone));
-    withdraw(&TICK, cancelled, readmitted).unwrap();
-    withdraw(&TICK, cancelled, readmitted).unwrap();
+    assert_eq!(withdraw(&SET, cancelled, admitted), Err(Error::Gone));
+    withdraw(&SET, cancelled, readmitted).unwrap();
+    withdraw(&SET, cancelled, readmitted).unwrap();
     assert_eq!(handoff::submit(units, room, unit), Err(Error::Busy));
     vacate(cancelled);
     assert_eq!(service(), 1);
@@ -223,7 +220,7 @@ pub(super) fn check() {
     assert_ne!(replacement, readmitted);
     let last = dispatch(unit);
     assert_eq!(last.admission(), replacement);
-    assert_eq!(withdraw(&TICK, last, readmitted), Err(Error::Gone));
+    assert_eq!(withdraw(&SET, last, readmitted), Err(Error::Gone));
     vacate(last);
     TICK.shut().unwrap();
     assert_eq!(TICK.raise(), Err(TickError::Shutting));

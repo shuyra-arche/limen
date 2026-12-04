@@ -9,16 +9,16 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         pend::{self, DirectSlot, HoldingAccess},
-        room::Occupancy,
-        sign::{SignPermit, SignRights, Tick, TickGrants, TickOutcome},
+        sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineProgress},
+    cross::execution::{self, Current, DeadlineProgress, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+static SET: super::SingleWait = WaitSet::new();
 static mut GRANTS: TickGrants<1> = TickGrants::new();
-static mut TICK: MaybeUninit<Tick<1, Occupancy>> = MaybeUninit::uninit();
+static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 static DEADLINE: AtomicU64 = AtomicU64::new(0);
 static INPUT: TurnLock<Option<(HoldingAccess<SignPermit>, Case)>> = TurnLock::new(None);
@@ -30,7 +30,7 @@ enum Case {
     Due,
 }
 
-fn tick() -> &'static Tick<1, Occupancy> {
+fn tick() -> &'static Tick<1> {
     unsafe { (&*(&raw const TICK)).assume_init_ref() }
 }
 
@@ -41,13 +41,23 @@ fn listener(current: &mut Current) -> u64 {
     let delay = if case == Case::Due { 1 } else { 60 };
     let target = now.checked_add(delay * clock.frequency().get()).unwrap();
     DEADLINE.store(target, Relaxed);
-    let result =
-        unsafe { current.wait_tick_until_with_permit(tick(), sign, clock.deadline(target), grant) };
+    let result = unsafe {
+        current.wait_any_until(
+            &SET,
+            &[WaitSource::Listen {
+                tick: tick(),
+                permit: grant.into(),
+            }],
+            sign,
+            clock.deadline(target),
+        )
+    }
+    .map(|result| result.outcome);
     if case == Case::Due {
-        assert_eq!(result, Ok(TickOutcome::TimedOut));
+        assert_eq!(result, Ok(WaitOutcome::TimedOut));
         assert!(clock.sample().unwrap().count() >= target);
     } else {
-        assert_eq!(result, Ok(TickOutcome::Cancelled));
+        assert_eq!(result, Ok(WaitOutcome::Cancelled));
         assert!(clock.sample().unwrap().count() < target);
     }
     19
@@ -56,7 +66,7 @@ fn listener(current: &mut Current) -> u64 {
 pub(super) fn check<T>(
     runtime: &'static Resident,
     timer: &mut T,
-    mut service: impl FnMut(&mut T, &Tick<1, Occupancy>) -> DeadlineProgress,
+    mut service: impl FnMut(&mut T, &super::SingleWait) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
 ) {
     unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
@@ -74,12 +84,12 @@ pub(super) fn check<T>(
         let original = enter().unwrap();
         assert_eq!(original.unit(), unit);
         if case == Case::Withdraw {
-            execution::withdraw_tick(units, room, tick(), unit, admission).unwrap();
-            assert_eq!(service(timer, tick()), DeadlineProgress::Recheck);
+            execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
+            assert_eq!(service(timer, &SET), DeadlineProgress::Recheck);
         }
         execution::vacate(units, room, dispatchers, original).unwrap();
         if case == Case::Due {
-            assert_eq!(service(timer, tick()), DeadlineProgress::Armed);
+            assert_eq!(service(timer, &SET), DeadlineProgress::Armed);
         }
         if case != Case::Withdraw {
             role.revoke().unwrap();
@@ -91,7 +101,7 @@ pub(super) fn check<T>(
         );
         // Plain service cannot take over the finite clock's registration.
         assert_eq!(
-            execution::service_tick(units, room, dispatchers, tick(), NonZeroUsize::MIN)
+            execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN)
                 .unwrap()
                 .settled,
             0
@@ -108,7 +118,7 @@ pub(super) fn check<T>(
         }
         let start = clock.sample().unwrap();
         loop {
-            match service(timer, tick()) {
+            match service(timer, &SET) {
                 DeadlineProgress::Idle => break,
                 DeadlineProgress::Recheck => {}
                 DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => receive(timer),

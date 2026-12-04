@@ -3,7 +3,7 @@
 use super::*;
 use crate::basis::{
     room::Processors,
-    sign::{Deadlines, Tick, TickArm},
+    sign::{Deadlines, Tocks, WaitSetId},
     unit::room_units,
 };
 use std::boxed::Box;
@@ -110,22 +110,19 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         .unwrap();
     let first = state.occupy(processor, unit).unwrap();
     let mut deadlines = Deadlines::<Occupancy, 2>::new();
-    let tock = deadlines.arm(first, 100).unwrap();
+    let registration = deadlines.arm(first, 100).unwrap();
     state
-        .request_leave(first, LeaveDestination::Wait(tock))
+        .request_leave(first, LeaveDestination::Wait(registration))
         .unwrap();
-    assert_eq!(state.pure_wait(unit), Ok((first, tock)));
-    assert_eq!(state.settle_timeout(first, tock), Err(Error::Busy));
+    assert_eq!(state.pure_wait(unit), Ok((first, registration)));
+    assert_eq!(state.settle_timeout(first, registration), Err(Error::Busy));
     state.commit_leave(first).unwrap();
-    state.settle_timeout(first, tock).unwrap();
-    assert_eq!(state.settle_timeout(first, tock), Err(Error::Gone));
+    state.settle_timeout(first, registration).unwrap();
+    assert_eq!(state.settle_timeout(first, registration), Err(Error::Gone));
     let second = state.occupy(processor, unit).unwrap();
     assert_ne!(first, second);
 
-    let tick = Tick::<1, Occupancy>::new();
-    let TickArm::Armed(wait) = tick.state.acquire(|s| s.arm(second)).unwrap().unwrap() else {
-        panic!("quiet Tick should accept the original waiter");
-    };
+    let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), second).unwrap();
     state.check_observation_arm(second).unwrap();
     state
         .request_leave(second, LeaveDestination::Observe(wait))
@@ -142,10 +139,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
     let third = state.occupy(processor, unit).unwrap();
-    let next = Tick::<1, Occupancy>::new();
-    let TickArm::Armed(observed) = next.state.acquire(|s| s.arm(third)).unwrap().unwrap() else {
-        panic!("quiet source");
-    };
+    let observed = Tocks::<_, 1>::new().arm(WaitSetId(2), third).unwrap();
     state
         .request_leave(third, LeaveDestination::Observe(observed))
         .unwrap();
@@ -162,11 +156,11 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
     let fourth = state.occupy(processor, unit).unwrap();
-    let tock = deadlines.arm(fourth, 200).unwrap();
+    let registration = deadlines.arm(fourth, 200).unwrap();
     state
-        .request_leave(fourth, LeaveDestination::Wait(tock))
+        .request_leave(fourth, LeaveDestination::Wait(registration))
         .unwrap();
-    state.release_pure_wait(fourth, tock);
+    state.release_pure_wait(fourth, registration);
     assert_eq!(state.check_occupied(fourth), Ok(()));
     state.commit_leave(fourth).unwrap();
     assert!(!state.admitted(unit));
