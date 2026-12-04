@@ -72,7 +72,7 @@ pub(in crate::metal::processor) fn request_return(
     if !irq.is_current() || !irq._native.frame.valid_for(span) || irq._native.returning.is_some() {
         return false;
     }
-    *irq._native.returning = Some(Return::new(dispatcher, retain, span.clone()));
+    *irq._native.returning = Some(Return::new(dispatcher, retain));
     true
 }
 

@@ -25,6 +25,9 @@ use limen_server::{
 
 use super::{check_comparison, clear_inherited, counter, execution, reception};
 
+#[path = "preemption.rs"]
+mod preemption;
+
 const OUTSIDE: u8 = 1;
 const STALE: u8 = 2;
 const STOP: u8 = 3;
@@ -142,6 +145,35 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         Ok(None)
     );
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
+    let span =
+        (&raw const limen_test_discard_begin).addr()..(&raw const limen_test_discard_end).addr();
+    preemption::check(
+        execution,
+        span,
+        (&raw const limen_test_discard_enabled).addr(),
+        |dispatch| {
+            let target = counter()
+                .clock()
+                .sample()
+                .unwrap()
+                .after(Duration::from_millis(20))
+                .unwrap();
+            timer.arm_at(target).unwrap();
+            let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
+            clear_inherited(counter(), timer);
+            check_comparison(timer, None, true);
+            leave
+        },
+    );
+    write("PASS riscv64-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+}
+
+fn preemption_receipt(receipt: TimerReceipt<'_>) {
+    preemption::receipt(execution(), receipt);
+}
+
+fn preemption_wait(gate: &AtomicU8) {
+    unsafe { wait_for_change(gate.as_ptr(), 1) };
 }
 
 fn after_receipt(receipt: TimerReceipt<'_>) {
@@ -160,6 +192,7 @@ fn after_receipt(receipt: TimerReceipt<'_>) {
 
 unsafe extern "C" {
     static limen_test_discard_begin: u8;
+    static limen_test_discard_enabled: u8;
     static limen_test_discard_end: u8;
 }
 
@@ -192,20 +225,22 @@ fn work(current: &mut Current) -> u64 {
             );
         }
     } else {
-        unsafe { discardable(captured) };
+        unsafe { wait_for_change(captured.cast(), 0) };
         assert_ne!(mode, STOP, "stopped Unit resumed in its original frame");
     }
     RETURNED
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn discardable(captured: *const bool) {
+unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) {
     naked_asm!(
         ".global limen_test_discard_begin",
         "limen_test_discard_begin:",
         "csrsi sstatus, 2",
+        ".global limen_test_discard_enabled",
+        "limen_test_discard_enabled:",
         "2: lbu t0, 0(a0)",
-        "beqz t0, 2b",
+        "beq t0, a1, 2b",
         "csrci sstatus, 2",
         ".global limen_test_discard_end",
         "limen_test_discard_end:",

@@ -225,7 +225,7 @@ semihosting is enabled to report completion.
 | --- | --- |
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
-| Kernel preemption | `x86_64-guest:sign-deadline`, `aarch64-guest:sign-deadline`, and `riscv64-guest:extensions-irq-f` (also V128/V256 profiles): a real timer preempts A without Yield, FIFO dispatch runs B, then A resumes its original native frame |
+| Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. A timer interrupts A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields and A resumes. |
 | Copy | `kernel-guest:execution-lifecycle` verifies Bytes and sealed Cell payload delivery, inline promotion, original-head recovery, independent receipts and the allocator's original physical refund. |
 | Sign | `kernel-guest:sign-tick-grants` exercises independent listener revocation, Cage grant delivery, STOP, withdrawal, closure and reuse. The three architecture-specific `sign-deadline` guests also exercise authorized finite waits. |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |
@@ -261,9 +261,7 @@ The guest observes restored RSP, RFLAGS, GPR and XMM state and verifies that
 Turn rejects the IRQ path while the local Sync supply is idle.
 The xAPIC one-shot timer uses that permanent entry and keeps its lease
 until the original pending and in-service receipts drain. The ordinary
-owner then rearms the same relative countdown. The execution timer guests
-also preempt an ordinary fixed-local Unit without a cooperative Yield, run
-an already-ready peer from the FIFO queue, and resume the original Unit frame.
+owner then rearms the same relative countdown.
 The x86_64 Host observer uses the same native guest for two separate terminal
 runs. It checks a remote xAPIC NMI with an unusable interrupted RSP, and a
 processor-generated #DF after the #GP delivery itself faults. Each run records

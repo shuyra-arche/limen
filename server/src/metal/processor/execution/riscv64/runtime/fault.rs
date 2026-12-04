@@ -68,7 +68,7 @@ impl<'frame> PageFault<'frame> {
         if !span.contains(&self.frame.pc) || self.returning.is_some() {
             return false;
         }
-        *self.returning = Some(Return::new(dispatcher, Some(continuation), span));
+        *self.returning = Some(Return::new(dispatcher, Some(continuation)));
         true
     }
 }

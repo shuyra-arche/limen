@@ -1,7 +1,5 @@
 //! Installed runtime entry, original capture and common return relation.
 
-use core::ops::Range;
-
 mod capture;
 mod installation;
 pub(crate) use capture::{Capture, Handler};
@@ -24,20 +22,14 @@ use super::{
 pub(in crate::metal::processor::execution) struct Return {
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,
-    span: Range<usize>,
 }
 
 impl Return {
     pub(in crate::metal::processor::execution) fn new(
         dispatcher: &'static Continuation,
         retain: Option<&'static Continuation>,
-        span: Range<usize>,
     ) -> Self {
-        Self {
-            dispatcher,
-            retain,
-            span,
-        }
+        Self { dispatcher, retain }
     }
 
     /// # Safety
@@ -50,7 +42,7 @@ impl Return {
         frame: &mut Frame,
     ) {
         if let Some(continuation) = self.retain {
-            unsafe { continuation.retain(Suspension::new(processor, *frame, self.span)) };
+            unsafe { continuation.retain(Suspension::new(processor, *frame)) };
         }
         unsafe { frame.return_to(self.dispatcher.saved()) };
     }

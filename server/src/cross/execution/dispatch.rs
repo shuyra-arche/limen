@@ -7,7 +7,7 @@ use crate::{
         unit::{End, KernelProfile, UnitId},
     },
     metal::{
-        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal},
+        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
@@ -23,11 +23,9 @@ pub(super) fn dispatcher(
     Ok(dispatchers.current_dispatcher()?)
 }
 
-/// Run one ready Unit until it yields, returns, or is preempted by an
-/// accepted local timer. Eligible fixed-local Units retain their complete
-/// native frame; migratable, stoppable and native-segment Units keep their
-/// existing explicit cooperative or span-qualified contracts. The original
-/// admission remains occupied until `vacate`.
+/// Run one ready Unit until it yields, returns or a scheduling tick
+/// suspends it inside its appointed `create_preemptible` span.
+/// The original admission remains occupied until `vacate`.
 pub fn enter(
     units: &'static UnitPool,
     room: &'static Room,
@@ -45,15 +43,9 @@ pub fn enter(
             return Ok(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
-        Ok(Some((
-            candidate,
-            binding.memory.native(),
-            binding.affinity,
-            binding.stoppable,
-            binding.extension.is_some(),
-        )))
+        Ok(Some((candidate, binding.memory.native())))
     })?;
-    let Some((candidate, memory, affinity, stoppable, has_extension)) = prepared else {
+    let Some((candidate, memory)) = prepared else {
         return Ok(None);
     };
     let unit = candidate.unit();
@@ -61,12 +53,6 @@ pub fn enter(
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
-    // A retained asynchronous frame belongs to its original processor.
-    // Migratable Units keep their existing cooperative-only contract.
-    let preemptible = affinity == Some(id)
-        && !stoppable
-        && !has_extension
-        && local.preemption_ready(id, native);
     let occupy = |held: &mut TurnAccess<'_>| {
         if let Some(origin) = memory {
             if Some(origin.check_execution(held)?) != native {
@@ -84,32 +70,36 @@ pub fn enter(
         {
             return Err(Error::State);
         }
-        let suspended = unsafe { context.suspended() };
-        if (suspended
-            && (!preemptible
-                || !unsafe { local.permits_preemption(context, id, native) }))
-            || binding.extension.as_ref().is_some_and(|lease| {
-                let supply = lease.supply();
-                supply.recovery().is_some() || !supply.permits(id)
-            })
-        {
+        let span = binding.span.map(|(start, end)| start..end);
+        if let Some(span) = &span {
+            // Only create_preemptible appoints a span on the ordinary queue.
+            // Its binding survives yield, interception and redispatch.
+            if binding.affinity != Some(id)
+                || !crate::metal::processor::treaty::stop_ready()
+                || !unsafe { local.permits_recovery(context, span) }
+            {
+                return Err(Error::Unsupported);
+            }
+        } else if unsafe { context.suspended() } {
+            return Err(Error::Unsupported);
+        }
+        if binding.extension.as_ref().is_some_and(|lease| {
+            let supply = lease.supply();
+            supply.recovery().is_some() || !supply.permits(id)
+        }) {
             return Err(Error::Unsupported);
         }
         let entry = binding.entry;
-        let occupancy = if preemptible {
-            room.occupy_candidate_recoverable(candidate)?
-        } else {
-            room.occupy_candidate(candidate)?
-        };
         Ok((
-            occupancy,
+            room.occupy_candidate(candidate, span.is_some())?,
             context,
             entry,
             binding.extension.is_some(),
             binding.stoppable,
+            span,
         ))
     };
-    let (occupancy, context, entry, segment, stoppable) = match (memory, native) {
+    let (occupancy, context, entry, segment, stoppable, span) = match (memory, native) {
         (Some(binding), Some(native)) if native.root().is_none() => {
             occupy_fixed(units, room, binding, unit, occupy)?
         }
@@ -137,17 +127,16 @@ pub fn enter(
     };
     // Room retains this exact occupancy until this processor completes the
     // leave. The initial continuation copies Start before it can suspend.
+    let argument = (&raw const start).cast();
     unsafe {
-        if preemptible {
-            local.enter_preemptible(
+        match span {
+            Some(span) => local.enter_recoverable(
                 occupancy,
-                context,
-                (&raw const start).cast(),
-                id,
-                native,
-            );
-        } else {
-            local.enter(occupancy, context, (&raw const start).cast());
+                TimerRecovery::SchedulingTick(context),
+                argument,
+                span,
+            ),
+            None => local.enter(occupancy, context, argument),
         }
     };
     Ok(Some(occupancy))
@@ -235,6 +224,7 @@ unsafe fn enter_with_stop(
         let (binding, context) = units.live(unit)?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
         if binding.stoppable
+            || binding.span.is_some()
             || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
             || binding.affinity != Some(id)
@@ -267,7 +257,12 @@ unsafe fn enter_with_stop(
         if discard {
             local.enter_discardable(occupancy, context, (&raw const start).cast(), span);
         } else {
-            local.enter_recoverable(occupancy, context, (&raw const start).cast(), span);
+            local.enter_recoverable(
+                occupancy,
+                TimerRecovery::Targeted(context),
+                (&raw const start).cast(),
+                span,
+            );
         }
     }
     Ok(Some(occupancy))
