@@ -4,8 +4,6 @@ use limen_treaty::model::NestRange;
 
 mod error;
 pub use error::{DeliveryError, Error};
-mod lifecycle;
-pub use lifecycle::{ProjectionPhase, ProjectionProgress};
 
 mod authority;
 mod construction;
@@ -23,7 +21,8 @@ pub use context::{
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
 pub(crate) mod mapping;
-pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
+pub(crate) use mapping::MappingSource;
+pub(crate) mod projection;
 pub(crate) mod recovery;
 pub use recovery::{FaultNotice, delivery};
 pub use recovery::{
@@ -33,11 +32,13 @@ pub use recovery::{
 mod retirement;
 mod span;
 pub use authority::{NestReserve, RevocationProgress};
-pub use mapping::{
-    MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
-    ProjectionObservation, ProjectionStorage, ProtectRequest,
+use mapping::MappingIndex;
+pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
+use projection::ProjectionIndex;
+pub use projection::{
+    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
+    ProjectionStorage, ProtectRequest,
 };
-use mapping::{MappingIndex, ProjectionIndex};
 pub use retirement::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,

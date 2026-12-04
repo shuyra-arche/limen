@@ -8,7 +8,7 @@ use crate::{
     basis::{
         cell::MaintenanceObservation,
         copy::{Permit, QueueId},
-        nest::{ContextOperation, ContextPermit, mapping::projection::ProjectionAdmission},
+        nest::{ContextOperation, ContextPermit, projection::ProjectionAdmission},
         pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},

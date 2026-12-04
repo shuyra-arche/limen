@@ -5,7 +5,7 @@ use crate::{
         nest::{
             ContextPermit, ContextRef, CustodyPosition, Error, MappingObservation, Placement,
             ProjectRequest, ProjectionId, Qualification, State,
-            mapping::{Projection, RequesterAudience},
+            projection::{Projection, RequesterAudience},
         },
         pend::{HoldingAccess, Registration},
     },

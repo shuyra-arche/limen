@@ -6,7 +6,7 @@ use crate::{
     basis::{
         nest::{
             self, ContextId, Nest, NestLocator, ProjectionId, RecoveryAttempt, RecoveryDecision,
-            mapping::projection::ProjectionAdmission,
+            projection::ProjectionAdmission,
         },
         pend,
         sign::WaitOutcome,

@@ -20,8 +20,7 @@ use crate::{
         copy::{Permit, QueueId, Rights},
         flat::{HoldingRequestId, MaintenanceRequestId},
         nest::{
-            ContextPermit, Nest, ProjectionId, RecoveryAttempt,
-            mapping::projection::ProjectionAdmission,
+            ContextPermit, Nest, ProjectionId, RecoveryAttempt, projection::ProjectionAdmission,
         },
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},

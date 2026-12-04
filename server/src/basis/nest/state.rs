@@ -17,7 +17,7 @@ pub(crate) struct State {
     pub(crate) contexts: ContextIndex,
     pub(super) associations: context::association::Associations,
     pub(crate) members: Option<context::members::Members>,
-    pub(crate) projection_index: ProjectionIndex,
+    pub(super) projection_index: ProjectionIndex,
 
     pub(crate) spans: SpanIndex,
     pub(super) mappings: MappingIndex,

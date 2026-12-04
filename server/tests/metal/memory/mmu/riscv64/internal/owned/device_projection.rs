@@ -3,7 +3,9 @@ use super::*;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::cross::mapping::external;
 use limen_server::cross::mapping::internal::Custody;
-use limen_server::metal::memory::access::treaty::command::Direction;
+use limen_server::metal::{
+    memory::access::treaty::command::Direction, sync::treaty::TurnAcquireError,
+};
 #[path = "device_group.rs"]
 mod group;
 use limen_server::{
@@ -141,6 +143,7 @@ pub(super) fn check(
     static mut ACCESSES: AccessStorage<4> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static RECEIPT: MappingRetirement = MappingRetirement::new();
+    static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
     let before = tree.allowance.balance().unwrap();
     let (root, pte) = empty_path(tree, format, 0);
     let (mut native, admin, _) = unsafe {
@@ -326,6 +329,11 @@ pub(super) fn check(
             .unwrap()
     };
     let first = project(&mut native, grant, Rights::READ);
+    let original = nest.observe_projection(first).unwrap();
+    owner
+        .nest()
+        .observe_projection_retirement(first, original.revision, &FIRST_REMOVAL, Fast)
+        .unwrap();
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let unrelated = prepare(bytes, device_access(prior));
     assert_eq!(native.projection_requester(first), Ok(source.id()));
@@ -451,10 +459,39 @@ pub(super) fn check(
     grant.release().unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, &mut native, context, source), old_peer);
+    smp::with_projection_retirement_held(&FIRST_REMOVAL, first, || {
+        assert_eq!(
+            native.advance_projection(first, Fast),
+            Err(nest::Error::Acquire(TurnAcquireError::Busy))
+        );
+        assert_eq!(unsafe { pte.read_volatile() }, 0);
+        let pending = nest.observe_projection(first).unwrap();
+        assert_eq!(pending.phase, nest::ProjectionPhase::Removing);
+        assert_eq!(pending.access, original.access);
+        assert_eq!(
+            nest.mapping_projection_counts(mapping.mapping()),
+            Ok((2, 3))
+        );
+    });
+    assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
     assert_eq!(
         native.advance_projection(first, Fast),
         Ok(ProjectionProgress::Removed)
     );
+    assert_eq!(
+        nest.mapping_projection_counts(mapping.mapping()),
+        Ok((2, 2))
+    );
+    let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
+    assert_eq!(receipt.projection, first);
+    assert_eq!(receipt.observed_revision, original.revision);
+    assert_eq!(receipt.access, original.access);
+    assert_eq!(
+        native.advance_projection(first, Fast),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
+    FIRST_REMOVAL.acknowledge(receipt).unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     unsafe {
         (ADDRESS as *mut u64).write_volatile(0xfedc);

@@ -1,5 +1,80 @@
 //! Exact live projection admission and complete bounded Context discovery.
 use super::*;
+use crate::basis::nest::MappingObservation;
+
+/// The trusted address owner selects both endpoints. The receiving Context
+/// must still join the original Context branch and Cell in the publication.
+#[derive(Clone, Copy)]
+pub struct ProjectRequest {
+    pub(crate) mapping: MappingId,
+    pub(crate) context: ContextId,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<ContextPermit>,
+}
+
+impl ProjectRequest {
+    pub fn context(self) -> ContextId {
+        self.context
+    }
+}
+
+pub(crate) type ProjectPosition = (MappingObservation, ProjectionId, Option<Registration>);
+
+impl State {
+    pub(crate) fn project_position(
+        &mut self,
+        request: ProjectRequest,
+    ) -> Result<ProjectPosition, Error> {
+        let context = request.context;
+        if self.record(context.nest())?.phase != Phase::Open
+            || self.context_phase(context)? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        let mapping = self.mappings.original(request.mapping)?;
+        let relation = mapping.relation();
+        if !mapping.admits_project() {
+            return Err(Error::Shut);
+        }
+        if self.at_endpoints(request.mapping, context)?.is_some() {
+            return Err(Error::Conflict);
+        }
+        self.allows_new_effect(relation.range)?;
+        relation
+            .placement
+            .check(self, context.nest(), relation.range)?;
+        let span = match relation.placement {
+            Placement::Reserved(id) => self.spans.authorization(id)?,
+            Placement::Standalone => None,
+        };
+        let id = self.projection_index.prepare(request.mapping, context)?;
+        Ok((relation, id, span))
+    }
+}
+
+impl Nest {
+    pub fn prepare_project(
+        &self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        rights: Rights,
+    ) -> Result<ProjectRequest, Error> {
+        if mapping.nest() != context.nest() {
+            return Err(Error::Scope);
+        }
+        let request = ProjectRequest {
+            mapping,
+            context,
+            rights,
+            permit,
+        };
+        self.state.acquire(|state| {
+            state.project_position(request)?;
+            Ok(request)
+        })?
+    }
+}
 
 pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * MAX_DEPTH;
 

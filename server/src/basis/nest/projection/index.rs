@@ -8,17 +8,17 @@ use crate::{
     metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
-pub(crate) struct ProjectionRecord {
-    pub(crate) id: ProjectionId,
-    pub(crate) projection: Projection,
+pub(super) struct ProjectionRecord {
+    pub(super) id: ProjectionId,
+    pub(super) projection: Projection,
     span: Option<Registration>,
     previous: Option<ProjectionId>,
-    pub(crate) next: Option<ProjectionId>,
+    pub(super) next: Option<ProjectionId>,
     context_previous: Option<ProjectionId>,
     context_next: Option<ProjectionId>,
 }
 
-pub struct ProjectionStorage<const N: usize>(pub(crate) [Entry<ProjectionRecord>; N]);
+pub struct ProjectionStorage<const N: usize>([Entry<ProjectionRecord>; N]);
 impl<const N: usize> ProjectionStorage<N> {
     pub const fn new() -> Self {
         Self([const { Entry::EMPTY }; N])
@@ -32,12 +32,12 @@ impl<const N: usize> Default for ProjectionStorage<N> {
 
 type Bank = GenerationTable<'static, (), ProjectionRecord>;
 
-pub(crate) struct ProjectionIndex {
+pub(in crate::basis::nest) struct ProjectionIndex {
     records: Bank,
 }
 
 impl ProjectionIndex {
-    pub(crate) fn new<const N: usize>(
+    pub(in crate::basis::nest) fn new<const N: usize>(
         storage: &'static mut ProjectionStorage<N>,
     ) -> Result<Self, Error> {
         Ok(Self {
@@ -45,22 +45,31 @@ impl ProjectionIndex {
         })
     }
 
-    pub(crate) fn prepare(&self) -> Result<Key<()>, Error> {
-        self.records.next_key().map_err(|error| match error {
+    pub(in crate::basis::nest) fn prepare(
+        &self,
+        mapping: MappingId,
+        context: ContextId,
+    ) -> Result<ProjectionId, Error> {
+        let position = self.records.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
+        })?;
+        Ok(ProjectionId {
+            mapping,
+            context,
+            position,
         })
     }
 
     fn by_key(&self, key: Key<()>) -> Option<&ProjectionRecord> {
         self.records.get(key)
     }
-    pub(crate) fn original(&self, id: ProjectionId) -> Result<&ProjectionRecord, Error> {
+    pub(super) fn original(&self, id: ProjectionId) -> Result<&ProjectionRecord, Error> {
         self.by_key(id.position)
             .filter(|r| r.id == id)
             .ok_or(Error::Gone)
     }
-    pub(crate) fn original_mut(
+    pub(super) fn original_mut(
         &mut self,
         id: ProjectionId,
     ) -> Result<&mut ProjectionRecord, Error> {

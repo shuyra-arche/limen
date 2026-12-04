@@ -1,23 +1,16 @@
 //! Address ownership and retirement of ordinary Mapping relations.
 
-mod directory;
-mod project;
-pub(crate) mod projection;
 mod recovery;
-pub(super) use directory::ProjectionIndex;
-pub use directory::ProjectionStorage;
-pub(crate) use project::ProjectPosition;
-pub use project::ProjectRequest;
 
-pub(crate) use projection::ContextViews;
-pub(crate) use projection::UNIT_VIEW_LIMIT;
-pub(crate) use projection::{Projection, RequesterAudience};
-pub use projection::{ProjectionId, ProjectionObservation, ProtectRequest};
-
-use super::lifecycle::MappingViews;
-use super::{Error, MappingRetirement, Nest, NestId, Phase, ProjectionRetirement, SpanId};
+use super::{
+    Error, MappingRetirement, Nest, NestId, NestManagement, Phase, ProjectionId, SpanId,
+    projection::Projection,
+};
 use crate::{
-    basis::cell,
+    basis::{
+        cell,
+        pend::{HOLDING_TURNS, HoldingAccess},
+    },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -120,7 +113,8 @@ impl super::State {
     }
 
     pub(crate) fn prepare_mapping(&self, context: super::ContextId) -> Result<ProjectionId, Error> {
-        self.mappings.prepare(context, &self.projection_index)
+        let mapping = self.mappings.prepare(context.nest())?;
+        self.projection_index.prepare(mapping, context)
     }
 
     /// Publish the address and the first independently issued Projection under the same Nest Turn.
@@ -195,12 +189,64 @@ pub struct MappingObservation {
 
 pub(crate) struct Mapping {
     pub(crate) target: cell::CellRegion,
-    projection_head: Option<ProjectionId>,
-    views: MappingViews,
+    pub(super) projection_head: Option<ProjectionId>,
+    pub(super) views: MappingViews,
     id: MappingId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
     pub(crate) retirement: Option<&'static MappingRetirement>,
+}
+
+/// K counts views outside Removing; R counts every unsettled view.
+/// Explicit closure is independent: a closed Mapping may still have K > 0.
+pub(super) struct MappingViews {
+    explicitly_closed: bool,
+    not_removing: usize,
+    retained: usize,
+}
+
+impl MappingViews {
+    pub(super) const fn new() -> Self {
+        Self {
+            explicitly_closed: false,
+            not_removing: 0,
+            retained: 0,
+        }
+    }
+
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.not_removing, self.retained)
+    }
+
+    pub(super) fn closed(&self) -> bool {
+        self.explicitly_closed
+    }
+
+    pub(super) fn close(&mut self) {
+        self.explicitly_closed = true;
+    }
+
+    pub(super) fn retain(&mut self) {
+        self.not_removing += 1;
+        self.retained += 1;
+    }
+
+    pub(super) fn begin_removal(&mut self) {
+        assert!(self.not_removing > 0 && self.not_removing <= self.retained);
+        self.not_removing -= 1;
+    }
+
+    pub(super) fn settle(&mut self) {
+        assert!(
+            self.retained > self.not_removing,
+            "an original Removing view"
+        );
+        self.retained -= 1;
+    }
+
+    pub(super) fn admits_project(&self) -> bool {
+        !self.explicitly_closed && self.not_removing != 0
+    }
 }
 
 impl Mapping {
@@ -355,20 +401,12 @@ impl MappingIndex {
         self.position(range).is_err()
     }
 
-    fn prepare(
-        &self,
-        context: super::ContextId,
-        views: &ProjectionIndex,
-    ) -> Result<ProjectionId, Error> {
+    fn prepare(&self, nest: NestId) -> Result<MappingId, Error> {
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(ProjectionId {
-            mapping: MappingId(Key::new(context.nest(), key.slot(), key.generation())),
-            context,
-            position: views.prepare()?,
-        })
+        Ok(MappingId(Key::new(nest, key.slot(), key.generation())))
     }
 
     fn publish(&mut self, position: Insertion, mapping: Mapping) {
@@ -393,7 +431,7 @@ impl MappingIndex {
             .ok_or(Error::Gone)
     }
 
-    fn settle(&mut self, id: MappingId) {
+    pub(super) fn settle(&mut self, id: MappingId) {
         let original = self.original(id).expect("retained Mapping");
         assert_eq!(
             original.views.counts(),
@@ -466,39 +504,41 @@ impl Nest {
         })?
     }
 
-    /// Observe one original projection independently of its siblings and Mapping.
-    pub fn observe_projection_retirement(
-        &'static self,
-        id: ProjectionId,
-        revision: u64,
-        receiver: &'static ProjectionRetirement,
+    /// Close the original Mapping and attach its one-shot retirement receiver.
+    pub fn unmap_observed(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        id: MappingId,
+        receipt: &'static MappingRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = super::NestLocator::new(self, id.mapping().nest());
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        receiver.plan(&mut plan);
+        let mut ws = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
+        let mut plan = ws.plan();
+        plan.insert(&self.state).expect("Nest");
+        receipt.plan(&mut plan);
+        management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            let state = held.access(binding.state()).expect("original Nest");
-            state.record(binding.id())?;
-            let projection = state.refresh_view(id)?.projection;
-            if projection.revision() != revision {
+            if !management
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .owns(id.nest())
+            {
                 return Err(Error::Scope);
             }
-            if projection
-                .retirement
-                .is_some_and(|original| !ptr::eq(original, receiver))
-            {
+            let state = held.access(&self.state).expect("Nest");
+            state.record(id.nest())?;
+            let record = state.mappings.original(id)?;
+            if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
             }
-            receiver.attach(held, id, revision)?;
-            held.access(binding.state())
-                .expect("original Nest")
-                .refresh_view(id)
-                .expect("validated original Projection")
-                .projection
-                .retirement = Some(receiver);
+            receipt.attach(held, id, ())?;
+            let state = held.access(&self.state).expect("Nest");
+            state
+                .mappings
+                .original(id)
+                .expect("original Mapping")
+                .retirement = Some(receipt);
+            state.mappings.close(id)?;
             Ok(())
         })?
     }

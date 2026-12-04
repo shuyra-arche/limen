@@ -14,7 +14,7 @@ use core::{
 
 use crate::{
     basis::{
-        nest::mapping::projection::{PROJECTION_TURNS, ProjectionAdmission},
+        nest::projection::{PROJECTION_TURNS, ProjectionAdmission},
         pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},

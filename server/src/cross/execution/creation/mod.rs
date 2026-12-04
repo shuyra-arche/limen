@@ -11,7 +11,10 @@ use super::{Current, Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
-        nest::{self, ContextPermit, UNIT_VIEW_LIMIT, mapping::ContextViews},
+        nest::{
+            self, ContextPermit,
+            projection::{ContextViews, UNIT_VIEW_LIMIT},
+        },
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{
