@@ -31,6 +31,7 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 static GATES: [AtomicU8; 2] = [const { AtomicU8::new(1) }; 2];
 static STAGES: AtomicU8 = AtomicU8::new(0);
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
+static INTERLEAVED: AtomicU8 = AtomicU8::new(0);
 static mut EXPECTED: Option<Occupancy> = None;
 
 pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
@@ -240,6 +241,8 @@ fn ordinary_state() -> (usize, u16, u32) {
 fn check_recovery(execution: &'static Resident) {
     let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let peer = unsafe { handoff::create(&execution.units, interloper) }.unwrap();
+    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
     let mut prior = None;
     for stage in 0..3 {
         if let Some(previous) = prior {
@@ -334,6 +337,31 @@ fn check_recovery(execution: &'static Resident) {
         )
         .unwrap();
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        if stage == 0 {
+            // A's native frame remains suspended while Room runs the next
+            // FIFO Ready Unit. A must resume only after B has actually left.
+            let peer_leave = handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(peer_leave.unit(), peer);
+            assert_eq!(peer_leave.admission(), peer_admission);
+            assert_eq!(INTERLEAVED.load(Ordering::Relaxed), 1);
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                peer_leave,
+            )
+            .unwrap();
+            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
+        }
         prior = Some(leave);
     }
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -350,7 +378,13 @@ fn check_recovery(execution: &'static Resident) {
         ),
         Ok(None)
     );
-    write("PASS x86-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
+    write("PASS x86-native-recovery stopped=2 resumed=2 leaves=3 interleaved=1 registers=1\n");
+}
+
+fn interloper(current: &mut Current) -> u64 {
+    assert!(current.occupancy().is_ok());
+    assert_eq!(INTERLEAVED.fetch_add(1, Ordering::Relaxed), 0);
+    23
 }
 
 fn recoverable_work(current: &mut Current) -> u64 {
