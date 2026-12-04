@@ -9,19 +9,30 @@ use crate::{
 };
 use std::boxed::Box;
 
+fn publish<const N: usize>(
+    owner: super::QueueOwner<N, cage::CopyDelivery>,
+) -> super::PublishedQueue<N, cage::CopyDelivery> {
+    let home = resident(CageStorage::new()).create().unwrap();
+    owner
+        .publish_in(home.directory(), resident(cage::ObjectSlot::new()), Slow)
+        .map_err(|(_, error)| error)
+        .unwrap()
+}
+
 fn resident<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
 }
 
 #[test]
 fn original_fifo_recovers_after_target_close_and_retains_both_results() {
+    crate::metal::processor::executor::local::supply::<12>();
     let queue = resident(Queue::<2>::new());
     let wrong = resident(Queue::<2>::new());
     let limits = Limits {
         message_bytes: 4,
         queued_bytes: 6,
     };
-    let source = queue.create(limits).unwrap();
+    let source = publish(queue.create(limits).unwrap());
     let other = wrong.create(limits).unwrap();
     let id = source.id();
     let producer = resident(DirectSlot::<Permit>::new());
@@ -130,13 +141,16 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
 
 #[test]
 fn revocation_retires_only_the_unpublished_original_production() {
+    crate::metal::processor::executor::local::supply::<12>();
     let queue = resident(Queue::<2>::new());
-    let owner = queue
-        .create(Limits {
-            message_bytes: 4,
-            queued_bytes: 4,
-        })
-        .unwrap();
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 4,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+    );
     let id = owner.id();
     let (payload, revoke) = owner
         .issue(Rights::PUSH, resident(DirectSlot::new()), Slow)
@@ -158,13 +172,16 @@ fn revocation_retires_only_the_unpublished_original_production() {
 
 #[test]
 fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
+    crate::metal::processor::executor::local::supply::<12>();
     let queue = resident(Queue::<1>::new());
-    let owner = queue
-        .create(Limits {
-            message_bytes: 2,
-            queued_bytes: 2,
-        })
-        .unwrap();
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 2,
+                queued_bytes: 2,
+            })
+            .unwrap(),
+    );
     let id = owner.id();
     let (push, _) = owner
         .issue(Rights::PUSH, resident(DirectSlot::new()), Slow)
@@ -210,12 +227,13 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
 
 #[test]
 fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation() {
+    crate::metal::processor::executor::local::supply::<12>();
     let queue = resident(Queue::<1>::new());
     let limits = Limits {
         message_bytes: 4,
         queued_bytes: 4,
     };
-    let owner = queue.create(limits).unwrap();
+    let owner = publish(queue.create(limits).unwrap());
     let id = owner.id();
     let (permit, _) = owner
         .issue(Rights::ALL, resident(DirectSlot::new()), Slow)
@@ -229,7 +247,7 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
     assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
 
-    let replacement = queue.create(limits).unwrap();
+    let replacement = publish(queue.create(limits).unwrap());
     assert_ne!(replacement.id(), id);
     assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
     let (current, _) = replacement
@@ -243,6 +261,7 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
 
 #[test]
 fn a_closed_queue_cannot_retire_before_its_last_observation() {
+    crate::metal::processor::executor::local::supply::<12>();
     use crate::{
         basis::{
             copy::CopyWaits,
@@ -253,12 +272,14 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
 
     let queue = resident(Queue::<1>::new());
     let waits = CopyWaits::<1>::new();
-    let owner = queue
-        .create(Limits {
-            message_bytes: 4,
-            queued_bytes: 4,
-        })
-        .unwrap();
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 4,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+    );
     let id = owner.id();
     let (delete, _) = owner
         .issue(Rights::DELETE, resident(DirectSlot::new()), Slow)
@@ -298,4 +319,60 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
     })
     .unwrap();
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+}
+
+#[test]
+fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
+    crate::metal::processor::executor::local::supply::<10>();
+    let queue = resident(Queue::<1>::new());
+    let limits = Limits {
+        message_bytes: 4,
+        queued_bytes: 4,
+    };
+    let home = resident(CageStorage::new()).create().unwrap();
+    let slot = resident(cage::ObjectSlot::new());
+    let root = resident(DirectSlot::new());
+    let spare = resident(DirectSlot::new());
+    let private = queue.create(limits).unwrap();
+    let id = private.id();
+    let closing = resident(CageStorage::new()).create().unwrap();
+    closing.begin_close().unwrap();
+    let (private, error) = private
+        .publish_in(closing.directory(), slot, Slow)
+        .err()
+        .unwrap();
+    assert_eq!(error, Error::Cage(cage::Error::Shutting));
+    assert_eq!(private.id(), id);
+    let published = private
+        .publish_in(home.directory(), slot, Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let (push, revoker) = published.issue(Rights::PUSH, root, Slow).unwrap();
+    home.begin_close().unwrap();
+    assert!(matches!(
+        published.issue(Rights::PEEK, spare, Slow),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
+    let reservation = queue.reserve(id, push, 4, Slow).unwrap();
+    assert!((0..16).any(|_| home.advance_close(Slow).unwrap() == cage::CloseProgress::Retired));
+    assert_eq!(
+        queue.publish(reservation, push, b"late", Slow),
+        Err(Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(queue.advance_producer(id, Slow), Ok(true));
+    let returned = slot.returned().unwrap().unwrap();
+    let owner = returned.take().unwrap();
+    assert_eq!(owner.id(), id);
+    owner.begin_close().unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    let fresh = queue.create(limits).unwrap();
+    assert_ne!(fresh.id(), id);
+    assert_eq!(owner.begin_close(), Err(Error::Gone));
+    assert_eq!(
+        returned.retire(Slow),
+        Err(cage::Error::Pend(pend::Error::References))
+    );
+    push.release().unwrap();
+    root.reclaim(revoker.pend_id(), Slow).unwrap();
+    returned.retire(Slow).unwrap();
 }

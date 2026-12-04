@@ -21,6 +21,12 @@ use limen_server::{
 use super::{dispatch, empty, finish, park, vacate};
 
 static SET: WaitSet<2, 1> = WaitSet::new();
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static WAITS: CopyWaits<2> = CopyWaits::new();
 static GRANTS: [DirectSlot<Permit>; 3] = [const { DirectSlot::new() }; 3];
@@ -93,6 +99,11 @@ pub(super) fn check(runtime: &'static Resident) {
             message_bytes: 1,
             queued_bytes: 2,
         })
+        .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
         .unwrap();
     let id = owner.id();
     let (first_grant, revoke) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();

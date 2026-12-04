@@ -19,6 +19,12 @@ use limen_server::{
     },
 };
 
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static RECEIVER: CageStorage = CageStorage::new();
@@ -64,6 +70,11 @@ pub(super) unsafe fn check(
             message_bytes: 128,
             queued_bytes: 130,
         })
+        .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .map_err(|(_, error)| error)
         .unwrap();
     let queue = owner.id();
     let (authority_queue, _) = owner.issue(Rights::ALL, &ROOT, Fast).unwrap();
@@ -253,6 +264,11 @@ pub(super) unsafe fn check(
             receipt.acknowledge().unwrap();
             authority_queue.release().unwrap();
             ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
+            home.begin_close().unwrap();
+            close(&home);
+            let returned = OBJECT.returned().unwrap().unwrap();
+            assert_eq!(returned.take().unwrap().id(), queue);
+            returned.retire(Fast).unwrap();
             write("PASS copy lifecycle and physical return\n");
             return original;
         }

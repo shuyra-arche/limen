@@ -11,7 +11,8 @@ mod native;
 
 guest::entry! {
     platform: platform::Platform::native(4),
-    major: (32 * 1024, 10),
+    // A hosted Copy grant adds its original Cage Origin to the joint Turn.
+    major: (32 * 1024, 11),
     test: |boot| {
         native::check(boot, guest::finish)
     },

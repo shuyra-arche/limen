@@ -18,6 +18,12 @@ use limen_server::{
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: CageStorage = CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 pub(super) static SET: WaitSet<1, 1> = WaitSet::new();
@@ -45,6 +51,11 @@ pub(super) fn open() -> BranchRevoker {
             message_bytes: 1,
             queued_bytes: 1,
         })
+        .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
         .unwrap();
     let (push, revoke) = owner.issue(Rights::PUSH, &PUSH, Slow).unwrap();
     let (pull, _) = owner

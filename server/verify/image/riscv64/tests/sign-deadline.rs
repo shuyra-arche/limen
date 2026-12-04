@@ -14,7 +14,8 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // A hosted Copy grant adds its original Cage Origin to the joint Turn.
+    major: (32 * 1024, 11),
     test: |boot| {
         native::check(boot, None, guest::finish)
     },
