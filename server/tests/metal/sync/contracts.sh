@@ -55,7 +55,8 @@ reject timer-receipt-copy E0277
 reject timer-receipt-forge E0451
 reject timer-receipt-escape E0521
 reject timer-receipt-issue-scope E0624
-reject timer-receipt-extract-scope E0624
+reject timer-receipt-borrow-scope E0624
+reject timer-receipt-borrow-mut-scope E0624
 reject stop-without-receipt E0308
 reject stop-source-unqualified E0277
 if [[ $target == x86_64-unknown-uefi ]]; then

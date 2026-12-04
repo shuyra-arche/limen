@@ -67,7 +67,7 @@ pub(super) fn receipt(
                 assert!(!retry(&receipt, core::time::Duration::from_secs(2), wait));
                 FIRST_DECLINED.store(0, Ordering::Release);
             }
-            Preemption::Suspended => assert_eq!(FIRST_DECLINED.load(Ordering::Acquire), 0),
+            Preemption::ReturnRequested => assert_eq!(FIRST_DECLINED.load(Ordering::Acquire), 0),
             Preemption::Inactive => panic!("registered entry lost its scheduling span"),
         },
         4 => assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true)),

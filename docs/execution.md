@@ -416,8 +416,10 @@ Unit also retains its ExecutionRef and any Cage binding. Its next dispatch
 rechecks the original memory environment, including Fixed projection
 qualification where applicable. An active extension lease, an RV64 fault
 binding or an asynchronously suspended native frame precludes this withdrawal.
-Dormant stop rejects a retained stack even if a fresh admission is withdrawn
-before running.
+The ordinary dormant-stop operation returns `Busy` for a retained stack,
+including after withdrawal of a later admission. A caller holding the
+Unit's STOP grant can end a withdrawn cooperative continuation when its
+entry contract permits retirement at that suspension point.
 `withdraw_wait` closes an admission parked on the supplied set and selects
 Cancelled if the wait is still armed. Submitting the Unit after settlement
 issues a new admission, and the resumed wait returns the original outcome
@@ -727,10 +729,13 @@ Room admission and the cancellation decision share one protected scope.
 `finish_end` retires the unused continuation, and `reap` returns the
 cancellation outcome and releases the slot.
 
-This execution path covers cooperative supervisor Units on an independently
-provisioned, finite set of resident Executors. The native lifecycle guest
-exercises direct supervision, participation rounds, Tick delivery and
-withdrawal on each supported architecture. [Verification guide](../server/tests/README.md)
+The native lifecycle guest exercises direct supervision, participation rounds,
+Tick delivery and withdrawal on each supported architecture. The
+`sign-deadline` guest follows a fixed-local Unit through a declined tick,
+a later preemption and a wait on an empty Copy FIFO. A peer sends one byte
+and ends. The first Unit receives the byte after the sender's PUSH grant
+has been revoked, then returns its own end value. The dispatcher reaps both
+Units and recovers the queue slots. [Verification guide](../server/tests/README.md)
 
 See [Room](https://github.com/shuyra-arche/document-limen/blob/69129bd17f899b7ab7b70eae6cacfad612d86754/server/basis/room/README.md)
 and [cooperative switching](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/metal/execution/cooperative.md)

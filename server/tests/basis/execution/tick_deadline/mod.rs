@@ -216,7 +216,7 @@ pub(super) fn check<T>(
     let later = start.after(Duration::from_secs(30)).unwrap();
     assert!(matches!(
         schedule(timer, &OTHER_SET, later),
-        Schedule::Dispatch { .. }
+        Schedule::Dispatch { next_wait: Some(_) }
     ));
     receive(timer);
     assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));

@@ -1,5 +1,6 @@
 //! Cross-processor Unit migration and its firmware-specific admission.
 
+mod participation;
 #[cfg(target_arch = "riscv64")]
 mod sbi;
 #[cfg(target_os = "uefi")]
@@ -100,6 +101,7 @@ fn migratable(current: &mut Current) -> u64 {
     STACK.store(address, Relaxed);
     assert_eq!(current.processor(), MAJOR.load(Relaxed));
     assert_eq!(STEP.fetch_add(1, Relaxed), 0);
+    participation::await_remote_close(current);
     let original = registers::control();
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     let expected = {
@@ -209,6 +211,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     #[cfg(target_arch = "riscv64")]
     sbi::dispatch_notified(execution, PEER.load(Relaxed));
 
+    participation::close_remote(execution);
     wait(1);
     // The original processor has not returned its occupation yet.
     assert_eq!(
@@ -390,18 +393,13 @@ fn schedule_major(initial: &'static Initial) -> ! {
     assert_eq!(registers::control(), control);
     PHASE.store(1, Release);
     wait(2);
-    handoff::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        first,
-    )
-    .expect("major departure");
+    participation::vacate_and_reattach(execution, first);
     PHASE.store(3, Release);
     wait(4);
     let last = dispatch(execution);
     assert_eq!(last.unit(), unit);
     assert_ne!(last, first);
+    assert_ne!(last.participation(), first.participation());
     assert_eq!(last.admission(), first.admission());
     assert_eq!(last.processor(), major);
     assert_eq!(registers::control(), control);
@@ -414,6 +412,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         ),
         Err(Error::Gone)
     );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(last)));
     finish(execution, unit, last, 0x1234_5678);
     assert_eq!(STEP.load(Relaxed), 3);
 
@@ -461,7 +460,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .expect("queue drained");
     assert!(!idle.changed());
     boot_diagnostic::write(
-        "PASS cooperative-execution processors=2 migrated=2 abi=1 control=1 cancelled=1 stale=1 reused=1\n",
+        "PASS cooperative-execution processors=2 migrated=2 remote-detach=1 reattached=1 abi=1 control=1 cancelled=1 stale=1 reused=1\n",
     );
     (initial.complete)()
 }

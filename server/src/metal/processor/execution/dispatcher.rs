@@ -30,10 +30,12 @@ use super::{
 
 /// Result of offering an accepted native reminder to ordinary execution.
 pub enum Preemption<'frame> {
-    Suspended,
+    /// Native return was selected. Only the resident dispatcher can publish
+    /// Leave after it actually resumes on its own stack.
+    ReturnRequested,
     /// No registered ordinary scheduling span is active.
     Inactive,
-    /// The saved PC missed its appointed span. The original timer receiver
+    /// The capture did not qualify for the appointed span. The original receiver
     /// can renew its one-shot wake using this still-live capture.
     Retry(TimerReceipt<'frame>),
 }
@@ -194,7 +196,10 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// result leaves the current frame running. The timer owner handles
     /// acknowledgement, rearming and its own scheduling policy.
     pub fn request_preempt(&self, receipt: TimerReceipt<'_>) -> Result<bool, DispatchError> {
-        Ok(matches!(self.preempt(receipt)?, Preemption::Suspended))
+        Ok(matches!(
+            self.preempt(receipt)?,
+            Preemption::ReturnRequested
+        ))
     }
 
     /// Offer the tick and preserve its original receiver evidence when a
@@ -211,9 +216,11 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
         else {
             return Ok(Preemption::Inactive);
         };
-        let occupancy = local.running().ok_or(DispatchError::Gone)?;
+        let Some(occupancy) = local.running() else {
+            return Ok(Preemption::Inactive);
+        };
         if local.request_stop(occupancy, &mut receipt) {
-            Ok(Preemption::Suspended)
+            Ok(Preemption::ReturnRequested)
         } else {
             Ok(Preemption::Retry(receipt))
         }

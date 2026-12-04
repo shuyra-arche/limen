@@ -199,7 +199,7 @@ pub fn stop_with_permit<'a>(
                 return Ok(prior);
             }
             let stoppable = units.live(unit)?.0.stoppable;
-            if units.requires_resume(unit)? {
+            if !stoppable && units.has_continuation(unit)? {
                 return Err(Error::Busy);
             }
             room.begin_stop(unit, stoppable)?;

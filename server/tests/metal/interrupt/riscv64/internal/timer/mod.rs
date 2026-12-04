@@ -1,6 +1,35 @@
 use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, Programming, State};
 
 #[test]
+fn retry_validates_the_native_target_before_settling_the_old_comparison() {
+    let now = u64::MAX - 2;
+    let clear = Clearing {
+        prior: Prior::Armed(now),
+        step: ClearStep::Compare,
+    };
+    for original in [
+        State::Clearing(clear),
+        State::AwaitingClear(clear.prior),
+        State::Uncertain(Effect::Clearing(clear)),
+    ] {
+        assert_eq!(original.prepare_retry(now, u64::MAX), Err(Failure::Range));
+        assert_eq!(original.prepare_retry(now, now), Err(Failure::Range));
+        assert_eq!(
+            original.prepare_retry(now, now + 1),
+            Ok(State::Programming(Programming {
+                previous: None,
+                requested: now + 1,
+                step: ProgramStep::Compare,
+            }))
+        );
+    }
+    assert_eq!(
+        State::Armed(now).prepare_retry(now, now + 1),
+        Err(Failure::Busy)
+    );
+}
+
+#[test]
 fn only_confirmed_deadlines_can_authorize_expiry() {
     let replacement = Programming {
         previous: Some(100),

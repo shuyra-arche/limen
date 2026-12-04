@@ -190,17 +190,16 @@ fn check_withdrawn() {
         let occupancy = dispatch(unit);
         handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
         handoff::withdraw_ready(units, room, unit, admission).unwrap();
+        assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
         let end = if stoppable {
-            handoff::stop_dormant(units, room, unit).unwrap();
             assert_eq!(
                 handoff::stop_with_permit(units, room, controller, Slow),
-                Ok(Stop::Ending)
+                Ok(Stop::Selected)
             );
             handoff::finish_end(units, room, unit).unwrap();
             End::Cancelled
         } else {
             assert!(!CLEANED.load(Ordering::Acquire));
-            assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
             assert_eq!(
                 handoff::stop_with_permit(units, room, controller, Slow),
                 Err(Error::Busy)

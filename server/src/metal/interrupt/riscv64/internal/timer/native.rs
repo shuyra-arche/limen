@@ -188,22 +188,8 @@ impl<'a> Timer<'a> {
         {
             return Err(Failure::Context);
         }
-        match self.state {
-            State::Clearing(Clearing {
-                prior: Prior::Armed(_),
-                ..
-            })
-            | State::AwaitingClear(Prior::Armed(_))
-            | State::Uncertain(Effect::Clearing(Clearing {
-                prior: Prior::Armed(_),
-                ..
-            })) => {
-                if self.local.enabled() {
-                    return Err(Failure::Unconfirmed);
-                }
-            }
-            State::Uncertain(Effect::Programming(_)) => return self.confirm_native_effect(),
-            _ => return Err(Failure::Busy),
+        if matches!(self.state, State::Uncertain(Effect::Programming(_))) {
+            return self.confirm_native_effect();
         }
         let clock = self.counter.clock();
         let now = clock
@@ -214,8 +200,12 @@ impl<'a> Timer<'a> {
             .retry_deadline(clock, delay, next_wait)
             .and_then(|deadline| clock.count_for(deadline))
             .ok_or(Failure::Scope)?;
+        let program = self.state.prepare_retry(now, target)?;
+        if self.local.enabled() {
+            return Err(Failure::Unconfirmed);
+        }
         self.confirm_native_effect()?;
-        self.state.advance(Event::Arm { now, target })?;
+        self.state = program;
         self.drive()
     }
 
