@@ -50,6 +50,7 @@ pub enum IssueError {
     Conflict,
     Incomplete,
     MissingStop,
+    IndependentStop,
     ReceiptUnavailable,
     Pend(pend::Error),
     Cage(cage::Error),
@@ -218,18 +219,53 @@ pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS + 4;
 #[derive(Clone, Copy)]
 pub struct UnitIssues {
     home: DirectoryAppointment,
+    supervised: bool,
     object: &'static ObjectSlot<UnitCustody>,
     grants: [Option<UnitGrant>; INITIAL_GRANTS],
 }
 
 impl PartialEq for UnitIssues {
     fn eq(&self, other: &Self) -> bool {
-        self.home == other.home && ptr::eq(self.object, other.object) && self.grants == other.grants
+        self.home == other.home
+            && self.supervised == other.supervised
+            && ptr::eq(self.object, other.object)
+            && self.grants == other.grants
     }
 }
 impl Eq for UnitIssues {}
 
+/// The original request holds this handoff until the designated manager collects it.
+pub(crate) struct UnitPublication {
+    pub(crate) object: Published<UnitCustody>,
+    supervised: bool,
+}
+
+impl UnitPublication {
+    pub(crate) fn collectible(&self, manager: Option<&CageOwner>) -> bool {
+        !self.supervised || manager.is_some_and(|owner| self.object.owned_by(owner))
+    }
+}
+
 impl UnitIssues {
+    /// The STOP supervisor provides the original home. Submitting audiences can
+    /// close their own Cages or revoke their grants without losing this STOP.
+    pub fn supervised<const N: usize>(
+        supervisor: &CageOwner,
+        object: &'static ObjectSlot<UnitCustody>,
+        grants: [UnitGrant; N],
+    ) -> Result<Self, IssueError> {
+        let mut issues = Self::new(supervisor.directory(), object, grants)?;
+        if !grants.iter().any(|grant| {
+            grant.destination.belongs_to(supervisor)
+                && grant.rights.contains(UnitRights::STOP)
+                && grant.issuer.is_none()
+        }) {
+            return Err(IssueError::IndependentStop);
+        }
+        issues.supervised = true;
+        Ok(issues)
+    }
+
     pub fn new<const N: usize>(
         home: Directory<'_>,
         object: &'static ObjectSlot<UnitCustody>,
@@ -267,6 +303,7 @@ impl UnitIssues {
         }
         Ok(Self {
             home: home.appoint(),
+            supervised: false,
             object,
             grants: positions,
         })
@@ -325,7 +362,7 @@ impl UnitIssues {
         held: &mut TurnAccess<'_>,
         pool: &Pool<B, M, S>,
         unit: UnitId,
-    ) -> Published<UnitCustody> {
+    ) -> UnitPublication {
         let published = self
             .object
             .publish_with(self.home.directory(), held, |_| {
@@ -357,6 +394,9 @@ impl UnitIssues {
                 grant.destination.publish_receipt(held);
             }
         }
-        published
+        UnitPublication {
+            object: published,
+            supervised: self.supervised,
+        }
     }
 }

@@ -128,6 +128,10 @@ pub(crate) struct InitialDelivery {
 }
 
 impl InitialDelivery {
+    pub(in crate::basis) fn belongs_to(self, owner: &CageOwner) -> bool {
+        self.reference == owner.reference()
+    }
+
     pub(crate) fn receive(self) -> InitialReceive {
         self.receive
     }

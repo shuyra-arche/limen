@@ -248,14 +248,23 @@ fn first_issue(input: CreateInput) {
     let other = UnitGrant::new(&OTHER_SUBMIT_ROOT, &owner, submit, 1).unwrap();
     let stop_grant = UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
     assert!(matches!(
-        UnitIssues::new(owner.directory(), &OBJECT, [grant, stop_grant]),
+        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, stop_grant]),
         Err(IssueError::Incomplete)
     ));
     assert!(matches!(
         failed_offer.take(),
         Err(IssueError::ReceiptUnavailable)
     ));
-    let group = UnitIssues::new(owner.directory(), &OBJECT, [grant, other, stop_grant]).unwrap();
+    assert!(matches!(
+        UnitIssues::supervised(&owner, &OBJECT, [grant, other, stop_grant]),
+        Err(IssueError::IndependentStop)
+    ));
+    let (revocable_stop, _) = UnitGrant::revocable(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
+    assert!(matches!(
+        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, revocable_stop]),
+        Err(IssueError::IndependentStop)
+    ));
+    let group = UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
@@ -276,8 +285,8 @@ fn first_issue(input: CreateInput) {
         Err(cage::Error::StaleReceive)
     );
     let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
-    let group = UnitIssues::new(
-        owner.directory(),
+    let group = UnitIssues::supervised(
+        &stop_owner,
         &OBJECT,
         [
             grant,
@@ -346,6 +355,13 @@ fn first_issue(input: CreateInput) {
             limen_server::basis::pend::Error::Revoked
         )))
     );
+    assert!(SLOT.take_unit_object(key).unwrap().is_none());
+    assert!(
+        SLOT.take_supervised_unit_object(key, &owner)
+            .unwrap()
+            .is_none()
+    );
+    close(&owner);
     assert_eq!(
         handoff::stop_with_permit(
             input.units,
@@ -360,10 +376,16 @@ fn first_issue(input: CreateInput) {
         input.units.reap(receipt.unit),
         Err(limen_server::basis::unit::Error::Custody)
     );
-    let object = SLOT.take_unit_object(key).unwrap().unwrap();
-    assert!(SLOT.take_unit_object(key).unwrap().is_none());
+    let object = SLOT
+        .take_supervised_unit_object(key, &stop_owner)
+        .unwrap()
+        .unwrap();
+    assert!(
+        SLOT.take_supervised_unit_object(key, &stop_owner)
+            .unwrap()
+            .is_none()
+    );
     object.revoke(Slow).unwrap();
-    close(&owner);
     close(&stop_owner);
     let returned = OBJECT.returned().unwrap().unwrap();
     let custody = returned.take().unwrap();

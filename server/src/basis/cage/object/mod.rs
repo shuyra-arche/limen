@@ -333,6 +333,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
 }
 
 impl<T> Published<T> {
+    pub(crate) fn owned_by(&self, owner: &CageOwner) -> bool {
+        self.home == owner.reference()
+    }
+
     pub(in crate::basis) fn origin(&self) -> RootRef {
         self.origin
     }

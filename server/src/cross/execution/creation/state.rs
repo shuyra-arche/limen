@@ -6,7 +6,7 @@ use super::{Creation, Error, Request, materials::Materials};
 use crate::{
     basis::{
         cage::{CageId, CageOwner, CageTarget, Published},
-        unit::{UnitCustody, UnitId},
+        unit::{UnitCustody, UnitId, first_issue::UnitPublication},
     },
     metal::sync::treaty::TurnLock,
 };
@@ -32,7 +32,7 @@ pub(super) struct Record {
     pub generation: Option<NonZeroU64>,
     pub accepted: Option<Accepted>,
     fresh_owner: Option<(NonZeroU64, CageOwner)>,
-    object: Option<(NonZeroU64, Published<UnitCustody>)>,
+    object: Option<(NonZeroU64, UnitPublication)>,
 }
 
 /// An accepted request keeps its original inputs through publication or
@@ -49,7 +49,7 @@ impl Record {
         &mut self,
         unit: UnitId,
         owner: Option<CageOwner>,
-        object: Option<Published<UnitCustody>>,
+        object: Option<UnitPublication>,
     ) -> CreateReceipt {
         let receipt = CreateReceipt {
             unit,
@@ -97,31 +97,54 @@ impl CreateSlot {
     /// identifies its generation, and the supplier presents the receiving
     /// slot. Acknowledging the history does not discard this handoff.
     pub fn take_fresh_cage(&self, key: CreateKey) -> Result<Option<CageOwner>, Error> {
-        self.take(key, |record| &mut record.fresh_owner)
+        self.take(key, |record| &mut record.fresh_owner, |_| true)
     }
 
-    /// Take management of the exact Unit publication from the original request slot.
+    /// Collect the original request's ordinary publication management.
     pub fn take_unit_object(
         &self,
         key: CreateKey,
     ) -> Result<Option<Published<UnitCustody>>, Error> {
-        self.take(key, |record| &mut record.object)
+        self.take_publication(key, None)
+    }
+
+    /// A separately appointed STOP supervisor presents its original private Cage.
+    pub fn take_supervised_unit_object(
+        &self,
+        key: CreateKey,
+        owner: &CageOwner,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        self.take_publication(key, Some(owner))
+    }
+
+    fn take_publication(
+        &self,
+        key: CreateKey,
+        manager: Option<&CageOwner>,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        Ok(self
+            .take(
+                key,
+                |record| &mut record.object,
+                |publication| publication.collectible(manager),
+            )?
+            .map(|publication| publication.object))
     }
 
     fn take<T>(
         &self,
         key: CreateKey,
         position: impl FnOnce(&mut Record) -> &mut Option<(NonZeroU64, T)>,
+        authorized: impl FnOnce(&T) -> bool,
     ) -> Result<Option<T>, Error> {
         if !ptr::eq(self, key.slot) {
             return Err(Error::Gone);
         }
         Ok(self.0.acquire(|record| {
             let handoff = position(record);
-            if handoff
-                .as_ref()
-                .is_some_and(|(generation, _)| *generation == key.generation)
-            {
+            if handoff.as_ref().is_some_and(|(generation, value)| {
+                *generation == key.generation && authorized(value)
+            }) {
                 handoff.take().map(|(_, value)| value)
             } else {
                 None
