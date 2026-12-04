@@ -1,6 +1,6 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
+use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState, state::Ready};
 use crate::basis::{
     sign::{DeadlineId, TockId},
     unit::{Queue, UnitId},
@@ -141,7 +141,7 @@ impl RoomState {
         if entry.withdrawing {
             self.units[slot] = None;
         } else {
-            entry.placement = Placement::Ready(next);
+            entry.placement = Placement::Ready(Ready::new(next));
             self.enqueue(slot);
         }
         Ok(())
@@ -149,11 +149,19 @@ impl RoomState {
 
     #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
-        self.units.iter().flatten().any(|entry| {
-            entry.unit == original.unit
-                && entry.admission == original.admission
-                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1))
-        })
+        self.ready_successor(original).is_some()
+    }
+
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    fn ready_successor(&self, original: Occupancy) -> Option<(usize, super::OccupancyId)> {
+        let slot = self
+            .admission_slot(original.unit, original.admission)
+            .ok()?;
+        let entry = self.units[slot].as_ref().expect("original admission");
+        let Placement::Ready(ready) = entry.placement else {
+            return None;
+        };
+        (Some(ready.id.0) == original.id.0.checked_add(1)).then_some((slot, ready.id))
     }
 
     /// A previously woken fault lost its eligibility before the next entry.
@@ -164,24 +172,13 @@ impl RoomState {
         original: Occupancy,
         tock: DeadlineId,
     ) -> Result<(), Error> {
-        let index = self.ready[..self.ready_len].iter().position(|&slot| {
-            self.units[slot].as_ref().is_some_and(|entry| entry.unit == original.unit
-                && entry.admission == original.admission
-                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1)))
-        }).ok_or(Error::Gone)?;
-        let entry = self.units[self.ready[index]]
-            .as_mut()
-            .expect("ready admission");
-        let Placement::Ready(next) = entry.placement else {
-            unreachable!("matched Ready");
-        };
-        entry.placement = Placement::Waiting {
+        let (slot, next) = self.ready_successor(original).ok_or(Error::Gone)?;
+        self.unlink_ready(slot);
+        self.units[slot].as_mut().expect("original Ready").placement = Placement::Waiting {
             occupancy: original,
             park: Park::Deadline(tock),
             next,
         };
-        self.ready.copy_within(index + 1..self.ready_len, index);
-        self.ready_len -= 1;
         Ok(())
     }
 }

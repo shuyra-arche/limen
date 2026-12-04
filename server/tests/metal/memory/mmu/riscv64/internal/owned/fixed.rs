@@ -269,6 +269,17 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         occupied,
     )
     .unwrap();
+    handoff::withdraw_ready(
+        &execution.units,
+        &execution.room,
+        unit,
+        occupied.admission(),
+    )
+    .unwrap();
+    assert_eq!(execution.units.context(unit), Ok(Some(fixed.context)));
+    // The new admission must still honor this projection's subsequent revocation.
+    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    assert_ne!(readmitted, occupied.admission());
     assert_eq!(unsafe { (BYTE as *const u8).read_volatile() }, 0x4a);
     unit
 }

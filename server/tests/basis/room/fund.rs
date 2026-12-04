@@ -64,16 +64,27 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(clock.count_for(shuts), Some(200));
     assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
     assert_eq!(state.closed_period(processor, fund, key), Err(Error::Gone));
+    let admission = state
+        .submit(unit, Processors::Any, Queue::Funded(fund))
+        .unwrap();
+    let (stale, period) = state
+        .funded_candidate(processor, fund, ceiling)
+        .unwrap()
+        .unwrap();
+    assert_eq!((stale.unit(), period), (unit, key));
+    state.withdraw_unstarted(unit, admission).unwrap();
     state
         .submit(unit, Processors::Any, Queue::Funded(fund))
         .unwrap();
     assert_eq!(
-        state.funded_candidate(processor, fund, ceiling),
-        Ok(Some((unit, key)))
+        state.occupy_funded(fund, stale, key, ceiling),
+        Err(Error::Busy)
     );
-    let first = state
-        .occupy_funded(processor, fund, unit, key, ceiling)
+    let (candidate, _) = state
+        .funded_candidate(processor, fund, ceiling)
+        .unwrap()
         .unwrap();
+    let first = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
     assert_eq!(state.check_funded(fund, first), Ok(()));
     assert_eq!(state.check_unfunded(first), Err(Error::Unsupported));
     assert_eq!(state.advance_period(processor, fund, key), Err(Error::Busy));
@@ -122,9 +133,11 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(settled.spent, Duration::ZERO);
     assert_eq!(state.funded_departure(fund, first), Err(Error::Gone));
 
-    let next = state
-        .occupy_funded(processor, fund, unit, key, ceiling)
+    let (candidate, _) = state
+        .funded_candidate(processor, fund, ceiling)
+        .unwrap()
         .unwrap();
+    let next = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
     assert_ne!(next, first);
     let slot = state.funded_departure(fund, next).unwrap();
     let tock = sign
@@ -151,14 +164,16 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(state.closed_period(processor, fund, key), Ok(closed));
     let last = state.funded_period(processor, fund).unwrap();
     assert_ne!(key, last);
+    let (candidate, _) = state
+        .funded_candidate(processor, fund, ceiling)
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        state.occupy_funded(processor, fund, unit, key, ceiling),
+        state.occupy_funded(fund, candidate, key, ceiling),
         Err(Error::Gone)
     );
 
-    let final_occupancy = state
-        .occupy_funded(processor, fund, unit, last, ceiling)
-        .unwrap();
+    let final_occupancy = state.occupy_funded(fund, candidate, last, ceiling).unwrap();
     let slot = state.funded_departure(fund, final_occupancy).unwrap();
     let evidence = DurationBounds {
         minimum: millis(25),

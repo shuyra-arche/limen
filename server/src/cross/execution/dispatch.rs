@@ -37,16 +37,17 @@ pub fn enter(
     } else {
         dispatcher(room, dispatchers)?
     };
-    let candidate = with_unit_room(units, room, |units, room| {
-        let Some(unit) = room.candidate(id)? else {
+    let prepared = with_unit_room(units, room, |units, room| {
+        let Some(candidate) = room.nominate(id)? else {
             return Ok(None);
         };
-        let (binding, _) = units.live(unit)?;
-        Ok(Some((unit, binding.memory.native())))
+        let (binding, _) = units.live(candidate.unit())?;
+        Ok(Some((candidate, binding.memory.native())))
     })?;
-    let Some((unit, memory)) = candidate else {
+    let Some((candidate, memory)) = prepared else {
         return Ok(None);
     };
+    let unit = candidate.unit();
     let native = memory.map(Binding::native).transpose()?;
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
@@ -60,9 +61,7 @@ pub fn enter(
         let (units, room) = held
             .access_pair(&units.state, &room.state)
             .expect("original owners");
-        if room.candidate(id)? != Some(unit) {
-            return Err(Error::Busy);
-        }
+        room.check_candidate_ready(candidate)?;
         let (binding, context) = units.live(unit)?;
         if binding.memory.context() != memory.map(Binding::context)
             || binding.memory.native().map(|origin| origin.original.id)
@@ -80,7 +79,7 @@ pub fn enter(
         }
         let entry = binding.entry;
         Ok((
-            room.occupy(id, unit)?,
+            room.occupy_candidate(candidate)?,
             context,
             entry,
             binding.extension.is_some(),

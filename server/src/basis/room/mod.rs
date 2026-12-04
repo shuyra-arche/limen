@@ -27,7 +27,7 @@ pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 #[cfg(any(limen_target, test))]
 pub use state::{Admissions, IdleObservation, Participants};
 #[cfg(any(limen_target, test))]
-pub(crate) use state::{LeaveDestination, Processors, RoomState};
+pub(crate) use state::{DispatchCandidate, LeaveDestination, Processors, RoomState};
 #[cfg(any(limen_target, test))]
 use state::{LeaveRequest, Placement};
 
