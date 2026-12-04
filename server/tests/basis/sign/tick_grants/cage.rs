@@ -3,15 +3,17 @@ use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
-        cage::{CageStorage, CloseProgress},
+        cage::{CageStorage, CloseProgress, ObjectSlot},
         pend::DirectSlot,
-        sign::{SignPermit, SignRights, Tick, TickGrants},
+        sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication},
     },
     cross::{cage::CageSource, sign::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 
 static CAGE: CageStorage = CageStorage::new();
+static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
+static OTHER_SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 static CHILD: DirectSlot<SignPermit> = DirectSlot::new();
 static OTHER_ROOT: DirectSlot<SignPermit> = DirectSlot::new();
@@ -22,14 +24,34 @@ static mut OTHER: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 
 pub(super) fn check() {
     // Each inventory is installed once, before any holder can name its Tick.
-    let tick = unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
-    let other =
-        unsafe { (&mut *(&raw mut OTHER)).write(Tick::with_grants(&mut *(&raw mut OTHER_GRANTS))) };
-    let (id, source, root) = tick.create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
-    let (other_id, other_source, other_root) = other
-        .create_tick(SignRights::ALL, &OTHER_ROOT, Slow)
-        .unwrap();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
+    let tick = supply.source();
+    let other_supply =
+        unsafe { Tick::with_grants(&mut *(&raw mut OTHER), &mut *(&raw mut OTHER_GRANTS)) };
+    let other = other_supply.source();
     let owner = CAGE.create().unwrap();
+    let TickPublication {
+        object,
+        id,
+        holding: source,
+        revoker: root,
+    } = supply
+        .create_tick(owner.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .unwrap();
+    let TickPublication {
+        object: other_object,
+        id: other_id,
+        holding: other_source,
+        revoker: other_root,
+    } = other_supply
+        .create_tick(
+            owner.directory(),
+            &OTHER_SLOT,
+            SignRights::ALL,
+            &OTHER_ROOT,
+            Slow,
+        )
+        .unwrap();
     let cage = CageSource::from_owner(&owner);
     let receipts = owner.receipts();
     let first = owner.reserve().unwrap();
@@ -74,13 +96,18 @@ pub(super) fn check() {
     root.revoke().unwrap();
     assert!(tick.raise_with_permit(child, Slow).is_err());
     tick.collect_grants(id, 2).unwrap();
-    tick.retire_tick(id).unwrap();
+    let returned = super::publication::detach(&object, &SLOT);
+    returned.take().unwrap().retire().unwrap();
     child.release().unwrap();
     CHILD.reclaim(role.pend_id(), Slow).unwrap();
     ROOT.reclaim(root.pend_id(), Slow).unwrap();
     other_source.release().unwrap();
     other.collect_grants(other_id, 1).unwrap();
-    other.retire_tick(other_id).unwrap();
+    super::publication::detach(&other_object, &OTHER_SLOT)
+        .take()
+        .unwrap()
+        .retire()
+        .unwrap();
     OTHER_ROOT.reclaim(other_root.pend_id(), Slow).unwrap();
 
     owner.begin_close().unwrap();

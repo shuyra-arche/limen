@@ -129,12 +129,33 @@ impl Origin {
             .ok_or(Error::Capacity)?;
         let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
         let result = receiver.publish(held, permit)?;
-        let root = result.0.0.pend;
+        self.attach(held, result.0, position, retained);
+        Ok(result)
+    }
+
+    /// The caller just published both this Origin and its first direct root
+    /// under the same Turn, with no intervening issue.
+    pub(in crate::basis) fn attach_first<P: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<P>,
+    ) {
+        debug_assert_eq!(self.state(held).expect("fresh Origin").retained, 0);
+        self.attach(held, holding, 0, 1);
+    }
+
+    fn attach<P: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<P>,
+        position: usize,
+        retained: usize,
+    ) {
+        let root = holding.0.pend;
         root.get(held).expect("published root").attach_origin(self);
         let state = self.state(held).expect("protected Origin");
         state.roots[position] = Some(root);
         state.retained = retained;
-        Ok(result)
     }
 
     pub(in crate::basis) fn seal(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {

@@ -5,10 +5,13 @@ use guest::execution::Resident;
 use limen_server::{
     self,
     basis::{
-        cage::{CageOwner, CageStorage, CloseProgress, LocalHandle},
+        cage::{CageOwner, CageStorage, CloseProgress, LocalHandle, ObjectSlot},
         pend::{self, DirectSlot, HoldingAccess},
         room::{Admissions, Occupancy, Participants},
-        sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, WaitOutcome},
+        sign::{
+            GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickOwner,
+            TickPublication, WaitOutcome,
+        },
         unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
     },
     cross::{
@@ -29,9 +32,13 @@ mod capacity;
 mod copy;
 mod copy_push;
 mod multiple;
+mod publication;
 mod shut;
 mod stop;
 
+static HOME: CageStorage = CageStorage::new();
+static SLOT: ObjectSlot<TickOwner<2>> = ObjectSlot::new();
+static NEXT_SLOT: ObjectSlot<TickOwner<2>> = ObjectSlot::new();
 static SET: WaitSet<2, 1> = WaitSet::new();
 static mut STACKS: Stacks<3> = Stacks::new();
 static mut WAIT_STACKS: [Stack<{ 32 * 1024 }>; 3] = [const { Stack::new() }; 3];
@@ -261,9 +268,17 @@ fn empty(runtime: &'static Resident) {
 }
 
 fn independent_listeners(runtime: &'static Resident) {
-    let tick: &'static Tick<2> =
-        unsafe { (&mut *(&raw mut SOURCE)).write(Tick::with_grants(&mut *(&raw mut INDEX))) };
-    let (id, root, _) = tick.create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut SOURCE), &mut *(&raw mut INDEX)) };
+    let tick = supply.source();
+    let home = HOME.create().unwrap();
+    let TickPublication {
+        object,
+        id,
+        holding: root,
+        revoker: _,
+    } = supply
+        .create_tick(home.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .unwrap();
     let (ancestor, revoke_first) = tick
         .derive_permit(root, &ANCESTORS[0], SignRights::LISTEN, Slow)
         .unwrap();
@@ -392,25 +407,46 @@ fn independent_listeners(runtime: &'static Resident) {
     );
     root.release().unwrap();
     second.release().unwrap();
-    assert_eq!(
-        tick.retire_tick(id),
+    assert!(matches!(
+        supply.create_tick(
+            home.directory(),
+            &NEXT_SLOT,
+            SignRights::ALL,
+            &NEXT_ROOT,
+            Slow
+        ),
         Err(GrantError::Tick(TickError::State))
-    );
+    ));
     // Only the ordinary dispatcher advances this Tick after the final release.
     assert_eq!((0..8).map(|_| service(runtime, &SET)).sum::<usize>(), 1);
     finish(runtime, last, 4);
     empty(runtime);
-    tick.retire_tick(id).unwrap();
+    let returned = publication::detach(&object, &SLOT);
+    let retired = returned.take().unwrap();
+    retired.retire().unwrap();
 
     // The first listener's revoked holding still exists. Its old target and
     // the retired generation's maintenance authority cannot act on the reuse.
-    let (next, fresh, _) = tick.create_tick(SignRights::ALL, &NEXT_ROOT, Slow).unwrap();
+    let TickPublication {
+        object: next_object,
+        id: next,
+        holding: fresh,
+        revoker: _,
+    } = supply
+        .create_tick(
+            home.directory(),
+            &NEXT_SLOT,
+            SignRights::ALL,
+            &NEXT_ROOT,
+            Slow,
+        )
+        .unwrap();
     assert_ne!(next, id);
     assert_eq!(
         tick.collect_grants(id, 1),
         Err(GrantError::Tick(TickError::Gone))
     );
-    assert_eq!(tick.retire_tick(id), Err(GrantError::Tick(TickError::Gone)));
+    assert_eq!(retired.retire(), Err(GrantError::Tick(TickError::Gone)));
     assert!(tick.raise_with_permit(first, Slow).is_err());
     assert_eq!(tick.lower_with_permit(fresh, Slow), Ok(false));
     quiet_revocation(runtime, fresh);
@@ -421,7 +457,11 @@ fn independent_listeners(runtime: &'static Resident) {
     for _ in 0..8 {
         tick.collect_grants(next, 1).unwrap();
     }
-    tick.retire_tick(next).unwrap();
+    publication::detach(&next_object, &NEXT_SLOT)
+        .take()
+        .unwrap()
+        .retire()
+        .unwrap();
     INPUT.acquire(|input| *input = None).unwrap();
 }
 

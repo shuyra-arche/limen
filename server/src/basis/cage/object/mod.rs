@@ -231,6 +231,18 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, E>,
     ) -> Result<Published<T>, E> {
+        self.publish_with_receipt(destination, held, |held| {
+            construct(held).map(|value| (value, ()))
+        })
+        .map(|(published, ())| published)
+    }
+
+    pub(in crate::basis) fn publish_with_receipt<R, E: From<Error>>(
+        &'static self,
+        destination: Directory<'_>,
+        held: &mut TurnAccess<'_>,
+        construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
+    ) -> Result<(Published<T>, R), E> {
         if let Some(authority) = destination.authority {
             authority.check_distribution(held).map_err(Error::from)?;
         }
@@ -246,18 +258,21 @@ impl<T: Send + 'static> ObjectSlot<T> {
             return Err(Error::Installed.into());
         }
         self.origin.next_generation(held).map_err(Error::from)?;
-        let object = construct(held)?;
+        let (object, receipt) = construct(held)?;
         let origin = self.origin.publish(held).expect("preflighted Origin");
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
         home.locked(held).expect("protected directory").objects[index] = Some(Entry {
             origin,
             custody: self,
         });
-        Ok(Published {
-            home,
-            slot: self,
-            origin,
-        })
+        Ok((
+            Published {
+                home,
+                slot: self,
+                origin,
+            },
+            receipt,
+        ))
     }
 }
 

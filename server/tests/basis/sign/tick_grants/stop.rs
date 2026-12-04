@@ -1,4 +1,8 @@
 //! A Park keeps its accepted LISTEN use through withdrawal, STOP and native Vacate.
+use super::limen_server::basis::{
+    cage::{CageStorage, ObjectSlot},
+    sign::{TickOwner, TickPublication},
+};
 use super::{dispatch, finish, service, vacate};
 use core::mem::MaybeUninit;
 use guest::execution::Resident;
@@ -12,6 +16,8 @@ use limen_server::{
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+static HOME: CageStorage = CageStorage::new();
+static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static SET: WaitSet<1, 1> = WaitSet::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
@@ -131,8 +137,16 @@ fn run(
 
 pub(super) fn check(runtime: &'static Resident) {
     // Install the original two-position grant inventory before dispatching a listener.
-    unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
-    let (id, producer, original) = tick().create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
+    let home = HOME.create().unwrap();
+    let TickPublication {
+        object,
+        id,
+        holding: producer,
+        revoker: original,
+    } = supply
+        .create_tick(home.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .unwrap();
     for stop in [false, true] {
         for already_left in [false, true] {
             let (listen, role) = tick()
@@ -144,6 +158,10 @@ pub(super) fn check(runtime: &'static Resident) {
     }
     producer.release().unwrap();
     tick().collect_grants(id, 2).unwrap();
-    tick().retire_tick(id).unwrap();
+    super::publication::detach(&object, &SLOT)
+        .take()
+        .unwrap()
+        .retire()
+        .unwrap();
     ROOT.reclaim(original.pend_id(), Slow).unwrap();
 }

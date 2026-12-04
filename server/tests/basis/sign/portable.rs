@@ -5,9 +5,9 @@ use std::boxed::Box;
 
 use crate::{
     basis::{
-        cage::{self, CageStorage, CloseProgress},
+        cage::{self, CageStorage, CloseProgress, ObjectSlot},
         pend::DirectSlot,
-        sign::{SignPermit, SignRights, Tick, TickGrants},
+        sign::{SignPermit, SignRights, Tick, TickGrants, TickPublication},
     },
     cross::{cage::CageSource, sign::Error},
     metal::sync::treaty::TurnMode::Slow,
@@ -15,22 +15,38 @@ use crate::{
 
 #[path = "tick_grants/capacity.rs"]
 mod capacity;
+#[path = "tick_grants/publication.rs"]
+mod publication;
 
 #[test]
 fn managed_tick_publication_failure_and_reuse_preserve_grants() {
+    crate::metal::processor::executor::local::supply::<10>();
     capacity::check();
 }
 
 #[test]
 fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
+    crate::metal::processor::executor::local::supply::<10>();
     let grants = Box::leak(Box::new(TickGrants::<2>::new()));
-    let tick = &*Box::leak(Box::new(Tick::<1>::with_grants(grants)));
+    let supply = Tick::<1>::with_grants(
+        Box::leak(Box::new(core::mem::MaybeUninit::uninit())),
+        grants,
+    );
+    let tick = supply.source();
     let root = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let child = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let storage = &*Box::leak(Box::new(CageStorage::new()));
 
-    let (id, holding, revoker) = tick.create_tick(SignRights::ALL, root, Slow).unwrap();
     let owner = storage.create().unwrap();
+    let slot = &*Box::leak(Box::new(ObjectSlot::new()));
+    let TickPublication {
+        object,
+        id,
+        holding,
+        revoker,
+    } = supply
+        .create_tick(owner.directory(), slot, SignRights::ALL, root, Slow)
+        .unwrap();
     let cage = CageSource::from_owner(&owner);
     let initial = owner.reserve_initial(1).unwrap();
     assert_eq!(
@@ -60,9 +76,11 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     derived.release().unwrap();
 
     tick.collect_grants(id, 2).unwrap();
-    tick.retire_tick(id).unwrap();
+    let returned = publication::detach(&object, slot);
+    returned.take().unwrap().retire().unwrap();
     child.reclaim(child_revoker.pend_id(), Slow).unwrap();
     root.reclaim(revoker.pend_id(), Slow).unwrap();
+    returned.retire(Slow).unwrap();
 
     owner.begin_close().unwrap();
     for _ in 0..16 {
@@ -71,4 +89,67 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
         }
     }
     panic!("original Cage still retained");
+}
+
+#[test]
+fn shutting_original_cage_returns_tick_while_external_grant_is_still_installed() {
+    use crate::basis::{
+        pend,
+        sign::{GrantError, TickError},
+    };
+    crate::metal::processor::executor::local::supply::<10>();
+    let supply = Tick::<1>::with_grants(
+        Box::leak(Box::new(core::mem::MaybeUninit::uninit())),
+        Box::leak(Box::new(TickGrants::<2>::new())),
+    );
+    let tick = supply.source();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let successor = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let original = &*Box::leak(Box::new(ObjectSlot::new()));
+    let replacement = &*Box::leak(Box::new(ObjectSlot::new()));
+    let root = &*Box::leak(Box::new(DirectSlot::new()));
+    let child = &*Box::leak(Box::new(DirectSlot::new()));
+    let old = supply
+        .create_tick(home.directory(), original, SignRights::ALL, root, Slow)
+        .unwrap();
+    home.begin_close().unwrap();
+    tick.raise_with_permit(old.holding, Slow).unwrap();
+    assert!(matches!(
+        tick.derive_permit(old.holding, child, SignRights::ALL, Slow),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
+    assert_eq!(tick.collect_grants(old.id, 1), Ok(0));
+    assert!((0..16).any(|_| home.advance_close(Slow).unwrap() == CloseProgress::Retired));
+
+    assert!(tick.lower_with_permit(old.holding, Slow).is_err());
+    let returned = original.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.retire(), Err(GrantError::Tick(TickError::State)));
+    assert_eq!(tick.collect_grants(old.id, 1), Ok(1));
+    custody.retire().unwrap();
+    assert_eq!(
+        returned.retire(Slow),
+        Err(cage::Error::Pend(pend::Error::References))
+    );
+    let fresh = supply
+        .create_tick(
+            successor.directory(),
+            replacement,
+            SignRights::ALL,
+            child,
+            Slow,
+        )
+        .unwrap();
+    assert_ne!(old.id, fresh.id);
+    assert_eq!(custody.retire(), Err(GrantError::Tick(TickError::Gone)));
+    old.holding.release().unwrap();
+    root.reclaim(old.revoker.pend_id(), Slow).unwrap();
+    returned.retire(Slow).unwrap();
+    assert_eq!(tick.lower_with_permit(fresh.holding, Slow), Ok(false));
+    fresh.holding.release().unwrap();
+    child.reclaim(fresh.revoker.pend_id(), Slow).unwrap();
+    assert_eq!(tick.collect_grants(fresh.id, 1), Ok(1));
+    let returned = publication::detach(&fresh.object, replacement);
+    returned.take().unwrap().retire().unwrap();
+    returned.retire(Slow).unwrap();
 }
