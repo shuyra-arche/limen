@@ -2,17 +2,16 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
         pend::{self, DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::UnitId,
     },
     cross::{
         cage::SourceError,
-        copy::Queue,
         execution::{self, Current, Error, WaitSet, WaitSource},
     },
     metal::{
@@ -26,15 +25,15 @@ use super::{dispatch, finish, vacate};
 static QUEUE: Queue<2> = Queue::new();
 static GRANT: DirectSlot<Permit> = DirectSlot::new();
 static PRODUCER: DirectSlot<Permit> = DirectSlot::new();
-static WAITS: CopyWaits<5, Occupancy> = CopyWaits::new();
-static SET: WaitSet<1, 5, 0, 2, 5> = WaitSet::new();
+static WAITS: CopyWaits<5> = CopyWaits::new();
+static SET: WaitSet<1, 5> = WaitSet::new();
 static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
 const LIMITS: Limits = Limits {
     message_bytes: 8,
     queued_bytes: 8,
 };
 
-fn push(length: usize) -> WaitSource<'static, 0, 2, 5> {
+fn push(length: usize) -> WaitSource<'static> {
     let (id, permit) = INPUT.acquire(|input| input.unwrap()).unwrap();
     WaitSource::CopyPush {
         queue: &QUEUE,

@@ -8,12 +8,14 @@ mod leaf;
 mod record;
 mod reference;
 
+#[cfg(any(limen_target, test))]
+pub(crate) use branch::Registration;
+pub(crate) use branch::UseTarget;
 #[cfg(limen_target)]
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_target)]
 pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
-pub(crate) use branch::{Registration, UseTarget};
 #[cfg(limen_target)]
 pub(crate) use branch::{ShutBranch, ShutObservation};
 #[cfg(limen_target)]

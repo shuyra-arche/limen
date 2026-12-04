@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -10,7 +11,6 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
-    cross::copy::Queue,
     cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
@@ -22,10 +22,10 @@ use limen_server::{
 
 use super::LocalSign;
 
-static SET: WaitSet<1, 4, 1, 1, 1> = WaitSet::new();
-static TICK: Tick<1, Occupancy> = Tick::new();
+static SET: WaitSet<1, 4> = WaitSet::new();
+static TICK: Tick<1> = Tick::new();
 static QUEUE: Queue<1> = Queue::new();
-static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
+static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
 static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();

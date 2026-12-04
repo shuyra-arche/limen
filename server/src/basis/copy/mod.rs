@@ -29,13 +29,6 @@ pub struct QueueId {
     generation: Generation,
 }
 
-#[cfg(limen_target)]
-impl QueueId {
-    pub(crate) fn observation_generation(self) -> core::num::NonZeroU64 {
-        self.generation.widen()
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rights(u8);
 

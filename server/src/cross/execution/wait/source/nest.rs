@@ -1,11 +1,9 @@
-//! Live memory predicates and original request receipts on a shared Tock.
+//! Projection accessibility and the terminal decision of an exact recovery attempt.
 
 use core::ptr;
 
 use crate::{
     basis::{
-        cell::MaintenanceObservation,
-        flat::{HoldingRequestId, MaintenanceRequestId},
         nest::{
             self, ContextId, Nest, NestLocator, ProjectionId, RecoveryAttempt, RecoveryDecision,
             mapping::projection::ProjectionAdmission,
@@ -19,7 +17,7 @@ use crate::{
 use super::Error;
 
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::multiple) enum Source {
+pub(in crate::cross::execution::wait) enum NestCondition {
     Accessible {
         nest: &'static Nest,
         projection: ProjectionId,
@@ -29,12 +27,9 @@ pub(in crate::cross::execution::multiple) enum Source {
         nest: &'static Nest,
         attempt: RecoveryAttempt,
     },
-    Holding(HoldingRequestId),
-    Maintenance(MaintenanceRequestId),
-    Quiescent(MaintenanceObservation),
 }
 
-impl Source {
+impl NestCondition {
     pub(super) fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (
@@ -56,9 +51,6 @@ impl Source {
                     attempt: other,
                 },
             ) => ptr::eq(*nest, *right) && attempt == other,
-            (Self::Holding(left), Self::Holding(right)) => left == right,
-            (Self::Maintenance(left), Self::Maintenance(right)) => left == right,
-            (Self::Quiescent(left), Self::Quiescent(right)) => left == right,
             _ => false,
         }
     }
@@ -68,9 +60,6 @@ impl Source {
             Self::Accessible { nest, .. } | Self::Recovery { nest, .. } => {
                 plan.insert(&nest.state).expect("original Nest");
             }
-            Self::Holding(request) => request.plan(plan),
-            Self::Maintenance(request) => request.plan(plan),
-            Self::Quiescent(observation) => observation.plan(plan),
         }
     }
 
@@ -81,7 +70,6 @@ impl Source {
                 .observe_recovery(held, *attempt)
                 .map(|(context, _)| context)
                 .map_err(nest_error),
-            _ => unreachable!("Context observation authority"),
         }
     }
 
@@ -131,12 +119,6 @@ impl Source {
                 let (_, decision) = nest.observe_recovery(held, *attempt).map_err(nest_error)?;
                 decision != RecoveryDecision::Waiting
             }
-            Self::Holding(request) => request.observed(held)?,
-            Self::Maintenance(request) => request.observed(held)?,
-            Self::Quiescent(observation) => match observation.quiescent(held) {
-                Some(ready) => ready,
-                None => return Ok(Some(WaitOutcome::SourceShut)),
-            },
         };
         Ok(ready.then_some(WaitOutcome::Event))
     }
@@ -161,9 +143,7 @@ impl Source {
                 nest.retain_recovery_observation(held, *attempt)
                     .map_err(nest_error)?;
             }
-            Self::Holding(request) => request.retain_observation(held)?,
-            Self::Maintenance(request) => request.retain_observation(held)?,
-            Self::Accessible { .. } | Self::Quiescent(_) => {}
+            Self::Accessible { .. } => {}
         }
         Ok(())
     }
@@ -171,9 +151,7 @@ impl Source {
     pub(super) fn release(&self, held: &mut TurnAccess<'_>) {
         match self {
             Self::Recovery { nest, attempt } => nest.release_recovery_observation(held, *attempt),
-            Self::Holding(request) => request.release_observation(held),
-            Self::Maintenance(request) => request.release_observation(held),
-            Self::Accessible { .. } | Self::Quiescent(_) => {}
+            Self::Accessible { .. } => {}
         }
     }
 }

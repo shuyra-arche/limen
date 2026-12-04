@@ -4,7 +4,7 @@ use crate::{
     basis::{
         pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
-        sign::{Member, ObservationDeadline, ObservationId, Sign, WaitOutcome, WaitResult},
+        sign::{Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -12,7 +12,8 @@ use crate::{
     },
 };
 
-use super::super::{Current, observed::check_arm};
+use super::super::Current;
+use super::park::check_arm;
 use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, service::check_index};
 
 impl Current {
@@ -25,19 +26,12 @@ impl Current {
     /// periodic service independent of the waiting Unit. Exclude native stop
     /// and fault windows during Arm and the cooperative switch. Live values
     /// of a migratable Unit must permit resumption on a compatible Executor.
-    pub unsafe fn wait_any<
-        'a,
-        const C: usize,
-        const M: usize,
-        const T: usize,
-        const Q: usize,
-        const W: usize,
-    >(
+    pub unsafe fn wait_any<'a, const C: usize, const M: usize>(
         &self,
-        set: &'static WaitSet<C, M, T, Q, W>,
-        sources: &[WaitSource<'a, T, Q, W>],
+        set: &'static WaitSet<C, M>,
+        sources: &[WaitSource<'a>],
     ) -> Result<WaitResult, Error> {
-        wait::<C, M, T, Q, W, 0>(self, set, sources, None)
+        wait::<C, M, 0>(self, set, sources, None)
     }
 
     /// Add an absolute deadline in the original local clock to a direct wait.
@@ -45,18 +39,10 @@ impl Current {
     /// # Safety
     /// Uphold the service and switch contract of `wait_any`. Keep the original
     /// Sign and dedicated comparator serviceable through settlement.
-    pub unsafe fn wait_any_until<
-        'a,
-        const C: usize,
-        const M: usize,
-        const T: usize,
-        const Q: usize,
-        const W: usize,
-        const D: usize,
-    >(
+    pub unsafe fn wait_any_until<'a, const C: usize, const M: usize, const D: usize>(
         &self,
-        set: &'static WaitSet<C, M, T, Q, W>,
-        sources: &[WaitSource<'a, T, Q, W>],
+        set: &'static WaitSet<C, M>,
+        sources: &[WaitSource<'a>],
         sign: &'static Sign<'static, D, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<WaitResult, Error> {
@@ -65,18 +51,10 @@ impl Current {
 }
 
 #[inline(never)]
-fn wait<
-    'a,
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn wait<'a, const C: usize, const M: usize, const D: usize>(
     current: &Current,
-    set: &'static WaitSet<C, M, T, Q, W>,
-    sources: &[WaitSource<'a, T, Q, W>],
+    set: &'static WaitSet<C, M>,
+    sources: &[WaitSource<'a>],
     deadline: Option<(&'static Sign<'static, D, Occupancy>, Deadline<'_>)>,
 ) -> Result<WaitResult, Error> {
     current.check_wait_context()?;
@@ -108,15 +86,15 @@ fn wait<
         let (earlier, vacant) = candidates.split_at_mut(*len);
         source.discover(current.units, &mut vacant[0].pending)?;
         *len += 1;
-        let candidate = &vacant[0]
+        let candidate = vacant[0]
             .pending
             .as_ref()
             .expect("discovered source")
-            .source;
+            .source();
         if earlier
             .iter()
             .filter_map(|entry| entry.pending.as_ref())
-            .any(|original| candidate.same(&original.source))
+            .any(|original| candidate.same(&original.source()))
         {
             return Err(Error::State);
         }
@@ -131,7 +109,9 @@ fn wait<
     for candidate in &mut candidates[..*len] {
         let source = candidate.pending.as_ref().expect("discovered source");
         source.plan(&mut plan)?;
-        source.source.probe(&mut plan, &mut candidate.projection)?;
+        source
+            .source()
+            .probe(&mut plan, &mut candidate.projection)?;
     }
 
     let arm = plan.acquire(TurnMode::Slow, |held| {
@@ -191,21 +171,14 @@ fn wait<
     }
 }
 
-fn arm_wait<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn arm_wait<const C: usize, const M: usize, const D: usize>(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     room: &Room,
     original: Occupancy,
-    candidates: &mut [Candidate<T, Q, W>],
+    candidates: &mut [Candidate],
     finite: Option<(&Sign<'_, D, Occupancy>, u64)>,
-) -> Result<ObservationId, Error> {
+) -> Result<TockId, Error> {
     let state = held.access(&set.state).expect("Tock owner");
     let wait = state.tocks.arm(set.identity(), original)?;
     let tock_use = state.tocks.use_target(wait);
@@ -255,10 +228,10 @@ fn arm_wait<
     Ok(wait)
 }
 
-fn reserve_members<const T: usize, const Q: usize, const W: usize>(
+fn reserve_members(
     held: &mut TurnAccess<'_>,
-    wait: ObservationId,
-    candidates: &mut [Candidate<T, Q, W>],
+    wait: TockId,
+    candidates: &mut [Candidate],
     tock_use: UseTarget,
 ) -> Result<(), Error> {
     for index in 0..candidates.len() {
@@ -269,7 +242,7 @@ fn reserve_members<const T: usize, const Q: usize, const W: usize>(
             wait,
             index: index as u8,
         };
-        candidate.prepared = Some(source.source.reserve(held, member)?);
+        candidate.prepared = Some(source.source().reserve(held, member)?);
         source.prepare_use(
             held,
             candidate.prepared.as_ref().expect("prepared source"),
@@ -283,17 +256,11 @@ fn reserve_members<const T: usize, const Q: usize, const W: usize>(
 
 // Commit each original source registration in reservation order within
 // its branch. Only accepted registrations enter the resident roster.
-fn publish_members<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+fn publish_members<const C: usize, const M: usize>(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
-    wait: ObservationId,
-    candidates: &mut [Candidate<T, Q, W>],
+    set: &WaitSet<C, M>,
+    wait: TockId,
+    candidates: &mut [Candidate],
 ) {
     for (index, candidate) in candidates.iter_mut().enumerate() {
         let link = candidate
@@ -312,18 +279,12 @@ fn publish_members<
     }
 }
 
-fn rollback_members<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+fn rollback_members<const C: usize, const M: usize>(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
-    wait: ObservationId,
+    set: &WaitSet<C, M>,
+    wait: TockId,
     original: Occupancy,
-    candidates: &mut [Candidate<T, Q, W>],
+    candidates: &mut [Candidate],
 ) {
     for (index, candidate) in candidates.iter_mut().enumerate() {
         if let Some(prepared) = candidate.prepared.take() {
