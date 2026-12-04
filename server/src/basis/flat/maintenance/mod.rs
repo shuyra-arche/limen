@@ -441,6 +441,20 @@ impl Flat {
         })
     }
 
+    /// Capture the Cell's exact round through the original Holding.
+    #[cfg(limen_target)]
+    pub fn observe_quiescence(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        mode: TurnMode,
+    ) -> Result<crate::basis::cell::MaintenanceObservation, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.quiescence_observation(held, id, after)?)
+        })
+    }
+
     /// Reacquire the single original Draining cursor, including after
     /// the discovery worker was interrupted. No new access is issued.
     pub fn maintenance_accesses(

@@ -117,7 +117,14 @@ the processing credential. `cancel_unit` returns the unpublished material.
 The owner of the original key can take over a pending request. Recall of a
 published key returns its original result even after the child has been reaped.
 Acknowledging the creation receipt retires that request round. Each receiving
-Cage keeps its own delivery receipt. An issuer that appoints a branch with
+Cage prepays its complete ordered receive group with `UnitReceivers::reserve`.
+Each grant names its exact position in that group. Construction requires all
+positions and publishes their holdings and the group's receipt in the same
+Turn as the Unit. The Cage can recall or forget that receipt independently of
+the creation history. Forgetting the group leaves the installed holdings
+available to their owners until release or Cage retirement.
+
+An issuer that appoints a branch with
 `UnitGrant::revocable` keeps a private receipt for its revoker. Publication
 deposits that endpoint in the original founding record. The issuer can collect
 it once, including after acknowledgment of the creation request.
@@ -201,13 +208,58 @@ issue bundle. Creation preflights all promised initial `INSPECT` positions
 before reserving material and rechecks them at publication. Grant collection
 visits the supplied positions with constant temporary storage.
 
-`Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
-An already Ended subject returns an event immediately. A parked observation
-retains the subject and its Pend registration through the original dispatcher's
-physical leave. The dispatcher services the wait with `service_unit_wait`.
-The default slot accepts one observer per subject. Before establishment
-`UnitRecord::supply_observers` installs a larger prepaid quota. Concurrent
-observers have separate registrations, outcomes and settlement positions.
+`Current::wait_any` observes a Unit through `WaitSource::Unit` and its exact
+`INSPECT` holding. An already Ended subject returns an event immediately.
+A parked observation retains the subject and its Pend registration until that
+source duty settles. The Tock delivers the winner after all source duties and
+the waiting Unit's actual departure. Use `service_waits` or the original
+`service_wait_deadlines` for a finite wait. The subject Unit keeps the End,
+and a subsequent query still requires live `INSPECT` authority. The default
+slot accepts one observer per subject. Before
+establishment `UnitRecord::supply_observers` installs a larger prepaid quota.
+Concurrent observers have separate registrations and Tocks.
+
+`WaitSource::Pend` observes the exact local Shut of a branch through an
+independently issued `ShutPermit`. Ancestor closure already blocks new uses,
+and the target satisfies this condition when it commits its own Shut. A live
+observer grant can observe an already shut target generation. Once a wait is
+accepted, its registration retains that generation through source settlement.
+The target's revocation sweep can finish while that observation remains. If
+the observer grant is revoked first, cancellation can win the same Tock.
+
+`WaitSource::CopyPush` checks the original queue's current byte budget and
+reusable reservation position for the requested length. It requires PUSH
+and leaves the later reservation to the producer. It can share the original
+Copy wait supply with a PULL observation of the same queue. Arm preflights
+distinct Pend use positions when more than one member uses the same branch,
+and releases all private reservations if the combined Arm fails.
+
+`WaitSource::NestAccessible` checks an exact Projection and revision with
+INSPECT on its Context. Event requires the native provider's committed
+Active revision and a joint recheck of its original Nest, Cell, Span,
+qualification and continuous grants. An Installing or Protecting revision
+remains pending. The original owner advances native work. A revision that
+leaves the selected condition before observation can yield SourceShut.
+
+`WaitSource::NestRecovery` checks INSPECT on the request's original Context.
+Both Published and Cancelled are terminal decisions and yield Event. Read
+the decision by its original attempt. A retry closes observation of the
+superseded attempt, and acknowledging the result can release its position
+after the original observation duties finish. Published and Accessible
+have separate completion points.
+
+`WaitSource::FlatHolding` and `WaitSource::FlatMaintenance` observe a receipt
+by its exact request identity. Canceling an unfinished request still succeeds
+while it is observed, and the original position stays reserved until those
+observers settle. A terminal receipt remains available to its original
+reader while observations settle. Receipt acknowledgment is independent of
+the waiting Unit's native departure.
+
+`WaitSource::CellQuiescent` observes the Holding's original Cell, maintenance
+round and synchronization boundary. The boundary is initial quiescence or
+quiescence after one exact exception access. Reopening, changing rounds or
+passing that boundary closes the condition. Obtaining a maintenance access
+still uses the original authority and rechecks the phase.
 
 An ordinary Kernel entry can be stopped before first entry. A trusted creator
 can opt into stop at cooperative suspension with `create_stoppable` or
@@ -249,9 +301,9 @@ the IRQ and runs the Unit from the same Room.
 
 A fixed-processor Kernel Unit can use `Current::wait_until` with the local
 Sign and a deadline from its exact Chrono clock. Reached deadlines complete
-inside the original occupancy. A future deadline publishes one preallocated
-Tock and the matching Room leave destination under the joint Turn. The
-dispatcher must consume the original native leave before a timed-out Tock
+inside the original occupancy. A future deadline publishes one deadline registration
+and the matching Room leave destination under the joint Turn. The
+dispatcher must consume the original native leave before a timed-out registration
 can return that Unit to Ready.
 
 The resident dispatcher calls `cross::execution::service_deadlines` with a
@@ -270,48 +322,51 @@ Executor. Sign itself stores the clock and exact waiting targets, not a
 multi-Room routing table. Any future independent Room admission must also
 establish how every accepted wait reaches its original settlement owner.
 
-## Direct Tick waits
+## Direct source waits
 
-A trusted platform supplies a resident `Tick<N, Occupancy>`. Repeated
-`raise` calls coalesce. `Current::wait_tick` observes a raised level immediately
-and only `lower` consumes it. A quiet Tick accepts a wait if it has a free
-registration. A closed Tick yields `SourceShut`. These APIs operate on
-trusted kernel references.
+A resident dispatcher supplies a `WaitSet<C, M>` for up to `C` concurrent
+waits with up to `M` source positions per wait. Use `Current::wait_any` for
+one source or a group. A trusted Tick uses `WaitSource::Tick`. A raised Tick
+yields `Event` immediately and remains raised until `lower`; repeated raises
+coalesce. A quiet Tick needs a free registration and a closed Tick yields
+`SourceShut`. A Copy receiver supplies `WaitSource::Copy` with the exact
+queue generation, its local wait supply and a PULL holding. Observing an
+event leaves the message in the queue.
 
-`service_tick` spends its supplied budget visiting registrations in rotation.
-An Event must still be observable when the service selects it. If Lower
-won the race, the Unit keeps waiting. A selected outcome persists through
-later changes to the Tick. Service moves it to the exact Unit continuation
-once Room has accepted the matching native leave. A dispatcher can recheck
-the Tick after a notification or through periodic service.
+`service_waits` visits source registrations in rotation within the supplied
+budget. A Tick must still be raised when service selects its Event. Once
+selected, the winner survives subsequent source changes. Room delivers the
+result to the original continuation after the source obligations and the
+matching native leave settle. For a single Tick or Copy PULL the source retains
+its accepted registration until that leave. The dispatcher can service the
+set after a notification or poll it periodically.
 
 `Room::withdraw_unstarted` releases a Ready admission before its first
 occupancy. For an ordinary Direct Unit, `withdraw_ready` also accepts an
 already yielded cooperative stack once the dispatcher has settled its leave.
 The Unit retains that stack across resubmission. Dormant stop rejects it
 even if the fresh admission is withdrawn before running.
-`withdraw_tick` closes an admission parked on the supplied Tick
-and selects Cancelled if the wait is still armed. After settlement the
-continuation holds the original outcome. Submitting the Unit again issues a
-new admission, and the resumed wait returns that outcome once. A platform that can safely
-abandon every live value on the parked stack may use `stop_tick_wait` to
-select terminal cancellation. The Unit stays Ending until the actual leave
-and wait settlement release its admission.
+`withdraw_wait` closes an admission parked on the supplied set and selects
+Cancelled if the wait is still armed. Submitting the Unit after settlement
+issues a new admission, and the resumed wait returns the original outcome
+once. A platform that may safely abandon the parked continuation can use
+`stop_wait`. The Unit stays Ending until the actual leave and settlement
+release its admission.
 
-A fixed-local ordinary Unit may pass an absolute deadline from its own clock
-to `Current::wait_tick_until`. Arm checks for SourceShut, Event, then TimedOut
-under the same protection. Otherwise it registers the original wait in
-the Tick and in the existing Sign deadline heap. Either source can win the
-race after Arm. Cleanup removes the original heap or Due entry before
-the Unit can resume.
+A fixed-local ordinary Unit can pass its clock's absolute deadline to
+`Current::wait_any_until`. Arm checks for SourceShut, Event, then TimedOut
+under the same protection. A future deadline registers the Tock in the Sign
+deadline heap alongside its source registrations. Either can win after Arm.
+Cleanup removes the heap or Due entry before the Unit resumes.
 
-Use `service_tick_deadlines` on the clock's resident dispatcher and supply
-four Turn nodes for Unit, Room, Tick and Sign. The same comparator services
-pure deadlines and the finite waits of one paired Tick. Each Tick and Sign
-retain this pairing until the last finite wait delivers its result or its
-Ending Unit discards it. Keep servicing the pair through any outstanding
-interrupt, even after an event or cancellation wins. Each pass separately bounds expiry discovery, Due attempts and
-delivery. `Recheck` requests another pass.
+The resident dispatcher calls `service_wait_deadlines` with the paired set,
+Sign and dedicated comparator. Supply Turn nodes for Unit, Room, the set,
+Sign and the owners of the sources and grant chains being armed. The same
+comparator services pure deadlines and the finite waits of the paired set.
+The pair remains bound until the last finite wait delivers its result or
+its Ending Unit discards it. Keep servicing outstanding native interrupts
+after an event or cancellation wins. Each pass bounds expiry discovery, Due
+attempts and delivery. `Recheck` requests another pass.
 
 ## Pend-authorized Tick operations
 
@@ -335,7 +390,7 @@ Insufficient Sign rights return `Rights`. Cooperative waits keep their
 `cross::execution::Error` boundary because they also admit Unit and Room
 state; a denied LISTEN right is reported there as `Denied`.
 
-A listener calls `wait_tick_with_permit` or `wait_tick_until_with_permit`
+A listener supplies `WaitSource::Listen` to `wait_any` or `wait_any_until`
 with a direct holding or its current Cage source and handle. Once the wait
 parks, the Tick keeps a Pend use for that branch. Releasing the original
 handle leaves this use in place. Revoking its branch or an ancestor permits
@@ -344,8 +399,8 @@ absolute deadline can still win if it commits first. Room delivers the
 selected outcome once the Unit has left the processor and the registrations
 have settled.
 
-Schedule periodic `service_tick` calls for an untimed Tick, or
-`service_tick_deadlines` with its paired clock while a finite wait is
+Schedule periodic `service_waits` calls for an untimed set, or
+`service_wait_deadlines` with its paired clock while a finite wait is
 outstanding. A quiet Tick can have a revoked listener or a newly exhausted
 grant even when no notification arrives. Each pass checks a bounded number
 of branches. When the last branch loses all external holdings or has a

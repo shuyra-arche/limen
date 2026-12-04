@@ -16,9 +16,9 @@ static NEXT: DirectSlot<SignPermit> = DirectSlot::new();
 static mut INDEX: TickGrants<2> = TickGrants::new();
 static mut PREVIOUS_INDEX: TickGrants<1> = TickGrants::new();
 static mut UNFUNDED_INDEX: TickGrants<0> = TickGrants::new();
-static mut TICK: MaybeUninit<Tick<0, ()>> = MaybeUninit::uninit();
-static mut PREVIOUS: MaybeUninit<Tick<0, ()>> = MaybeUninit::uninit();
-static mut UNFUNDED: MaybeUninit<Tick<0, ()>> = MaybeUninit::uninit();
+static mut TICK: MaybeUninit<Tick<0>> = MaybeUninit::uninit();
+static mut PREVIOUS: MaybeUninit<Tick<0>> = MaybeUninit::uninit();
+static mut UNFUNDED: MaybeUninit<Tick<0>> = MaybeUninit::uninit();
 
 pub(super) fn check() {
     // Each test binary calls this scenario once on its established executor:

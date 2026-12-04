@@ -15,6 +15,7 @@ mod buddy;
 mod cage_grant;
 #[path = "../../unit/control.rs"]
 mod control;
+mod copy;
 #[path = "../../unit/creation.rs"]
 mod creation;
 #[cfg(target_arch = "riscv64")]
@@ -24,6 +25,7 @@ mod interrupt;
 mod interrupt;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
+mod memory_waits;
 mod observation;
 #[path = "../../room/participation.rs"]
 mod participation;
@@ -416,7 +418,16 @@ fn schedule(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
-    initial.scratch.settle();
+    let (allowance, region, physical) = initial.scratch.settle();
+    run_lifecycle(execution, initial);
+    memory_waits::check(execution, &allowance, physical);
+    allowance.shut(Some(region), Fast).unwrap();
+    allowance.reclaim(Fast).ok().unwrap();
+    (initial.complete)()
+}
+
+#[inline(never)]
+fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
         handoff::enter(
@@ -445,7 +456,6 @@ fn schedule(initial: &'static Initial) -> ! {
         a_admission,
         b,
         b_admission,
-        complete,
         ..
     } = *initial;
     let space = &initial.space;
@@ -584,5 +594,4 @@ fn schedule(initial: &'static Initial) -> ! {
         "PASS x86 kernel-execution occupied_irq=1 eoi=1 context_restored=1",
         " room_leave=4 reap=4 stale=1\n",
     ));
-    complete()
 }

@@ -5,7 +5,7 @@ use std::boxed::Box;
 
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress},
+        cage::{self, CageStorage, CloseProgress},
         pend::DirectSlot,
         sign::{SignPermit, SignRights, Tick, TickGrants},
     },
@@ -24,7 +24,7 @@ fn managed_tick_publication_failure_and_reuse_preserve_grants() {
 #[test]
 fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     let grants = Box::leak(Box::new(TickGrants::<2>::new()));
-    let tick = &*Box::leak(Box::new(Tick::<1, ()>::with_grants(grants)));
+    let tick = &*Box::leak(Box::new(Tick::<1>::with_grants(grants)));
     let root = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let child = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let storage = &*Box::leak(Box::new(CageStorage::new()));
@@ -32,6 +32,14 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     let (id, holding, revoker) = tick.create_tick(SignRights::ALL, root, Slow).unwrap();
     let owner = storage.create().unwrap();
     let cage = CageSource::from_owner(&owner);
+    let initial = owner.reserve_initial(1).unwrap();
+    assert_eq!(
+        tick.transfer_permit_to_cage(holding, &owner, initial.into(), Slow),
+        Err(Error::Cage(cage::Error::TypeMismatch))
+    );
+    assert_eq!(owner.receipts().initial_result(initial), Ok(None));
+    owner.receipts().cancel(initial).unwrap();
+    owner.receipts().forget(initial).unwrap();
     let receive = owner.reserve().unwrap();
     let handle = tick
         .share_permit_to_cage(holding, &owner, receive, Slow)

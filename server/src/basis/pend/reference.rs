@@ -127,14 +127,29 @@ pub struct RecordObservation {
 
 const REFERENCE_LIMIT: usize = 64;
 
-impl StorageBorrow {
-    pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
-        original.branch().get(held)?;
-        let references = original.storage.references();
-        if references.load(Ordering::Relaxed) == REFERENCE_LIMIT {
+impl PendLocator {
+    pub(super) fn check_retain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.branch().get(held)?;
+        if self.storage.references().load(Ordering::Relaxed) == REFERENCE_LIMIT {
             return Err(Error::References);
         }
-        references.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Requires the same record Turn after a successful retention check.
+    pub(super) fn retain(self) {
+        self.storage.references().fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn release(self) {
+        self.storage.references().fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl StorageBorrow {
+    pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
+        original.check_retain(held)?;
+        original.retain();
         Ok(Self(original))
     }
 
@@ -145,6 +160,6 @@ impl StorageBorrow {
 
 impl Drop for StorageBorrow {
     fn drop(&mut self) {
-        self.0.storage.references().fetch_sub(1, Ordering::Release);
+        self.0.release();
     }
 }

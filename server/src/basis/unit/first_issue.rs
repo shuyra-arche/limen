@@ -3,7 +3,7 @@
 use super::{KernelPool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
-        cage::{self, CageOwner, Delivery, LocalReceive},
+        cage::{self, CageOwner, INITIAL_LIMIT, InitialDelivery, InitialReceive},
         pend::{self, BranchRevoker, RecordStorage},
     },
     metal::{
@@ -40,6 +40,7 @@ impl Default for UnitGrantRoot {
 pub enum IssueError {
     Capacity,
     Conflict,
+    Incomplete,
     MissingStop,
     ReceiptUnavailable,
     Pend(pend::Error),
@@ -58,13 +59,35 @@ impl From<cage::Error> for IssueError {
     }
 }
 
+/// The receiver's exact ordered Unit rights for one Initial result.
+#[derive(Clone, Copy)]
+pub struct UnitReceivers {
+    receive: InitialReceive,
+    rights: [Option<UnitRights>; INITIAL_LIMIT],
+}
+
+impl UnitReceivers {
+    pub fn reserve(owner: &CageOwner, roles: &[UnitRights]) -> Result<Self, IssueError> {
+        let receive = owner.reserve_initial(roles.len())?;
+        let mut rights = [None; INITIAL_LIMIT];
+        for (slot, role) in rights.iter_mut().zip(roles) {
+            *slot = Some(*role);
+        }
+        Ok(Self { receive, rights })
+    }
+
+    pub fn receipt(self) -> InitialReceive {
+        self.receive
+    }
+}
+
 /// One initial role appointed by the trusted constructor. Its Cage reserved
 /// the actual receiver and its issuer supplied the original resident root.
 #[derive(Clone, Copy)]
 pub struct UnitGrant {
     root: &'static UnitGrantRoot,
     generation: Generation,
-    destination: Delivery,
+    destination: InitialDelivery,
     rights: UnitRights,
     issuer: Option<Generation>,
 }
@@ -85,10 +108,10 @@ impl UnitGrant {
     pub fn new(
         root: &'static UnitGrantRoot,
         owner: &CageOwner,
-        receive: LocalReceive,
-        rights: UnitRights,
+        receivers: UnitReceivers,
+        position: usize,
     ) -> Result<Self, IssueError> {
-        Self::prepare(root, owner, receive, rights, false)
+        Self::prepare(root, owner, receivers, position, false)
     }
 
     /// Keep the private receipt at the issuer when delegating the grant terms
@@ -96,10 +119,10 @@ impl UnitGrant {
     pub fn revocable(
         root: &'static UnitGrantRoot,
         owner: &CageOwner,
-        receive: LocalReceive,
-        rights: UnitRights,
+        receivers: UnitReceivers,
+        position: usize,
     ) -> Result<(Self, UnitRevocationReceipt), IssueError> {
-        let grant = Self::prepare(root, owner, receive, rights, true)?;
+        let grant = Self::prepare(root, owner, receivers, position, true)?;
         let receipt = UnitRevocationReceipt {
             root,
             offer: grant.issuer.expect("revocable grant"),
@@ -110,11 +133,17 @@ impl UnitGrant {
     fn prepare(
         root: &'static UnitGrantRoot,
         owner: &CageOwner,
-        receive: LocalReceive,
-        rights: UnitRights,
+        receivers: UnitReceivers,
+        position: usize,
         revocable: bool,
     ) -> Result<Self, IssueError> {
-        let destination = owner.delivery(receive)?;
+        let rights = receivers
+            .rights
+            .get(position)
+            .copied()
+            .flatten()
+            .ok_or(IssueError::Incomplete)?;
+        let destination = owner.initial_delivery(receivers.receive, position)?;
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
         root.0.plan(&mut plan);
@@ -172,7 +201,7 @@ impl UnitRevocationReceipt {
 
 /// Maximum number of founding grants carried by one creation request. This
 /// bounds the request and its Turn workspace independently of result retention.
-const INITIAL_GRANTS: usize = 4;
+const INITIAL_GRANTS: usize = INITIAL_LIMIT;
 
 /// At most one distinct Cage and resident Pend Turn per promised receiver.
 pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS;
@@ -198,10 +227,16 @@ impl UnitIssues {
         }
         for (index, grant) in grants.iter().enumerate() {
             if grants[..index].iter().any(|prior| {
-                ptr::eq(prior.root, grant.root)
-                    || prior.destination.same_destination(&grant.destination)
+                ptr::eq(prior.root, grant.root) || prior.destination == grant.destination
             }) {
                 return Err(IssueError::Conflict);
+            }
+            let supplied = grants
+                .iter()
+                .filter(|part| part.destination.receive() == grant.destination.receive())
+                .count();
+            if supplied != grant.destination.count() {
+                return Err(IssueError::Incomplete);
             }
         }
         let mut positions = [const { None }; INITIAL_GRANTS];
@@ -271,6 +306,11 @@ impl UnitIssues {
                 held.access(&pool.state)
                     .expect("published Unit")
                     .track_inspect(unit, holding);
+            }
+        }
+        for grant in self.grants.iter().flatten() {
+            if grant.destination.first() {
+                grant.destination.publish_receipt(held);
             }
         }
     }

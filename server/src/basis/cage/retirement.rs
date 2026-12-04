@@ -64,15 +64,15 @@ impl CageClose {
             let receive_capacity = state.receive_capacity();
             let receive = state.receive_positions().nth(cursor);
             if let Some(receive) = receive {
-                if let ReceiveState::Reserved(handle) = receive.state {
+                if let ReceiveState::Reserved(reserved) = receive.state {
                     receive.state = ReceiveState::Cancelled;
-                    state.handle(handle)?.cancel_reservation();
+                    state.release_reservations(reserved);
                 }
                 state.closing_at += 1;
                 return Ok(CloseStep::Pending);
             }
             #[cfg(limen_target)]
-            if state.retire_abandoned_receive()? {
+            if state.retire_abandoned_receive() {
                 return Ok(CloseStep::Pending);
             }
             if state.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {
