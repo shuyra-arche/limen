@@ -357,18 +357,23 @@ impl UnitIssues {
             .check_initial_inspect(candidate, required)
     }
 
-    pub(crate) fn publish<B: 'static, M: 'static, S>(
+    pub(crate) fn publish_with<B: 'static, M: 'static, S, R, E: From<cage::Error>>(
         &self,
         held: &mut TurnAccess<'_>,
         pool: &Pool<B, M, S>,
-        unit: UnitId,
-    ) -> UnitPublication {
-        let published = self
-            .object
-            .publish_with(self.home.directory(), held, |_| {
-                Ok::<_, cage::Error>(UnitCustody(unit))
-            })
-            .expect("preflighted Unit custody");
+        commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<(UnitId, R), E>,
+    ) -> Result<(UnitId, R, UnitPublication), E> {
+        // The ancestor's directory gate can close independently of the held
+        // object locks. Perform its final admission before consuming the Unit.
+        let (published, (unit, receipt)) = self.object.publish_group(
+            self.home.directory(),
+            held,
+            self.grants.iter().flatten().count(),
+            |held| {
+                let (unit, receipt) = commit(held)?;
+                Ok::<_, E>((UnitCustody(unit), (unit, receipt)))
+            },
+        )?;
         held.access(&pool.state)
             .expect("Unit owner")
             .record(unit)
@@ -394,9 +399,13 @@ impl UnitIssues {
                 grant.destination.publish_receipt(held);
             }
         }
-        UnitPublication {
-            object: published,
-            supervised: self.supervised,
-        }
+        Ok((
+            unit,
+            receipt,
+            UnitPublication {
+                object: published,
+                supervised: self.supervised,
+            },
+        ))
     }
 }

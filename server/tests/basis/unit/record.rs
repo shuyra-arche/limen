@@ -311,3 +311,67 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
         )))
     );
 }
+
+#[test]
+fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() {
+    use crate::basis::{
+        cage::{self, CageStorage, ObjectSlot},
+        pend,
+        unit::{
+            UnitRights,
+            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
+        },
+    };
+    use crate::metal::{
+        processor::executor::local,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    };
+
+    std::thread::spawn(|| {
+        local::supply::<8>();
+        let outer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let child = outer
+            .directory()
+            .publish_cage(
+                Box::leak(Box::new(CageStorage::new())),
+                Box::leak(Box::new(ObjectSlot::new())),
+                TurnMode::Slow,
+            )
+            .unwrap();
+        let recipient = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let receivers = UnitReceivers::reserve(&recipient, &[UnitRights::STOP]).unwrap();
+        let grant = UnitGrant::new(
+            Box::leak(Box::new(UnitGrantRoot::new())),
+            &recipient,
+            receivers,
+            0,
+        )
+        .unwrap();
+        let object = Box::leak(Box::new(ObjectSlot::new()));
+        let issues = UnitIssues::new(child.directory().unwrap(), object, [grant]).unwrap();
+        let (records, _) = records::<1>();
+        let pool = Pool::new(records, KernelProfile::Direct);
+        let mut work = TurnWorkspace::<8>::new();
+        let mut plan = work.plan();
+        issues.plan(&mut plan);
+        let mut consumed = false;
+        plan.acquire(TurnMode::Slow, |held| {
+            issues.check(held).unwrap();
+            std::thread::scope(|s| s.spawn(|| outer.begin_close()).join().unwrap()).unwrap();
+            let result = issues.publish_with(held, &pool, |_| {
+                consumed = true;
+                Err::<(UnitId, ()), _>(cage::Error::Pending)
+            });
+            assert!(matches!(
+                result,
+                Err(cage::Error::Pend(pend::Error::DistributionClosed))
+            ));
+        })
+        .unwrap();
+        assert!(!consumed);
+        assert!(object.returned().unwrap().is_none());
+        recipient.receipts().cancel(receivers.receipt()).unwrap();
+    })
+    .join()
+    .unwrap();
+}
