@@ -8,9 +8,7 @@ use crate::metal::{
     index::{Insertion, Link, Tree},
 };
 
-use super::super::{
-    Error, FlatId, MaintenanceRequestId, content::ContentHolding, maintenance::MaintenanceBinding,
-};
+use super::super::{Error, FlatId, FlatTurn};
 use super::{Cell, HeldAt, Holding, HoldingId, HoldingObservation};
 
 pub struct HoldingStorage<const CAPACITY: usize> {
@@ -35,13 +33,13 @@ impl<const CAPACITY: usize> Default for HoldingStorage<CAPACITY> {
 
 /// An exact insertion preflight for this uninterrupted Flat Turn. Rotations
 /// or removals invalidate the tree position.
-pub(in crate::basis::flat) struct HoldingInsertion {
+pub(in crate::basis::flat) struct HoldingInsertion<'held> {
     at: HeldAt,
-    range: PageRange,
-    position: Insertion,
+    pub(super) range: PageRange,
+    _turn: FlatTurn<'held>,
 }
 
-impl HoldingInsertion {
+impl HoldingInsertion<'_> {
     pub(in crate::basis::flat) fn at(&self) -> HeldAt {
         self.at
     }
@@ -157,13 +155,8 @@ impl HoldingIndex {
         Some((Self::held_at(key, holding), holding))
     }
 
-    pub(in crate::basis::flat) fn prepare(
-        &self,
-        range: PageRange,
-    ) -> Result<HoldingInsertion, Error> {
-        let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
-        let position = self
-            .tree
+    fn position(&self, range: PageRange) -> Result<Insertion, Error> {
+        self.tree
             .prepare(|slot| {
                 let existing = self
                     .entries
@@ -179,7 +172,16 @@ impl HoldingIndex {
                     Ordering::Equal
                 }
             })
-            .map_err(|_| Error::Conflict)?;
+            .map_err(|_| Error::Conflict)
+    }
+
+    pub(in crate::basis::flat) fn prepare<'held>(
+        &self,
+        turn: FlatTurn<'held>,
+        range: PageRange,
+    ) -> Result<HoldingInsertion<'held>, Error> {
+        let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
+        self.position(range)?;
         let key = self.entries.next_key().map_err(reserve_error)?;
         let at = HeldAt {
             flat: key.scope(),
@@ -189,32 +191,27 @@ impl HoldingIndex {
         Ok(HoldingInsertion {
             at,
             range,
-            position,
+            _turn: turn,
         })
     }
 
-    pub(in crate::basis::flat) fn publish(
+    pub(in crate::basis::flat) fn publish<'held>(
         &mut self,
-        insertion: HoldingInsertion,
-        cell: Cell,
-        candidate: Option<MaintenanceRequestId>,
+        _turn: FlatTurn<'held>,
+        insertion: HoldingInsertion<'held>,
+        holding: Holding,
     ) -> HeldAt {
-        let HoldingInsertion {
-            at,
-            range,
-            position,
-        } = insertion;
+        let at = insertion.at;
         let HoldingId(key, serial) = at.holding;
-        let reservation = self.entries.reserve().expect("preflighted Holding slot");
-        assert_eq!(key, reservation.key());
+        assert_eq!(holding.range, insertion.range);
+        assert_eq!(holding.serial, serial);
+        assert_eq!(self.entries.next_key(), Ok(key));
         assert_eq!(Generation::next(self.last), Some(serial));
-        let holding = Holding {
-            serial,
-            range,
-            cell,
-            maintenance: candidate.map(MaintenanceBinding::new),
-            content: candidate.map(|_| ContentHolding::candidate()),
-        };
+        // A prior deletion can rotate the tree without advancing its issue serial.
+        let position = self
+            .position(holding.range)
+            .expect("preflighted Holding interval");
+        let reservation = self.entries.reserve().expect("preflighted Holding slot");
         assert!(self.entries.publish(reservation, holding).is_ok());
         self.tree.insert(key.slot(), position);
         self.last = Some(serial);
@@ -257,23 +254,6 @@ impl HoldingIndex {
         self.entries
             .check_reserve(O.saturating_sub(I))
             .map_err(reserve_error)
-    }
-
-    pub(in crate::basis::flat) fn publish_replacement(
-        &mut self,
-        range: PageRange,
-        cell: Cell,
-    ) -> HoldingObservation {
-        let insertion = self
-            .prepare(range)
-            .expect("preflighted replacement coverage");
-        let (id, physical) = (cell.id(), cell.physical());
-        HoldingObservation {
-            held: self.publish(insertion, cell, None),
-            range,
-            cell: id,
-            physical,
-        }
     }
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {

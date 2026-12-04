@@ -153,6 +153,7 @@ impl Flat {
             {
                 return Ok(original);
             }
+            let turn = crate::basis::flat::FlatTurn::new(held);
             let stable = cell.maintenance_phase(held, boundary.maintenance)?;
             let state = self.locked(held)?;
             if state.original(boundary.held)?.cell.id() != cell.id() {
@@ -160,7 +161,7 @@ impl Flat {
             }
             let (content, holding) = state.content_and_holding(boundary.held)?;
             let preparation =
-                content.plan_prepare(boundary.held, holding, state.phase(), stable, spec)?;
+                content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let mut completed = None;
             issue_plan.publish(|held, issue| {
@@ -168,7 +169,8 @@ impl Flat {
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted content and Holding");
-                let decision = content.publish_prepared(boundary.held, holding, preparation, issue);
+                let decision =
+                    content.publish_prepared(turn, boundary.held, holding, preparation, issue);
                 let result = ContentConfirmationReceipt {
                     issue,
                     spec,

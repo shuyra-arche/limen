@@ -295,6 +295,7 @@ impl Flat {
             if !matches!(*delete.record(held)?, Record::Shutting(_)) {
                 return Err(Error::Gone);
             }
+            let turn = super::FlatTurn::new(held);
             let cell = candidate.holding.cell(held)?;
             let state = self.locked(held)?;
             if state.retirement_cursor() != Some(candidate.next) {
@@ -318,29 +319,28 @@ impl Flat {
                 if content.disposition() != ContentDisposition::Candidate {
                     return Err(Error::Conflict);
                 }
-                Some((boundary, index.plan_cancel(at, content, boundary)?))
+                Some((boundary, index.plan_cancel(turn, at, content, boundary)?))
             } else {
                 state.check_ordinary()?;
                 None
             };
             returning.check_empty(held)?;
             if let Some((ticket, round, after)) = maintenance {
-                self.finish_maintenance_held(
+                self.finish_settlement(
                     held,
                     at,
                     cell,
                     round,
                     after,
                     ticket,
-                    None,
-                    super::MaintenanceResult::Released,
+                    super::maintenance::Settlement::Delete(delete),
                 )?;
             } else {
                 cell.check_open(held)?;
             }
             let state = self.locked(held).expect("original Flat still protected");
             if let Some((boundary, cancellation)) = content {
-                state.finish_candidate_withdrawal(boundary.held, cancellation);
+                state.finish_candidate_withdrawal(turn, boundary.held, cancellation);
             }
             let disposition = state.settle_retirement_holding(at, candidate.range);
             if maintenance.is_none() {

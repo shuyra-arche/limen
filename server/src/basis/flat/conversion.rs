@@ -297,23 +297,17 @@ impl Flat {
                     state.check_ordinary()?;
                     state.check_open()?;
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
-                    self.check_right(
-                        held,
-                        source.held,
-                        source.control.reference(),
-                        FlatRight::Maintain,
-                    )?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
                     state.holdings.check_replacement([source.held], ranges)?;
-                    let exit = self.check_exit(
+                    let exit = self.check_controlled_exit(
                         held,
                         source.held,
                         cell,
                         source.round,
                         source.after,
                         source.request,
-                        Some(control::ordinary(source.control.reference())),
+                        source.control.into(),
                         super::MaintenanceResult::Converted,
                     )?;
                     let physical_source = source.physical();
@@ -342,10 +336,10 @@ impl Flat {
                         let (((slot, allocation), mapping), range) =
                             outputs.next().expect("preflighted output");
                         let cell = slot.publish(held, allocation, mapping);
+                        let turn = super::FlatTurn::new(held);
                         self.locked(held)
                             .expect("original Flat")
-                            .holdings
-                            .publish_replacement(range, cell)
+                            .publish_replacement(turn, range, cell)
                     });
                     let result = ConversionReceipt::Split {
                         original: source.held,
@@ -432,12 +426,6 @@ impl Flat {
                             authority.reference(),
                             FlatRight::Merge,
                         )?;
-                        self.check_right(
-                            held,
-                            source.held,
-                            source.control.reference(),
-                            FlatRight::Maintain,
-                        )?;
                     }
                     for original in originals {
                         original.cell(held)?;
@@ -465,14 +453,14 @@ impl Flat {
                         .check_replacement(sources.map(|source| source.held), [range])?;
                     let mut exits = [const { None }; N];
                     for (index, source) in sources.iter().enumerate() {
-                        exits[index] = Some(self.check_exit(
+                        exits[index] = Some(self.check_controlled_exit(
                             held,
                             source.held,
                             cells[index],
                             source.round,
                             source.after,
                             source.request,
-                            Some(control::ordinary(source.control.reference())),
+                            source.control.into(),
                             super::MaintenanceResult::Converted,
                         )?);
                     }
@@ -493,11 +481,11 @@ impl Flat {
                         unsafe { conversion::merge_material_many(held, originals) };
                     let [allocation] = unsafe { ready.commit(held, retired) };
                     let cell = slot.publish(held, allocation, mapping);
+                    let turn = super::FlatTurn::new(held);
                     let output = self
                         .locked(held)
                         .expect("original Flat")
-                        .holdings
-                        .publish_replacement(range, cell);
+                        .publish_replacement(turn, range, cell);
                     let result = ConversionReceipt::Merge {
                         originals: sources.map(|source| source.held),
                         output,

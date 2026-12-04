@@ -3,15 +3,18 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::cell::{AccessId, CellId, MaintenanceId, MaintenanceMode},
+    basis::cell::{
+        AccessCursor, AccessId, CellId, MaintenanceId, MaintenanceMode, MaintenancePhase,
+    },
     metal::{
         identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
     },
 };
 
-use super::super::{Error, HeldAt};
+use super::super::{Error, Flat, HeldAt};
 use super::control::ControlObservation;
+use crate::metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct MaintenanceRequest(TurnLock<Request>);
@@ -459,5 +462,84 @@ impl MaintenanceRequestId {
                 _ => Err(Error::Scope),
             }
         })?
+    }
+}
+
+impl Flat {
+    pub fn maintenance_phase(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.maintenance_phase(held, id)?)
+        })
+    }
+
+    /// Capture the Cell's exact round through the original Holding.
+    pub fn observe_quiescence(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        mode: TurnMode,
+    ) -> Result<crate::basis::cell::MaintenanceObservation, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.quiescence_observation(held, id, after)?)
+        })
+    }
+
+    /// Reacquire the single original Draining cursor, including after
+    /// the discovery worker was interrupted. No new access is issued.
+    pub fn maintenance_accesses(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<AccessCursor, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            cell.maintenance_phase(held, id)?;
+            Ok(AccessCursor::maintaining(id, cell.slot(), held)?)
+        })
+    }
+
+    /// Advance one original drain or visibility step. The actual empty
+    /// AccessStore admits Synchronizing; a separate qualified coherent
+    /// memory barrier outside Turns admits Quiescent for that same round.
+    ///
+    /// # Safety
+    /// Only coherent Normal CPU RAM is admitted by this local profile.
+    /// The original owner excludes all independent accesses (including
+    /// remote processors, devices and noncoherent aliases) and keeps
+    /// the backing mapping valid. All previously accepted accesses must
+    /// complete their own actual retirement contracts. A fence is not
+    /// a substitute for those contracts or any required cache maintenance.
+    pub unsafe fn advance_maintenance(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
+            let phase = cell.maintenance_phase(held, id)?;
+            if matches!(phase, MaintenancePhase::Draining { .. }) {
+                return Ok((cell.advance_drain(held, id)?, false));
+            }
+            Ok((
+                phase,
+                matches!(phase, MaintenancePhase::Synchronizing { .. }),
+            ))
+        })?;
+        if !synchronize {
+            return Ok(phase);
+        }
+        let MaintenancePhase::Synchronizing { after } = phase else {
+            unreachable!("original visibility boundary");
+        };
+        synchronize_coherent();
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(unsafe { cell.finish_synchronization(held, id, after) }?)
+        })
     }
 }

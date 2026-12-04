@@ -55,6 +55,50 @@ pub(super) struct Holding {
     pub(super) content: Option<ContentHolding>,
 }
 
+impl Holding {
+    pub(super) fn ordinary(insertion: &index::HoldingInsertion<'_>, cell: Cell) -> Self {
+        Self {
+            serial: insertion.at().holding.1,
+            range: insertion.range,
+            cell,
+            maintenance: None,
+            content: None,
+        }
+    }
+
+    pub(super) fn candidate(
+        insertion: &index::HoldingInsertion<'_>,
+        cell: Cell,
+        request: super::MaintenanceRequestId,
+    ) -> Self {
+        Self {
+            maintenance: Some(MaintenanceBinding::new(request)),
+            content: Some(ContentHolding::candidate()),
+            ..Self::ordinary(insertion, cell)
+        }
+    }
+}
+
+impl super::State {
+    pub(in crate::basis::flat) fn publish_replacement(
+        &mut self,
+        turn: super::FlatTurn<'_>,
+        range: PageRange,
+        cell: Cell,
+    ) -> HoldingObservation {
+        let insertion = self
+            .prepare(turn, range)
+            .expect("preflighted replacement coverage");
+        let (id, physical) = (cell.id(), cell.physical());
+        HoldingObservation {
+            held: self.publish(turn, insertion, cell),
+            range,
+            cell: id,
+            physical,
+        }
+    }
+}
+
 fn holding_request(
     ticket: HoldingRequestId,
     input: HoldingOperation,
@@ -141,10 +185,11 @@ impl Flat {
                 }
                 hold.resolve(held)?
                     .verify_range(self.id, range, FlatRight::Hold)?;
-                let position = self.locked(held)?.prepare(range)?;
+                let turn = super::FlatTurn::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
                 let disposition = source.take_disposition(held, cell)?;
                 let state = self.locked(held).expect("validated target Flat");
-                let result = HoldingResult::Held(state.publish(position, disposition));
+                let result = HoldingResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
@@ -200,13 +245,15 @@ impl Flat {
                 hold.resolve(held)?
                     .verify_range(target.id, range, FlatRight::Hold)?;
                 original_plan.cell(held)?.check_open(held)?;
+                let turn = super::FlatTurn::new(held);
                 let (source, destination) = held
                     .access_pair(&self.slot.state, &target.slot.state)
                     .expect("distinct Flat slots");
                 destination.check_instance(target.id)?;
-                let position = destination.prepare(range)?;
+                let position = destination.prepare(turn, range)?;
                 let original = source.remove(expected);
-                let result = HoldingResult::Transferred(destination.publish(position, original));
+                let result =
+                    HoldingResult::Transferred(destination.publish(turn, position, original));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?

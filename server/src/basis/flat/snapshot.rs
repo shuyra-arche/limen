@@ -79,12 +79,13 @@ impl Placement {
         let (cell, physical) =
             initial.publish_snapshot(held, initialized.take().expect("unpublished snapshot"));
         let reference = cell.reference();
+        let turn = super::FlatTurn::new(held);
         let state = held.access(&self.flat.state).expect("preflighted Flat");
         self.flat.install(state, id, Contract::Ordinary);
         let insert = state
-            .prepare(full)
+            .prepare(turn, full)
             .expect("empty Flat with prepaid Holding storage");
-        let held_at = state.publish(insert, cell);
+        let held_at = state.publish(turn, insert, cell);
         let flat = Flat {
             id,
             pages,
