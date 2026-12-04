@@ -25,7 +25,7 @@ use limen_server::{
 
 use super::{check_comparison, clear_inherited, counter, execution, reception};
 
-#[path = "preemption.rs"]
+#[path = "preemption/mod.rs"]
 mod preemption;
 
 const OUTSIDE: u8 = 1;
@@ -51,17 +51,21 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             .after(Duration::from_millis(20))
             .unwrap();
         timer.arm_at(target).unwrap();
-        let leave = reception::capture(timer, Some(after_receipt), |captured| {
-            CAPTURED.store(captured.as_ptr(), Relaxed);
-            handoff::enter(
-                &execution.units,
-                &execution.room,
-                &execution.dispatchers,
-                execution.terminal,
-            )
-            .unwrap()
-            .unwrap()
-        });
+        let leave = reception::capture(
+            timer,
+            Some(|_, receipt| after_receipt(receipt)),
+            |captured| {
+                CAPTURED.store(captured.as_ptr(), Relaxed);
+                handoff::enter(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    execution.terminal,
+                )
+                .unwrap()
+                .unwrap()
+            },
+        );
         CAPTURED.store(ptr::null_mut(), Relaxed);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
@@ -158,18 +162,30 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
                 .unwrap()
                 .after(Duration::from_millis(20))
                 .unwrap();
-            timer.arm_at(target).unwrap();
+            preemption::schedule(execution, timer, target);
             let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
             clear_inherited(counter(), timer);
             check_comparison(timer, None, true);
             leave
         },
     );
-    write("PASS riscv64-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+    write(
+        "PASS riscv64-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
 }
 
-fn preemption_receipt(receipt: TimerReceipt<'_>) {
-    preemption::receipt(execution(), receipt);
+fn preemption_receipt(timer: &mut Timer<'_>, receipt: TimerReceipt<'_>) {
+    preemption::receipt(execution(), receipt, |receipt, wait| {
+        timer
+            .retry_interrupt(receipt, Duration::from_millis(20), wait)
+            .unwrap()
+    });
+}
+
+fn wait_outside(gate: &AtomicU8) {
+    unsafe {
+        asm!("csrsi sstatus, 2", "2: lbu t0, 0({gate})", "bnez t0, 2b", "csrci sstatus, 2", gate = in(reg) gate.as_ptr(), out("t0") _, options(nostack))
+    };
 }
 
 fn preemption_wait(gate: &AtomicU8) {

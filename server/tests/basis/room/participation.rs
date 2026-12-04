@@ -26,7 +26,14 @@ pub fn detach_after_leave(execution: &'static Resident, original: Occupancy) {
     assert_eq!(room.begin_detach(round), Err(Error::Gone));
 
     execution::attach(room, dispatchers).unwrap();
-    assert_ne!(room.local_participation(dispatchers).unwrap(), round);
+    let replacement = room.local_participation(dispatchers).unwrap();
+    assert_ne!(replacement, round);
+    assert_eq!(
+        execution::vacate(&execution.units, room, dispatchers, original),
+        Err(execution::Error::Gone)
+    );
+    assert_eq!(room.local_participation(dispatchers), Ok(replacement));
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
     assert_eq!(room.begin_detach(round), Err(Error::Gone));
     assert_eq!(room.detach(dispatchers, round), Err(Error::Gone));
 }

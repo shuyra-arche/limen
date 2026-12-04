@@ -22,7 +22,7 @@ use limen_server::{
 
 use super::{EXECUTION, RECEPTION, hpet, receive_next};
 
-#[path = "preemption.rs"]
+#[path = "preemption/mod.rs"]
 mod preemption;
 
 const PREEMPT: u8 = 4;
@@ -35,6 +35,7 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 static GATES: [AtomicU8; 2] = [const { AtomicU8::new(1) }; 2];
 static STAGES: AtomicU8 = AtomicU8::new(0);
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
+static INTERLEAVED: AtomicU8 = AtomicU8::new(0);
 static mut EXPECTED: Option<Occupancy> = None;
 
 pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
@@ -45,7 +46,13 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     let receipt = receipt.expect("actual expired one-shot receipt");
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
     if mode == PREEMPT {
-        preemption::receipt(execution, receipt);
+        preemption::receipt(execution, receipt, |receipt, wait| {
+            RECEPTION.owner().with_timer(|timer| {
+                timer
+                    .retry_interrupt(receipt, Duration::from_millis(120), wait)
+                    .unwrap()
+            })
+        });
         return;
     }
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
@@ -169,18 +176,31 @@ pub(super) fn check(execution: &'static Resident) {
         (&raw const limen_test_x86_recover_enabled).addr(),
         |dispatch| {
             let previous = RECEPTION.owner().captured.load(Ordering::Acquire);
-            arm();
+            let deadline = hpet()
+                .clock()
+                .sample()
+                .unwrap()
+                .after(Duration::from_millis(120))
+                .unwrap();
+            RECEPTION.owner().with_timer(|timer| {
+                preemption::schedule(execution, timer, deadline);
+            });
             let leave = dispatch();
-            assert_eq!(
-                RECEPTION.owner().captured.load(Ordering::Acquire),
-                previous + 1
-            );
+            assert!(RECEPTION.owner().captured.load(Ordering::Acquire) > previous);
             drain();
             leave
         },
     );
     MODE.store(0, Ordering::Relaxed);
-    write("PASS x86-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+    write(
+        "PASS x86-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
+}
+
+fn wait_outside(gate: &AtomicU8) {
+    unsafe {
+        asm!("sti", "2: cmp byte ptr [{gate}], 0", "jne 2b", "cli", gate = in(reg) gate.as_ptr(), options(nostack))
+    };
 }
 
 fn preemption_wait(gate: &AtomicU8) {
@@ -272,6 +292,8 @@ fn ordinary_state() -> (usize, u16, u32) {
 fn check_recovery(execution: &'static Resident) {
     let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let peer = unsafe { handoff::create(&execution.units, interloper) }.unwrap();
+    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
     let mut prior = None;
     for stage in 0..3 {
         if let Some(previous) = prior {
@@ -366,6 +388,31 @@ fn check_recovery(execution: &'static Resident) {
         )
         .unwrap();
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        if stage == 0 {
+            // A's native frame remains suspended while Room runs the next
+            // FIFO Ready Unit. A must resume only after B has actually left.
+            let peer_leave = handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(peer_leave.unit(), peer);
+            assert_eq!(peer_leave.admission(), peer_admission);
+            assert_eq!(INTERLEAVED.load(Ordering::Relaxed), 1);
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                peer_leave,
+            )
+            .unwrap();
+            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
+        }
         prior = Some(leave);
     }
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -382,7 +429,13 @@ fn check_recovery(execution: &'static Resident) {
         ),
         Ok(None)
     );
-    write("PASS x86-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
+    write("PASS x86-native-recovery stopped=2 resumed=2 leaves=3 interleaved=1 registers=1\n");
+}
+
+fn interloper(current: &mut Current) -> u64 {
+    assert!(current.occupancy().is_ok());
+    assert_eq!(INTERLEAVED.fetch_add(1, Ordering::Relaxed), 0);
+    23
 }
 
 fn recoverable_work(current: &mut Current) -> u64 {

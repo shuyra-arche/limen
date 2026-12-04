@@ -1,6 +1,11 @@
 //! A verified native timer reception, retaining the exact live capture.
 
-use crate::metal::processor::treaty::{Interrupt, ProcessorId};
+use core::time::Duration;
+
+use crate::metal::{
+    chrono::treaty::{Clock, Deadline},
+    processor::treaty::{Interrupt, ProcessorId},
+};
 
 /// The original expired native timer whose delivery has actually been
 /// accepted and stopped. A one-shot countdown expiry is not proof that its
@@ -27,7 +32,36 @@ impl<'frame> TimerReceipt<'frame> {
         self.capture.processor()
     }
 
-    pub(in crate::metal) fn into_interrupt(self) -> Interrupt<'frame> {
-        self.capture
+    pub(in crate::metal) fn interrupt(&self) -> &Interrupt<'frame> {
+        &self.capture
+    }
+
+    pub(in crate::metal) fn interrupt_mut(&mut self) -> &mut Interrupt<'frame> {
+        &mut self.capture
+    }
+
+    /// Use the admitted reference even on a relative-timer IRQ. A future
+    /// Tock still bounds the next comparison; after it is due the dispatcher
+    /// must recover control before the business wait can actually complete.
+    pub(in crate::metal::interrupt) fn retry_deadline<'clock>(
+        &self,
+        clock: &'clock Clock,
+        delay: Duration,
+        next_wait: Option<Deadline<'_>>,
+    ) -> Option<Deadline<'clock>> {
+        if delay.is_zero() {
+            return None;
+        }
+        let now = clock.sample_on_interrupt(&self.capture)?;
+        let retry = now.after(delay)?;
+        let Some(wait) = next_wait else {
+            return Some(retry);
+        };
+        let wait = clock.count_for(wait)?;
+        Some(if wait > now.count() {
+            clock.deadline(wait.min(clock.count_for(retry)?))
+        } else {
+            retry
+        })
     }
 }

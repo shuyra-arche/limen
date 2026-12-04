@@ -138,6 +138,11 @@ pub struct PeriodRecord {
 impl PeriodRecord {
     pub const EMPTY: Self = Self { period: None };
 
+    /// Read the final account from period storage returned by funded detach.
+    pub fn settlement(&self) -> Option<PeriodSettlement> {
+        self.period.as_ref()?.close().ok()
+    }
+
     pub(in crate::basis) fn accepts(records: &[Self]) -> bool {
         !records.is_empty() && records.iter().all(|record| record.period.is_none())
     }
@@ -209,6 +214,18 @@ impl Periods {
             records,
             current: 0,
         }
+    }
+
+    pub(super) fn exhausted(&self) -> bool {
+        self.current == self.records.len()
+    }
+
+    pub(super) fn has_charge(&self) -> bool {
+        self.current().is_ok_and(|period| period.charge.is_some())
+    }
+
+    pub(super) fn into_records(self) -> &'static mut [PeriodRecord] {
+        self.records
     }
 
     fn current(&self) -> Result<&Period, Error> {

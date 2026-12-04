@@ -33,12 +33,12 @@ pub(in crate::metal::processor::execution) struct Native<'frame> {
 /// Request a single qualified native return, retaining the complete original
 /// frame only when the owning execution explicitly permits suspension.
 pub(in crate::metal::processor) fn request_return(
-    receipt: TimerReceipt<'_>,
+    receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,
 ) -> bool {
-    let interrupt = receipt.into_interrupt();
+    let interrupt = receipt.interrupt_mut();
     if !interrupt._native.frame.valid_for(span) || interrupt._native.returning.is_some() {
         return false;
     }

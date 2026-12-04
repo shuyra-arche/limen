@@ -94,21 +94,44 @@ Unit stays Ready and the caller receives `Unsupported`. On the current
 RV64 Direct profile, individual interrupt sources other than the supervisor
 timer must be masked at entry.
 
-The timer owner arms its comparator and passes an accepted scheduling tick
-to `DispatchSet::request_preempt`. If the captured
-instruction is in range, the native return takes the processor to its resident
-dispatcher with the Unit's complete frame saved. Settling that occupancy
-with `vacate` puts the Unit at the tail of the same Ready queue used by
-`Current::yield_now`. An already-ready compatible peer runs ahead of it.
-The next dispatch of the suspended Unit restores the interrupted instruction
-on its original processor.
+The resident dispatcher calls `cross::execution::schedule` with its
+WaitSet, Sign, reminder and desired dispatch deadline. Each pass services
+bounded Tock work. If Room has a compatible Ready Unit, it programs the
+earlier of the scheduling and Sign deadlines on the original reminder.
+The caller releases its timer borrow before ordinary `enter`. If the queue
+is empty, the scheduling deadline is omitted. The caller keeps the native
+timer and notification routes available and rechecks the returned
+`IdleObservation` at its platform's sleep boundary. A physical expiry
+still owed must reach the original receiver before the next comparison.
 
-The timer owner selects the interval and arranges the next tick. A tick
-outside the registered range lets the Unit continue. A maximum dispatch
-latency would also need a bound on time spent outside that range, time with
-interrupts masked, and rearming after a missed opportunity. Tests that need
-a specific handoff order can continue to use cooperative entry and
-`Current::yield_now`.
+On an accepted timer IRQ, `DispatchSet::preempt` checks the actual
+occupancy and interrupted PC. A registered Unit whose PC missed the span
+returns the live receipt to its receiver. The original receiver uses
+`retry_interrupt` with a positive interval and the earliest Sign deadline
+observed for the dispatch. A future wait still limits that comparison. A
+due wait retains its Sign registration until ordinary service can run.
+The IRQ never acquires a Unit, Room or Sign Turn. A failed native rearm
+retains its hardware state. The platform must handle that failure before
+depending on this timer for another scheduling opportunity.
+
+When the PC is in range, native return saves the Unit's complete frame.
+The dispatcher resumes on its own stack and settles the exact occupancy.
+The Unit joins the tail of the same Ready queue used by `Current::yield_now`.
+An already-ready compatible peer runs ahead of it, and its next dispatch
+restores the interrupted instruction on the original processor. The
+timer owner chooses the interval. A dispatch-latency guarantee would also
+need bounds for time spent outside the permitted span, interrupt masking
+and native delivery. Cooperative entry remains available for tests that
+need a specific handoff order.
+
+A real machine departure can precede the Room decision. Until settlement,
+the original occupancy still belongs to the dispatcher. For a registered
+ordinary suspension, `stop_preempted_with_permit` checks the original
+processor, occupancy and STOP grant. The caller must also prove the
+interrupted stack can be retired. Before Vacate the dispatcher consumes
+the original stopped receipt. After Vacate it can stop only the immediately
+following Ready generation while the captured frame remains suspended.
+A later cooperative Yield cannot reuse that evidence.
 
 The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
 `Context` with its original `ExecutionRef` and exact native association.
@@ -178,6 +201,18 @@ on its own stack. The dispatcher observes its stopped occupancy with
 `DispatchSet::pending_leave` and accepts native stop through
 `DispatchSet::request_stop`. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
+
+`enter_recoverable` admits a fixed-local Unit only when its caller can
+prove that every instruction in the supplied native span is safe to suspend.
+The original timer receiver can then return the exact asynchronous frame to
+the dispatcher and retain it as the Unit's continuation. After the matching
+Leave is settled, Room makes that Unit Ready; the next compatible Ready Unit
+can run before the suspended frame is admitted again with the same span.
+This is controlled local preemption, not a general time slice for arbitrary
+Rust code: the caller owns timer coverage and reception, and the span must not
+cross live guards, synchronization participation, borrowed machine controls
+or unfinished cleanup. `yield_now` remains the explicit cooperative handoff;
+both paths use the same Room placement and Leave settlement.
 
 The private receipt is replayable evidence: Metal retains the original
 `Stopped` record until settlement succeeds. A failed acquire or stale
@@ -576,8 +611,23 @@ The approved span must preserve local machine controls and allow
 suspension at any reachable interrupt point. Start and terminal paths
 remain masked and fit the admitted bounds. Funded Units in this profile
 use native budget suspension or return. The original comparator can also
-cover the original Sign. A deadline wait from a funded Unit requires the
-single-dispatcher profile and the same qualified Sign and clock.
+cover the original Sign. A funded deadline wait uses the original Sign and clock. In a shared
+dispatcher scope the Unit records the deadline in its local Meter and leaves
+without acquiring a Turn. On the dispatcher stack `vacate_funded_with_sign`
+checks the original Charge, closed Meter and Leave and commits the Sign
+registration and Room placement together. A full Sign returns that Unit to
+Ready with its own prepaid capacity reply, even if its target count passes
+before it next runs. The single-dispatcher path can still register its
+deadline on the qualified masked tail.
+
+`begin_fund_detach` closes new Unit admissions for this exact participation.
+Already admitted Units can use only the remaining original windows and quota.
+After all Unit admissions, Charges, Meter and native return receipts,
+Sign registrations and comparator effects have settled, `detach_fund`
+closes the remaining account and returns the comparator, period records
+and unused future window supply. The exact spent, free and excess amounts
+remain readable in each issued period. A stale
+Fund identity cannot admit a Unit to a later attachment on the same processor.
 Period advance closes the old account using its exact key and retains its
 settlement. Each funded participation has its own schedule and comparator.
 The RV64 and AArch64 guests exercise actual interrupt and settlement

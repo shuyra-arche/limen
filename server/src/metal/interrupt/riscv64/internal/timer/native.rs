@@ -173,6 +173,43 @@ impl<'a> Timer<'a> {
         self.drive()
     }
 
+    /// Renew a declined ordinary scheduling interrupt on its original line.
+    /// The accepted capture proves this processor independently of the
+    /// ordinary dispatcher stack. Complete the prior clear before enabling
+    /// the new comparison; an unconfirmed step stays in the timer record.
+    pub fn retry_interrupt(
+        &mut self,
+        receipt: TimerReceipt<'_>,
+        delay: core::time::Duration,
+        next_wait: Option<Deadline<'_>>,
+    ) -> Result<(), Failure> {
+        if receipt.interrupt().cause() != Cause::Timer
+            || receipt.processor().get() as u64 != self.local.hart()
+            || self.local.enabled()
+            || !matches!(
+                self.state,
+                State::Clearing(Clearing {
+                    prior: Prior::Armed(_),
+                    step: ClearStep::Compare
+                })
+            )
+        {
+            return Err(Failure::Context);
+        }
+        let clock = self.counter.clock();
+        let now = clock
+            .sample_on_interrupt(receipt.interrupt())
+            .ok_or(Failure::Context)?
+            .count();
+        let target = receipt
+            .retry_deadline(clock, delay, next_wait)
+            .and_then(|deadline| clock.count_for(deadline))
+            .ok_or(Failure::Scope)?;
+        self.drive()?;
+        self.state.advance(Event::Arm { now, target })?;
+        self.drive()
+    }
+
     fn drive(&mut self) -> Result<(), Failure> {
         loop {
             let event = match self.state {
@@ -202,7 +239,7 @@ impl<'a> Timer<'a> {
             return Err(Failure::Unconfirmed);
         }
         for _ in 0..OBSERVATIONS {
-            if !self.pending()? {
+            if !self.local.pending() {
                 return Ok(true);
             }
             core::hint::spin_loop();

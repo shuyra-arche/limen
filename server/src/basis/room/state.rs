@@ -266,6 +266,9 @@ impl RoomState {
         if self.admitted(unit) {
             return Err(Error::Busy);
         }
+        if let Queue::Funded(id) = queue {
+            self.check_funded_admission(id)?;
+        }
         // Ready preserves placement even before a target participates.
         let slot = self
             .units

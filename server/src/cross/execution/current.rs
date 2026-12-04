@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
-        room::{FundId, LeaveDestination, Occupancy, Room},
+        room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
         unit::{self, End, UnitId, Units},
     },
@@ -26,7 +26,7 @@ pub struct Current {
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
     stoppable: bool,
-    pub(super) funded: Option<FundId>,
+    pub(super) funded: Option<fund::FundEntry>,
     pub(super) segment_terminal: Option<Terminal>,
 }
 
@@ -271,13 +271,11 @@ impl Current {
     /// The resident dispatcher retains this exact Sign and its original
     /// comparator. It must be able to service every accepted wait, even
     /// while this Unit is off the processor, and keep a valid native wake path.
-    /// For funded execution, the admitted stop bounds must also cover the
-    /// complete masked Arm path, including every acquisition and release of
-    /// its ordinary Turn and all failure paths to the covered span or actual
-    /// departure. A single attempt or Fast mode alone does not prove this
-    /// bound. The initial single-processor profile excludes all competing
-    /// access to those owners during the masked path. A shared dispatcher
-    /// scope currently rejects funded Wait before taking any Turn.
+    /// In the single-dispatcher funded profile the admitted stop bounds cover
+    /// the masked Arm, including all Turn acquisition, release and failure
+    /// paths. Exclude competing access during that prefix. In a shared scope
+    /// the bounds cover the local Meter handoff and actual machine departure.
+    /// Use the original Sign with `vacate_funded_with_sign` after departure.
     pub unsafe fn wait_until<const N: usize>(
         &mut self,
         sign: &Sign<'_, N, Occupancy>,
@@ -294,7 +292,7 @@ pub(super) struct Start {
     pub(super) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) entry: Entry,
-    pub(super) funded: Option<FundId>,
+    pub(super) funded: Option<fund::FundEntry>,
     pub(super) segment: bool,
     pub(super) stoppable: bool,
 }

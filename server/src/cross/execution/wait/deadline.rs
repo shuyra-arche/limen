@@ -9,7 +9,7 @@ use crate::{
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
-        processor::treaty::{self, DispatchSet, ProcessorId},
+        processor::treaty::{self, DispatchSet, MeterExit, ProcessorId},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
@@ -226,16 +226,42 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
     if count == u64::MAX {
         return Err(Error::Timing);
     }
-    if current.funded.is_some() {
-        if current.dispatchers.len() != 1 {
-            return Err(Error::Unsupported);
-        }
+    if let Some(fund) = current.funded {
         if !treaty::stop_ready() || local.accounting().observed() != Ok(Some(occupancy)) {
             return Err(Error::Protection);
         }
         let qualification = local.accounting().qualification().ok_or(Error::Gone)?;
-        if !core::ptr::eq(sign.clock, qualification.timing.clock()) {
+        if fund.sign != sign.identity()
+            || count >= fund.closes
+            || !core::ptr::eq(sign.clock, qualification.timing.clock())
+        {
             return Err(Error::Timing);
+        }
+        drop(qualification);
+        if current.dispatchers.len() > 1 {
+            if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
+                return Ok(());
+            }
+            if !occupancy.has_successor() {
+                return Err(Error::Capacity);
+            }
+            let context = local
+                .record_metered_exit(occupancy, MeterExit::Deadline(count))
+                .ok_or(Error::Gone)?;
+            // No shared Turn on the masked, metered Unit stack. Its original
+            // dispatcher arms the wait after it has actually stopped this Meter.
+            unsafe { local.leave(occupancy, context) };
+            current.admit_resumed()?;
+            // A full Sign releases the Unit back to Ready without a registration.
+            // A normal timeout only resumes after the original count was reached.
+            return if fund
+                .wait_accepted
+                .load(core::sync::atomic::Ordering::Acquire)
+            {
+                Ok(())
+            } else {
+                Err(Error::Capacity)
+            };
         }
     }
     let units = current.units;
@@ -255,7 +281,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        match (queue, current.funded) {
+        match (queue, current.funded.map(|entry| entry.id)) {
             (Queue::Ordinary, None) => room.check_unfunded(occupancy)?,
             (Queue::Funded(id), Some(expected)) if id == expected => {
                 room.check_funded(id, occupancy)?;

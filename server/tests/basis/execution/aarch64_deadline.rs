@@ -201,6 +201,7 @@ fn schedule(
             let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
             reception::receive(timer, until)
         },
+        |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
         |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );

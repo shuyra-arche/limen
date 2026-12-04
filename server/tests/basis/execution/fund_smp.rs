@@ -1,7 +1,7 @@
 //! Independent funded native stops on two actual processors of one Room.
 
 use core::{
-    arch::naked_asm,
+    arch::{asm, naked_asm},
     cell::UnsafeCell,
     hint::spin_loop,
     mem::MaybeUninit,
@@ -66,6 +66,7 @@ struct Local {
     sign: UnsafeCell<MaybeUninit<Sign<'static, 1, Occupancy>>>,
     timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
     fund: UnsafeCell<MaybeUninit<FundId>>,
+    closes: AtomicUsize,
     periods: UnsafeCell<[PeriodRecord; 1]>,
     first: UnsafeCell<MaybeUninit<Occupancy>>,
     ready: AtomicUsize,
@@ -92,6 +93,7 @@ impl Local {
             sign: UnsafeCell::new(MaybeUninit::uninit()),
             timer: UnsafeCell::new(MaybeUninit::uninit()),
             fund: UnsafeCell::new(MaybeUninit::uninit()),
+            closes: AtomicUsize::new(0),
             periods: UnsafeCell::new([PeriodRecord::EMPTY]),
             first: UnsafeCell::new(MaybeUninit::uninit()),
             ready: AtomicUsize::new(0),
@@ -147,9 +149,9 @@ static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
 static mut DESCRIPTION: MaybeUninit<DeviceTree<'static>> = MaybeUninit::uninit();
-static mut STACKS: Stacks = Stacks::new();
-static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
-static mut ADMISSIONS: Admissions<2> = Admissions::new();
+static mut STACKS: Stacks<4> = Stacks::new();
+static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
+static mut ADMISSIONS: Admissions<4> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 3> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
@@ -239,7 +241,7 @@ fn schedule_major(complete: &'static fn() -> !) -> ! {
     await_flag(LOCALS[0].counter(), &LOCALS[1].done);
     await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
     write(
-        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=2 exact-accounts=4 cross-rejected=2 masked-wait-denied=2 low-supply-rejections=2\n",
+        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=2 deferred-waits=2 capacity-replies=2 retired-funds=2 low-supply-rejections=2\n",
     );
     complete()
 }
@@ -320,6 +322,7 @@ fn prepare(index: usize) -> PreparedFund<'static> {
         )
     }
     .unwrap();
+    local.closes.store((now + 8 * hertz) as usize, Relaxed);
     let config = FundConfig {
         opens: clock.deadline(now),
         shuts: clock.deadline(now + 8 * hertz),
@@ -337,7 +340,7 @@ fn prepare(index: usize) -> PreparedFund<'static> {
 
 fn await_flag(counter: &Counter<'_>, flag: &AtomicUsize) {
     let clock = counter.clock();
-    let limit = clock.sample().unwrap().count() + 5 * clock.frequency().get();
+    let limit = clock.sample().unwrap().count() + 12 * clock.frequency().get();
     while flag.load(Acquire) == 0 {
         assert!(
             clock.sample().unwrap().count() < limit,
@@ -381,9 +384,10 @@ fn schedule(index: usize) {
         .unwrap();
     let span = (&raw const limen_test_shared_fund_begin).addr()
         ..(&raw const limen_test_shared_fund_end).addr();
-    let unit =
-        unsafe { handoff::create_funded(&execution.units, &execution.room, fund, work, span) }
-            .unwrap();
+    let unit = unsafe {
+        handoff::create_funded(&execution.units, &execution.room, fund, work, span.clone())
+    }
+    .unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
 
     let first = handoff::enter_funded(
@@ -464,11 +468,93 @@ fn schedule(index: usize) {
         ),
         Err(FundError::Execution(Error::Gone)),
     );
+    assert_eq!(
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            next
+        ),
+        Err(FundError::Execution(Error::Unsupported))
+    );
+    assert_eq!(
+        handoff::vacate_funded_with_sign(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            next,
+            other.sign()
+        ),
+        Err(FundError::Execution(Error::Timing))
+    );
+    let contender =
+        unsafe { handoff::create_funded(&execution.units, &execution.room, fund, full_wait, span) }
+            .unwrap();
+    handoff::submit(&execution.units, &execution.room, contender).unwrap();
+    handoff::begin_fund_detach(&execution.room, fund).unwrap();
+    assert!(matches!(
+        handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
+        Err(FundError::Execution(Error::Busy))
+    ));
     let closed = settle(execution, fund, next, counter);
     assert_eq!(closed.period, period);
     assert_eq!(closed.spent, initial.spent + closed.evidence.maximum);
     assert_eq!(closed.spent + closed.free, quota(index));
     assert_eq!(closed.excess, Duration::ZERO);
+    let enter = || {
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            fund,
+            sign,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let contested = enter();
+    assert_eq!(contested.unit(), contender);
+    let denied = settle(execution, fund, contested, counter);
+    assert_eq!(denied.period, period);
+    assert_eq!(denied.spent, closed.spent + denied.evidence.maximum);
+    // The accepted waiter owns the only Sign slot. Let its actual deadline
+    // pass before the denied Unit receives its next Occupancy.
+    loop {
+        match handoff::service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            sign,
+            NonZeroUsize::MIN,
+        ) {
+            Ok(DeadlineProgress::Idle) => break,
+            Ok(DeadlineProgress::Recheck)
+            | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => continue,
+            Ok(DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt) => receive_idle(local),
+            Err(error) => panic!("funded Sign: {error:?}"),
+        }
+    }
+    let rejected = enter();
+    assert_eq!(rejected.unit(), contender);
+    let last = settle(execution, fund, rejected, counter);
+    assert_eq!(last.period, period);
+    assert_eq!(last.spent, denied.spent + last.evidence.maximum);
+    handoff::finish_end(&execution.units, &execution.room, contender).unwrap();
+    assert_eq!(
+        execution.units.reap(contender),
+        Ok(End::Returned { value: RETURNED })
+    );
+    let returned = enter();
+    assert_eq!(returned.unit(), unit);
+    let final_charge = settle(execution, fund, returned, counter);
+    assert_eq!(final_charge.period, period);
+    assert_eq!(
+        final_charge.spent,
+        last.spent + final_charge.evidence.maximum
+    );
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
@@ -484,6 +570,76 @@ fn schedule(index: usize) {
         ),
         Ok(DeadlineProgress::Idle),
     );
+    let clock = counter.clock();
+    let closed_at_boundary = if index == 0 {
+        // A drained participation may return unused future supply before the
+        // original window expires. The other participant closes by elapsed time.
+        assert!(clock.sample().unwrap().count() < local.closes.load(Relaxed) as u64);
+        None
+    } else {
+        while clock.sample().unwrap().count() <= local.closes.load(Relaxed) as u64 {
+            spin_loop();
+        }
+        Some(
+            handoff::advance_funded_period(&execution.room, &execution.dispatchers, fund, period)
+                .unwrap(),
+        )
+    };
+    let detached =
+        handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign).unwrap();
+    let retained = detached.periods[0].settlement().unwrap();
+    assert_eq!(retained.period, period);
+    assert_eq!(retained.spent, final_charge.spent);
+    if let Some(closed) = closed_at_boundary {
+        assert_eq!(retained, closed);
+    }
+    assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
+    // Reuse these exact supplies for an independent participation. Returning
+    // the historical accounts gave their owner permission to clear them.
+    detached.periods.fill_with(|| PeriodRecord::EMPTY);
+    let now = clock.sample().unwrap().count();
+    let frequency = clock.frequency();
+    let timing = unsafe {
+        LocalTiming::admit(
+            clock,
+            TimingBounds {
+                minimum_hertz: frequency,
+                maximum_hertz: frequency,
+                count_error: 1,
+                valid: now..=now + 12 * frequency.get(),
+            },
+        )
+    }
+    .unwrap();
+    let config = FundConfig {
+        opens: clock.deadline(now + frequency.get() / 10),
+        shuts: clock.deadline(now + 8 * frequency.get()),
+        quota: quota(index),
+        ceiling: CEILING,
+        stop: STOP,
+    };
+    let prepared =
+        unsafe { PreparedFund::new(detached.comparator, timing, config, sign, detached.periods) }
+            .unwrap();
+    let successor =
+        handoff::attach_fund(&execution.room, &execution.dispatchers, prepared).unwrap();
+    assert_ne!(successor, fund);
+    assert!(matches!(
+        handoff::begin_fund_detach(&execution.room, fund),
+        Err(FundError::Execution(Error::Gone))
+    ));
+    handoff::begin_fund_detach(&execution.room, successor).unwrap();
+    let unused =
+        handoff::detach_fund(&execution.room, &execution.dispatchers, successor, sign).unwrap();
+    assert_eq!(
+        unused.periods[0].settlement().unwrap().spent,
+        Duration::ZERO
+    );
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    assert!(matches!(
+        handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
+        Err(FundError::Execution(Error::Gone))
+    ));
     local.done.store(1, Release);
 }
 
@@ -496,12 +652,13 @@ fn settle(
     let clock = counter.clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
-        match handoff::vacate_funded(
+        match handoff::vacate_funded_with_sign(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             fund,
             occupancy,
+            local_for(counter.clock().processor()).sign(),
         ) {
             Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
@@ -513,6 +670,36 @@ fn settle(
             result => return result.unwrap(),
         }
     }
+}
+
+fn local_for(processor: usize) -> &'static Local {
+    LOCALS
+        .iter()
+        .find(|local| local.processor.load(Relaxed) == processor)
+        .unwrap()
+}
+
+fn receive_idle(local: &'static Local) {
+    let clock = local.counter().clock();
+    let before = local.interrupts.load(Relaxed);
+    let until = clock.sample().unwrap().count() + 2 * clock.frequency().get();
+    unsafe {
+        asm!("csrsi sstatus, 2","2: ld t0, 0({counter})","bne t0, {before}, 3f","rdtime t1","bltu t1, {until}, 2b","3: csrci sstatus, 2",
+            counter=in(reg) local.interrupts.as_ptr(),before=in(reg) before,until=in(reg) until,out("t0") _,out("t1") _,options(nostack));
+    }
+    assert_eq!(local.interrupts.load(Relaxed), before + 1);
+}
+
+fn full_wait(current: &mut Current) -> u64 {
+    let local = local_for(current.processor());
+    let clock = local.counter().clock();
+    let target = clock.sample().unwrap().count() + clock.frequency().get() / 6;
+    assert_eq!(
+        unsafe { current.wait_until(local.sign(), clock.deadline(target)) },
+        Err(Error::Capacity)
+    );
+    assert!(clock.sample().unwrap().count() >= target);
+    RETURNED
 }
 
 fn interrupt(index: &usize, capture: Interrupt<'_>) {
@@ -538,11 +725,10 @@ fn work(current: &mut Current) -> u64 {
     let clock = local.counter().clock();
     let now = clock.sample().unwrap().count();
     let hertz = clock.frequency().get();
-    // Shared execution has no admitted bound for the masked Turn path.
-    // It must reject Wait before attempting to acquire any ordinary lock.
+    let wrong = Sign::<1, _>::new(clock);
     assert_eq!(
-        unsafe { current.wait_until(local.sign(), clock.deadline(now + hertz)) },
-        Err(Error::Unsupported),
+        unsafe { current.wait_until(&wrong, clock.deadline(now + hertz)) },
+        Err(Error::Timing)
     );
     let value = unsafe {
         native_work(
@@ -555,6 +741,9 @@ fn work(current: &mut Current) -> u64 {
         )
     };
     assert_eq!(value, RETURNED, "original native continuation");
+    let wait_at = clock.sample().unwrap().count() + clock.frequency().get() * 3 / 4;
+    unsafe { current.wait_until(local.sign(), clock.deadline(wait_at)) }.unwrap();
+    assert!(clock.sample().unwrap().count() >= wait_at);
     value
 }
 

@@ -63,6 +63,11 @@ impl RoomState {
         let evidence = meter.evidence().ok_or(Error::Timing)?;
         let departure = if leave.suspended() || leave.unused() {
             Departure::Resumable
+        } else if matches!(
+            destination,
+            Some(LeaveDestination::Wait(_) | LeaveDestination::Ready)
+        ) {
+            Departure::Deadline
         } else {
             Departure::Returned
         };

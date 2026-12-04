@@ -220,6 +220,7 @@ fn schedule(
             result => result.unwrap(),
         },
         |timer| reception::receive(timer, timer.counter().unwrap() + 4 * hertz),
+        |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
         |timer| match tick_deadline::copy::service(execution, sign, timer) {
             Err(DeadlineError::Timer(Failure::Busy))
                 if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>

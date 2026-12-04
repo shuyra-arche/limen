@@ -235,7 +235,7 @@ fn schedule(
         .after(Duration::from_millis(20))
         .unwrap();
     timer.arm_at(target).unwrap();
-    let stopped = reception::capture(&mut timer, Some(after), |_| unsafe {
+    let stopped = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
         handoff::enter_recoverable(
             &execution.units,
             &execution.room,
@@ -276,7 +276,7 @@ fn schedule(
         .after(Duration::from_millis(20))
         .unwrap();
     timer.arm_at(target).unwrap();
-    let returned = reception::capture(&mut timer, Some(after), |_| unsafe {
+    let returned = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
         handoff::enter_recoverable(
             &execution.units,
             &execution.room,
@@ -383,17 +383,18 @@ fn schedule(
     timer.arm_at(target).unwrap();
     // The physical IRQ preserves a resident Window with every group Off.
     // Then the Unit cooperatively checks Absent, Initial and restoration.
-    let stopped_lazy = reception::capture(&mut timer, Some(after), |_| unsafe {
-        handoff::enter_recoverable(
-            &execution.units,
-            &execution.room,
-            &execution.dispatchers,
-            execution.terminal,
-            range.clone(),
-        )
-        .unwrap()
-        .unwrap()
-    });
+    let stopped_lazy =
+        reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
+            handoff::enter_recoverable(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+                range.clone(),
+            )
+            .unwrap()
+            .unwrap()
+        });
     assert_eq!(stopped_lazy.unit(), lazy);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
     assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
@@ -485,7 +486,7 @@ fn schedule(
         .after(Duration::from_millis(20))
         .unwrap();
     timer.arm_at(target).unwrap();
-    let discarded = reception::capture(&mut timer, Some(after), |_| unsafe {
+    let discarded = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
         handoff::enter_discardable_segment(
             &execution.units,
             &execution.room,

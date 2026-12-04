@@ -17,7 +17,7 @@ fn millis(n: u64) -> Duration {
 
 #[test]
 fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
-    let (_units, [unit]) = room_units::<1>();
+    let (_units, [unit, late]) = room_units::<2>();
     let processor = ProcessorId::new(1);
     let timing = controlled_timing(processor);
     let clock = timing.clock();
@@ -86,6 +86,14 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         .unwrap();
     let first = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
     assert_eq!(state.check_funded(fund, first), Ok(()));
+    state.begin_fund_detach(fund).unwrap();
+    state.begin_fund_detach(fund).unwrap();
+    assert_eq!(state.check_fund_detach(processor, fund), Err(Error::Busy));
+    assert_eq!(
+        state.submit(late, Processors::Any, Queue::Funded(fund)),
+        Err(Error::State)
+    );
+
     assert_eq!(state.check_unfunded(first), Err(Error::Unsupported));
     assert_eq!(state.advance_period(processor, fund, key), Err(Error::Busy));
 
@@ -104,6 +112,19 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
             Some(LeaveDestination::Ready),
         ),
         Err(Error::Timing)
+    );
+    assert_eq!(
+        state.commit_funded(
+            first,
+            slot,
+            DurationBounds {
+                minimum: millis(3),
+                maximum: millis(4)
+            },
+            Departure::Deadline,
+            Some(LeaveDestination::Release)
+        ),
+        Err(Error::State)
     );
     let unused = DurationBounds {
         minimum: Duration::ZERO,
@@ -195,4 +216,13 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(final_period.excess, millis(5));
     assert_eq!(state.closed_period(processor, fund, last), Ok(final_period));
     assert_eq!(state.funded_period(processor, fund), Err(Error::Gone));
+    let retired = state.detach_fund(processor, fund).unwrap();
+    assert_eq!(retired[0].settlement(), Some(closed));
+    assert_eq!(retired[1].settlement(), Some(final_period));
+    state.attach(processor).unwrap();
+    assert_eq!(state.begin_fund_detach(fund), Err(Error::Gone));
+    assert_eq!(
+        state.submit(late, Processors::Any, Queue::Funded(fund)),
+        Err(Error::Gone)
+    );
 }

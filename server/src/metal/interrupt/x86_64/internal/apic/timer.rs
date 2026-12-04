@@ -199,6 +199,10 @@ impl LocalApic<'_> {
     /// any delivery that has not completed until the vector is released.
     pub unsafe fn arm_timer(&mut self, countdown: Countdown) -> Result<(), Failure> {
         self.reception_context()?;
+        self.program_countdown(countdown)
+    }
+
+    fn program_countdown(&mut self, countdown: Countdown) -> Result<(), Failure> {
         let timer = self.timer.bound()?;
         let state = timer.state.begin_arm(countdown)?;
         let vector = timer.vector.vector();
@@ -213,12 +217,11 @@ impl LocalApic<'_> {
         self.timer_write(DIVIDE, countdown.divider.bits());
         self.timer_write(LVT, configuration);
         self.timer_write(INITIAL, countdown.ticks.get());
-        self.confirm_timer()
+        self.observe_countdown()
     }
 
-    /// Observe the original issued write or stop without issuing it again.
-    pub(super) fn confirm_timer(&mut self) -> Result<(), Failure> {
-        self.reception_context()?;
+    /// Observe an issued write under its already validated native context.
+    pub(super) fn observe_countdown(&mut self) -> Result<(), Failure> {
         let timer = self.timer.bound()?;
         let vector = timer.vector.vector();
         let next = match timer.state {
@@ -249,6 +252,10 @@ impl LocalApic<'_> {
     /// until any pending or in-service interrupt has been completed.
     pub fn stop_timer(&mut self) -> Result<(), Failure> {
         self.reception_context()?;
+        self.stop_countdown()
+    }
+
+    fn stop_countdown(&mut self) -> Result<(), Failure> {
         let timer = self.timer.bound_mut()?;
         timer.state = timer.state.begin_stop();
         if matches!(timer.state, TimerState::Stopping(_)) {
@@ -264,6 +271,28 @@ impl LocalApic<'_> {
             .expect("timer remains reserved")
             .state = TimerState::Stopped;
         Ok(())
+    }
+
+    /// Replace only a confirmed, expired one-shot whose original vector
+    /// has been acknowledged on this live interrupt frame.
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    pub(super) fn restart_countdown(
+        &mut self,
+        irq: &crate::metal::processor::treaty::Interrupt<'_>,
+        countdown: Countdown,
+    ) -> Result<(), Failure> {
+        self.interrupt_context(irq)?;
+        if irq.vector() != self.timer.bound()?.vector.vector() {
+            return Err(Failure::Scope);
+        }
+        if self.reception() != super::Reception::Idle
+            || self.vector_busy(irq.vector())
+            || !self.expired_countdown()
+        {
+            return Err(Failure::Busy);
+        }
+        self.stop_countdown()?;
+        self.program_countdown(countdown)
     }
 
     /// Return the original vector only after stop and native IRQ drain.

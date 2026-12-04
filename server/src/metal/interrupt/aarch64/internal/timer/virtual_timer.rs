@@ -1,6 +1,6 @@
 //! Programming of the original PE's virtual comparator and timer PPI.
 
-use core::arch::asm;
+use core::{arch::asm, time::Duration};
 
 use super::{Failure, GenericTimer, ReceptionFailure, State};
 use crate::metal::{
@@ -119,11 +119,14 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     }
 
     fn program(&mut self, previous: Option<u64>, deadline: Deadline<'_>) -> Result<(), Failure> {
+        let target = self.clock.count_for(deadline).ok_or(Failure::Scope)?;
+        self.program_at(previous, self.now()?, target)
+    }
+
+    fn program_at(&mut self, previous: Option<u64>, now: u64, target: u64) -> Result<(), Failure> {
         if !self.ppi.permits_programming(previous.is_some()) {
             return Err(Failure::Busy);
         }
-        let target = self.clock.count_for(deadline).ok_or(Failure::Scope)?;
-        let now = self.now()?;
         self.state.begin_program(previous, now, target)?;
         self.ppi.producing();
         unsafe {
@@ -136,13 +139,17 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
                 options(nostack, preserves_flags)
             )
         };
-        self.confirm_program()
+        self.observe_program()
     }
 
     /// Observe the exact outstanding CVAL and enable; no unrelated request
     /// can overwrite either comparison while its outcome is unknown.
     pub fn confirm_program(&mut self) -> Result<(), Failure> {
         self.now()?;
+        self.observe_program()
+    }
+
+    fn observe_program(&mut self) -> Result<(), Failure> {
         let State::Programming { .. } = self.state else {
             return Err(Failure::Busy);
         };
@@ -210,6 +217,39 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
             .complete_ppi(stopped)
             .map_err(ReceptionFailure::Receiver)?;
         Ok(unsafe { TimerReceipt::accepted(interrupt) })
+    }
+
+    pub(super) fn retry_interrupt(
+        &mut self,
+        receiver: &mut CpuInterface<'map>,
+        receipt: TimerReceipt<'_>,
+        delay: Duration,
+        next_wait: Option<Deadline<'_>>,
+    ) -> Result<(), ReceptionFailure> {
+        let irq = receipt.interrupt();
+        let clock = self.clock;
+        if !self.ppi.local_to(irq.processor().get()) {
+            return Err(ReceptionFailure::Comparator(Failure::Scope));
+        }
+        if self.state != State::Idle || !self.ppi.completed() || control() & (ENABLE | MASK) != MASK
+        {
+            return Err(ReceptionFailure::Comparator(Failure::Busy));
+        }
+        let now = clock
+            .sample_on_interrupt(irq)
+            .ok_or(ReceptionFailure::Comparator(Failure::Scope))?
+            .count();
+        let target = receipt
+            .retry_deadline(clock, delay, next_wait)
+            .and_then(|deadline| clock.count_for(deadline))
+            .ok_or(ReceptionFailure::Comparator(Failure::Range))?;
+        // prepare_timer checks this exact GIC frame and that the old PPI has
+        // neither an active nor a pending claim before making it Ready again.
+        receiver
+            .prepare_timer(self.ppi)
+            .map_err(ReceptionFailure::Receiver)?;
+        self.program_at(None, now, target)
+            .map_err(ReceptionFailure::Comparator)
     }
 
     fn stop_at(&mut self, now: u64) -> Result<(), Failure> {

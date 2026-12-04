@@ -19,7 +19,7 @@ use limen_server::{
 
 static IRQ_TURN: TurnLock<()> = TurnLock::new(());
 
-type AfterReceipt = for<'frame> fn(TimerReceipt<'frame>);
+type AfterReceipt = for<'frame> fn(&mut LocalTimer<'_, '_, 'static>, TimerReceipt<'frame>);
 
 struct TimerRoute<'local, 'clock, 'tree> {
     timer: &'local mut LocalTimer<'clock, 'tree, 'static>,
@@ -61,7 +61,7 @@ fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {
         .unwrap()
         .expect("original virtual timer expiry");
     if let Some(after) = route.after {
-        after(receipt);
+        after(route.timer, receipt);
     }
     owner.returned.store(true, Ordering::Release);
 }

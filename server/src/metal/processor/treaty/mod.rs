@@ -24,11 +24,11 @@ pub(in crate::metal::processor) mod execution;
 pub(crate) use execution::DispatchIdentity;
 #[cfg(limen_target)]
 pub(crate) use execution::{
-    Continuation, Dispatcher, LeaveReceipt, LocalExecution, TimerRecovery, cooperative_ready,
-    cooperative_ready_in, current, stop_ready,
+    Continuation, Dispatcher, LeaveReceipt, LocalExecution, MeterExit, TimerRecovery,
+    cooperative_ready, cooperative_ready_in, current, stop_ready,
 };
 #[cfg(limen_target)]
-pub use execution::{DispatchSet, Dispatchers, RuntimeEntry};
+pub use execution::{DispatchSet, Dispatchers, Preemption, RuntimeEntry};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DispatchError {

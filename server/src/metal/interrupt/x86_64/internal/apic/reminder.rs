@@ -65,7 +65,7 @@ mod native {
         },
         processor::treaty::Interrupt,
     };
-    use core::num::NonZeroU32;
+    use core::{num::NonZeroU32, time::Duration};
 
     const DIVIDER: Divider = Divider::Sixteen;
     const OBSERVATIONS: usize = 1_000_000;
@@ -229,6 +229,55 @@ mod native {
             }
         }
 
+        /// An expired divided count can precede its reference deadline.
+        /// Keep that earlier target when renewing a declined scheduling IRQ.
+        pub fn retry_interrupt(
+            &mut self,
+            receipt: TimerReceipt<'_>,
+            delay: Duration,
+            next_wait: Option<Deadline<'_>>,
+        ) -> Result<(), Failure> {
+            let irq = receipt.interrupt();
+            self.owner.interrupt_context(irq)?;
+            if irq.vector() != self.vector() {
+                return Err(Failure::Scope);
+            }
+            let prior = self
+                .request
+                .as_ref()
+                .filter(|request| request.received)
+                .ok_or(Failure::Busy)?
+                .target;
+            let now = self
+                .clock
+                .sample_on_interrupt(irq)
+                .ok_or(Failure::Scope)?
+                .count();
+            let retry = receipt
+                .retry_deadline(self.clock, delay, next_wait)
+                .and_then(|deadline| self.clock.count_for(deadline))
+                .ok_or(Failure::Scope)?;
+            let target = if prior > now { prior.min(retry) } else { retry };
+            let ticks = self
+                .rate
+                .ticks(target.checked_sub(now).ok_or(Failure::Scope)?)
+                .ok_or(Failure::Scope)?;
+            let countdown = Countdown {
+                ticks,
+                divider: DIVIDER,
+            };
+            let result = self.owner.restart_countdown(irq, countdown);
+            if result.is_ok() || self.owner.timer_state() == Some(TimerState::Arming(countdown)) {
+                // An unconfirmed new write belongs to its new request. A
+                // failed stop still belongs to the received old request.
+                self.request = Some(Request {
+                    target,
+                    received: false,
+                });
+            }
+            result
+        }
+
         fn settle_reception(&mut self) -> Result<(), Failure> {
             match self.owner.reception() {
                 Reception::Idle => Ok(()),
@@ -249,7 +298,7 @@ mod native {
                 self.owner.timer_state(),
                 Some(TimerState::Arming(_) | TimerState::Stopping(_))
             ) {
-                self.owner.confirm_timer()?;
+                self.owner.observe_countdown()?;
             }
             if self.owner.vector_busy(self.vector()) {
                 return Ok(Progress::AwaitInterrupt);

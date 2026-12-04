@@ -21,11 +21,22 @@ use crate::metal::{
     },
 };
 
+pub(crate) use super::accounting::MeterExit;
 use super::{
     accounting::Accounting,
     backend::{continuation::Saved, cooperative},
     continuation::Continuation,
 };
+
+/// Result of offering an accepted native reminder to ordinary execution.
+pub enum Preemption<'frame> {
+    Suspended,
+    /// No registered ordinary scheduling span is active.
+    Inactive,
+    /// The saved PC missed its appointed span. The original timer receiver
+    /// can renew its one-shot wake using this still-live capture.
+    Retry(TimerReceipt<'frame>),
+}
 
 /// Resident storage for the machine records, supplied by the trusted image.
 pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
@@ -164,7 +175,7 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// can publish the corresponding Leave receipt.
     pub fn request_stop(
         &self,
-        receipt: TimerReceipt<'_>,
+        mut receipt: TimerReceipt<'_>,
         occupancy: Occupancy,
     ) -> Result<(), DispatchError> {
         let local = current_in_interrupt(self.records, &receipt).ok_or(DispatchError::Context)?;
@@ -172,7 +183,7 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             return Err(DispatchError::Gone);
         }
         local
-            .request_stop(occupancy, receipt)
+            .request_stop(occupancy, &mut receipt)
             .then_some(())
             .ok_or(DispatchError::Unsupported)
     }
@@ -183,17 +194,29 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// result leaves the current frame running. The timer owner handles
     /// acknowledgement, rearming and its own scheduling policy.
     pub fn request_preempt(&self, receipt: TimerReceipt<'_>) -> Result<bool, DispatchError> {
+        Ok(matches!(self.preempt(receipt)?, Preemption::Suspended))
+    }
+
+    /// Offer the tick and preserve its original receiver evidence when a
+    /// registered Unit continues outside its appointed PC range.
+    pub fn preempt<'frame>(
+        &self,
+        mut receipt: TimerReceipt<'frame>,
+    ) -> Result<Preemption<'frame>, DispatchError> {
         let local = current_in_interrupt(self.records, &receipt).ok_or(DispatchError::Context)?;
         let Stop::Allowed {
             retain: Some(TimerRecovery::SchedulingTick(_)),
             ..
         } = local.record.stop.get()
         else {
-            return Ok(false);
+            return Ok(Preemption::Inactive);
         };
-        Ok(local
-            .running()
-            .is_some_and(|occupancy| local.request_stop(occupancy, receipt)))
+        let occupancy = local.running().ok_or(DispatchError::Gone)?;
+        if local.request_stop(occupancy, &mut receipt) {
+            Ok(Preemption::Suspended)
+        } else {
+            Ok(Preemption::Retry(receipt))
+        }
     }
 
     /// Park the faulting instruction only inside the original Unit's
@@ -504,15 +527,15 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         }
     }
 
-    pub(crate) fn record_metered_return(
+    pub(crate) fn record_metered_exit(
         &self,
         occupancy: Occupancy,
-        value: u64,
+        result: MeterExit,
     ) -> Option<&'static Continuation> {
         if self.running() != Some(occupancy) {
             return None;
         }
-        self.accounting().record_return(occupancy, value)
+        self.accounting().record_return(occupancy, result)
     }
 
     pub(crate) fn close_meter(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
@@ -783,7 +806,11 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
         true
     }
 
-    pub(crate) fn request_stop(&self, occupancy: Occupancy, receipt: TimerReceipt<'_>) -> bool {
+    pub(crate) fn request_stop(
+        &self,
+        occupancy: Occupancy,
+        receipt: &mut TimerReceipt<'_>,
+    ) -> bool {
         let Stop::Allowed { start, end, retain } = self.record.stop.get() else {
             return false;
         };

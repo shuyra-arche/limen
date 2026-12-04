@@ -9,8 +9,14 @@ use limen_server::{
         sign::{Sign, Tick, WaitOutcome},
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
-    metal::{chrono::treaty::Clock, interrupt::treaty::Reminder, sync::treaty::TurnMode::Slow},
+    cross::execution::{
+        self, Current, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
+    },
+    metal::{
+        chrono::treaty::{Clock, Deadline},
+        interrupt::treaty::Reminder,
+        sync::treaty::TurnMode::Slow,
+    },
 };
 
 pub(super) mod copy;
@@ -100,6 +106,28 @@ pub(super) fn service<T: Reminder>(
     }
 }
 
+pub(super) fn schedule<T: Reminder>(
+    runtime: &Resident,
+    set: &SingleWait,
+    timer: &mut T,
+    deadline: Deadline<'_>,
+) -> Result<Schedule<'static>, DeadlineError<T::Failure>> {
+    let (_, sign) = super::tick_sources();
+    // The fixture owns the comparator and its matching native receiver.
+    unsafe {
+        execution::schedule(
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            set,
+            sign,
+            timer,
+            deadline,
+            NonZeroUsize::MIN,
+        )
+    }
+}
+
 pub(super) fn check<T>(
     runtime: &'static Resident,
     clock: &Clock,
@@ -107,6 +135,7 @@ pub(super) fn check<T>(
     timer: &mut T,
     mut service: impl FnMut(&mut T, &SingleWait) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
+    mut schedule: impl FnMut(&mut T, &SingleWait, Deadline<'_>) -> Schedule<'static>,
     service_copy: impl FnMut(&mut T) -> DeadlineProgress,
     service_multiple: impl FnMut(&mut T) -> DeadlineProgress,
 ) {
@@ -176,6 +205,21 @@ pub(super) fn check<T>(
     // slots. The same comparator and bounded service must deliver both.
     let plain = unsafe { execution::create(units, pure.0) }.unwrap();
     let plain_admission = execution::submit(units, room, plain).unwrap();
+    // An expired dispatch appointment wins over the future Tock. With a
+    // later appointment instead, that same Tock must wake the actual
+    // comparator before the service is called again.
+    let start = clock.sample().unwrap();
+    assert!(matches!(
+        schedule(timer, &OTHER_SET, clock.deadline(0)),
+        Schedule::Recheck
+    ));
+    let later = start.after(Duration::from_secs(30)).unwrap();
+    assert!(matches!(
+        schedule(timer, &OTHER_SET, later),
+        Schedule::Dispatch { .. }
+    ));
+    receive(timer);
+    assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
     let plain_wait = enter().unwrap();
     assert_eq!(plain_wait.unit(), plain);
     assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Live));
@@ -208,6 +252,12 @@ pub(super) fn check<T>(
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     }
     assert_eq!(enter(), None);
+    // An idle Room has no slice to expire. Re-observe its publication
+    // revision at the native sleep boundary.
+    match schedule(timer, &OTHER_SET, clock.deadline(0)) {
+        Schedule::Idle(idle) => assert!(!idle.changed()),
+        _ => panic!("idle should ignore the supplied dispatch deadline"),
+    }
     stop_pure(runtime);
     grants::check(runtime, timer, service, &mut receive);
     copy::check(runtime, clock, pure, timer, service_copy, &mut receive);

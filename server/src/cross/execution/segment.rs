@@ -77,7 +77,7 @@ impl Current {
         }
         let supply = with_unit_room(self.units, self.room, |units, room| {
             let (binding, _) = units.live(self.unit)?;
-            match self.funded {
+            match self.funded.map(|entry| entry.id) {
                 None => room.check_unfunded(occupancy)?,
                 Some(fund) if binding.queue == Queue::Funded(fund) => {
                     room.check_funded(fund, occupancy)?;

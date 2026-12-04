@@ -26,7 +26,7 @@ use limen_server::{
 
 use super::reception;
 
-#[path = "preemption.rs"]
+#[path = "preemption/mod.rs"]
 mod preemption;
 
 const OUTSIDE: u8 = 1;
@@ -158,20 +158,35 @@ pub(super) fn check(
         |dispatch| {
             let start = clock.sample().unwrap();
             LIMIT.store(start.count() + 5 * clock.frequency().get(), Relaxed);
-            timer
-                .arm_at(start.after(Duration::from_millis(20)).unwrap())
-                .unwrap();
+            let deadline = start.after(Duration::from_millis(20)).unwrap();
+            preemption::schedule(execution, timer, deadline);
             let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
             assert!(timer.confirmed_deadline().unwrap().is_none());
             assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
             leave
         },
     );
-    write("PASS arm-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-yield=1\n");
+    write(
+        "PASS arm-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
 }
 
-fn preemption_receipt(receipt: TimerReceipt<'_>) {
-    preemption::receipt(unsafe { (&raw const EXECUTION).read() }.unwrap(), receipt);
+fn preemption_receipt(timer: &mut LocalTimer<'_, '_, 'static>, receipt: TimerReceipt<'_>) {
+    preemption::receipt(
+        unsafe { (&raw const EXECUTION).read() }.unwrap(),
+        receipt,
+        |receipt, wait| {
+            timer
+                .retry_interrupt(receipt, Duration::from_millis(20), wait)
+                .unwrap()
+        },
+    );
+}
+
+fn wait_outside(gate: &AtomicU8) {
+    unsafe {
+        asm!("msr daifclr, #2", "isb", "2: ldarb w8, [{gate}]", "cbnz w8, 2b", "msr daifset, #2", "isb", gate = in(reg) gate.as_ptr(), out("x8") _, options(nostack))
+    };
 }
 
 fn preemption_wait(gate: &AtomicU8) {
@@ -191,7 +206,7 @@ fn ordinary_state() -> (usize, usize, u64, u64) {
     (stack, mask, fpcr, fpsr)
 }
 
-fn after_receipt(receipt: TimerReceipt<'_>) {
+fn after_receipt(_: &mut LocalTimer<'_, '_, 'static>, receipt: TimerReceipt<'_>) {
     let execution = unsafe { (&raw const EXECUTION).read() }.unwrap();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
@@ -280,6 +295,7 @@ unsafe extern "C" fn discardable(captured: *const bool, until: u64) {
 static RESUME: AtomicU8 = AtomicU8::new(0);
 static STAGES: AtomicU8 = AtomicU8::new(0);
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
+static INTERLEAVED: AtomicU8 = AtomicU8::new(0);
 
 unsafe extern "C" {
     static limen_test_arm_recover_begin: u8;
@@ -299,6 +315,8 @@ fn check_recovery(
     MODE.store(STOP, Relaxed);
     let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let peer = unsafe { handoff::create(&execution.units, interloper) }.unwrap();
+    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
     LIMIT.store(
         clock.sample().unwrap().count() + 5 * clock.frequency().get(),
         Relaxed,
@@ -354,7 +372,7 @@ fn check_recovery(
         RESUME.store(stage, Relaxed);
         let before = ordinary_state();
         let after = if stage < 2 {
-            Some(after_receipt as for<'frame> fn(TimerReceipt<'frame>))
+            Some(after_receipt as fn(&mut LocalTimer<'_, '_, 'static>, TimerReceipt<'_>))
         } else {
             None
         };
@@ -418,6 +436,31 @@ fn check_recovery(
         )
         .unwrap();
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        if stage == 0 {
+            // A's native frame remains suspended while Room runs the next
+            // FIFO Ready Unit. A must resume only after B has actually left.
+            let peer_leave = handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(peer_leave.unit(), peer);
+            assert_eq!(peer_leave.admission(), peer_admission);
+            assert_eq!(INTERLEAVED.load(Relaxed), 1);
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                peer_leave,
+            )
+            .unwrap();
+            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
+        }
         previous = Some(leave);
     }
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -434,7 +477,13 @@ fn check_recovery(
         ),
         Ok(None)
     );
-    write("PASS arm-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
+    write("PASS arm-native-recovery stopped=2 resumed=2 leaves=3 interleaved=1 registers=1\n");
+}
+
+fn interloper(current: &mut Current) -> u64 {
+    assert!(current.occupancy().is_ok());
+    assert_eq!(INTERLEAVED.fetch_add(1, Relaxed), 0);
+    23
 }
 
 fn recoverable_work(current: &mut Current) -> u64 {
