@@ -37,7 +37,7 @@ impl CustodyPosition {
 }
 
 struct ContextRecord {
-    custody: Option<CustodyPosition>,
+    custody: Option<Slot>,
     phase: Phase,
     associations: usize,
     association_head: Option<Slot>,
@@ -64,9 +64,9 @@ impl<const N: usize> Default for ContextStorage<N> {
 }
 
 impl ContextRecord {
-    fn observation(&self) -> ContextObservation {
+    fn observation(&self, id: ContextId) -> ContextObservation {
         ContextObservation {
-            custody: self.custody,
+            custody: self.custody.map(|slot| CustodyPosition::new(id, slot)),
             phase: self.phase,
         }
     }
@@ -124,7 +124,7 @@ impl ContextIndex {
             Key::new((), key.slot(), key.generation()),
         ))
     }
-    fn publish(&mut self, id: ContextId, custody: Option<CustodyPosition>) {
+    fn publish(&mut self, id: ContextId, custody: Option<Slot>) {
         let key = self.key(id);
         let reservation = self.records.reserve().expect("preflighted Context");
         assert_eq!(reservation.key(), key);
@@ -183,7 +183,7 @@ impl super::State {
         &mut self,
         id: ContextId,
     ) -> Result<Option<CustodyPosition>, Error> {
-        Ok(self.context_record(id)?.custody)
+        Ok(self.context_record(id)?.custody.map(|slot| CustodyPosition::new(id, slot)))
     }
     pub(crate) fn prepare_context(&mut self, nest: NestId) -> Result<ContextId, Error> {
         if self.record(nest)?.phase != Phase::Open {
@@ -193,10 +193,10 @@ impl super::State {
     }
     pub(crate) fn publish_context(&mut self, id: ContextId, slot: Slot) {
         self.contexts.index
-            .publish(id, Some(CustodyPosition::new(id, slot)));
+            .publish(id, Some(slot));
     }
     pub(crate) fn check_custody(&mut self, id: ContextId, slot: Slot) -> Result<(), Error> {
-        if self.context_record(id)?.custody != Some(CustodyPosition::new(id, slot)) {
+        if self.context_record(id)?.custody != Some(slot) {
             return Err(Error::Scope);
         }
         Ok(())
@@ -357,7 +357,7 @@ impl Nest {
     /// Observe the exact logical Context and its opaque custody position.
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
         self.state
-            .acquire(|state| Ok(state.context_record(id)?.observation()))?
+            .acquire(|state| Ok(state.context_record(id)?.observation(id)))?
     }
 
     pub(crate) fn observe_rootless_context(&self, id: ContextId) -> Result<Phase, Error> {

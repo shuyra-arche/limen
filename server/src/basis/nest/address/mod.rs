@@ -1,7 +1,7 @@
 //! Logical address ownership: reservations, mappings and retained exclusions.
 
 mod exclusion;
-mod mapping;
+pub(super) mod mapping;
 mod span;
 
 use super::{Error, NestId, Phase, ProjectionId, RequesterSlotId, State};
@@ -11,7 +11,6 @@ use limen_treaty::model::NestRange;
 pub use exclusion::{Exclusion, ExclusionStorage};
 pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
 pub(crate) use mapping::MappingSource;
-pub(super) use mapping::Mapping;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use mapping::MappingIndex;
 use span::SpanIndex;
@@ -37,6 +36,23 @@ impl Address {
 }
 
 impl State {
+    pub(crate) fn check_reservation(&self, range: NestRange) -> Result<(), Error> {
+        if self
+            .record
+            .as_ref()
+            .and_then(|r| r.domain)
+            .is_some_and(|domain| !domain.covers(range))
+        {
+            return Err(Error::Scope);
+        }
+        // Reservations own logical coordinates, not native effects. A retained
+        // exclusion is checked when a new effect is admitted.
+        if self.address.mappings.overlaps(range) {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     pub(crate) fn reserve_plain_span(
         &mut self,
         nest: NestId,

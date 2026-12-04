@@ -224,7 +224,7 @@ impl State {
             .as_mut()
             .map(Members::reserve)
             .transpose()?;
-        self.record(binding.id())
+        self.record_mut(binding.id())
             .expect("checked Nest")
             .recoverable_refs = count;
         self.context_record(binding.context())
@@ -273,17 +273,18 @@ impl State {
         self.context_record(binding.context())
             .expect("prepared Context")
             .preparing_units -= 1;
-        self.record(binding.id())
+        self.record_mut(binding.id())
             .expect("prepared Nest")
             .recoverable_refs -= 1;
     }
 
-    pub(crate) fn release(
+    pub(crate) fn release_execution(
         &mut self,
-        id: ContextId,
+        reference: ExecutionRef,
         unit: UnitId,
-        position: Option<Key<usize>>,
     ) -> Result<(), Error> {
+        let id = reference.context();
+        let position = reference.position;
         let count = self
             .record(id.nest())?
             .recoverable_refs
@@ -298,7 +299,7 @@ impl State {
             _ => return Err(Error::State),
         }
         self.context_record(id).expect("original Context").units -= 1;
-        self.record(id.nest())
+        self.record_mut(id.nest())
             .expect("checked Nest")
             .recoverable_refs = count;
         Ok(())
@@ -328,9 +329,6 @@ impl ExecutionRef {
 
     pub(crate) fn binding(&self) -> ContextRef {
         self.binding
-    }
-    pub(crate) fn position(&self) -> Option<Key<usize>> {
-        self.position
     }
 }
 

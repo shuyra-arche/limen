@@ -262,7 +262,7 @@ impl Nest {
                 .access(&self.state)
                 .expect("original Nest")
                 .context_record(grant.id)?
-                .observation())
+                .observation(grant.id))
         })?
     }
 

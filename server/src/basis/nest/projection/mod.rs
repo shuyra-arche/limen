@@ -8,7 +8,7 @@ mod retirement;
 use super::{
     AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId, Nest,
     NestId, NestLocator, Phase, Placement, ProjectionRetirement, ProtectCompletion, ProtectId,
-    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State, address::Mapping,
+    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State, address::mapping::Mapping,
 };
 use crate::{
     basis::{
