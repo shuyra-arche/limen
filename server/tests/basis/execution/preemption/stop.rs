@@ -6,6 +6,7 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::DirectSlot,
@@ -34,8 +35,10 @@ pub(super) fn check(
     let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
     for settle_first in [false, true] {
         let unit = unsafe { handoff::create_preemptible(units, work, span.clone()) }.unwrap();
-        let (control, role) = units
-            .issue_permit(unit, UnitRights::STOP, &CONTROL, Slow)
+        static INTERRUPTED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+        let (_home, unit_object) = INTERRUPTED_HOME[usize::from(settle_first)].publish(units, unit);
+        let (control, role) = unit_object
+            .issue_permit(units, UnitRights::STOP, &CONTROL, Slow)
             .unwrap();
         handoff::submit(units, room, unit).unwrap();
         let original = dispatch_with_timer(&|| enter(execution));
@@ -85,15 +88,17 @@ pub(super) fn check(
         );
         handoff::finish_end(units, room, unit).unwrap();
         control.release().unwrap();
-        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         CONTROL.reclaim(role.pend_id(), Slow).unwrap();
     }
 
     // The same registered entry may also yield outside the appointed span.
     // Passing its real Leave is insufficient to discard a cooperative stack.
     let unit = unsafe { handoff::create_preemptible(units, work, span) }.unwrap();
-    let (control, role) = units
-        .issue_permit(unit, UnitRights::STOP, &CONTROL, Slow)
+    static YIELDED_HOME: UnitHome = UnitHome::new();
+    let (_home, unit_object) = YIELDED_HOME.publish(units, unit);
+    let (control, role) = unit_object
+        .issue_permit(units, UnitRights::STOP, &CONTROL, Slow)
         .unwrap();
     WAIT.store(0, Ordering::Release);
     handoff::submit(units, room, unit).unwrap();
@@ -108,6 +113,9 @@ pub(super) fn check(
     handoff::vacate(units, room, dispatchers, returned).unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
-    assert_eq!(units.reap(unit), Ok(End::Returned { value: 9 }));
+    assert_eq!(
+        unit_object.reap(units, Slow),
+        Ok(End::Returned { value: 9 })
+    );
     CONTROL.reclaim(role.pend_id(), Slow).unwrap();
 }

@@ -19,6 +19,8 @@ mod inspection;
 mod members;
 mod observation;
 mod permit;
+mod publication;
+pub use publication::PublishedUnit;
 mod record;
 mod stack;
 

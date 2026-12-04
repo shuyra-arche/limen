@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -159,8 +160,10 @@ pub(super) fn check<T>(
         .unwrap();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
-    let (inspect, revoke) = units
-        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Slow)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let (inspect, revoke) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Slow)
         .unwrap();
     let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     INPUT
@@ -214,7 +217,7 @@ pub(super) fn check<T>(
     INSPECT.reclaim(inspect.pend_id(), Slow).unwrap();
     watch.release().unwrap();
     execution::finish_end(units, room, subject).unwrap();
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     vacate(original);

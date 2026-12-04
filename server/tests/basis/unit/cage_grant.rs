@@ -1,6 +1,7 @@
 //! Delegated creation rechecks the original BIND path at publication.
 
 use super::{dispatch, execution, finish};
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageRef, CageStorage, CageTarget},
@@ -91,8 +92,10 @@ pub(super) fn check() {
     let grants =
         core::array::from_fn(|n| space.derive_bind(roots[n].0, &GRANTS[n], Fast).unwrap().0);
     let creator = unsafe { handoff::create(units, creator) }.unwrap();
-    let (supervisor, _) = units
-        .issue_permit(creator, UnitRights::ADMIT_MEMBER, &SUPERVISOR, Fast)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, creator_object) = UNIT_HOME.publish(units, creator);
+    let (supervisor, _) = creator_object
+        .issue_permit(units, UnitRights::ADMIT_MEMBER, &SUPERVISOR, Fast)
         .unwrap();
     INPUT
         .acquire(|input| {
@@ -147,7 +150,10 @@ pub(super) fn check() {
     finish(child, dispatch(child), 84);
     assert_eq!(space.counts(), Ok((0, 0)));
     assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));
-    assert_eq!(units.reap(creator), Ok(End::Returned { value: 83 }));
+    assert_eq!(
+        creator_object.reap(units, Fast),
+        Ok(End::Returned { value: 83 })
+    );
     supervisor.release().unwrap();
     for (i, ((root, _), grant)) in roots.into_iter().zip(grants).enumerate() {
         grant.release().unwrap();

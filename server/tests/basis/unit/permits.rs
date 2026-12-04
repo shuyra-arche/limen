@@ -1,6 +1,7 @@
 //! Externally held inspection grants retain only the original End.
 
 use super::execution;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::{self, DirectSlot},
@@ -29,8 +30,10 @@ fn end(unit: UnitId) {
 pub(super) fn check() {
     let units = &execution().units;
     let unit = dormant();
-    let (root, original) = units
-        .issue_permit(unit, UnitRights::INSPECT, &ROOT, Slow)
+    static INSPECTION_HOME: UnitHome = UnitHome::new();
+    let (_home, unit_object) = INSPECTION_HOME.publish(units, unit);
+    let (root, original) = unit_object
+        .issue_permit(units, UnitRights::INSPECT, &ROOT, Slow)
         .unwrap();
     assert!(matches!(
         units.derive_permit(root, &CHILD, UnitRights::STOP, Slow),
@@ -45,19 +48,19 @@ pub(super) fn check() {
     assert!(root.release().is_err());
     end(unit);
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ended(End::Cancelled)));
-    assert_eq!(units.reap(unit), Err(Error::Inspected));
+    assert_eq!(unit_object.reap(units, Slow), Err(Error::Inspected));
     shared.release().unwrap();
-    assert_eq!(units.reap(unit), Err(Error::Inspected));
+    assert_eq!(unit_object.reap(units, Slow), Err(Error::Inspected));
     moved.release().unwrap();
     // Exhausting the ancestor's last holder leaves the child's independently
     // installed INSPECT valid. Closing the ancestor blocks it immediately.
-    assert_eq!(units.reap(unit), Err(Error::Inspected));
+    assert_eq!(unit_object.reap(units, Slow), Err(Error::Inspected));
     original.revoke().unwrap();
     assert!(matches!(
         units.share_permit(child, &SHARED, Slow),
         Err(PermitError::Pend(pend::Error::Revoked))
     ));
-    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+    assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     child.release().unwrap();
     CHILD.reclaim(derived.pend_id(), Slow).unwrap();
     ROOT.reclaim(original.pend_id(), Slow).unwrap();
@@ -65,9 +68,11 @@ pub(super) fn check() {
     // Control grants can still exist when their target is reaped and reused.
     let next = dormant();
     assert_ne!(unit, next);
-    let (control, control_root) = units
+    static CONTROL_HOME: UnitHome = UnitHome::new();
+    let (_home, next_object) = CONTROL_HOME.publish(units, next);
+    let (control, control_root) = next_object
         .issue_permit(
-            next,
+            units,
             UnitRights::SUBMIT
                 .union(UnitRights::STOP)
                 .union(UnitRights::MEMBERS)
@@ -77,7 +82,7 @@ pub(super) fn check() {
         )
         .unwrap();
     end(next);
-    assert_eq!(units.reap(next), Ok(End::Cancelled));
+    assert_eq!(next_object.reap(units, Slow), Ok(End::Cancelled));
     let replacement = dormant();
     assert_ne!(replacement, next);
     assert!(matches!(

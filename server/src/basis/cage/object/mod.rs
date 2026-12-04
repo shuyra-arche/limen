@@ -99,6 +99,20 @@ pub struct Published<T: 'static> {
 }
 
 impl<T: Send + 'static> Published<T> {
+    pub(in crate::basis) fn plan_custody(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.slot.plan(plan);
+    }
+
+    pub(in crate::basis) fn resident<'a>(
+        &self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> Result<&'a T, Error> {
+        match held.access(&self.slot.custody).ok_or(Error::Protection)? {
+            Custody::Resident(origin, value) if *origin == self.origin => Ok(value),
+            _ => Err(Error::Gone),
+        }
+    }
+
     pub fn seal(&self, mode: TurnMode) -> Result<(), Error> {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();

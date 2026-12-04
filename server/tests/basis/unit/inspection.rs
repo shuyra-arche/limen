@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
-        cage::{CageStorage, CloseProgress},
+        cage::{CageStorage, CloseProgress, ObjectRoots, ObjectSlot},
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants, Room},
         unit::{
@@ -87,11 +87,21 @@ pub fn check(mut boot: Boot<'_>) {
     // stack frame across an independent creation transaction.
     initial_quota(units, &room, processor);
     // Reusing the result record keeps its supplied quota and its free list.
+    static HOME: CageStorage = CageStorage::new();
+    static mut INDEX: ObjectRoots<6> = ObjectRoots::new();
+    static mut OBJECT: core::mem::MaybeUninit<ObjectSlot<limen_server::basis::unit::UnitCustody>> =
+        core::mem::MaybeUninit::uninit();
+    let home = HOME.create().unwrap();
+    let slot =
+        unsafe { (&mut *(&raw mut OBJECT)).write(ObjectSlot::with_roots(&mut *(&raw mut INDEX))) };
+    let object = units
+        .publish_in(replacement, home.directory(), slot, Slow)
+        .unwrap();
     let mut grants = [const { None }; 6];
     for (index, slot) in grants.iter_mut().enumerate() {
         *slot = Some(
-            units
-                .issue_permit(replacement, UnitRights::INSPECT, &DIRECT[index], Slow)
+            object
+                .issue_permit(units, UnitRights::INSPECT, &DIRECT[index], Slow)
                 .unwrap(),
         );
     }
@@ -101,12 +111,14 @@ pub fn check(mut boot: Boot<'_>) {
         holding.release().unwrap();
         DIRECT[index].reclaim(revoker.pend_id(), Slow).unwrap();
     }
-    assert_eq!(units.reap(replacement), Ok(End::Cancelled));
+    assert_eq!(object.reap(units, Slow), Ok(End::Cancelled));
 }
 
 fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
-    let (root, revoker) = units
-        .issue_permit(unit, UnitRights::INSPECT, &DIRECT[0], Slow)
+    static HOME: guest::execution::UnitHome = guest::execution::UnitHome::new();
+    let (_home, object) = HOME.publish(units, unit);
+    let (root, revoker) = object
+        .issue_permit(units, UnitRights::INSPECT, &DIRECT[0], Slow)
         .unwrap();
     let mut children = [const { None }; 5];
     for (index, child) in children.iter_mut().take(4).enumerate() {
@@ -142,15 +154,15 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
             .unwrap(),
     );
     // Non-retaining rights consume no INSPECT position, even at full quota.
-    let (control, control_branch) = units
-        .issue_permit(unit, UnitRights::STOP, &DIRECT[7], Slow)
+    let (control, control_branch) = object
+        .issue_permit(units, UnitRights::STOP, &DIRECT[7], Slow)
         .unwrap();
     finish(units, room, unit);
-    assert_eq!(units.reap(unit), Err(Error::Inspected));
+    assert_eq!(object.reap(units, Slow), Err(Error::Inspected));
 
     // Ancestor revocation releases result retention before holders release.
     revoker.revoke().unwrap();
-    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+    assert_eq!(object.reap(units, Slow), Ok(End::Cancelled));
     for (index, child) in children.into_iter().enumerate().rev() {
         let (holding, branch) = child.unwrap();
         holding.release().unwrap();
@@ -237,9 +249,10 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     owner.receipts().forget(receivers[1].receipt()).unwrap();
     key.acknowledge().unwrap();
     let object = SLOT.take_unit_object(key).unwrap().unwrap();
+    static SECOND: ObjectSlot<limen_server::basis::unit::UnitCustody> = ObjectSlot::new();
     assert!(matches!(
-        units.issue_permit(receipt.unit, UnitRights::STOP, &DIRECT[0], Slow),
-        Err(PermitError::Rights)
+        units.publish_in(receipt.unit, owner.directory(), &SECOND, Slow),
+        Err(PermitError::Unit(Error::Custody))
     ));
     owner.begin_close().unwrap();
     for _ in 0..32 {

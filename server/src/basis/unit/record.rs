@@ -103,7 +103,11 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
 
     fn reap_with_custody(&self, unit: UnitId, returned: bool) -> Result<End, Error> {
         let reap = |units: &mut Records<Binding, Material, Supply>| {
-            if units.record(unit)?.hosted != returned {
+            let record = units.record(unit)?;
+            if !matches!(record.state, State::Ended(_)) {
+                return Err(Error::NotEnded);
+            }
+            if record.hosted != returned {
                 return Err(Error::Custody);
             }
             units.reap(unit)

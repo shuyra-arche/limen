@@ -11,6 +11,24 @@ fn records<const N: usize>() -> (TestRecords, *const u64) {
     (Records::initialize(Some(material), storage), address)
 }
 
+fn publish<B: 'static, M: 'static, S>(
+    pool: &Pool<B, M, S>,
+    unit: UnitId,
+) -> crate::basis::unit::PublishedUnit {
+    use crate::{
+        basis::cage::{CageStorage, ObjectSlot},
+        metal::sync::treaty::TurnMode,
+    };
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    pool.publish_in(
+        unit,
+        home.directory(),
+        Box::leak(Box::new(ObjectSlot::new())),
+        TurnMode::Slow,
+    )
+    .unwrap()
+}
+
 fn reserve(records: &mut TestRecords) -> Result<Reservation<Material>, Error> {
     records.reserve_with(|supply| supply.take().ok_or(Error::Capacity))
 }
@@ -72,8 +90,9 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     let pool = Pool::new(units, KernelProfile::Direct);
     assert!(pool.profile() == KernelProfile::Direct);
     let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, revoker) = pool
-        .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
+    let published = publish(&pool, id);
+    let (grant, revoker) = published
+        .issue_permit(&pool, UnitRights::INSPECT, root, TurnMode::Slow)
         .unwrap();
     pool.state
         .acquire(|units| {
@@ -89,9 +108,12 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
         pool.lifecycle(id),
         Ok(Lifecycle::Ended(End::Returned { value: 5 }))
     );
-    assert_eq!(pool.reap(id), Err(Error::Inspected));
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
     grant.release().unwrap();
-    assert_eq!(pool.reap(id), Ok(End::Returned { value: 5 }));
+    assert_eq!(
+        published.reap(&pool, TurnMode::Slow),
+        Ok(End::Returned { value: 5 })
+    );
     root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
 }
 
@@ -114,8 +136,9 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let id = units.commit_reserved(preparation, 19, Origin::default());
     let pool = Pool::new(units, KernelProfile::Direct);
     let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, revoker) = pool
-        .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
+    let published = publish(&pool, id);
+    let (grant, revoker) = published
+        .issue_permit(&pool, UnitRights::INSPECT, root, TurnMode::Slow)
         .unwrap();
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 7).unwrap();
     let member = Member { wait, index: 0 };
@@ -151,7 +174,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
         })
         .unwrap();
     grant.release().unwrap();
-    assert_eq!(pool.reap(id), Err(Error::Inspected));
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
 
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
@@ -175,7 +198,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
         assert_eq!(units.prepare_observation(id), Ok(position));
     })
     .unwrap();
-    assert_eq!(pool.reap(id), Ok(End::Cancelled));
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Ok(End::Cancelled));
     root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
 }
 
@@ -232,17 +255,18 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
     let reservation = reserve(&mut records).unwrap();
     let unit = records.commit_reserved(reservation, 9, Origin::default());
     let units = Pool::new(records, KernelProfile::Direct);
-    let (inspect, revoker) = units
+    let published = publish(&units, unit);
+    let (inspect, revoker) = published
         .issue_permit(
-            unit,
+            &units,
             UnitRights::INSPECT,
             Box::leak(Box::new(DirectSlot::new())),
             Slow,
         )
         .unwrap();
-    let (stop, _) = units
+    let (stop, _) = published
         .issue_permit(
-            unit,
+            &units,
             UnitRights::STOP,
             Box::leak(Box::new(DirectSlot::new())),
             Slow,

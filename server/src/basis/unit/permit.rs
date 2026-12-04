@@ -51,6 +51,13 @@ pub enum PermitError {
     Unit(Error),
     Pend(pend::Error),
     Rights,
+    Cage(crate::basis::cage::Error),
+}
+
+impl From<crate::basis::cage::Error> for PermitError {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<Error> for PermitError {
@@ -72,7 +79,11 @@ impl From<TurnAcquireError> for PermitError {
 }
 
 impl<B: 'static, M: 'static, S> Records<B, M, S> {
-    fn check_grant_capacity(&mut self, unit: UnitId, rights: UnitRights) -> Result<(), Error> {
+    pub(super) fn check_grant_capacity(
+        &mut self,
+        unit: UnitId,
+        rights: UnitRights,
+    ) -> Result<(), Error> {
         let inspection = &self.record(unit)?.inspection;
         if rights.contains(UnitRights::INSPECT) && inspection.available() == 0 {
             return Err(Error::Capacity);
@@ -91,36 +102,6 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
 }
 
 impl<B: 'static, M: 'static, S> Pool<B, M, S> {
-    /// Appoint a fresh root holding from the trusted Unit pool. Each branch
-    /// carrying INSPECT reserves its result retention before it becomes usable.
-    pub fn issue_permit(
-        &self,
-        unit: UnitId,
-        rights: UnitRights,
-        receiver: &'static DirectSlot<UnitPermit>,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("Unit owner");
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let units = held.access(&self.state).expect("Unit owner");
-            units.require_live(unit)?;
-            if units.record(unit)?.hosted {
-                return Err(PermitError::Rights);
-            }
-            units.check_grant_capacity(unit, rights)?;
-            let result = receiver.publish(held, UnitPermit::new(unit, rights))?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&self.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
-        })?
-    }
-
     pub fn derive_permit(
         &self,
         source: HoldingAccess<UnitPermit>,
