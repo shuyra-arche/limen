@@ -6,7 +6,7 @@ use crate::{
 };
 
 use super::{
-    Error, Origin, State, UnitId,
+    Error, KernelBinding, Origin, State, UnitId,
     record::{Pool, Record, Records, Reservation},
     stack::{StackLease, StackPool, Stacks},
 };
@@ -118,10 +118,6 @@ impl<Binding: 'static> Units<Binding> {
         Ok(())
     }
 
-    pub(crate) fn needs_resume(&mut self, id: UnitId) -> Result<bool, Error> {
-        Ok(matches!(&self.record(id)?.state, State::Live(bound) if bound.material.resume.is_some()))
-    }
-
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
         if matches!(self.resume(id)?, Some(Resume::Observed(..))) {
             return Err(Error::WaitResult);
@@ -160,5 +156,14 @@ impl<Binding: 'static> Units<Binding> {
         self.finish_with(id, |supply, material| unsafe {
             supply.release(material.stack);
         })
+    }
+}
+
+impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
+    /// A withdrawn or delivered cooperative continuation must resume unless
+    /// its entry certifies terminal cleanup at this cutpoint.
+    pub(crate) fn requires_resume(&mut self, id: UnitId) -> Result<bool, Error> {
+        Ok(matches!(&self.record(id)?.state, State::Live(bound)
+            if bound.material.resume.is_some() && !bound.binding.stoppable))
     }
 }

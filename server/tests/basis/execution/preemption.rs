@@ -1,5 +1,8 @@
 //! The same FIFO executes a timer-preemptible Unit and a cooperative peer.
 
+#[path = "preemption_stop.rs"]
+mod stop;
+
 use core::{
     ops::Range,
     sync::atomic::{AtomicU8, Ordering},
@@ -27,7 +30,7 @@ pub(super) fn receipt(execution: &Resident, receipt: TimerReceipt<'_>) {
             assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(false));
             OUTSIDE_WAIT.store(0, Ordering::Release);
         }
-        1 => assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true)),
+        1 | 4 => assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true)),
         2 => {
             // B executes exactly the same machine instructions, but only A
             // registered the span. B must return directly from this IRQ.
@@ -146,6 +149,7 @@ pub(super) fn check(
     }
     assert_eq!(STAGE.load(Ordering::Acquire), 4);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    stop::check(execution, span, &mut dispatch_with_timer);
 }
 
 fn enter(execution: &'static Resident) -> Occupancy {

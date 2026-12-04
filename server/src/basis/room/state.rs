@@ -383,6 +383,16 @@ impl RoomState {
         Ok(self.ready_id(slot)?.0 != NonZeroU64::MIN)
     }
 
+    /// A saved native frame can qualify Stop only while the exact next Ready
+    /// still follows the dispatch which captured it.
+    pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<(), Error> {
+        let slot = self.admission_slot(original.unit, original.admission)?;
+        if original.id.0.checked_add(1) != Some(self.ready_id(slot)?.0) {
+            return Err(Error::Gone);
+        }
+        Ok(())
+    }
+
     pub(super) fn withdraw_unstarted(
         &mut self,
         unit: UnitId,

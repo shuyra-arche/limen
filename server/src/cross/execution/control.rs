@@ -4,16 +4,19 @@ use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{self, DeliveryMode, HoldingAccess},
-        room::{AdmissionId, Occupancy, Room},
+        room::{AdmissionId, LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::{End, Lifecycle, MemberPage, UnitId, UnitPermit, UnitRights},
+        unit::{End, Lifecycle, MemberPage, Queue, UnitId, UnitPermit, UnitRights},
     },
     cross::{
         HoldingSource,
         cage::SourceError,
         holding::{Admission, CAGE_HOLDING_TURNS},
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    metal::{
+        processor::treaty::DispatchSet,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 
 impl From<SourceError> for Error {
@@ -196,10 +199,82 @@ pub fn stop_with_permit<'a>(
                 return Ok(prior);
             }
             let stoppable = units.live(unit)?.0.stoppable;
-            if !stoppable && units.needs_resume(unit)? {
+            if units.requires_resume(unit)? {
                 return Err(Error::Busy);
             }
             room.begin_stop(unit, stoppable)?;
+            units
+                .begin_end(unit, End::Cancelled)
+                .expect("validated live Unit");
+            Ok(Stop::Selected)
+        },
+    )
+}
+
+/// Stop the exact registered suspension from its original dispatcher. The
+/// machine may still hold the Leave, or Room may already have settled it.
+/// A cooperative Yield, Wait or a subsequent capture cannot qualify.
+///
+/// # Safety
+/// The caller proves that this specific interrupted stack can now be retired:
+/// every outstanding destructor and linear obligation is settled or has an
+/// independent owner, and no outstanding borrow or native effect requires
+/// its storage. A range appointed only for suspension does not prove this.
+pub unsafe fn stop_preempted_with_permit<'a>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    original: Occupancy,
+    source: impl Into<HoldingSource<'a, UnitPermit>>,
+    mode: TurnMode,
+) -> Result<Stop, Error> {
+    super::check_dispatchers(room, dispatchers)?;
+    let (processor, local) = dispatchers.resident_dispatcher()?;
+    if original.processor() != processor.get() {
+        return Err(Error::Gone);
+    }
+    with_permit(
+        units,
+        Some(room),
+        source,
+        UnitRights::STOP,
+        mode,
+        |unit, held| {
+            if unit != original.unit() {
+                return Err(Error::Gone);
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original Unit and Room");
+            if let Some(prior) = prior_stop(units.lifecycle(unit)?) {
+                return Ok(prior);
+            }
+            let (binding, context) = units.live(unit)?;
+            if binding.queue != Queue::Ordinary
+                || binding.span.is_none()
+                || binding.affinity != Some(processor)
+            {
+                return Err(Error::Unsupported);
+            }
+            if let Some(leave) = local
+                .stopped()
+                .filter(|leave| leave.occupancy() == original)
+            {
+                room.check_unfunded(original)?;
+                if !leave.suspended() {
+                    return Err(Error::Busy);
+                }
+                room.request_leave(original, LeaveDestination::Release)?;
+                room.vacate(leave).expect("validated native departure");
+                local.settle(leave);
+            } else {
+                room.check_ready_after(original)?;
+                // The exact Ready under this Turn excludes every machine writer.
+                if !unsafe { context.suspended() } {
+                    return Err(Error::Busy);
+                }
+                room.cancel_ready(unit).expect("validated successor Ready");
+            }
             units
                 .begin_end(unit, End::Cancelled)
                 .expect("validated live Unit");

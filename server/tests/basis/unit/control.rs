@@ -1,6 +1,7 @@
 //! Checked Unit service admission, including real Cage delivery and machine leave.
 
 use super::{dispatch, execution};
+use core::sync::atomic::{AtomicBool, Ordering};
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -42,6 +43,19 @@ fn stopped(current: &mut Current) -> u64 {
 fn parked(current: &mut Current) -> u64 {
     unsafe { current.wait_any(&SET, &[WaitSource::Tick(&TICK)]) }.unwrap();
     panic!("terminated parked continuation resumed")
+}
+
+static CLEANED: AtomicBool = AtomicBool::new(false);
+
+fn owes_cleanup(current: &mut Current) -> u64 {
+    struct Obligation;
+    impl Drop for Obligation {
+        fn drop(&mut self) {
+            assert!(!CLEANED.swap(true, Ordering::AcqRel));
+        }
+    }
+    let _obligation = Obligation;
+    yielded(current)
 }
 
 fn yielded(current: &mut Current) -> u64 {
@@ -166,7 +180,7 @@ fn check_withdrawn() {
         let unit = if stoppable {
             unsafe { handoff::create_stoppable(units, yielded) }
         } else {
-            unsafe { handoff::create(units, yielded) }
+            unsafe { handoff::create(units, owes_cleanup) }
         }
         .unwrap();
         let (controller, role) = units
@@ -177,19 +191,23 @@ fn check_withdrawn() {
         handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
         handoff::withdraw_ready(units, room, unit, admission).unwrap();
         let end = if stoppable {
+            handoff::stop_dormant(units, room, unit).unwrap();
             assert_eq!(
                 handoff::stop_with_permit(units, room, controller, Slow),
-                Ok(Stop::Selected)
+                Ok(Stop::Ending)
             );
             handoff::finish_end(units, room, unit).unwrap();
             End::Cancelled
         } else {
+            assert!(!CLEANED.load(Ordering::Acquire));
+            assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
             assert_eq!(
                 handoff::stop_with_permit(units, room, controller, Slow),
                 Err(Error::Busy)
             );
             handoff::submit_with_permit(units, room, controller, Slow).unwrap();
             super::finish(unit, dispatch(unit), 73);
+            assert!(CLEANED.load(Ordering::Acquire));
             assert_eq!(
                 handoff::inspect_with_permit(units, controller, Slow),
                 Ok(Inspection::Ended(ObservedEnd::Returned { value: 73 }))

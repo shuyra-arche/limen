@@ -1,0 +1,113 @@
+//! Stop on either side of the dispatcher settling the same native suspension.
+
+use super::enter;
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicU8, Ordering},
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        pend::DirectSlot,
+        room::Occupancy,
+        unit::{End, Lifecycle, UnitPermit, UnitRights},
+    },
+    cross::execution::{self as handoff, Current, Error, Stop},
+    metal::sync::treaty::TurnMode::Slow,
+};
+
+static CONTROL: DirectSlot<UnitPermit> = DirectSlot::new();
+static WAIT: AtomicU8 = AtomicU8::new(1);
+
+fn work(current: &mut Current) -> u64 {
+    // The loop owns no borrowed storage, destructor or external effect.
+    super::super::preemption_wait(&WAIT);
+    current.yield_now().unwrap();
+    9
+}
+
+pub(super) fn check(
+    execution: &'static Resident,
+    span: Range<usize>,
+    dispatch_with_timer: &mut impl FnMut(&dyn Fn() -> Occupancy) -> Occupancy,
+) {
+    let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
+    for settle_first in [false, true] {
+        let unit = unsafe { handoff::create_preemptible(units, work, span.clone()) }.unwrap();
+        let (control, role) = units
+            .issue_permit(unit, UnitRights::STOP, &CONTROL, Slow)
+            .unwrap();
+        handoff::submit(units, room, unit).unwrap();
+        let original = dispatch_with_timer(&|| enter(execution));
+        assert_eq!(original.unit(), unit);
+        handoff::vacate(units, room, dispatchers, original).unwrap();
+        let second = dispatch_with_timer(&|| enter(execution));
+        assert_ne!(second, original);
+        if settle_first {
+            handoff::vacate(units, room, dispatchers, second).unwrap();
+        }
+        assert_eq!(
+            handoff::stop_with_permit(units, room, control, Slow),
+            Err(Error::Busy)
+        );
+        assert_eq!(
+            unsafe {
+                handoff::stop_preempted_with_permit(
+                    units,
+                    room,
+                    dispatchers,
+                    original,
+                    control,
+                    Slow,
+                )
+            },
+            Err(if settle_first {
+                Error::Gone
+            } else {
+                Error::Busy
+            })
+        );
+        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+        assert_eq!(
+            dispatchers.pending_leave(),
+            Ok((!settle_first).then_some(second))
+        );
+        assert_eq!(
+            unsafe {
+                handoff::stop_preempted_with_permit(units, room, dispatchers, second, control, Slow)
+            },
+            Ok(Stop::Selected)
+        );
+        assert_eq!(dispatchers.pending_leave(), Ok(None));
+        assert_eq!(
+            handoff::stop_with_permit(units, room, control, Slow),
+            Ok(Stop::Ending)
+        );
+        handoff::finish_end(units, room, unit).unwrap();
+        control.release().unwrap();
+        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        CONTROL.reclaim(role.branch_id(), Slow).unwrap();
+    }
+
+    // The same registered entry may also yield outside the appointed span.
+    // Passing its real Leave is insufficient to discard a cooperative stack.
+    let unit = unsafe { handoff::create_preemptible(units, work, span) }.unwrap();
+    let (control, role) = units
+        .issue_permit(unit, UnitRights::STOP, &CONTROL, Slow)
+        .unwrap();
+    WAIT.store(0, Ordering::Release);
+    handoff::submit(units, room, unit).unwrap();
+    let yielded = enter(execution);
+    let stop = || unsafe {
+        handoff::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
+    };
+    assert_eq!(stop(), Err(Error::Busy));
+    handoff::vacate(units, room, dispatchers, yielded).unwrap();
+    assert_eq!(stop(), Err(Error::Busy));
+    let returned = enter(execution);
+    handoff::vacate(units, room, dispatchers, returned).unwrap();
+    handoff::finish_end(units, room, unit).unwrap();
+    control.release().unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 9 }));
+    CONTROL.reclaim(role.branch_id(), Slow).unwrap();
+}

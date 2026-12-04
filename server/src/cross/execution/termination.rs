@@ -13,11 +13,11 @@ use crate::{
 use super::{Error, UnitPool, establishment::settlement_nodes, with_unit_room};
 
 /// Select cancellation for a dormant Unit with an abandonable continuation.
-/// An active admission or a retained continuation prevents a dormant stop.
+/// Active admissions and continuations that still require resumption stay live.
 /// Finish and reap a cancelled Unit separately.
 pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     with_unit_room(units, room, |units, room| {
-        if room.admitted(unit) || units.needs_resume(unit)? {
+        if room.admitted(unit) || units.requires_resume(unit)? {
             return Err(Error::Busy);
         }
         units.begin_end(unit, End::Cancelled).map_err(Error::from)
