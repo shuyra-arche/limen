@@ -285,13 +285,15 @@ impl LocalApic<'_> {
         if irq.vector() != self.timer.bound()?.vector.vector() {
             return Err(Failure::Scope);
         }
-        if self.reception() != super::Reception::Idle
-            || self.vector_busy(irq.vector())
-            || !self.expired_countdown()
-        {
+        if self.reception() != super::Reception::Idle || self.vector_busy(irq.vector()) {
             return Err(Failure::Busy);
         }
-        self.stop_countdown()?;
+        match self.timer_state() {
+            Some(TimerState::Armed(_)) if self.expired_countdown() => self.stop_countdown()?,
+            Some(TimerState::Stopping(_)) => self.observe_countdown()?,
+            Some(TimerState::Stopped) => {}
+            _ => return Err(Failure::Busy),
+        }
         self.program_countdown(countdown)
     }
 

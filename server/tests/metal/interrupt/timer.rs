@@ -10,11 +10,15 @@ pub fn arm<T: AbsoluteTimer>(clock: &Clock, timer: &mut T, delay: Duration)
 where
     T::Failure: Debug,
 {
-    let target = clock.sample().unwrap().after(delay).unwrap();
+    let start = clock.sample().unwrap();
+    let target = start.after(delay).unwrap();
     timer.arm_at(target).unwrap();
     assert!(timer.pending_effect().unwrap().is_none());
     assert!(timer.confirm_effect().is_err());
-    assert!(!timer.due().unwrap());
+    if timer.due().unwrap() {
+        // The guest can be descheduled between programming and readback.
+        assert!(clock.sample().unwrap().elapsed_since(start).unwrap() >= delay);
+    }
 }
 
 #[cfg(target_arch = "aarch64")]

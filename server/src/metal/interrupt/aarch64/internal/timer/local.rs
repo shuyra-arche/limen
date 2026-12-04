@@ -54,7 +54,7 @@ impl<'scope, 'tree, 'map> LocalTimer<'scope, 'tree, 'map> {
     /// interrupted Unit could not yet hand off to its dispatcher.
     pub fn retry_interrupt(
         &mut self,
-        receipt: TimerReceipt<'_>,
+        receipt: &TimerReceipt<'_>,
         delay: Duration,
         next_wait: Option<Deadline<'_>>,
     ) -> Result<(), ReceptionFailure> {

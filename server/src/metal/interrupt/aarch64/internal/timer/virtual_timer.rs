@@ -222,7 +222,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     pub(super) fn retry_interrupt(
         &mut self,
         receiver: &mut CpuInterface<'map>,
-        receipt: TimerReceipt<'_>,
+        receipt: &TimerReceipt<'_>,
         delay: Duration,
         next_wait: Option<Deadline<'_>>,
     ) -> Result<(), ReceptionFailure> {
@@ -230,6 +230,14 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         let clock = self.clock;
         if !self.ppi.local_to(irq.processor().get()) {
             return Err(ReceptionFailure::Comparator(Failure::Scope));
+        }
+        if matches!(self.state, State::Programming { previous: None, .. }) {
+            // The accepted IRQ left this comparator Idle. Only its subsequent
+            // rearm could own this unconfirmed CVAL on this non-nested capture.
+            receiver
+                .check_timer(self.ppi)
+                .map_err(ReceptionFailure::Receiver)?;
+            return self.observe_program().map_err(ReceptionFailure::Comparator);
         }
         if self.state != State::Idle || !self.ppi.completed() || control() & (ENABLE | MASK) != MASK
         {
@@ -243,10 +251,16 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
             .retry_deadline(clock, delay, next_wait)
             .and_then(|deadline| clock.count_for(deadline))
             .ok_or(ReceptionFailure::Comparator(Failure::Range))?;
-        // prepare_timer checks this exact GIC frame and that the old PPI has
-        // neither an active nor a pending claim before making it Ready again.
+        if target <= now {
+            return Err(ReceptionFailure::Comparator(Failure::Range));
+        }
+        // All fallible qualification precedes transfer from Completed to
+        // Ready. An uncertain hardware write then retains its exact CVAL.
         receiver
-            .prepare_timer(self.ppi)
+            .check_timer(self.ppi)
+            .map_err(ReceptionFailure::Receiver)?;
+        receiver
+            .prepare_ppi(self.ppi)
             .map_err(ReceptionFailure::Receiver)?;
         self.program_at(None, now, target)
             .map_err(ReceptionFailure::Comparator)

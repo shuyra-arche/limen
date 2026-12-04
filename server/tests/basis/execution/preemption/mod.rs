@@ -48,7 +48,7 @@ pub(super) fn schedule<T: Reminder>(
 pub(super) fn receipt(
     execution: &Resident,
     receipt: TimerReceipt<'_>,
-    retry: impl FnOnce(TimerReceipt<'_>, Option<Deadline<'static>>),
+    mut retry: impl FnMut(&TimerReceipt<'_>, core::time::Duration, Option<Deadline<'static>>) -> bool,
 ) {
     match STAGE.load(Ordering::Acquire) {
         0 => {
@@ -59,7 +59,12 @@ pub(super) fn receipt(
         }
         1 => match execution.dispatchers.preempt(receipt).unwrap() {
             Preemption::Retry(receipt) => {
-                retry(receipt, unsafe { (&raw const NEXT_WAIT).read() });
+                let wait = unsafe { (&raw const NEXT_WAIT).read() };
+                // Invalid intervals consume neither the receipt nor the
+                // ability to settle this exact expiry and program its retry.
+                assert!(!retry(&receipt, core::time::Duration::ZERO, wait));
+                assert!(retry(&receipt, core::time::Duration::from_millis(40), wait));
+                assert!(!retry(&receipt, core::time::Duration::from_secs(2), wait));
                 FIRST_DECLINED.store(0, Ordering::Release);
             }
             Preemption::Suspended => assert_eq!(FIRST_DECLINED.load(Ordering::Acquire), 0),

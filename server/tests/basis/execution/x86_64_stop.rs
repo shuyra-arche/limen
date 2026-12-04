@@ -46,12 +46,10 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     let receipt = receipt.expect("actual expired one-shot receipt");
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
     if mode == PREEMPT {
-        preemption::receipt(execution, receipt, |receipt, wait| {
-            RECEPTION.owner().with_timer(|timer| {
-                timer
-                    .retry_interrupt(receipt, Duration::from_millis(120), wait)
-                    .unwrap()
-            })
+        preemption::receipt(execution, receipt, |receipt, delay, wait| {
+            RECEPTION
+                .owner()
+                .with_timer(|timer| timer.retry_interrupt(receipt, delay, wait).is_ok())
         });
         return;
     }
@@ -199,7 +197,14 @@ pub(super) fn check(execution: &'static Resident) {
 
 fn wait_outside(gate: &AtomicU8) {
     unsafe {
-        asm!("sti", "2: cmp byte ptr [{gate}], 0", "jne 2b", "cli", gate = in(reg) gate.as_ptr(), options(nostack))
+        asm!(
+            "sti",
+            "2: cmp byte ptr [{gate}], 0",
+            "jne 2b",
+            "cli",
+            gate = in(reg) gate.as_ptr(),
+            options(nostack),
+        )
     };
 }
 

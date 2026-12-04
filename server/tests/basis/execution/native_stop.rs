@@ -175,16 +175,22 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
 }
 
 fn preemption_receipt(timer: &mut Timer<'_>, receipt: TimerReceipt<'_>) {
-    preemption::receipt(execution(), receipt, |receipt, wait| {
-        timer
-            .retry_interrupt(receipt, Duration::from_millis(20), wait)
-            .unwrap()
+    preemption::receipt(execution(), receipt, |receipt, delay, wait| {
+        timer.retry_interrupt(receipt, delay, wait).is_ok()
     });
 }
 
 fn wait_outside(gate: &AtomicU8) {
     unsafe {
-        asm!("csrsi sstatus, 2", "2: lbu t0, 0({gate})", "bnez t0, 2b", "csrci sstatus, 2", gate = in(reg) gate.as_ptr(), out("t0") _, options(nostack))
+        asm!(
+            "csrsi sstatus, 2",
+            "2: lbu t0, 0({gate})",
+            "bnez t0, 2b",
+            "csrci sstatus, 2",
+            gate = in(reg) gate.as_ptr(),
+            out("t0") _,
+            options(nostack),
+        )
     };
 }
 

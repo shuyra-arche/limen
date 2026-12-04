@@ -179,22 +179,31 @@ impl<'a> Timer<'a> {
     /// the new comparison; an unconfirmed step stays in the timer record.
     pub fn retry_interrupt(
         &mut self,
-        receipt: TimerReceipt<'_>,
+        receipt: &TimerReceipt<'_>,
         delay: core::time::Duration,
         next_wait: Option<Deadline<'_>>,
     ) -> Result<(), Failure> {
         if receipt.interrupt().cause() != Cause::Timer
             || receipt.processor().get() as u64 != self.local.hart()
-            || self.local.enabled()
-            || !matches!(
-                self.state,
-                State::Clearing(Clearing {
-                    prior: Prior::Armed(_),
-                    step: ClearStep::Compare
-                })
-            )
         {
             return Err(Failure::Context);
+        }
+        match self.state {
+            State::Clearing(Clearing {
+                prior: Prior::Armed(_),
+                ..
+            })
+            | State::AwaitingClear(Prior::Armed(_))
+            | State::Uncertain(Effect::Clearing(Clearing {
+                prior: Prior::Armed(_),
+                ..
+            })) => {
+                if self.local.enabled() {
+                    return Err(Failure::Unconfirmed);
+                }
+            }
+            State::Uncertain(Effect::Programming(_)) => return self.confirm_native_effect(),
+            _ => return Err(Failure::Busy),
         }
         let clock = self.counter.clock();
         let now = clock
@@ -205,8 +214,36 @@ impl<'a> Timer<'a> {
             .retry_deadline(clock, delay, next_wait)
             .and_then(|deadline| clock.count_for(deadline))
             .ok_or(Failure::Scope)?;
-        self.drive()?;
+        self.confirm_native_effect()?;
         self.state.advance(Event::Arm { now, target })?;
+        self.drive()
+    }
+
+    fn confirm_native_effect(&mut self) -> Result<(), Failure> {
+        let event = match self.state {
+            State::Uncertain(Effect::Programming(program)) => match program.step {
+                ProgramStep::Compare => {
+                    let observed = self.comparator.read_comparison();
+                    Event::Compared(
+                        (observed == Some(program.requested))
+                            .then_some(())
+                            .ok_or(Failure::Unconfirmed),
+                    )
+                }
+                ProgramStep::Enable => Event::Enabled(self.local.enabled()),
+            },
+            State::Uncertain(Effect::Clearing(clear)) => match clear.step {
+                ClearStep::Mask => Event::Masked(!self.local.enabled()),
+                ClearStep::Compare => Event::Compared(
+                    (self.comparator.read_comparison() == Some(u64::MAX))
+                        .then_some(())
+                        .ok_or(Failure::Unconfirmed),
+                ),
+            },
+            State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
+            _ => return Err(Failure::Busy),
+        };
+        self.state.advance(event)?;
         self.drive()
     }
 
@@ -371,31 +408,7 @@ impl AbsoluteTimer for Timer<'_> {
 
     fn confirm_effect(&mut self) -> Result<(), Failure> {
         self.context()?;
-        let event = match self.state {
-            State::Uncertain(Effect::Programming(program)) => match program.step {
-                ProgramStep::Compare => {
-                    let observed = self.comparator.read_comparison();
-                    Event::Compared(
-                        (observed == Some(program.requested))
-                            .then_some(())
-                            .ok_or(Failure::Unconfirmed),
-                    )
-                }
-                ProgramStep::Enable => Event::Enabled(self.local.enabled()),
-            },
-            State::Uncertain(Effect::Clearing(clear)) => match clear.step {
-                ClearStep::Mask => Event::Masked(!self.local.enabled()),
-                ClearStep::Compare => Event::Compared(
-                    (self.comparator.read_comparison() == Some(u64::MAX))
-                        .then_some(())
-                        .ok_or(Failure::Unconfirmed),
-                ),
-            },
-            State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
-            _ => return Err(Failure::Busy),
-        };
-        self.state.advance(event)?;
-        self.drive()
+        self.confirm_native_effect()
     }
 
     unsafe fn clear(&mut self) -> Result<(), Failure> {

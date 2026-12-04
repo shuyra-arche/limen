@@ -175,17 +175,23 @@ fn preemption_receipt(timer: &mut LocalTimer<'_, '_, 'static>, receipt: TimerRec
     preemption::receipt(
         unsafe { (&raw const EXECUTION).read() }.unwrap(),
         receipt,
-        |receipt, wait| {
-            timer
-                .retry_interrupt(receipt, Duration::from_millis(20), wait)
-                .unwrap()
-        },
+        |receipt, delay, wait| timer.retry_interrupt(receipt, delay, wait).is_ok(),
     );
 }
 
 fn wait_outside(gate: &AtomicU8) {
     unsafe {
-        asm!("msr daifclr, #2", "isb", "2: ldarb w8, [{gate}]", "cbnz w8, 2b", "msr daifset, #2", "isb", gate = in(reg) gate.as_ptr(), out("x8") _, options(nostack))
+        asm!(
+            "msr daifclr, #2",
+            "isb",
+            "2: ldarb w8, [{gate}]",
+            "cbnz w8, 2b",
+            "msr daifset, #2",
+            "isb",
+            gate = in(reg) gate.as_ptr(),
+            out("x8") _,
+            options(nostack),
+        )
     };
 }
 

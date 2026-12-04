@@ -233,7 +233,7 @@ mod native {
         /// Keep that earlier target when renewing a declined scheduling IRQ.
         pub fn retry_interrupt(
             &mut self,
-            receipt: TimerReceipt<'_>,
+            receipt: &TimerReceipt<'_>,
             delay: Duration,
             next_wait: Option<Deadline<'_>>,
         ) -> Result<(), Failure> {
@@ -242,12 +242,16 @@ mod native {
             if irq.vector() != self.vector() {
                 return Err(Failure::Scope);
             }
-            let prior = self
-                .request
-                .as_ref()
-                .filter(|request| request.received)
-                .ok_or(Failure::Busy)?
-                .target;
+            let request = self.request.as_ref().ok_or(Failure::Busy)?;
+            if !request.received {
+                // Finish the exact already-issued replacement. Once Armed,
+                // the accepted old vector cannot program another countdown.
+                if matches!(self.owner.timer_state(), Some(TimerState::Arming(_))) {
+                    return self.owner.observe_countdown();
+                }
+                return Err(Failure::Busy);
+            }
+            let prior = request.target;
             let now = self
                 .clock
                 .sample_on_interrupt(irq)
