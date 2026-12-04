@@ -15,7 +15,7 @@ guest::entry! {
         sstc: platform::Setting::Off,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 9),
+    major: (32 * 1024, 10),
     test: |boot| {
         let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
         native::check(boot, Some(service), guest::finish)

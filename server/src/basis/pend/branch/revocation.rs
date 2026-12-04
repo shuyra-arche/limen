@@ -152,7 +152,7 @@ impl Registration {
         Ok(())
     }
 
-    fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+    pub(super) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self
             .branch
             .get(held)?
@@ -280,6 +280,28 @@ impl Branch {
         } else {
             Candidate::Idle
         }
+    }
+}
+
+/// Progress of the branch's own revocation sweep.
+#[cfg(limen_target)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SweepProgress {
+    Pending,
+    AwaitUse,
+    Settled,
+}
+
+#[cfg(limen_target)]
+impl Sweep {
+    /// Advance a bounded branch step. Accepted resource uses remain the
+    /// responsibility of their registered owners.
+    pub fn advance(&self, mode: TurnMode) -> Result<SweepProgress, Error> {
+        Ok(match self.discover(mode)? {
+            Discovery::Progress | Discovery::Scanned => SweepProgress::Pending,
+            Discovery::Use(_) => SweepProgress::AwaitUse,
+            Discovery::Settled => SweepProgress::Settled,
+        })
     }
 }
 

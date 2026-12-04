@@ -3,7 +3,10 @@
 use crate::{
     basis::{
         copy::{CopyWaits, Permit, Queue, QueueId, Rights},
-        pend::{HoldingAccess, PreparedUse, Registration, UseTarget},
+        pend::{
+            self, HoldingAccess, PreparedUse, Registration, ShutBranch, ShutObservation,
+            ShutPermit, UseTarget,
+        },
         room::Occupancy,
         sign::{
             Member, ObservationId, ObservationOwner, SignPermit, SignRights, Tick, Tocks,
@@ -40,6 +43,10 @@ pub enum WaitSource<'a, const T: usize, const Q: usize, const W: usize> {
         unit: UnitId,
         permit: HoldingSource<'a, UnitPermit>,
     },
+    /// Observe the Shut state of the exact branch named by this grant.
+    Pend {
+        permit: HoldingSource<'a, ShutPermit>,
+    },
 }
 
 pub(super) struct Pending<const T: usize, const Q: usize, const W: usize> {
@@ -52,6 +59,7 @@ enum Authority {
     Listen(Admission<SignPermit>),
     Pull(Admission<Permit>),
     Inspect(Admission<UnitPermit>),
+    Observe(Admission<ShutPermit>),
 }
 
 #[derive(Clone, Copy)]
@@ -66,12 +74,14 @@ pub(super) enum Source<const T: usize, const Q: usize, const W: usize> {
         units: &'static UnitPool,
         unit: UnitId,
     },
+    Pend(ShutBranch),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Local {
     Source(ObservationId),
     Unit(Slot),
+    Pend(Option<ShutObservation>),
 }
 
 impl Local {
@@ -88,6 +98,13 @@ impl Local {
         };
         slot
     }
+
+    fn pend(self) -> ShutObservation {
+        let Self::Pend(Some(observation)) = self else {
+            unreachable!("published Pend registration");
+        };
+        observation
+    }
 }
 
 pub(super) enum Granted {
@@ -95,6 +112,7 @@ pub(super) enum Granted {
     Listen(HoldingAccess<SignPermit>),
     Pull(HoldingAccess<Permit>),
     Inspect(HoldingAccess<UnitPermit>),
+    Observe(HoldingAccess<ShutPermit>),
 }
 
 impl Granted {
@@ -108,6 +126,7 @@ impl Granted {
             Self::Listen(holding) => Some(holding.prepare_use(held, target)?),
             Self::Pull(holding) => Some(holding.prepare_use(held, target)?),
             Self::Inspect(holding) => Some(holding.prepare_use(held, target)?),
+            Self::Observe(holding) => Some(holding.prepare_use(held, target)?),
         })
     }
 }
@@ -136,6 +155,11 @@ impl<const T: usize, const Q: usize, const W: usize> WaitSource<'_, T, Q, W> {
                 Source::Unit { units, unit: *unit },
                 Authority::Inspect(permit.discover()?),
             ),
+            Self::Pend { permit } => {
+                let authority = permit.discover()?;
+                let branch = authority.candidate().shut_branch()?;
+                (Source::Pend(branch), Authority::Observe(authority))
+            }
         };
         Ok(Pending { source, authority })
     }
@@ -149,6 +173,7 @@ impl<const T: usize, const Q: usize, const W: usize> Pending<T, Q, W> {
             Authority::Listen(authority) => authority.plan(plan)?,
             Authority::Pull(authority) => authority.plan(plan)?,
             Authority::Inspect(authority) => authority.plan(plan)?,
+            Authority::Observe(authority) => authority.plan(plan)?,
         }
         Ok(())
     }
@@ -179,6 +204,13 @@ impl<const T: usize, const Q: usize, const W: usize> Pending<T, Q, W> {
                 }
                 Granted::Inspect(holding)
             }
+            (Authority::Observe(authority), Source::Pend(branch)) => {
+                let holding = authority.holding(held)?;
+                if holding.resolve(held)?.branch() != branch {
+                    return Err(Error::Denied);
+                }
+                Granted::Observe(holding)
+            }
             _ => unreachable!("paired observation source and authority"),
         })
     }
@@ -190,6 +222,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
             (Self::Tick(a), Self::Tick(b)) => core::ptr::eq(a, b),
             (Self::Copy { id: a, .. }, Self::Copy { id: b, .. }) => a == b,
             (Self::Unit { unit: a, .. }, Self::Unit { unit: b, .. }) => a == b,
+            (Self::Pend(a), Self::Pend(b)) => a == b,
             _ => false,
         }
     }
@@ -206,6 +239,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
             Self::Unit { units, .. } => {
                 plan.insert(&units.state).expect("observed Unit pool");
             }
+            Self::Pend(branch) => branch.plan(plan),
         }
     }
 
@@ -218,6 +252,11 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                 Lifecycle::Ended(_)
             )
             .then_some(WaitOutcome::Event),
+            Self::Pend(branch) => match branch.is_shut(held) {
+                Ok(shut) => shut.then_some(WaitOutcome::Event),
+                Err(pend::Error::Receiver) => return Err(Error::Gone),
+                Err(error) => return Err(error.into()),
+            },
         })
     }
 
@@ -240,6 +279,14 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                     .expect("Unit")
                     .prepare_observation(unit)?,
             ),
+            Self::Pend(branch) => {
+                match branch.check_registration(held) {
+                    Ok(()) => {}
+                    Err(pend::Error::References) => return Err(Error::Capacity),
+                    Err(error) => return Err(error.into()),
+                }
+                Local::Pend(None)
+            }
         })
     }
 
@@ -262,7 +309,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                 .use_target(id.source()),
             // Accepted Unit observations are addressed by their exact member
             // of the resident Tock. A Unit can appear only once in a Tock.
-            Self::Unit { .. } => tock_use,
+            Self::Unit { .. } | Self::Pend(_) => tock_use,
         };
         grant.prepare(held, target)
     }
@@ -273,7 +320,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
         id: Local,
         member: Member,
         grant: Option<PreparedUse>,
-    ) {
+    ) -> Local {
         let grant = grant.map(|grant| grant.publish(held));
         match self {
             Self::Tick(tick) => publish(
@@ -306,7 +353,13 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                         grant: grant.expect("original INSPECT use"),
                     },
                 ),
+            Self::Pend(branch) => {
+                return Local::Pend(Some(
+                    branch.register(held, grant.expect("original Shut observation use")),
+                ));
+            }
         }
+        id
     }
 
     pub(super) fn locate(self, id: Local, member: Member) -> Result<Option<Registration>, Error> {
@@ -323,6 +376,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                     .acquire(|pool| pool.unit_observation(unit, id.unit(), member))??
                     .grant,
             ),
+            Self::Pend(_) => Some(id.pend().grant()),
         })
     }
 
@@ -349,6 +403,11 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                     .unit_observation(unit, id.unit(), member)?
                     .grant,
             ),
+            Self::Pend(branch) => {
+                let observation = id.pend();
+                observation.check(held, branch)?;
+                Some(observation.grant())
+            }
         };
         if exact != grant {
             return Err(Error::Gone);
@@ -363,6 +422,10 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
         member: Member,
         grant: Option<Registration>,
     ) {
+        if let Self::Pend(_) = self {
+            id.pend().retire(held).expect("original Shut observation");
+            return;
+        }
         if let Some(grant) = grant {
             grant.unregister(held).expect("original linked branch");
         }
@@ -386,6 +449,7 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                 queue.release_observation(held, queue_id, waits.owner());
             }
             Self::Tick(_) => self.unreserve(held, id, member, true),
+            Self::Pend(_) => unreachable!("settled Pend observation"),
         }
     }
 
@@ -408,7 +472,9 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
                     .expect("Copy")
                     .unlink(id.source(), member, published)
             }
-            Self::Unit { .. } => assert!(!published, "release the original Unit observation"),
+            Self::Unit { .. } | Self::Pend(_) => {
+                assert!(!published, "release the exact observation")
+            }
         }
     }
 }

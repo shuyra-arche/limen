@@ -19,7 +19,7 @@ use limen_server::{
     },
     entry::boot::Boot,
     metal::{
-        processor::treaty::{Dispatchers, RuntimeEntry},
+        processor::treaty::{Dispatchers, RuntimeEntry, Stack},
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
 };
@@ -28,9 +28,11 @@ mod cage;
 mod capacity;
 mod copy;
 mod multiple;
+mod shut;
 mod stop;
 
 static mut STACKS: Stacks<3> = Stacks::new();
+static mut WAIT_STACKS: [Stack<{ 32 * 1024 }>; 3] = [const { Stack::new() }; 3];
 static mut RECORDS: [UnitRecord<KernelBinding>; 3] = [const { UnitRecord::EMPTY }; 3];
 static mut ADMISSIONS: Admissions<3> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
@@ -39,10 +41,16 @@ static mut RESIDENT: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut ENTRY: MaybeUninit<RuntimeEntry<&'static Resident>> = MaybeUninit::uninit();
 
 pub fn check(mut boot: Boot<'_>) {
+    // Debug construction of the 32-source input exceeds the default stack.
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    let wait_stacks = unsafe { &mut *(&raw mut WAIT_STACKS) };
+    for (index, stack) in wait_stacks.iter_mut().enumerate() {
+        assert!(stacks.supply(index, stack).is_ok());
+    }
     let (units, room, dispatchers) = execution::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -115,6 +123,7 @@ fn run(runtime: &'static &'static Resident) -> ! {
     capacity::check();
     copy::check(runtime);
     multiple::check(runtime);
+    shut::check(runtime);
     guest::finish()
 }
 

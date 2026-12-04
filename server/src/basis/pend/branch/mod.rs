@@ -16,6 +16,14 @@ pub(crate) use revocation::Discovery;
 #[cfg(limen_target)]
 pub(crate) use revocation::PreparedUse;
 pub(crate) use revocation::{Registration, UseTarget};
+#[cfg(limen_target)]
+mod observation;
+#[cfg(limen_target)]
+pub use observation::ShutPermit;
+#[cfg(limen_target)]
+pub(crate) use observation::{ShutBranch, ShutObservation};
+#[cfg(limen_target)]
+pub use revocation::SweepProgress;
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;

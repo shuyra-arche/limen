@@ -1,11 +1,11 @@
-//! A finite Tick, Copy and Unit wait on the exact native clock and comparator.
+//! A finite Tick, Copy, Unit and Pend wait on the exact native clock and comparator.
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{self, DirectSlot, HoldingAccess, ShutPermit},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -21,12 +21,13 @@ use limen_server::{
 
 use super::LocalSign;
 
-static SET: WaitSet<1, 3, 1, 1, 1> = WaitSet::new();
+static SET: WaitSet<1, 4, 1, 1, 1> = WaitSet::new();
 static TICK: Tick<1, Occupancy> = Tick::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,7 @@ struct Input {
     pull: HoldingAccess<Permit>,
     subject: UnitId,
     inspect: HoldingAccess<UnitPermit>,
+    watch: HoldingAccess<ShutPermit>,
 }
 
 const DELAY: Duration = Duration::from_millis(700);
@@ -45,10 +47,14 @@ fn observe(current: &Current, clock: &Clock) -> WaitResult {
         pull,
         subject,
         inspect,
+        watch,
     } = INPUT.acquire(|input| input.unwrap()).unwrap();
     let (_, sign) = super::super::tick_sources();
     let deadline = clock.sample().unwrap().after(DELAY).unwrap();
     let sources = [
+        WaitSource::Pend {
+            permit: watch.into(),
+        },
         WaitSource::Tick(&TICK),
         WaitSource::Copy {
             queue: &QUEUE,
@@ -104,7 +110,7 @@ pub(in super::super) fn service<T: Reminder>(
             &SET,
             sign,
             timer,
-            NonZeroUsize::new(3).unwrap(),
+            NonZeroUsize::new(4).unwrap(),
         )
     }
 }
@@ -141,9 +147,10 @@ pub(super) fn check<T>(
         .unwrap();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
-    let (inspect, _) = units
+    let (inspect, revoke) = units
         .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Slow)
         .unwrap();
+    let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     INPUT
         .acquire(|input| {
             *input = Some(Input {
@@ -151,6 +158,7 @@ pub(super) fn check<T>(
                 pull: grant,
                 subject,
                 inspect,
+                watch,
             })
         })
         .unwrap();
@@ -185,8 +193,14 @@ pub(super) fn check<T>(
     assert_eq!(service(timer), DeadlineProgress::Armed);
     inspect.release().unwrap();
     execution::stop_dormant(units, room, subject).unwrap();
-    TICK.raise().unwrap();
+    revoke.revoke().unwrap();
+    assert_eq!(
+        INSPECT.reclaim(inspect.branch_id(), Slow),
+        Err(pend::Error::References)
+    );
     assert_eq!(service(timer), DeadlineProgress::Recheck);
+    INSPECT.reclaim(inspect.branch_id(), Slow).unwrap();
+    watch.release().unwrap();
     execution::finish_end(units, room, subject).unwrap();
     assert_eq!(units.reap(subject), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
@@ -197,5 +211,7 @@ pub(super) fn check<T>(
     finish(original, 51);
     drain(timer, &mut service, &mut receive, clock.sample().unwrap());
     assert_eq!(enter(), None);
-    write("PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1 unit-source=1\n");
+    write(
+        "PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1 unit-source=1 pend-source=1\n",
+    );
 }

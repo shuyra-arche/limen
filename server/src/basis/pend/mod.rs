@@ -14,6 +14,10 @@ pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_target)]
 pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
 pub(crate) use branch::{Registration, UseTarget};
+#[cfg(limen_target)]
+pub(crate) use branch::{ShutBranch, ShutObservation};
+#[cfg(limen_target)]
+pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
 pub(super) use holding::{

@@ -2,6 +2,7 @@
 
 use crate::{
     basis::{
+        pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
         sign::{Member, ObservationDeadline, ObservationId, Sign, WaitOutcome, WaitResult},
     },
@@ -245,26 +246,7 @@ fn arm_wait<
         return Err(error);
     }
 
-    // Each permit identifies one source and duplicate conditions were rejected.
-    // The full Turn still protects every distinct preflighted grant position.
-    for (index, source) in pending.iter().flatten().enumerate() {
-        let link = held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index]
-            .expect("preflighted source registration");
-        let grant = source.admit(held).expect("preflighted grant");
-        let grant = link
-            .source
-            .prepare(held, link.local, grant, tock_use)
-            .expect("preflighted use");
-        link.source.publish(
-            held,
-            link.local,
-            Member {
-                wait,
-                index: index as u8,
-            },
-            grant,
-        );
-    }
+    publish_members(held, set, pending, wait, tock_use);
     if let Some((sign, count)) = finite {
         let (state, deadlines) = held
             .access_pair(&set.state, &sign.deadlines)
@@ -291,4 +273,43 @@ fn arm_wait<
         .bind_members(wait, original, pending.len() as u8, finite.is_some());
     state.scope = Some(original.unit().scope());
     Ok(wait)
+}
+
+// Keep publication's temporary grants and receipts off the reserving path
+// while it checks an exact source's original authority chain.
+fn publish_members<
+    const C: usize,
+    const M: usize,
+    const T: usize,
+    const Q: usize,
+    const W: usize,
+>(
+    held: &mut TurnAccess<'_>,
+    set: &WaitSet<C, M, T, Q, W>,
+    pending: &[Option<Pending<T, Q, W>>],
+    wait: ObservationId,
+    tock_use: UseTarget,
+) {
+    // Each permit identifies one source and duplicate conditions were rejected.
+    // The full Turn still protects every distinct preflighted grant position.
+    for (index, source) in pending.iter().flatten().enumerate() {
+        let link = held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index]
+            .expect("preflighted source registration");
+        let grant = source.admit(held).expect("preflighted grant");
+        let grant = link
+            .source
+            .prepare(held, link.local, grant, tock_use)
+            .expect("preflighted use");
+        let local = link.source.publish(
+            held,
+            link.local,
+            Member {
+                wait,
+                index: index as u8,
+            },
+            grant,
+        );
+        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] =
+            Some(Link { local, ..link });
+    }
 }

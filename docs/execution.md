@@ -219,6 +219,14 @@ slot accepts one observer per subject. Before
 establishment `UnitRecord::supply_observers` installs a larger prepaid quota.
 Concurrent observers have separate registrations and Tocks.
 
+`WaitSource::Pend` observes the exact local Shut of a branch through an
+independently issued `ShutPermit`. Ancestor closure already blocks new uses,
+and the target satisfies this condition when it commits its own Shut. A live
+observer grant can observe an already shut target generation. Once a wait is
+accepted, its registration retains that generation through source settlement.
+The target's revocation sweep can finish while that observation remains. If
+the observer grant is revoked first, cancellation can win the same Tock.
+
 An ordinary Kernel entry can be stopped before first entry. A trusted creator
 can opt into stop at cooperative suspension with `create_stoppable` or
 `KernelStart::stoppable` when the entry's stack can safely be abandoned at
