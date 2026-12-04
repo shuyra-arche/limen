@@ -290,10 +290,6 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
-    pub(crate) fn duplicate(&self) -> Self {
-        Self(self.0)
-    }
-
     pub fn reference(&self) -> CageRef {
         self.0
     }

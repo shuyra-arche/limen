@@ -392,18 +392,15 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
                     return Err(error);
                 }
             };
-            let receipt =
+            let (unit, fresh_owner) =
                 materials.publish(held, request.units, binding, request.memory, request.origin);
             if let Some(issues) = &request.issues {
-                issues.publish(held, request.units, receipt.unit);
+                issues.publish(held, request.units, unit);
             }
-            held.access(&key.slot.0)
+            Ok(held
+                .access(&key.slot.0)
                 .expect("request")
-                .accepted
-                .as_mut()
-                .expect("accepted request")
-                .stage = Stage::Published(receipt.repeat());
-            Ok(receipt)
+                .publish(unit, fresh_owner))
         })
     };
     publish().map_err(|error| (error, prepared))

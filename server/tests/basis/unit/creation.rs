@@ -19,6 +19,7 @@ use limen_server::{
 };
 
 static SLOT: CreateSlot = CreateSlot::new();
+static OTHER_SLOT: CreateSlot = CreateSlot::new();
 static FRESH: CageStorage = CageStorage::new();
 static EXISTING: CageStorage = CageStorage::new();
 static RECEIVER: CageStorage = CageStorage::new();
@@ -177,19 +178,45 @@ fn publish_fresh(input: &CreateInput) {
         .map_err(|(e, _)| e)
         .unwrap();
     let child = receipt.unit;
-    let owner = receipt.fresh_cage.unwrap();
-    assert!(units.cage(child).unwrap() == Some(owner.reference()));
+    let fresh = receipt.fresh_cage.unwrap();
+    assert_eq!(units.cage(child).unwrap().unwrap().id(), fresh);
+    assert!(matches!(OTHER_SLOT.take_fresh_cage(key), Err(Error::Gone)));
     handoff::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 21);
     assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
-    close(&owner);
     let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap()
     else {
         panic!("the reaped child did not retain its creation receipt");
     };
     assert_eq!(original.unit, child);
-    assert!(original.fresh_cage.unwrap().reference() == owner.reference());
+    assert_eq!(original, receipt);
+    assert!(matches!(key.recall(), Ok(CreateStatus::Published(copy)) if copy == receipt));
     key.acknowledge().unwrap();
+    let next = SLOT.key().unwrap();
+    assert!(SLOT.take_fresh_cage(next).unwrap().is_none());
+    assert!(matches!(
+        unsafe { creation::prepare_unit(next, input) },
+        Err(Error::Capacity)
+    ));
+    assert!(matches!(next.recall(), Ok(CreateStatus::Vacant)));
+    let independent = prepared(CreateInput {
+        cage: None,
+        ..input
+    });
+    creation::cancel_unit(independent)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    next.acknowledge().unwrap();
+    let next = SLOT.key().unwrap();
+    let owner = SLOT.take_fresh_cage(key).unwrap().unwrap();
+    assert_eq!(owner.reference().id(), fresh);
+    assert!(SLOT.take_fresh_cage(key).unwrap().is_none());
+    close(&owner);
+    let token = prepared(input);
+    creation::cancel_unit(token)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    next.acknowledge().unwrap();
 }
 fn reject_closed(input: &CreateInput) {
     let input = *input;

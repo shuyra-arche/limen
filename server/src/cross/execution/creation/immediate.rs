@@ -531,6 +531,5 @@ fn commit_binding(
             return Err(error);
         }
     };
-    let receipt = materials.publish(held, units, binding, memory, origin);
-    Ok((receipt.unit, receipt.fresh_cage))
+    Ok(materials.publish(held, units, binding, memory, origin))
 }
