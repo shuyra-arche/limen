@@ -318,7 +318,7 @@ impl Flat {
                 if content.disposition() != ContentDisposition::Candidate {
                     return Err(Error::Conflict);
                 }
-                Some((boundary, index.plan_cancel(content, boundary)?))
+                Some((boundary, index.plan_cancel(at, content, boundary)?))
             } else {
                 state.check_ordinary()?;
                 None
@@ -338,10 +338,10 @@ impl Flat {
             } else {
                 cell.check_open(held)?;
             }
-            if let Some((boundary, cancellation)) = content {
-                self.publish_content_access_locked(held, boundary, cancellation);
-            }
             let state = self.locked(held).expect("original Flat still protected");
+            if let Some((boundary, cancellation)) = content {
+                state.finish_candidate_withdrawal(boundary.held, cancellation);
+            }
             let disposition = state.settle_retirement_holding(at, candidate.range);
             if maintenance.is_none() {
                 disposition

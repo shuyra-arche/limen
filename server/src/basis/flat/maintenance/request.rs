@@ -316,7 +316,10 @@ impl MaintenanceRequestId {
             .access(&self.request.0)
             .expect("preflighted maintenance request");
         assert!(matches!(request.phase, Phase::Empty) && request.observers == 0);
-        assert!(matches!(control, Control::Candidate(_) | Control::Delete(_)));
+        assert!(matches!(
+            control,
+            Control::Candidate(_) | Control::Delete(_)
+        ));
         assert_eq!(Generation::next(request.generation), Some(self.generation));
         request.generation = Some(self.generation);
         request.phase = Phase::Active(Active {
@@ -355,7 +358,9 @@ impl MaintenanceRequestId {
             unreachable!("preflighted active request");
         };
         assert!(*active == original);
-        assert!(matches!(active.control, Control::Consented { successor: expected, .. } if expected == successor));
+        assert!(
+            matches!(active.control, Control::Consented { successor: expected, .. } if expected == successor)
+        );
         active.control = Control::TakenOver(successor);
     }
 

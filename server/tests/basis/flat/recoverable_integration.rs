@@ -140,15 +140,20 @@ fn one_page(
 
 #[test]
 fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
-    withdraw_candidate_with_history::<false>();
+    withdraw_candidate_with_history::<false, false>();
 }
 
 #[test]
 fn losing_all_content_history_authority_keeps_the_original_flat_shutting() {
-    withdraw_candidate_with_history::<true>();
+    withdraw_candidate_with_history::<true, false>();
 }
 
-fn withdraw_candidate_with_history<const LOSE_HISTORY: bool>() {
+#[test]
+fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
+    withdraw_candidate_with_history::<false, true>();
+}
+
+fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
     std::thread::spawn(|| {
         local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
@@ -345,6 +350,14 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool>() {
             .is_err()
         );
         assert!(flat.acknowledge_content(&history, prepared, Fast).is_err());
+        if ACK_FIRST {
+            flat.acknowledge_content(&history, cancelled, Fast).unwrap();
+            assert_eq!(
+                flat.inspect_content(&history, lookup.decision, Fast),
+                Err(flat::Error::Content(flat::ContentError::Gone))
+            );
+            assert_eq!(flat.inspect(page), Ok(Some(info)));
+        }
         current.release().unwrap();
         flat.withdraw_candidate(boundary, ticket, delete, Fast)
             .unwrap();
@@ -365,6 +378,15 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool>() {
         assert_eq!(completed.physical, physical);
         receipt.acknowledge().unwrap();
         ticket.acknowledge(outcome).unwrap();
+        if ACK_FIRST {
+            evidence.release().unwrap();
+            assert_eq!(allowance.balance(), Ok(initial_budget));
+            assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+            delete
+                .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+                .unwrap();
+            return;
+        }
         assert_eq!(
             flat.inspect_content(&history, lookup.decision, Fast),
             Ok(cancelled)

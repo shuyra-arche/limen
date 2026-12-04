@@ -318,7 +318,9 @@ impl Flat {
         held: &mut TurnAccess<'held>,
         exit: PreparedExit<'held>,
     ) {
-        let PreparedExit { ticket, receipt, .. } = exit;
+        let PreparedExit {
+            ticket, receipt, ..
+        } = exit;
         let original = self
             .locked(held)
             .expect("original Flat locked")

@@ -188,15 +188,13 @@ pub enum ContentError {
 /// Companion state of one exact Recoverable Holding. There is at most one
 /// prepared decision per Holding, while terminal decisions are independent.
 pub(super) struct ContentHolding {
-    held: HeldAt,
     disposition: ContentDisposition,
     prepared: Option<ContentDecisionId>,
 }
 
 impl ContentHolding {
-    pub(super) fn candidate(held: HeldAt) -> Self {
+    pub(super) fn candidate() -> Self {
         Self {
-            held,
             disposition: ContentDisposition::Candidate,
             prepared: None,
         }
@@ -204,6 +202,12 @@ impl ContentHolding {
 
     pub(super) fn disposition(&self) -> ContentDisposition {
         self.disposition
+    }
+
+    fn forget(&mut self, decision: ContentDecisionId) {
+        if self.prepared == Some(decision) {
+            self.prepared = None;
+        }
     }
 }
 
