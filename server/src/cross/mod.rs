@@ -3,6 +3,7 @@
 #[cfg(limen_target)]
 pub mod access;
 pub mod cage;
+pub mod copy;
 #[cfg(limen_target)]
 pub mod delivery;
 #[cfg(limen_target)]

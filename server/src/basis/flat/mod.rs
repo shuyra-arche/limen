@@ -20,6 +20,8 @@ mod holding;
 mod maintenance;
 pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
+#[cfg(limen_target)]
+pub(in crate::basis) mod snapshot;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 #[cfg(limen_target)]

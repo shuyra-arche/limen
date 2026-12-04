@@ -22,7 +22,7 @@ use crate::{
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
-pub(crate) use admission::{ContextViews, UNIT_VIEW_LIMIT};
+pub(crate) use admission::{ContextViews, PROJECTION_TURNS, ProjectionAdmission, UNIT_VIEW_LIMIT};
 use core::ptr;
 use limen_treaty::model::NestRange;
 
@@ -296,6 +296,10 @@ pub(crate) struct View<'a> {
 }
 
 impl View<'_> {
+    fn mapping_open(&self) -> bool {
+        !self.mapping.views.closed()
+    }
+
     pub(crate) fn remove(&mut self) {
         if self.projection.stage.remove() {
             self.mapping.views.begin_removal();
@@ -369,19 +373,23 @@ impl State {
     /// Borrow the original view and propagate its Mapping's explicit closure.
     /// This can enter Removing and update K; it is not a read-only lookup.
     pub(crate) fn refresh_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+        let mut view = self.original_view(id)?;
+        if !view.mapping_open() {
+            view.remove();
+        }
+        Ok(view)
+    }
+
+    pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
-        let mut view = View {
+        Ok(View {
             mapping,
             placement,
             range,
             projection,
-        };
-        if view.mapping.views.closed() {
-            view.remove();
-        }
-        Ok(view)
+        })
     }
 
     pub(crate) fn revoke_projection(

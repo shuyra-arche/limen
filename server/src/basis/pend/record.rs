@@ -516,6 +516,22 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.reclaim_generation(generation, parent, mode)
     }
 
+    /// Settle a prepaid resident root under its enclosing object's Turn.
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn reclaim_resident_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        original: BranchId,
+    ) -> Result<(), Error>
+    where
+        Permit: Send,
+    {
+        if self.pool.is_some() || original.0.position != ptr::from_ref(self).addr() {
+            return Err(Error::Receiver);
+        }
+        self.reclaim_locked(held, original.0.generation, None)
+    }
+
     /// Recover one child record after its revocation edge has detached.
     ///
     /// The supplier retains this anchor in its own inventory. The current

@@ -106,21 +106,37 @@ mod ordinary {
             self.plan_disposition(&mut plan);
             slot.plan(&mut plan);
             plan.acquire(mode, |held| {
-                let (state, cell) = slot.together(held, &self.0);
-                let original = Self::original(state, id)?;
-                if original.disposition.is_some()
-                    || (cell.state.generation == Some(id.generation) && cell.state.is_live())
-                {
-                    return Err(Error::Access);
-                }
-                original.holding.shut();
-                match original.holding.consume() {
-                    Ok(_) | Err(pend::Error::Exhausted) => {}
-                    Err(_) => unreachable!("original direct holding"),
-                }
-                *state = None;
+                self.check_retired(held, slot, id)?;
+                self.finish_retired(held);
                 Ok(())
             })?
+        }
+
+        pub(in crate::basis) fn check_retired(
+            &self,
+            held: &mut TurnAccess<'_>,
+            slot: &'static CellSlot,
+            id: CellId,
+        ) -> Result<(), Error> {
+            let (state, cell) = slot.together(held, &self.0);
+            let original = Self::original(state, id)?;
+            if original.disposition.is_some()
+                || (cell.state.generation == Some(id.generation) && cell.state.is_live())
+            {
+                return Err(Error::Access);
+            }
+            Ok(())
+        }
+
+        pub(in crate::basis) fn finish_retired(&self, held: &mut TurnAccess<'_>) {
+            let state = held.access(&self.0).expect("preflighted Cell origin");
+            let original = state.as_mut().expect("preflighted Cell");
+            original.holding.shut();
+            match original.holding.consume() {
+                Ok(_) | Err(pend::Error::Exhausted) => {}
+                Err(_) => unreachable!("original direct holding"),
+            }
+            *state = None;
         }
     }
 

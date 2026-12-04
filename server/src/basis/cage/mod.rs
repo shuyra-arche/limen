@@ -21,6 +21,10 @@ pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
+pub use receive::CopyDelivery;
+pub use receive::CopyReceive;
+#[cfg(limen_target)]
+pub use receive::PayloadResult;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 #[cfg(limen_target)]

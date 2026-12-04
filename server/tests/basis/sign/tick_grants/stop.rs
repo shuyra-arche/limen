@@ -5,31 +5,42 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
-        room::Occupancy,
-        sign::{SignPermit, SignRights, Tick, TickGrants, TickOutcome},
+        sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, Error, Stop},
+    cross::execution::{self, Current, Error, Stop, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+static SET: WaitSet<1, 1> = WaitSet::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
-static mut TICK: MaybeUninit<Tick<1, Occupancy>> = MaybeUninit::uninit();
+static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 
-fn tick() -> &'static Tick<1, Occupancy> {
+fn tick() -> &'static Tick<1> {
     unsafe { (&*(&raw const TICK)).assume_init_ref() }
 }
-static WRONG: Tick<1, Occupancy> = Tick::new();
+static WRONG: WaitSet<1, 1> = WaitSet::new();
 static LISTEN: DirectSlot<SignPermit> = DirectSlot::new();
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();
 static SOURCE: TurnLock<Option<HoldingAccess<SignPermit>>> = TurnLock::new(None);
 
 fn listen(current: &mut Current) -> u64 {
     let source = SOURCE.acquire(Option::take).unwrap().unwrap();
-    match unsafe { current.wait_tick_with_permit(tick(), source) }.unwrap() {
-        TickOutcome::Cancelled => 1,
-        TickOutcome::Event => 2,
+    match unsafe {
+        current.wait_any(
+            &SET,
+            &[WaitSource::Listen {
+                tick: tick(),
+                permit: source.into(),
+            }],
+        )
+    }
+    .unwrap()
+    .outcome
+    {
+        WaitOutcome::Cancelled => 1,
+        WaitOutcome::Event => 2,
         other => panic!("unexpected resumed Tick outcome {other:?}"),
     }
 }
@@ -65,7 +76,7 @@ fn run(
         vacate(runtime, original);
     } else {
         tick().raise_with_permit(producer, Slow).unwrap();
-        assert_eq!(service(runtime, tick()), 0);
+        assert_eq!(service(runtime, &SET), 0);
         assert!(tick().lower_with_permit(producer, Slow).unwrap());
         // Revocation after the selected Event cannot overwrite it or release
         // the observation before its actual departure.
@@ -74,35 +85,35 @@ fn run(
     }
     if stop {
         assert_eq!(
-            execution::stop_tick_with_permit(units, room, controller, &WRONG, Slow),
+            execution::stop_wait_with_permit(units, room, &WRONG, admission, controller, Slow),
             Err(Error::Gone)
         );
         assert_eq!(
-            execution::stop_tick_with_permit(units, room, controller, tick(), Slow),
+            execution::stop_wait_with_permit(units, room, &SET, admission, controller, Slow),
             Ok(Stop::Selected)
         );
         assert_eq!(
-            execution::stop_tick_with_permit(units, room, controller, tick(), Slow),
+            execution::stop_wait_with_permit(units, room, &SET, admission, controller, Slow),
             Ok(Stop::Ending)
         );
         assert_eq!(execution::finish_end(units, room, unit), Err(Error::Busy));
     } else {
         assert_eq!(
-            execution::withdraw_tick(units, room, &WRONG, unit, admission),
+            execution::withdraw_wait(units, room, &WRONG, unit, admission),
             Err(Error::Gone)
         );
-        execution::withdraw_tick(units, room, tick(), unit, admission).unwrap();
-        execution::withdraw_tick(units, room, tick(), unit, admission).unwrap();
+        execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
+        execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
         assert_eq!(execution::submit(units, room, unit), Err(Error::Busy));
     }
     if !already_left {
-        assert_eq!(service(runtime, tick()), 0);
+        assert_eq!(service(runtime, &SET), 0);
         retained(&role);
         vacate(runtime, original);
     }
     retained(&role);
-    assert_eq!(service(runtime, tick()), 1);
-    assert_eq!(service(runtime, tick()), 0);
+    assert_eq!(service(runtime, &SET), 1);
+    assert_eq!(service(runtime, &SET), 0);
     LISTEN.reclaim(role.branch_id(), Slow).unwrap();
     if stop {
         execution::finish_end(units, room, unit).unwrap();

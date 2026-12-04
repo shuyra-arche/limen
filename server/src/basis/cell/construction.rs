@@ -23,6 +23,17 @@ impl InitializedCell {
         Self(material, InitialAccess::ReadWrite)
     }
 
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn copied(
+        mut material: MappedStorage<'static>,
+        bytes: &[u8],
+    ) -> Result<Self, (MappedStorage<'static>, Error)> {
+        if material.initialize_data(bytes).is_err() {
+            return Err((material, Error::Scope));
+        }
+        Ok(Self(material, InitialAccess::ReadWrite))
+    }
+
     pub(in crate::basis) fn physical(&self) -> PhysicalRange {
         self.0.physical()
     }
@@ -201,6 +212,31 @@ impl<'held> PreparedInitialCell<'held> {
             },
         );
         original.id()
+    }
+
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn publish_snapshot(
+        self,
+        held: &mut TurnAccess<'held>,
+        initialized: InitializedCell,
+    ) -> (Cell, CellPermit) {
+        self.assert_material(&initialized);
+        let (cell, permit) = self.slot.publish_preflighted(
+            held,
+            self.publication,
+            Admission::Open,
+            initialized.into_material(),
+            super::Rights::READ,
+        );
+        self.publish_construction(
+            held,
+            Construction {
+                cell: cell.0,
+                disposition: None,
+                holding: LeafAuthorization::held(permit),
+            },
+        );
+        (cell, permit)
     }
 
     /// Publish the physical half of the exact Recoverable Candidate commit.

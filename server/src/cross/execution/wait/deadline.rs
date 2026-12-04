@@ -3,19 +3,19 @@
 use crate::{
     basis::{
         room::{self, LeaveDestination, Occupancy, Room, RoomState},
-        sign::{Deadlines, Sign, TockId},
+        sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
         unit::Queue,
     },
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
         processor::treaty::{self, DispatchSet, ProcessorId},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 use core::num::NonZeroUsize;
 
-use super::{Current, Error, dispatch::dispatcher};
+use super::super::{Current, Error, dispatch::dispatcher};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
@@ -63,7 +63,7 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     program_deadlines(sign, timer, next, due)
 }
 
-pub(super) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
+pub(in crate::cross::execution) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     timer: &mut T,
     next: Option<u64>,
@@ -91,14 +91,14 @@ pub(super) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
     })
 }
 
-pub(super) fn settle_deadlines<const N: usize>(
+pub(in crate::cross::execution) fn settle_deadlines<const N: usize>(
     room: &Room,
     sign: &Sign<'_, N, Occupancy>,
     budget: usize,
 ) -> Result<(Option<u64>, bool), Error> {
     with_room_sign(room, sign, |room, deadlines| {
         // The mixed service can visit every member of this same heap. Let
-        // it own the Due cursor while any finite Tick registration is live;
+        // it own the Due cursor while any finite source observation is live;
         // alternating budget-one passes must never keep skipping each other.
         if deadlines.mixed() {
             return Ok((deadlines.earliest(), deadlines.due().is_some()));
@@ -106,27 +106,84 @@ pub(super) fn settle_deadlines<const N: usize>(
         let lower = sign.clock.sample().ok_or(Error::Timing)?.count();
         deadlines.discover_due(lower, budget);
         for _ in 0..budget {
-            let Some((tock, occupancy, _)) = deadlines.due() else {
+            let Some((registration, occupancy, _)) = deadlines.due() else {
                 break;
             };
-            settle_pure(room, deadlines, occupancy, tock)?;
+            settle_pure(room, deadlines, occupancy, registration)?;
         }
         Ok((deadlines.earliest(), deadlines.due().is_some()))
     })
 }
 
-pub(super) fn settle_pure<const N: usize>(
+/// Visit pure deadlines and finite Tocks of the wait set bound to this local
+/// comparator. The caller protects the wait set throughout the pass.
+pub(super) fn settle_observed_deadlines<const N: usize>(
+    held: &mut TurnAccess<'_>,
+    room: &Room,
+    sign: &Sign<'_, N, Occupancy>,
+    budget: usize,
+    mut expire: impl FnMut(
+        &mut TurnAccess<'_>,
+        TockId,
+        Occupancy,
+        ObservationDeadline,
+        u64,
+    ) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(sample) = sign.clock.sample() else {
+        return Ok(());
+    };
+    let lower = sample.count();
+    let quota = budget.min(N);
+    held.access(&sign.deadlines)
+        .expect("deadline owner")
+        .discover_due(lower, quota);
+    for _ in 0..quota {
+        let (room, deadlines) = held
+            .access_pair(&room.state, &sign.deadlines)
+            .expect("Room and deadline owner");
+        let Some((registration, original, count)) = deadlines.due() else {
+            break;
+        };
+        if lower < count {
+            deadlines
+                .rotate_due(registration, original)
+                .expect("original Due slot");
+            continue;
+        }
+        if let Some(wait) = deadlines
+            .observation(registration, original)
+            .expect("original Due slot")
+        {
+            let deadline = ObservationDeadline {
+                sign: sign.identity(),
+                registration,
+                count,
+            };
+            expire(held, wait, original, deadline, lower)?;
+            held.access(&sign.deadlines)
+                .expect("deadline owner")
+                .retire_due(registration, original)
+                .expect("expired original reservation");
+        } else {
+            settle_pure(room, deadlines, original, registration)?;
+        }
+    }
+    Ok(())
+}
+
+fn settle_pure<const N: usize>(
     room: &mut RoomState,
     deadlines: &mut Deadlines<Occupancy, N>,
     occupancy: Occupancy,
-    tock: TockId,
+    registration: DeadlineId,
 ) -> Result<(), Error> {
-    match room.settle_timeout(occupancy, tock) {
+    match room.settle_timeout(occupancy, registration) {
         Ok(()) => deadlines
-            .retire_due(tock, occupancy)
+            .retire_due(registration, occupancy)
             .expect("observed exact Due"),
         Err(room::Error::Busy) => deadlines
-            .rotate_due(tock, occupancy)
+            .rotate_due(registration, occupancy)
             .expect("observed exact Due"),
         Err(error) => return Err(error.into()),
     }
@@ -150,7 +207,7 @@ fn with_room_sign<const N: usize, R>(
     })?
 }
 
-pub(super) fn wait_until<const N: usize>(
+pub(in crate::cross::execution) fn wait_until<const N: usize>(
     current: &Current,
     sign: &Sign<'_, N, Occupancy>,
     deadline: Deadline<'_>,
@@ -212,11 +269,13 @@ pub(super) fn wait_until<const N: usize>(
         if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
             return Ok(None);
         }
-        let tock = deadlines
+        let registration = deadlines
             .arm(occupancy, count)
             .map_err(|_| Error::Capacity)?;
-        if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(tock)) {
-            deadlines.unarm(tock, occupancy).expect("just armed Tock");
+        if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(registration)) {
+            deadlines
+                .unarm(registration, occupancy)
+                .expect("just armed Tock");
             return Err(error.into());
         }
         Ok(Some(context))

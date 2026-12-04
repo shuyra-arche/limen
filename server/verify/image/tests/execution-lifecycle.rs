@@ -19,9 +19,9 @@ fn prepare() -> Result<(), uefi::Status> {
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: prepare,
-    // Delegated creation jointly checks Unit, Room, request, Cage, supervisor,
-    // and the original parent and child Cage BIND branches.
-    major: (32 * 1024, 7),
+    // Copy publishes the queue, payload, spending roles, Cell, Flat and
+    // retirement owners under one Turn alongside the original producer.
+    major: (32 * 1024, 10),
     test: |boot| {
         native::check(boot, guest::finish)
     },

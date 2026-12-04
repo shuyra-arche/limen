@@ -14,6 +14,7 @@ guest::entry! {
         serial: platform::Serial::Second,
         ..platform::Platform::native(4)
     },
+    major: (32 * 1024, 10),
     test: |boot| {
         native::check(boot, guest::finish)
     },

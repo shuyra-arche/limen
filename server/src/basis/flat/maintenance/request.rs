@@ -19,6 +19,7 @@ pub struct MaintenanceRequest(TurnLock<Request>);
 struct Request {
     generation: Option<Generation>,
     phase: Phase,
+    observers: usize,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -122,6 +123,7 @@ impl MaintenanceRequest {
         Self(TurnLock::new(Request {
             generation: None,
             phase: Phase::Empty,
+            observers: 0,
         }))
     }
 
@@ -152,7 +154,7 @@ impl MaintenanceRequest {
         };
         let request = held.access(&self.0).expect("original maintenance request");
         let generation = match request.phase {
-            Phase::Empty => {
+            Phase::Empty if request.observers == 0 => {
                 let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
                 request.generation = Some(generation);
                 request.phase = Phase::Offered(offer);
@@ -176,7 +178,7 @@ impl MaintenanceRequest {
         held: &mut TurnAccess<'_>,
     ) -> Result<MaintenanceRequestId, Error> {
         let request = held.access(&self.0).ok_or(Error::Scope)?;
-        if !matches!(request.phase, Phase::Empty) {
+        if !matches!(request.phase, Phase::Empty) || request.observers != 0 {
             return Err(Error::Conflict);
         }
         let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
@@ -296,7 +298,7 @@ impl MaintenanceRequestId {
         let request = held
             .access(&self.request.0)
             .expect("preflighted maintenance request");
-        assert!(matches!(request.phase, Phase::Empty));
+        assert!(matches!(request.phase, Phase::Empty) && request.observers == 0);
         assert_eq!(Generation::next(request.generation), Some(self.generation));
         request.generation = Some(self.generation);
         request.phase = Phase::Active(Active {
@@ -370,6 +372,31 @@ impl MaintenanceRequestId {
         })?
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        let request = self.original(held).map_err(|_| Error::Gone)?;
+        Ok(matches!(request.phase, Phase::Done(_)))
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let request = self.original(held).map_err(|_| Error::Gone)?;
+        request.observers = request.observers.checked_add(1).ok_or(Error::Capacity)?;
+        Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
+        let request = held
+            .access(&self.request.0)
+            .expect("original maintenance request");
+        assert_eq!(request.generation, Some(self.generation));
+        request.observers = request
+            .observers
+            .checked_sub(1)
+            .expect("original observation");
+    }
+
     /// Read the original accepted takeover decision after a lost return.
     pub fn takeover_recorded(self) -> Result<bool, Error> {
         self.request.0.acquire(|request| {
@@ -406,6 +433,9 @@ impl MaintenanceRequestId {
             self.check(request)?;
             match request.phase {
                 Phase::Done(original) if original == receipt => {
+                    if request.observers != 0 {
+                        return Err(Error::Conflict);
+                    }
                     request.phase = Phase::Empty;
                     Ok(())
                 }

@@ -11,8 +11,8 @@ use limen_server::{
     metal::{
         memory::allocator::treaty::{
             Allocation, AllocationConstruction, Allocator, Allowance, Candidate, Config, Error,
-            Initial, LookupObservation, Pending, RamPurpose, Request, ReturnReceipt, Returned,
-            Search,
+            Initial, LookupObservation, Pending, RamPurpose, RegionId, Request, ReturnReceipt,
+            Returned, Search,
         },
         platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
@@ -51,7 +51,9 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
 }
 
 static PEND: InitialSpend = InitialSpend::new();
+static CELL_SPEND: InitialSpend = InitialSpend::for_cells();
 static REPLACEMENT: AllocationConstruction = AllocationConstruction::new();
+static PAYLOADS: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
 static OWNER: Scratch = Scratch(RefCell::new(State {
     allocation: None,
     allowance: None,
@@ -79,12 +81,21 @@ fn candidate(
     physical: PhysicalRange,
     observations: &mut [LookupObservation; 1],
 ) -> Option<Candidate> {
+    candidate_for(source, physical, observations, RamPurpose::Metadata)
+}
+
+fn candidate_for(
+    source: &'static Allocator,
+    physical: PhysicalRange,
+    observations: &mut [LookupObservation; 1],
+    purpose: RamPurpose,
+) -> Option<Candidate> {
     let request = Request::new(
         ByteLength::new(PAGE),
         Alignment::new(PAGE).unwrap(),
         physical,
         None,
-        RamPurpose::Metadata,
+        purpose,
     )
     .unwrap();
     let mut lookup = source.lookup(request, None, observations).unwrap();
@@ -178,7 +189,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
 }
 
 impl Scratch {
-    pub(super) fn settle(&self) {
+    pub(super) fn settle(&self) -> (Allowance, RegionId, PhysicalRange) {
         let mut owner = self.0.borrow_mut();
         let allowance = owner.allowance.take().unwrap();
         let source = allowance.source();
@@ -240,12 +251,53 @@ impl Scratch {
             }),
         );
         receipt.acknowledge().unwrap();
+        let mut cell_spending = None;
+        let mut cell_closing = None;
+        unsafe {
+            CELL_SPEND.publish_initial(
+                &allowance,
+                ByteLength::new(PAGE),
+                Alignment::new(PAGE).unwrap(),
+                InitialPend {
+                    spending: &mut cell_spending,
+                    closing: &mut cell_closing,
+                },
+                Fast,
+            )
+        }
+        .unwrap();
+        let cell_spending = cell_spending.unwrap();
+        let copy = unsafe { super::copy::initialize() };
+        use super::copy::Scenario;
+        for (construction, scenario) in
+            PAYLOADS
+                .iter()
+                .zip([Scenario::Capabilities, Scenario::Bytes, Scenario::Close])
+        {
+            let payload =
+                candidate_for(source, physical, &mut observations, RamPurpose::Cell).unwrap();
+            let payload_id = cell_spending.reserve(payload, construction, Fast).unwrap();
+            cell_spending.issue(construction, Fast).unwrap();
+            unsafe { construction.take(&mut owner.allocation) }.unwrap();
+            let payload = owner.allocation.take().unwrap();
+            assert_eq!(payload.id(), payload_id);
+            let returned = unsafe { super::copy::check(copy, payload, cell_spending, scenario) };
+            assert_eq!(
+                returned,
+                Returned {
+                    allocation: payload_id,
+                    physical
+                }
+            );
+            assert!(candidate(source, physical, &mut observations).is_some());
+        }
+        cell_closing.unwrap().revoke().unwrap();
+        cell_spending.release().unwrap();
         owner.closing.take().unwrap().revoke().unwrap();
         spending.release().unwrap();
-        allowance.shut(Some(region), Fast).unwrap();
-        allowance.reclaim(Fast).ok().unwrap();
         write(
             "PASS boot-scratch runtime-stack=1 retired=1 returned=1 same-range=1 new-generation=1\n",
         );
+        (allowance, region, physical)
     }
 }
