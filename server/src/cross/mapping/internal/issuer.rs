@@ -57,7 +57,6 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        let permit = NestReserve::for_window(self.binding.id(), window);
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         self.plan_reserve_issuer(&mut plan)?;
@@ -65,9 +64,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             self.check(held)?;
-            self.binding
-                .owner()
-                .issue_root(held, self.binding.id(), receiver, permit)
+            NestReserve::publish(self.binding, held, receiver, window)
         })?
     }
 

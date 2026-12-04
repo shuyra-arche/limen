@@ -8,6 +8,7 @@ use crate::{
 };
 
 use super::{ContextRef, Error, NestId, SpanId};
+use crate::basis::pend::{BranchRevoker, DirectSlot};
 
 /// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
@@ -18,8 +19,16 @@ pub struct NestReserve {
 }
 
 impl NestReserve {
-    pub(crate) fn for_window(nest: NestId, window: NestRange) -> Self {
-        Self { nest, window }
+    pub(crate) fn publish(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static DirectSlot<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let nest = binding.id();
+        binding
+            .owner()
+            .issue_root(held, nest, receiver, Self { nest, window })
     }
 
     pub(crate) fn belongs_to(self, nest: NestId) -> bool {

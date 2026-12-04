@@ -1335,8 +1335,19 @@ pub fn check(boot: &mut Boot<'_>) {
     static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
         limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<32> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
     let (active, effects, error) = nest
         .publish(
+            destination,
             active,
             effects,
             &CLOSED_SOURCE,
@@ -1351,8 +1362,9 @@ pub fn check(boot: &mut Boot<'_>) {
     let value: u64;
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);
-    let (mut owner, bootstrap, _) = nest
+    let (mut owner, bootstrap, _, _object) = nest
         .publish(
+            destination,
             active,
             effects,
             &PROCESSOR_SOURCE,
@@ -1542,6 +1554,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
+    RESERVE_AUTHORITY.reclaim(original.pend_id(), Fast).unwrap();
 
     let (reissued, _) = owner
         .reserve_issuer()

@@ -63,6 +63,11 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
             .publish(&founding, offer, consents, &fund.retire, Fast)
             .unwrap();
         let (flat, retirement) = fund.retire.resume().unwrap().unwrap();
+        assert_eq!(
+            retirement.receiver().observe(),
+            Ok(None),
+            "empty recovery Flat {i} began with a disposition"
+        );
         founding.acknowledge(offer, ids).unwrap();
         let roles: [RecoveryHolding; ROLES] =
             core::array::from_fn(|idx| receivers[idx].read(ids[idx]).unwrap().unwrap().0);

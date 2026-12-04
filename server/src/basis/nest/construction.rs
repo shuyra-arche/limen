@@ -144,16 +144,63 @@ impl State {
             generation: Generation::next(self.generation).ok_or(Error::Exhausted)?,
         })
     }
+}
 
-    pub(crate) fn publish_nest(&mut self, id: NestId, domain: Option<NestRange>) {
-        self.generation = Some(id.generation);
-        self.record = Some(Record {
+/// Directory and prepaid successor supplied together by the actual publisher.
+#[derive(Clone, Copy)]
+pub struct NestDestination<'a> {
+    directory: Directory<'a>,
+    close: &'static NestClose,
+}
+
+impl<'a> NestDestination<'a> {
+    pub fn new(directory: Directory<'a>, close: &'static NestClose) -> Self {
+        Self { directory, close }
+    }
+
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.close.object.plan_publication(self.directory, plan);
+        plan.insert(&self.close.original)
+            .expect("original close position");
+    }
+
+    pub(super) fn publish_first<P: Copy + Send>(
+        self,
+        nest: &'static Nest,
+        held: &mut TurnAccess<'_>,
+        id: NestId,
+        domain: Option<NestRange>,
+        issue: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
+    ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
+        let close = self.close;
+        if held
+            .access(&close.original)
+            .expect("original close position")
+            .is_some()
+        {
+            return Err(Error::Busy);
+        }
+        let (object, (grant, revoker)) =
+            close
+                .object
+                .publish_with_receipt(self.directory, held, |held| {
+                    let first = issue(held)?;
+                    Ok::<_, Error>((NestOwner { nest, id, close }, first))
+                })?;
+        object.origin().attach_first(held, grant);
+        let state = held.access(&nest.state).expect("original Nest");
+        state.generation = Some(id.generation);
+        state.record = Some(Record {
             id,
             domain,
+            origin: object.origin(),
             phase: Phase::Open,
             recoverable_refs: 0,
-            origin: None,
         });
+        *held
+            .access(&close.original)
+            .expect("original close position") = Some(id);
+        Ok((object, grant, revoker))
     }
 }
 
@@ -163,35 +210,26 @@ impl Nest {
     pub(crate) fn plan_origin(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if let Some(origin) = self
             .state
-            .acquire(|state| state.record.as_ref().and_then(|r| r.origin))?
+            .acquire(|state| state.record.as_ref().map(|r| r.origin))?
         {
             origin.plan(plan);
         }
         Ok(())
     }
 
-    pub(crate) fn issue_root<P: Copy + Send>(
+    pub(super) fn issue_root<P: Copy + Send>(
         &self,
         held: &mut TurnAccess<'_>,
         id: NestId,
         receiver: &'static DirectSlot<P>,
         permit: P,
     ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        let record = held
+        let origin = held
             .access(&self.state)
             .expect("original Nest")
-            .record
-            .as_ref();
-        let origin = match record {
-            Some(record) if record.id == id => record.origin,
-            Some(_) => return Err(Error::Gone),
-            None => None, // The trusted constructor also publishes its private Nest in this Turn.
-        };
-        match origin {
-            Some(origin) => origin.issue(held, receiver, permit),
-            None => receiver.publish(held, permit),
-        }
-        .map_err(Error::Pend)
+            .record(id)?
+            .origin;
+        origin.issue(held, receiver, permit).map_err(Error::Pend)
     }
 
     /// Publish the logical address domain, its first management grant and
@@ -208,46 +246,21 @@ impl Nest {
         // direct management position and optional Pend pool.
         let mut space = TurnWorkspace::<8>::new();
         let mut plan = space.plan();
-        close.object.plan_publication(destination, &mut plan);
+        let destination = NestDestination::new(destination, close);
+        destination.plan(&mut plan);
         plan.insert(&self.state).expect("original Nest");
         receiver.plan_publication(&mut plan);
-        plan.insert(&close.original)
-            .expect("original close position");
         plan.acquire(mode, |held| {
-            if held
-                .access(&close.original)
-                .expect("prepaid close position")
-                .is_some()
-            {
-                return Err(Error::Busy);
-            }
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
                 .next_nest(self)?;
-            let (object, (management, revoker)) =
-                close
-                    .object
-                    .publish_with_receipt(destination, held, |held| {
-                        let first = receiver
-                            .publish(held, NestManagement(id))
-                            .map_err(Error::Pend)?;
-                        Ok::<_, Error>((
-                            NestOwner {
-                                nest: self,
-                                id,
-                                close,
-                            },
-                            first,
-                        ))
-                    })?;
-            object.origin().attach_first(held, management);
-            let state = held.access(&self.state).expect("original Nest");
-            state.publish_nest(id, Some(domain));
-            state.record_mut(id).expect("published Nest").origin = Some(object.origin());
-            *held
-                .access(&close.original)
-                .expect("preflighted close position") = Some(id);
+            let (object, management, revoker) =
+                destination.publish_first(self, held, id, Some(domain), |held| {
+                    receiver
+                        .publish(held, NestManagement(id))
+                        .map_err(Error::Pend)
+                })?;
             Ok(NestPublication {
                 id,
                 management,

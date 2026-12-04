@@ -5,10 +5,11 @@ use super::{
 };
 use crate::{
     basis::{
+        cage::Published,
         cell::table::CellPage,
         nest::{
-            ContextId, ContextPermit, ContextPublication, Error, Nest, NestLocator, NestManagement,
-            Phase, Qualification,
+            ContextId, ContextPermit, ContextPublication, Error, Nest, NestDestination,
+            NestLocator, NestManagement, NestOwner, Phase, Qualification,
         },
         pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess},
     },
@@ -60,20 +61,69 @@ impl<'c, 's> Custody<'c, 's> {
         })?
     }
 }
+#[derive(Clone, Copy)]
+enum Destination<'a> {
+    New(NestDestination<'a>),
+    Existing(HoldingAccess<NestManagement>),
+}
+struct AdmittedUsage {
+    context: ContextId,
+    position: Slot,
+    source: SourceUse,
+    permit: HoldingAccess<ContextPermit>,
+    revoker: BranchRevoker,
+    object: Option<Published<NestOwner>>,
+}
+
+impl AdmittedUsage {
+    fn custody<'c, 's, const E: usize>(
+        &self,
+        nest: &'static Nest,
+        root: Usage<'c, 's, CellPage>,
+        effects: &'static mut Effects<E>,
+    ) -> Custody<'c, 's> {
+        Custody::new(
+            NestLocator::new(nest, self.context.nest()),
+            self.context,
+            self.position,
+            Material {
+                root,
+                work: Work::with_effects(effects),
+                source: self.source,
+                retired: false,
+            },
+        )
+    }
+}
+
 impl Nest {
     /// Adopt the actual Usage. Rejection returns both original linear inputs.
     pub fn publish<'c, 's, const E: usize>(
         &'static self,
+        destination: NestDestination<'_>,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
         source: &'static Source,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
-        (Custody<'c, 's>, HoldingAccess<ContextPermit>, BranchRevoker),
+        (
+            Custody<'c, 's>,
+            HoldingAccess<ContextPermit>,
+            BranchRevoker,
+            Published<NestOwner>,
+        ),
         (Usage<'c, 's, CellPage>, &'static mut Effects<E>, Error),
     > {
-        self.adopt_usage(root, effects, source, initial, None, mode)
+        match self.admit_usage(&root, source, initial, Destination::New(destination), mode) {
+            Ok(admitted) => Ok((
+                admitted.custody(self, root, effects),
+                admitted.permit,
+                admitted.revoker,
+                admitted.object.expect("new Nest publication"),
+            )),
+            Err(error) => Err((root, effects, error)),
+        }
     }
     pub fn attach_local_root<'c, 's, const E: usize>(
         &'static self,
@@ -87,50 +137,54 @@ impl Nest {
         (Custody<'c, 's>, HoldingAccess<ContextPermit>, BranchRevoker),
         (Usage<'c, 's, CellPage>, &'static mut Effects<E>, Error),
     > {
-        self.adopt_usage(root, effects, source, initial, Some(management), mode)
+        match self.admit_usage(
+            &root,
+            source,
+            initial,
+            Destination::Existing(management),
+            mode,
+        ) {
+            Ok(admitted) => Ok((
+                admitted.custody(self, root, effects),
+                admitted.permit,
+                admitted.revoker,
+            )),
+            Err(error) => Err((root, effects, error)),
+        }
     }
-    fn adopt_usage<'c, 's, const E: usize>(
+    // Borrow the installed root for admission. Only its actual receiver moves the
+    // native material, after the protected publication has succeeded.
+    fn admit_usage(
         &'static self,
-        root: Usage<'c, 's, CellPage>,
-        effects: &'static mut Effects<E>,
+        root: &Usage<'_, '_, CellPage>,
         source: &'static Source,
         initial: ContextPublication,
-        management: Option<HoldingAccess<NestManagement>>,
+        destination: Destination<'_>,
         mode: TurnMode,
-    ) -> Result<
-        (Custody<'c, 's>, HoldingAccess<ContextPermit>, BranchRevoker),
-        (Usage<'c, 's, CellPage>, &'static mut Effects<E>, Error),
-    > {
+    ) -> Result<AdmittedUsage, Error> {
         let Some((_, native)) = root.installed() else {
-            return Err((root, effects, Error::State));
+            return Err(Error::State);
         };
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
-            return Err((root, effects, Error::Busy));
+            return Err(Error::Busy);
         }
         let mut space = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("Nest");
-        if let Err(e) = source.plan(&mut plan) {
-            return Err((root, effects, e));
-        }
-        if let Some(management) = management
-            && let Err(e) = management.plan(&mut plan)
-        {
-            return Err((root, effects, Error::Pend(e)));
+        source.plan(&mut plan)?;
+        match destination {
+            Destination::New(position) => position.plan(&mut plan),
+            Destination::Existing(management) => {
+                management.plan(&mut plan).map_err(Error::Pend)?;
+            }
         }
         initial.plan(&mut plan);
-        let result = plan
-            .acquire(mode, |held| {
-                let existing = management
-                    .map(|grant| {
-                        grant
-                            .resolve_distribution(held)
-                            .map(|g| g.id())
-                            .map_err(Error::Pend)
-                    })
-                    .transpose()?;
-                let state = held.access(&self.state).expect("Nest");
-                let nest = if let Some(nest) = existing {
+        plan.acquire(mode, |held| {
+            let nest = match destination {
+                Destination::New(_) => held.access(&self.state).expect("Nest").next_nest(self)?,
+                Destination::Existing(grant) => {
+                    let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
+                    let state = held.access(&self.state).expect("Nest");
                     let record = state.record(nest)?;
                     if record.phase != Phase::Open {
                         return Err(Error::Shut);
@@ -139,45 +193,39 @@ impl Nest {
                         return Err(Error::Scope);
                     }
                     nest
-                } else {
-                    state.next_nest(self)?
-                };
-                let context = state.next_context(nest)?;
-                let association = state.prepare_association()?;
-                let original = source.prepare(held, context)?;
-                let (permit, revoker) =
-                    initial.publish(self, held, ContextPermit::fixed_management(context))?;
-                original.publish(held);
-                original.install(held, native);
-                let state = held.access(&self.state).expect("Nest");
-                if existing.is_none() {
-                    state.publish_nest(nest, None)
                 }
-                let position = Slot::new(0).expect("local custody");
-                state.publish_context(context, position);
-                state.attach_association(association, original.id, None);
-                Ok((context, position, original, permit, revoker))
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        match result {
-            Err(error) => Err((root, effects, error)),
-            Ok((context, position, source, permit, revoker)) => Ok((
-                Custody::new(
-                    NestLocator::new(self, context.nest()),
-                    context,
-                    position,
-                    Material {
-                        root,
-                        work: Work::with_effects(effects),
-                        source,
-                        retired: false,
-                    },
-                ),
+            };
+            let state = held.access(&self.state).expect("Nest");
+            let context = state.next_context(nest)?;
+            let association = state.prepare_association()?;
+            let original = source.prepare(held, context)?;
+            let role = ContextPermit::fixed_management(context);
+            let (permit, revoker, object) = match destination {
+                Destination::New(position) => {
+                    let (object, grant, revoker) =
+                        initial.publish_first(self, position, held, role)?;
+                    (grant, revoker, Some(object))
+                }
+                Destination::Existing(_) => {
+                    let (grant, revoker) = initial.publish(self, held, role)?;
+                    (grant, revoker, None)
+                }
+            };
+            original.publish(held);
+            original.install(held, native);
+            let state = held.access(&self.state).expect("Nest");
+            let position = Slot::new(0).expect("local custody");
+            state.publish_context(context, position);
+            state.attach_association(association, original.id, None);
+            Ok(AdmittedUsage {
+                context,
+                position,
+                source: original,
                 permit,
                 revoker,
-            )),
-        }
+                object,
+            })
+        })?
     }
 }
 

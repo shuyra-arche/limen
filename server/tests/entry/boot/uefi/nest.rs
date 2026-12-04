@@ -623,8 +623,19 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
         limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
     let (mut prepared, effects, failure) = nest()
         .publish(
+            destination,
             prepared,
             effects,
             &PROCESSOR_SOURCE,
@@ -638,8 +649,9 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let (mut owner, pager, _) = nest()
+    let (mut owner, pager, _, _object) = nest()
         .publish(
+            destination,
             prepared,
             effects,
             &PROCESSOR_SOURCE,

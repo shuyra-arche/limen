@@ -310,35 +310,45 @@ pub(super) fn start(
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<3> =
         limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let (bound, effects, error) = nest
-        .attach_local_root(
-            management,
-            bound,
-            effects,
+    static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
+    CLOSED_QUALIFICATION.close().unwrap();
+    // Reuse one rejected material position on the peer's resident dispatcher.
+    // Each failure must leave both the installed tree and its effect supply intact.
+    let (mut bound, mut effects) = (bound, effects);
+    for (source, receiver, close, expected) in [
+        (
             &PROCESSOR_SOURCE,
-            ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
-            Fast,
-        )
-        .err()
-        .expect("occupied first receiver rejects adoption");
-    assert_eq!(error, nest::Error::Pend(pend::Error::Installed));
-    assert_eq!(Context::current(), installed);
-    assert_eq!(nest.observe(next), Ok(domain));
-    assert_eq!(INITIAL_CLOSE.original(), Ok(None));
-    let (bound, effects, error) = nest
-        .attach_local_root(
-            management,
-            bound,
-            effects,
+            &OCCUPIED,
+            &INITIAL_CLOSE,
+            nest::Error::Pend(pend::Error::Installed),
+        ),
+        (
             &PROCESSOR_SOURCE,
-            ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
-            Fast,
-        )
-        .err()
-        .expect("occupied close position rejects adoption");
-    assert_eq!(error, nest::Error::Busy);
-    assert_eq!(Context::current(), installed);
-    assert_eq!(nest.observe(next), Ok(domain));
+            &INITIAL,
+            &OCCUPIED_CLOSE,
+            nest::Error::Busy,
+        ),
+        (&CLOSED_SOURCE, &INITIAL, &INITIAL_CLOSE, nest::Error::Shut),
+    ] {
+        let failure = nest
+            .attach_local_root(
+                management,
+                bound,
+                effects,
+                source,
+                ContextPublication::new(receiver, close),
+                Fast,
+            )
+            .err()
+            .expect("reject conflicting adoption");
+        (bound, effects) = (failure.0, failure.1);
+        assert_eq!(failure.2, expected);
+        assert_eq!(Context::current(), installed);
+        assert_eq!(nest.observe(next), Ok(domain));
+        assert_eq!(INITIAL_CLOSE.original(), Ok(None));
+    }
     existing.release().unwrap();
     assert_eq!(
         OCCUPIED_CLOSE.acknowledge(nest, empty, Fast),
@@ -351,25 +361,6 @@ pub(super) fn start(
         OCCUPIED_CLOSE.shut(nest, empty, Fast),
         Err(nest::Error::Gone)
     );
-
-    static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
-    CLOSED_QUALIFICATION.close().unwrap();
-    let (bound, effects, error) = nest
-        .attach_local_root(
-            management,
-            bound,
-            effects,
-            &CLOSED_SOURCE,
-            ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
-            Fast,
-        )
-        .err()
-        .expect("closed qualification rejects adoption");
-    assert_eq!(error, nest::Error::Shut);
-    assert_eq!(Context::current(), installed);
-    assert_eq!(INITIAL_CLOSE.original(), Ok(None));
 
     let (owner, initial, _) = nest
         .attach_local_root(

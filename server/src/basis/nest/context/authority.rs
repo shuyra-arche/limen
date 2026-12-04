@@ -148,6 +148,40 @@ impl ContextPublication {
         held: &mut TurnAccess<'_>,
         permit: ContextPermit,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        self.install(held, permit, |held| {
+            nest.issue_root(held, permit.id.nest(), self.receiver, permit)
+        })
+    }
+
+    pub(crate) fn publish_first(
+        &self,
+        nest: &'static Nest,
+        destination: super::super::NestDestination<'_>,
+        held: &mut TurnAccess<'_>,
+        permit: ContextPermit,
+    ) -> Result<
+        (
+            crate::basis::cage::Published<super::super::NestOwner>,
+            HoldingAccess<ContextPermit>,
+            BranchRevoker,
+        ),
+        Error,
+    > {
+        destination.publish_first(nest, held, permit.id.nest(), None, |held| {
+            self.install(held, permit, |held| {
+                self.receiver.publish(held, permit).map_err(Error::Pend)
+            })
+        })
+    }
+
+    fn install(
+        &self,
+        held: &mut TurnAccess<'_>,
+        permit: ContextPermit,
+        issue: impl FnOnce(
+            &mut TurnAccess<'_>,
+        ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error>,
+    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         if held
             .access(&self.close.0)
             .expect("original Context close position")
@@ -155,7 +189,7 @@ impl ContextPublication {
         {
             return Err(Error::Busy);
         }
-        let grant = nest.issue_root(held, permit.id.nest(), self.receiver, permit)?;
+        let grant = issue(held)?;
         *held
             .access(&self.close.0)
             .expect("original Context close position") = Some(permit.id);
