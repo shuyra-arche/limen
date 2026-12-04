@@ -12,6 +12,18 @@ use crate::{
 use super::execution::{Current, UnitPool};
 use crate::basis::{cage::CageBinding, unit::UnitId};
 
+#[cfg(limen_target)]
+impl crate::entry::boot::RootCageSeed {
+    /// Establish the trusted image's root in its prepaid namespace. Failed
+    /// admission returns the same unspent seed for use after recovery.
+    pub fn publish(
+        self,
+        storage: &'static cage::CageStorage,
+    ) -> Result<CageOwner, (Self, cage::Error)> {
+        storage.create().map_err(|error| (self, error))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
     Protection,

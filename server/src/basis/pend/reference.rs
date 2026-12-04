@@ -61,7 +61,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
-        self.pend.branch().plan_chain(plan)
+        self.pend.plan_chain(plan)
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -74,7 +74,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
 
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
-        self.pend.branch().check_chain(held)?;
+        self.pend.check_chain(held)?;
         self.pend.ledger::<Permit>(held)?.resolve()
     }
 }
@@ -104,17 +104,15 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         // the next inspection. No operation is authorized by these samples.
         let mut current = self.0;
         for level in 0..self.0.depth {
-            match current.storage.grant_parent(current.generation, level == 0) {
-                Ok(Some(parent)) => current = parent.0,
-                Ok(None) if level + 1 == self.0.depth => {
-                    return match current.storage.origin(current.generation) {
-                        Ok(Some(origin)) => origin.usable(),
-                        Ok(None) => Ok(true),
-                        Err(Error::Receiver) => Ok(false),
-                        Err(error) => Err(error),
-                    };
-                }
-                Ok(None) => return Err(Error::Protection),
+            let probe = super::record::Probe::Grant {
+                require_holding: level == 0,
+            };
+            let root = level + 1 == self.0.depth;
+            match current.storage.ancestry(current.generation, probe) {
+                Ok(super::branch::Ancestry::Derived(parent)) if !root => current = parent.branch,
+                Ok(super::branch::Ancestry::Origin(origin)) if root => return origin.usable(),
+                Ok(super::branch::Ancestry::Private) if root => return Ok(true),
+                Ok(_) => return Err(Error::Protection),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -136,7 +134,7 @@ const REFERENCE_LIMIT: usize = 64;
 
 impl PendLocator {
     pub(super) fn check_retain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.branch().get(held)?;
+        self.get(held)?;
         if self.storage.references().load(Ordering::Relaxed) == REFERENCE_LIMIT {
             return Err(Error::References);
         }

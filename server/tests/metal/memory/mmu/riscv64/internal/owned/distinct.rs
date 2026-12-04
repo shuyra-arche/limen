@@ -440,7 +440,7 @@ pub(super) fn close() {
         MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
     let offered = unsafe {
-        owner.share_installed_context::<3, 2, { 3 + 3 * (4 + 2 * 4) }>(
+        owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
             owner.prepare_shared_offer::<3, 2>().unwrap(),
             processor,
             &mut *(&raw mut OFFER),
@@ -529,7 +529,7 @@ pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>)
     };
     let view = DATA.map(owner, cell, ADDRESS);
     let offered = unsafe {
-        owner.share_installed_context::<3, 2, { 3 + 3 * (4 + 2 * 4) }>(
+        owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
             owner.prepare_shared_offer::<3, 2>().unwrap(),
             smp::peer(),
             &mut *(&raw mut PEER),

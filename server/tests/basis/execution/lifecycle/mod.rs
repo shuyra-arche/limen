@@ -75,6 +75,7 @@ static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 static FIRST_STACK: AtomicUsize = AtomicUsize::new(0);
 static SECOND_STACK: AtomicUsize = AtomicUsize::new(0);
+static ROOT_SPACE: CageStorage = CageStorage::new();
 static PEND_SPACE: CageStorage = CageStorage::new();
 
 fn execution() -> &'static Resident {
@@ -291,6 +292,15 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Err(Error::Unsupported)
     );
     let empty = PEND_SPACE.create().unwrap();
+    let seed = boot.take_root_cage_seed().expect("original root Cage seed");
+    assert!(boot.take_root_cage_seed().is_none());
+    let Err((seed, cage::Error::Installed)) = seed.publish(&PEND_SPACE) else {
+        panic!("occupied namespace consumed the founding seed");
+    };
+    let root = seed
+        .publish(&ROOT_SPACE)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let old = empty.reference();
     assert_eq!(old.counts(), Ok((0, 0)));
     empty.begin_close().unwrap();
@@ -391,6 +401,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     interrupt::install(&boot);
 
     let initial = Initial {
+        root,
         scratch,
         major_stack,
         a,
@@ -407,6 +418,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
 }
 
 struct Initial {
+    root: CageOwner,
     scratch: &'static retirement::Scratch,
     major_stack: Range<usize>,
     a: UnitId,
@@ -424,7 +436,7 @@ fn schedule(initial: &'static Initial) -> ! {
     assert!(!initial.major_stack.contains(&address));
     let (allowance, region, physical) = initial.scratch.settle();
     run_lifecycle(execution, initial);
-    memory_waits::check(execution, &allowance, physical);
+    memory_waits::check(execution, &allowance, physical, &initial.root);
     allowance.shut(Some(region), Fast).unwrap();
     allowance.reclaim(Fast).ok().unwrap();
     (initial.complete)()

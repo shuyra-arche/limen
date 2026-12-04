@@ -5,7 +5,7 @@ use super::{
     State, TurnLock, TurnMode, TurnWorkspace,
 };
 use crate::{
-    basis::cage::{CageOwner, ObjectSlot, Published, ReturnedObject},
+    basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
     metal::sync::treaty::TurnAccess,
 };
 use core::ptr;
@@ -97,14 +97,13 @@ impl FlatSlot {
 
     pub fn publish_in(
         &'static self,
-        home: &CageOwner,
+        home: Directory<'_>,
         position: &'static FlatObjectSlot,
         pages: PageCount,
         granule: PageSize,
         mode: TurnMode,
     ) -> Result<(Flat, FlatIssuer, Published<FlatObject>), Error> {
-        let home = home.reference();
-        let mut work = TurnWorkspace::<6>::new();
+        let mut work = TurnWorkspace::<7>::new();
         let mut plan = work.plan();
         position.object.plan_publication(home, &mut plan);
         plan.insert(&self.state).expect("original Flat slot");

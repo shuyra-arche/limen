@@ -1,6 +1,6 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
-use limen_server::cross::mapping::internal::{Custody, RootCustody, Use};
+use limen_server::cross::mapping::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ProjectionStorage;
@@ -130,7 +130,7 @@ static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 const SHARE_VIEWS: usize = 3;
-const SHARE_TURNS: usize = 3 + SHARE_VIEWS * (4 + 2 * 4);
+const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();

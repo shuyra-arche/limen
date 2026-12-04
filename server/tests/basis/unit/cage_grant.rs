@@ -80,7 +80,10 @@ pub(super) fn check() {
     let resident = execution();
     let units = &resident.units;
     let home = HOME.create().unwrap();
-    let owner = home.publish_cage(&SPACE, &OBJECT, Fast).unwrap();
+    let owner = home
+        .directory()
+        .publish_cage(&SPACE, &OBJECT, Fast)
+        .unwrap();
     let space = owner.reference().unwrap();
     let roots = ROOTS
         .each_ref()

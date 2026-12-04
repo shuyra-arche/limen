@@ -309,7 +309,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 
     pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.0.check_holding(held)?;
-        self.0.pend.branch().check_ancestry(held, true)?;
+        self.0.pend.check_ancestry(held, true)?;
         self.0.pend.ledger::<Permit>(held)?.resolve()?;
         let slot = self.0.slot;
         slot.storage.check_distribution(held, slot.epoch)
@@ -388,7 +388,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         target: UseTarget,
     ) -> Result<super::branch::PreparedUse, Error> {
         self.resolve(held)?;
-        self.0.pend.branch().prepare_use(held, target)
+        self.0.pend.prepare_use(held, target)
     }
 
     pub(crate) fn prepare_use_after(
@@ -398,10 +398,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         earlier: usize,
     ) -> Result<super::branch::PreparedUse, Error> {
         self.resolve(held)?;
-        self.0
-            .pend
-            .branch()
-            .prepare_use_after(held, target, earlier)
+        self.0.pend.prepare_use_after(held, target, earlier)
     }
 
     pub(crate) fn register_use(
@@ -410,11 +407,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         target: UseTarget,
     ) -> Result<Registration, Error> {
         self.resolve(held)?;
-        Ok(self
-            .0
-            .pend
-            .branch()
-            .prepare_use(held, target)?
-            .publish(held))
+        Ok(self.0.pend.prepare_use(held, target)?.publish(held))
     }
 }

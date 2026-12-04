@@ -1,5 +1,5 @@
 //! Stable authorization roots supplied by a publishing Cage object.
-use super::branch::BranchLocator;
+use super::record::PendLocator;
 use super::{BranchRevoker, DirectSlot, Error, HoldingAccess, Sweep, SweepProgress};
 use crate::metal::{
     identity::treaty::Generation,
@@ -18,7 +18,7 @@ enum Phase {
 struct State {
     generation: Option<Generation>,
     phase: Phase,
-    roots: [Option<BranchLocator>; 4],
+    roots: [Option<PendLocator>; 4],
     retained: usize,
     next: usize,
 }
@@ -101,6 +101,13 @@ impl Origin {
         }
     }
 
+    pub(in crate::basis) fn check_distribution(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        self.check(held, true)
+    }
+
     pub(super) fn usable(self) -> Result<bool, Error> {
         Ok(self.storage.0.acquire(|s| {
             s.generation == Some(self.generation) && matches!(s.phase, Phase::Open | Phase::Sealed)
@@ -122,7 +129,7 @@ impl Origin {
             .ok_or(Error::Capacity)?;
         let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
         let result = receiver.publish(held, permit)?;
-        let root = result.0.0.pend.branch();
+        let root = result.0.0.pend;
         root.get(held).expect("published root").attach_origin(self);
         let state = self.state(held).expect("protected Origin");
         state.roots[position] = Some(root);
@@ -160,7 +167,7 @@ impl Origin {
         self.state(held).map(|_| ())
     }
 
-    pub(super) fn release_root(self, held: &mut TurnAccess<'_>, root: BranchLocator) {
+    pub(super) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
         let s = self.state(held).expect("protected Origin");
         if let Some(entry) = s.roots.iter_mut().find(|e| **e == Some(root)) {
             *entry = None;

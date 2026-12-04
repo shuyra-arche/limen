@@ -37,7 +37,7 @@ const CHILDREN: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(super) struct Parent {
-    branch: BranchLocator,
+    pub(super) branch: PendLocator,
     indexed: bool,
 }
 
@@ -45,7 +45,7 @@ impl Parent {
     pub(super) fn check_reclaim(
         self,
         held: &mut TurnAccess<'_>,
-        target: BranchLocator,
+        target: PendLocator,
     ) -> Result<(), Error> {
         let parent = self.branch.get(held)?;
         if parent.retained_children == 0 || parent.children.has(target) != self.indexed {
@@ -54,7 +54,7 @@ impl Parent {
         Ok(())
     }
 
-    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: BranchLocator) {
+    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
         let parent = self.branch.get(held).expect("checked parent");
         if self.indexed {
             assert!(parent.children.remove(target));
@@ -64,7 +64,7 @@ impl Parent {
 }
 
 #[derive(Clone, Copy)]
-enum Ancestry {
+pub(super) enum Ancestry {
     Private,
     Origin(super::Origin),
     Derived(Parent),
@@ -72,9 +72,9 @@ enum Ancestry {
 
 pub(super) struct Branch {
     admission: Admission,
-    ancestry: Ancestry,
+    pub(super) ancestry: Ancestry,
     retained_children: usize,
-    children: Index<BranchLocator, CHILDREN>,
+    children: Index<PendLocator, CHILDREN>,
     child_after: u64,
     uses: Index<UseTarget, 4>,
     use_after: u64,
@@ -97,7 +97,7 @@ impl Branch {
         self.admission.check_open()
     }
 
-    pub(super) fn with_parent(parent: Option<BranchLocator>) -> Self {
+    pub(super) fn with_parent(parent: Option<PendLocator>) -> Self {
         Self {
             ancestry: parent.map_or(Ancestry::Private, |branch| {
                 Ancestry::Derived(Parent {
@@ -109,12 +109,12 @@ impl Branch {
         }
     }
 
-    pub(super) fn parent(&self) -> Option<BranchLocator> {
+    pub(super) fn parent(&self) -> Option<PendLocator> {
         self.retirement_parent().map(|parent| parent.branch)
     }
 
     pub(super) fn depth(&self) -> u8 {
-        self.parent().map_or(1, |parent| parent.depth() + 1)
+        self.parent().map_or(1, |parent| parent.depth + 1)
     }
 
     pub(super) fn can_reclaim(&self) -> bool {
@@ -140,7 +140,7 @@ impl Branch {
         self.ancestry = Ancestry::Origin(origin);
     }
 
-    pub(super) fn detached_parent(&self) -> Option<BranchLocator> {
+    pub(super) fn detached_parent(&self) -> Option<PendLocator> {
         let parent = self.retirement_parent()?;
         (!parent.indexed).then_some(parent.branch)
     }
@@ -156,42 +156,29 @@ impl Branch {
     }
 }
 
-/// The record's branch projected from the same generation-checked anchor.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct BranchLocator(pub(super) PendLocator);
-
-impl BranchLocator {
-    pub(super) fn id(self) -> PendId {
-        self.0.id()
-    }
-
-    fn depth(self) -> u8 {
-        self.0.depth
-    }
-
-    pub(super) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.0.plan(plan);
-    }
-
+impl PendLocator {
     pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Branch, Error> {
-        self.0.storage.branch(held, self.0.generation)
+        self.storage.branch(held, self.generation)
     }
 
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         let mut current = self;
-        for _ in 1..self.depth() {
+        for level in 1..=self.depth {
             current.plan(plan);
-            current = current
-                .0
+            match current
                 .storage
-                .parent(current.0.generation)?
-                .ok_or(Error::Receiver)?;
+                .ancestry(current.generation, super::record::Probe::Topology)?
+            {
+                Ancestry::Derived(parent) if level < self.depth => current = parent.branch,
+                Ancestry::Origin(origin) if level == self.depth => {
+                    origin.plan(plan);
+                    return Ok(());
+                }
+                Ancestry::Private if level == self.depth => return Ok(()),
+                _ => return Err(Error::Receiver),
+            }
         }
-        current.plan(plan);
-        if let Some(origin) = current.0.storage.origin(current.0.generation)? {
-            origin.plan(plan);
-        }
-        Ok(())
+        Err(Error::Receiver)
     }
 
     pub(super) fn check_chain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -210,7 +197,7 @@ impl BranchLocator {
     ) -> Result<Option<super::Origin>, Error> {
         let mut origin = None;
         let mut current = Some(self);
-        for _ in 0..self.depth() {
+        for _ in 0..self.depth {
             let branch = current.ok_or(Error::Receiver)?.get(held)?;
             branch.check_open()?;
             origin = branch.origin();
@@ -234,19 +221,19 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     narrowed: Permit,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
     source.check_distribution(held)?;
-    let parent = source.0.pend.branch();
-    if usize::from(parent.depth()) == MAX_DEPTH {
+    let parent = source.0.pend;
+    if usize::from(parent.depth) == MAX_DEPTH {
         return Err(Error::Capacity);
     }
     let index = parent.get(held)?.children.prepare()?;
     let child = storage.publish_record(held, narrowed, Some(parent))?;
     let original = parent.get(held).expect("checked parent");
-    original.children.insert(index, child.branch());
+    original.children.insert(index, child);
     original.retained_children += 1;
     Ok((
         receiver.install(held, HeldPend(child)),
         BranchRevoker {
-            target: child.branch(),
+            target: child,
             authority: parent,
         },
     ))
@@ -254,14 +241,14 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
 
 /// The target and the branch that qualifies the original revoker.
 pub struct BranchRevoker {
-    target: BranchLocator,
-    authority: BranchLocator,
+    target: PendLocator,
+    authority: PendLocator,
 }
 
 /// Exact locator for an admitted revocation. Recovered from the original
 /// branch record, it can advance settlement without fresh revoke authority.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct Sweep(pub(super) BranchLocator);
+pub struct Sweep(pub(super) PendLocator);
 
 impl core::fmt::Debug for Sweep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -276,7 +263,7 @@ impl Sweep {
 }
 
 impl BranchRevoker {
-    pub(super) fn issued(target: BranchLocator) -> Self {
+    pub(super) fn issued(target: PendLocator) -> Self {
         Self {
             target,
             authority: target,
@@ -288,7 +275,7 @@ impl BranchRevoker {
     }
 
     pub fn revoke(&self) -> Result<Sweep, Error> {
-        if self.target.0.storage.is_shut(self.target.0.generation)? {
+        if self.target.storage.is_shut(self.target.generation)? {
             return Ok(Sweep(self.target));
         }
         let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();

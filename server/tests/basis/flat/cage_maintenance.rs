@@ -21,6 +21,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let child_slot = Box::leak(Box::new(crate::basis::cage::ObjectSlot::new()));
     let child_object = home
+        .directory()
         .publish_cage(Box::leak(Box::new(CageStorage::new())), child_slot, mode)
         .unwrap();
     let position = Box::leak(Box::new(FlatObjectSlot::new()));
@@ -34,7 +35,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
                 crate::metal::processor::executor::local::supply::<5>();
                 assert!(matches!(
                     candidate.publish_in(
-                        home,
+                        home.directory(),
                         prepaid,
                         PageCount::new(2),
                         PageSize::new(4096).unwrap(),
@@ -50,7 +51,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     });
     let (flat, issuer, published) = slot
         .publish_in(
-            &home,
+            home.directory(),
             position,
             PageCount::new(2),
             PageSize::new(4096).unwrap(),

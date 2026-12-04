@@ -16,7 +16,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Branch, BranchLocator},
+    branch::{Ancestry, Branch},
     holding::{HoldingPosition, PositionAccess},
     reference::RecordObservation,
 };
@@ -132,10 +132,6 @@ impl PendLocator {
         self.storage.plan(plan);
     }
 
-    pub(super) fn branch(self) -> BranchLocator {
-        BranchLocator(self)
-    }
-
     pub(super) fn consume(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.storage.consume(held, self.generation)
     }
@@ -155,6 +151,11 @@ impl PendLocator {
     }
 }
 
+pub(super) enum Probe {
+    Topology,
+    Grant { require_holding: bool },
+}
+
 /// A resident Pend can settle its holding without knowing the resource domain.
 pub(super) trait PendStorage: Any + Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
@@ -164,15 +165,7 @@ pub(super) trait PendStorage: Any + Sync {
         generation: Generation,
     ) -> Result<&'a mut Branch, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
-    fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error>;
-
-    fn origin(&self, generation: Generation) -> Result<Option<super::Origin>, Error>;
-
-    fn grant_parent(
-        &self,
-        generation: Generation,
-        leaf: bool,
-    ) -> Result<Option<BranchLocator>, Error>;
+    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error>;
     fn references(&self) -> &AtomicUsize;
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
     fn consume(&self, held: &mut TurnAccess<'_>, generation: Generation) -> Result<(), Error>;
@@ -208,32 +201,16 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         })?
     }
 
-    fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error> {
-        self.state.acquire(|slot| {
-            slot.pend(generation)?;
-            Ok(slot.branch.parent())
-        })?
-    }
-
-    fn origin(&self, generation: Generation) -> Result<Option<super::Origin>, Error> {
-        self.state.acquire(|slot| {
-            slot.pend(generation)?;
-            Ok(slot.branch.origin())
-        })?
-    }
-
-    fn grant_parent(
-        &self,
-        generation: Generation,
-        leaf: bool,
-    ) -> Result<Option<BranchLocator>, Error> {
+    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error> {
         self.state.acquire(|slot| {
             let ledger = slot.pend(generation)?;
-            slot.branch.check_open()?;
-            if leaf && !ledger.is_held() {
-                return Err(Error::Exhausted);
+            if let Probe::Grant { require_holding } = probe {
+                slot.branch.check_open()?;
+                if require_holding && !ledger.is_held() {
+                    return Err(Error::Exhausted);
+                }
             }
-            Ok(slot.branch.parent())
+            Ok(slot.branch.ancestry)
         })?
     }
 
@@ -466,7 +443,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: Permit,
-        parent: Option<BranchLocator>,
+        parent: Option<PendLocator>,
     ) -> Result<PendLocator, Error>
     where
         Permit: Send,
@@ -581,7 +558,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     fn reclaim_generation(
         &'static self,
         generation: Generation,
-        parent: Option<BranchLocator>,
+        parent: Option<PendLocator>,
         mode: TurnMode,
     ) -> Result<(), Error>
     where
@@ -590,7 +567,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
-        if let Some(origin) = self.origin(generation)? {
+        if let Ancestry::Origin(origin) = self.ancestry(generation, Probe::Topology)? {
             origin.plan(&mut plan);
         }
         if let Some(pool) = self.pool {
@@ -606,7 +583,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         &'static self,
         held: &mut TurnAccess<'_>,
         generation: Generation,
-        parent: Option<BranchLocator>,
+        parent: Option<PendLocator>,
     ) -> Result<(), Error>
     where
         Permit: Send,
@@ -620,8 +597,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             storage: self,
             generation,
             depth: state.branch.depth(),
-        }
-        .branch();
+        };
         let origin = state.branch.origin();
         let parent = state.branch.retirement_parent();
         if let Some(origin) = origin {
@@ -692,7 +668,7 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let root = self.publish_record(held, permit, None)?;
         let holding = receiver.install(held, super::holding::HeldPend(root));
-        Ok((holding, BranchRevoker::issued(root.branch())))
+        Ok((holding, BranchRevoker::issued(root)))
     }
 }
 
@@ -715,7 +691,7 @@ impl<Permit: Copy> DirectSlot<Permit> {
         let receiver = PositionRef::new(self, None, 0).prepare(held)?;
         let target = self.publish_record(held, permit, None)?;
         let holding = receiver.install(held, HeldPend(target));
-        Ok((holding, BranchRevoker::issued(target.branch())))
+        Ok((holding, BranchRevoker::issued(target)))
     }
 
     pub(crate) fn derive(
@@ -754,14 +730,11 @@ impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Place
             if state.ledger.get().is_none() || state.branch.check_open().is_ok() {
                 return Ok(None);
             }
-            Ok(Some(Sweep(
-                PendLocator {
-                    storage: self,
-                    generation,
-                    depth: state.branch.depth(),
-                }
-                .branch(),
-            )))
+            Ok(Some(Sweep(PendLocator {
+                storage: self,
+                generation,
+                depth: state.branch.depth(),
+            })))
         })?
     }
 }

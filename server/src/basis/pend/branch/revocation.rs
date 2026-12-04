@@ -7,7 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Admission, Branch, BranchLocator, Error, MAX_DEPTH, Sweep, index};
+use super::{Admission, Branch, Error, MAX_DEPTH, PendLocator, Sweep, index};
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -58,13 +58,13 @@ impl UseTarget {
 /// do not retain another edge or advance discovery.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registration {
-    branch: BranchLocator,
+    branch: PendLocator,
     ordinal: u64,
     target: UseTarget,
 }
 
 pub(crate) struct PreparedUse {
-    branch: BranchLocator,
+    branch: PendLocator,
     position: index::Position,
     target: UseTarget,
 }
@@ -161,7 +161,7 @@ impl Registration {
     }
 }
 
-impl BranchLocator {
+impl PendLocator {
     pub(in crate::basis::pend) fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,
@@ -224,9 +224,9 @@ impl Schedule {
 }
 
 enum Candidate {
-    Child(index::Edge<BranchLocator>),
+    Child(index::Edge<PendLocator>),
     Use(index::Edge<UseTarget>),
-    Transferred(index::Edge<BranchLocator>),
+    Transferred(index::Edge<PendLocator>),
     Idle,
     Settled,
 }
@@ -296,7 +296,7 @@ impl Sweep {
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
         let root = self.0;
         let mut target = root;
-        let mut via: Option<(BranchLocator, index::Edge<BranchLocator>)> = None;
+        let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
         for _ in 0..MAX_DEPTH {
             let mut work = TurnWorkspace::<3>::new();
             let mut plan = work.plan();

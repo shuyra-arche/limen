@@ -135,9 +135,15 @@ impl<T: Send + 'static> ReturnedObject<T> {
         self.slot.plan(&mut plan);
         self.origin.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !matches!(held.access(&self.slot.custody), Some(Custody::Returned(key, None)) if *key == self.origin) { return Err(Error::Gone); }
+            let custody = held.access(&self.slot.custody).ok_or(Error::Protection)?;
+            if !matches!(custody, Custody::Returned(key, None) if *key == self.origin) {
+                return Err(Error::Gone);
+            }
             self.origin.retire(held)?;
-            *held.access(&self.slot.custody).expect("protected return position") = Custody::Vacant;
+            let custody = held
+                .access(&self.slot.custody)
+                .expect("protected return position");
+            *custody = Custody::Vacant;
             Ok(())
         })?
     }
@@ -163,13 +169,56 @@ impl<T> ObjectSlot<T> {
     }
 }
 
+/// A freshly constructed private Cage. Its sole owner must choose between
+/// keeping private management and moving it into an open directory.
+#[must_use]
+pub struct PrivateCage(pub(super) CageOwner);
+
+impl PrivateCage {
+    pub fn id(&self) -> super::CageId {
+        self.0.reference().id()
+    }
+    pub fn into_owner(self) -> CageOwner {
+        self.0
+    }
+}
+
+/// A publication position borrowed from the real private owner or the manager
+/// of its currently resident object. A CageRef alone cannot publish objects.
+#[derive(Clone, Copy)]
+pub struct Directory<'owner> {
+    home: CageRef,
+    authority: Option<&'owner Origin>,
+}
+
+impl CageOwner {
+    pub fn directory(&self) -> Directory<'_> {
+        Directory {
+            home: self.reference(),
+            authority: None,
+        }
+    }
+}
+
+impl Published<CageOwner> {
+    pub fn directory(&self) -> Result<Directory<'_>, Error> {
+        Ok(Directory {
+            home: self.reference()?,
+            authority: Some(&self.origin),
+        })
+    }
+}
+
 impl<T: Send + 'static> ObjectSlot<T> {
     pub(in crate::basis) fn plan_publication(
         &'static self,
-        home: CageRef,
+        destination: Directory<'_>,
         plan: &mut TurnPlan<'_, '_>,
     ) {
-        home.plan(plan);
+        destination.home.plan(plan);
+        if let Some(authority) = destination.authority {
+            authority.plan(plan);
+        }
         self.plan(plan);
         self.origin.plan(plan);
     }
@@ -178,10 +227,14 @@ impl<T: Send + 'static> ObjectSlot<T> {
     /// consumes its private material. The commit keeps the same protection.
     pub(in crate::basis) fn publish_with<E: From<Error>>(
         &'static self,
-        home: CageRef,
+        destination: Directory<'_>,
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, E>,
     ) -> Result<Published<T>, E> {
+        if let Some(authority) = destination.authority {
+            authority.check_distribution(held).map_err(Error::from)?;
+        }
+        let home = destination.home;
         let directory = home.locked(held)?;
         directory.check_open()?;
         let index = directory
@@ -239,28 +292,55 @@ impl Entry {
     }
 }
 
-impl CageOwner {
+impl Directory<'_> {
+    /// Transfer an already constructed private child. A rejected or contended
+    /// publication returns the original child with the same identity.
+    pub fn publish_private(
+        self,
+        child: PrivateCage,
+        slot: &'static ObjectSlot<CageOwner>,
+        mode: TurnMode,
+    ) -> Result<Published<CageOwner>, (PrivateCage, Error)> {
+        let reference = child.0.reference();
+        let mut child = Some(child);
+        let mut work = TurnWorkspace::<5>::new();
+        let mut plan = work.plan();
+        reference.plan(&mut plan);
+        slot.plan_publication(self, &mut plan);
+        let result = plan.acquire(mode, |held| {
+            slot.publish_with(self, held, |held| {
+                reference.locked(held)?.check_open()?;
+                Ok(child.take().expect("original private child").into_owner())
+            })
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (child.expect("unpublished private child"), error))
+    }
+
     /// Construct a fresh child directly in the parent's directory. All three
     /// positions are supplied in advance. The slot owns the return capacity.
     pub fn publish_cage(
-        &self,
+        self,
         storage: &'static CageStorage,
         slot: &'static ObjectSlot<CageOwner>,
         mode: TurnMode,
     ) -> Result<Published<CageOwner>, Error> {
-        let home = self.reference();
-        let mut work = TurnWorkspace::<4>::new();
+        let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
-        slot.plan_publication(home, &mut plan);
+        slot.plan_publication(self, &mut plan);
         let _ = plan.insert(&storage.state);
         plan.acquire(mode, |held| {
-            slot.publish_with(home, held, |held| {
+            slot.publish_with(self, held, |held| {
                 let child = held.access(&storage.state).ok_or(Error::Protection)?;
                 storage.initialize(child, Phase::Open).map(CageOwner)
             })
         })?
     }
+}
 
+impl CageOwner {
     pub(super) fn close_distribution(&self) -> Result<(), Error> {
         let home = self.reference();
         let snapshot = home.storage.state.acquire(|s| {

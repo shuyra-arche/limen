@@ -4,7 +4,7 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cage::{CageStorage, CloseProgress},
+        cage::{CageOwner, CloseProgress},
         cell::{
             AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
             MaintenanceObservation, MaintenancePhase,
@@ -40,7 +40,6 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
-static HOME: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
@@ -167,7 +166,12 @@ fn synchronize(
 }
 
 #[inline(never)]
-pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical: PhysicalRange) {
+pub(super) fn check(
+    runtime: &'static Resident,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+) {
     let (slot, cell) = unsafe {
         (
             (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
@@ -189,9 +193,14 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
-    let home = HOME.create().unwrap();
     let (flat, issuer, _) = slot
-        .publish_in(&home, &OBJECT, pages, PageSize::new(4096).unwrap(), Fast)
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            pages,
+            PageSize::new(4096).unwrap(),
+            Fast,
+        )
         .unwrap();
     let rights = [
         FlatRight::Hold,
@@ -221,9 +230,8 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
     assert_eq!(original.physical, physical);
     returned.acknowledge().unwrap();
     home.begin_close().unwrap();
-    let close = HOME.resume_close().unwrap().unwrap();
     for _ in 0..32 {
-        if close.advance_close(Fast).unwrap() == CloseProgress::Retired {
+        if home.advance_close(Fast).unwrap() == CloseProgress::Retired {
             break;
         }
     }

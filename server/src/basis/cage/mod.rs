@@ -32,7 +32,7 @@ mod binding;
 mod construction;
 mod handle;
 mod object;
-pub use object::{ObjectProgress, ObjectSlot, Published, ReturnedObject};
+pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
 mod permit;
 mod receive;
 mod retirement;
@@ -169,8 +169,15 @@ impl CageStorage {
     }
 
     pub fn create(&'static self) -> Result<CageOwner, Error> {
-        self.state
-            .acquire(|state| self.initialize(state, Phase::Open).map(CageOwner))?
+        self.prepare_private().map(PrivateCage::into_owner)
+    }
+
+    pub fn prepare_private(&'static self) -> Result<PrivateCage, Error> {
+        self.state.acquire(|state| {
+            self.initialize(state, Phase::Open)
+                .map(CageOwner)
+                .map(PrivateCage)
+        })?
     }
 
     fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageRef, Error> {

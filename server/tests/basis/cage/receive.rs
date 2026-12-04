@@ -67,6 +67,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let root = Box::leak(Box::new(DirectSlot::new()));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let published = home
+        .directory()
         .publish_cage(
             Box::leak(Box::new(CageStorage::new())),
             Box::leak(Box::new(super::ObjectSlot::new())),
@@ -148,7 +149,10 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     let slot = Box::leak(Box::new(super::ObjectSlot::new()));
     let home = storage.create().unwrap();
     let child_storage = Box::leak(Box::new(CageStorage::new()));
-    let published = home.publish_cage(child_storage, slot, Slow).unwrap();
+    let published = home
+        .directory()
+        .publish_cage(child_storage, slot, Slow)
+        .unwrap();
     let subject = published.reference().unwrap();
     let root_slot = Box::leak(Box::new(DirectSlot::new()));
     let leaf_slot = Box::leak(Box::new(DirectSlot::new()));
@@ -244,10 +248,81 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     root_slot.reclaim(root.pend_id(), Slow).unwrap();
     returned.retire(Slow).unwrap();
     let fresh = replacement
+        .directory()
         .publish_cage(Box::leak(Box::new(CageStorage::new())), slot, Slow)
         .unwrap();
     assert!(returned.take().is_err());
     assert!(returned.retire(Slow).is_err());
     assert!(published.revoke(Slow).is_err());
     assert!(fresh.issue_bind(unused, Slow).is_ok());
+}
+
+#[test]
+fn nested_publication_requires_the_current_directory_owner_and_fresh_child_storage() {
+    crate::metal::processor::executor::local::supply::<5>();
+    let space = || &*Box::leak(Box::new(CageStorage::new()));
+    let position = || &*Box::leak(Box::new(super::ObjectSlot::new()));
+    let outer = space();
+    let owner = outer.create().unwrap();
+    let child_slot = position();
+    let child = owner
+        .directory()
+        .publish_cage(space(), child_slot, Slow)
+        .unwrap();
+    let nested = child.directory().unwrap();
+    let grandchild_slot = position();
+    assert!(matches!(
+        nested.publish_cage(outer, grandchild_slot, Slow),
+        Err(Error::Installed)
+    ));
+    let private_grandchild = space().prepare_private().unwrap();
+    let identity = private_grandchild.id();
+    let (private_grandchild, failure) =
+        match nested.publish_private(private_grandchild, child_slot, Slow) {
+            Ok(_) => panic!("occupied object slot accepted a second child"),
+            Err(rejected) => rejected,
+        };
+    assert_eq!(failure, Error::Installed);
+    assert_eq!(private_grandchild.id(), identity);
+    let grandchild = nested
+        .publish_private(private_grandchild, grandchild_slot, Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let original = grandchild.reference().unwrap();
+    let next_space = space();
+    let next_position = position();
+
+    child.seal(Slow).unwrap();
+    assert!(matches!(
+        nested.publish_cage(next_space, next_position, Slow),
+        Err(Error::Pend(crate::basis::pend::Error::DistributionClosed))
+    ));
+    child.revoke(Slow).unwrap();
+    assert_eq!(child.advance(Slow), Ok(super::ObjectProgress::Detached));
+    let returned = child_slot.returned().unwrap().unwrap();
+    let private = returned.take().unwrap();
+    returned.retire(Slow).unwrap();
+    assert!(
+        nested
+            .publish_cage(next_space, next_position, Slow)
+            .is_err()
+    );
+    // The returned private owner preserves its own hosted objects.
+    let second = private
+        .directory()
+        .publish_cage(next_space, next_position, Slow)
+        .unwrap();
+    assert!(original != second.reference().unwrap());
+    private.begin_close().unwrap();
+    for _ in 0..32 {
+        if private.advance_close(Slow).unwrap() == CloseProgress::Retired {
+            break;
+        }
+    }
+    let returned = grandchild_slot.returned().unwrap().unwrap();
+    assert!(returned.take().unwrap().reference() == original);
+    returned.retire(Slow).unwrap();
+    let second_return = next_position.returned().unwrap().unwrap();
+    second_return.take().unwrap();
+    second_return.retire(Slow).unwrap();
 }

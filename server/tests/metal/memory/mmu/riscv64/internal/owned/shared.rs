@@ -216,6 +216,19 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     let span = owner
         .reserve_span_authorized(interval, reserve, Fast)
         .unwrap();
+    let underfunded = owner
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+        .unwrap();
+    assert!(matches!(
+        unsafe {
+            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, { SHARE_TURNS - 1 }>(
+                underfunded,
+                smp::peer(),
+                &mut *(&raw mut STALE_OFFER),
+            )
+        },
+        Err(nest::Error::Capacity)
+    ));
     let discovered = owner
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
         .unwrap();
