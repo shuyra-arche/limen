@@ -36,6 +36,8 @@ static mut UNITS: MaybeUninit<UnitPool> = MaybeUninit::uninit();
 static DIRECT: [DirectSlot<UnitPermit>; 8] = [const { DirectSlot::new() }; 8];
 static RECEIVER: CageStorage = CageStorage::new();
 static ROOTS: [UnitGrantRoot; 2] = [const { UnitGrantRoot::new() }; 2];
+static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
+    limen_server::basis::cage::ObjectSlot::new();
 static SLOT: CreateSlot = CreateSlot::new();
 static ENTRY: KernelStart = KernelStart::new(never_entered);
 
@@ -176,9 +178,11 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         entry: &ENTRY,
         processor,
         origin: Origin::default(),
-        cage: None,
+        cage: Some(limen_server::basis::cage::CageTarget::Existing(
+            owner.reference(),
+        )),
         memory: None,
-        issues: Some(UnitIssues::new(grants).unwrap()),
+        issues: Some(UnitIssues::new(owner.directory(), &OBJECT, grants).unwrap()),
         supervisor_permit: None,
     };
     assert!(matches!(
@@ -201,7 +205,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         creation::prepare_unit(
             key,
             CreateInput {
-                issues: Some(UnitIssues::new([grants[0]]).unwrap()),
+                issues: Some(UnitIssues::new(owner.directory(), &OBJECT, [grants[0]]).unwrap()),
                 ..request
             },
         )
@@ -232,12 +236,36 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     owner.receipts().cancel(receivers[1].receipt()).unwrap();
     owner.receipts().forget(receivers[1].receipt()).unwrap();
     key.acknowledge().unwrap();
-    finish(units, room, receipt.unit);
-    assert_eq!(units.reap(receipt.unit), Err(Error::Inspected));
+    let object = SLOT.take_unit_object(key).unwrap().unwrap();
+    assert!(matches!(
+        units.issue_permit(receipt.unit, UnitRights::STOP, &DIRECT[0], Slow),
+        Err(PermitError::Rights)
+    ));
     owner.begin_close().unwrap();
     for _ in 0..32 {
+        assert_eq!(owner.advance_close(Slow).unwrap(), CloseProgress::Pending);
+        if OBJECT.returned().unwrap().is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        object.advance(Slow).unwrap(),
+        limen_server::basis::cage::ObjectProgress::Detached
+    );
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.reap(units), Err(Error::NotEnded));
+    assert_eq!(
+        units.lifecycle(receipt.unit),
+        Ok(limen_server::basis::unit::Lifecycle::Live)
+    );
+    assert!(units.cage(receipt.unit).unwrap() == Some(owner.reference()));
+    finish(units, room, receipt.unit);
+    assert_eq!(custody.reap(units), Ok(End::Cancelled));
+    for _ in 0..32 {
         if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
-            assert_eq!(units.reap(receipt.unit), Ok(End::Cancelled));
+            ROOTS[0].reclaim(Slow).unwrap();
+            returned.retire(Slow).unwrap();
             return;
         }
     }

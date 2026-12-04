@@ -203,6 +203,31 @@ pub struct Directory<'owner> {
     authority: Option<&'owner Origin>,
 }
 
+/// Original authority retained by a staged constructor until it rechecks the directory.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::basis) struct DirectoryAppointment {
+    home: CageRef,
+    authority: Option<Origin>,
+}
+
+impl Directory<'_> {
+    pub(in crate::basis) fn appoint(self) -> DirectoryAppointment {
+        DirectoryAppointment {
+            home: self.home,
+            authority: self.authority.copied(),
+        }
+    }
+}
+
+impl DirectoryAppointment {
+    pub(in crate::basis) fn directory(&self) -> Directory<'_> {
+        Directory {
+            home: self.home,
+            authority: self.authority.as_ref(),
+        }
+    }
+}
+
 impl CageOwner {
     pub fn directory(&self) -> Directory<'_> {
         Directory {
@@ -235,6 +260,30 @@ impl<T: Send + 'static> ObjectSlot<T> {
         self.origin.plan(plan);
     }
 
+    pub(in crate::basis) fn check_publication(
+        &self,
+        destination: Directory<'_>,
+        held: &mut TurnAccess<'_>,
+        roots: usize,
+    ) -> Result<usize, Error> {
+        if let Some(authority) = destination.authority {
+            authority.check_distribution(held).map_err(Error::from)?;
+        }
+        let home = destination.home;
+        let directory = home.locked(held)?;
+        directory.check_open()?;
+        let index = directory
+            .objects
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        if !matches!(held.access(&self.custody), Some(Custody::Vacant)) {
+            return Err(Error::Installed);
+        }
+        self.origin.check_capacity(held, roots)?;
+        Ok(index)
+    }
+
     /// Reserve all directory and Origin capacity before the domain constructor
     /// consumes its private material. The commit keeps the same protection.
     pub(in crate::basis) fn publish_with<E: From<Error>>(
@@ -255,21 +304,8 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
     ) -> Result<(Published<T>, R), E> {
-        if let Some(authority) = destination.authority {
-            authority.check_distribution(held).map_err(Error::from)?;
-        }
+        let index = self.check_publication(destination, held, 0)?;
         let home = destination.home;
-        let directory = home.locked(held)?;
-        directory.check_open()?;
-        let index = directory
-            .objects
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
-        if !matches!(held.access(&self.custody), Some(Custody::Vacant)) {
-            return Err(Error::Installed.into());
-        }
-        self.origin.next_generation(held).map_err(Error::from)?;
         let (object, receipt) = construct(held)?;
         let origin = self.origin.publish(held).expect("preflighted Origin");
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);

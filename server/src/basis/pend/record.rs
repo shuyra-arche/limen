@@ -546,6 +546,20 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.reclaim_generation(generation, parent, mode)
     }
 
+    /// Rediscover a published root in its supplier's own position.
+    pub(in crate::basis) fn reclaim_origin_root(&'static self, mode: TurnMode) -> Result<(), Error>
+    where
+        Permit: Send,
+    {
+        let generation = self.state.acquire(|slot| {
+            if slot.branch.origin().is_none() {
+                return Err(Error::Receiver);
+            }
+            slot.generation.ok_or(Error::Receiver)
+        })??;
+        self.reclaim_generation(generation, None, mode)
+    }
+
     /// Settle a prepaid resident root under its enclosing object's Turn.
     pub(in crate::basis) fn reclaim_resident_root(
         &'static self,

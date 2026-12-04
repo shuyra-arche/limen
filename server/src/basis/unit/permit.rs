@@ -107,6 +107,9 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         plan.acquire(mode, |held| {
             let units = held.access(&self.state).expect("Unit owner");
             units.require_live(unit)?;
+            if units.record(unit)?.hosted {
+                return Err(PermitError::Rights);
+            }
             units.check_grant_capacity(unit, rights)?;
             let result = receiver.publish(held, UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {

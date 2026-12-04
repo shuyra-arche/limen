@@ -394,13 +394,14 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
             };
             let (unit, fresh_owner) =
                 materials.publish(held, request.units, binding, request.memory, request.origin);
-            if let Some(issues) = &request.issues {
-                issues.publish(held, request.units, unit);
-            }
+            let object = request
+                .issues
+                .as_ref()
+                .map(|issues| issues.publish(held, request.units, unit));
             Ok(held
                 .access(&key.slot.0)
                 .expect("request")
-                .publish(unit, fresh_owner))
+                .publish(unit, fresh_owner, object))
         })
     };
     publish().map_err(|error| (error, prepared))

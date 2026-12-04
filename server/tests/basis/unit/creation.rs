@@ -18,6 +18,8 @@ use limen_server::{
     metal::{processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow},
 };
 
+static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
+    limen_server::basis::cage::ObjectSlot::new();
 static SLOT: CreateSlot = CreateSlot::new();
 static OTHER_SLOT: CreateSlot = CreateSlot::new();
 static FRESH: CageStorage = CageStorage::new();
@@ -246,14 +248,14 @@ fn first_issue(input: CreateInput) {
     let other = UnitGrant::new(&OTHER_SUBMIT_ROOT, &owner, submit, 1).unwrap();
     let stop_grant = UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
     assert!(matches!(
-        UnitIssues::new([grant, stop_grant]),
+        UnitIssues::new(owner.directory(), &OBJECT, [grant, stop_grant]),
         Err(IssueError::Incomplete)
     ));
     assert!(matches!(
         failed_offer.take(),
         Err(IssueError::ReceiptUnavailable)
     ));
-    let group = UnitIssues::new([grant, other, stop_grant]).unwrap();
+    let group = UnitIssues::new(owner.directory(), &OBJECT, [grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
@@ -274,11 +276,15 @@ fn first_issue(input: CreateInput) {
         Err(cage::Error::StaleReceive)
     );
     let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
-    let group = UnitIssues::new([
-        grant,
-        other,
-        UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
-    ])
+    let group = UnitIssues::new(
+        owner.directory(),
+        &OBJECT,
+        [
+            grant,
+            other,
+            UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
+        ],
+    )
     .unwrap();
     let input = CreateInput {
         issues: Some(group),
@@ -350,9 +356,23 @@ fn first_issue(input: CreateInput) {
         Ok(handoff::Stop::Selected)
     );
     handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
-    assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
+    assert_eq!(
+        input.units.reap(receipt.unit),
+        Err(limen_server::basis::unit::Error::Custody)
+    );
+    let object = SLOT.take_unit_object(key).unwrap().unwrap();
+    assert!(SLOT.take_unit_object(key).unwrap().is_none());
+    object.revoke(Slow).unwrap();
     close(&owner);
     close(&stop_owner);
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.unit(), receipt.unit);
+    assert_eq!(custody.reap(input.units), Ok(End::Cancelled));
+    for root in [&SUBMIT_ROOT, &OTHER_SUBMIT_ROOT, &STOP_ROOT] {
+        root.reclaim(Slow).unwrap();
+    }
+    returned.retire(Slow).unwrap();
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {

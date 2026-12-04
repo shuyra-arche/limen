@@ -91,6 +91,25 @@ impl OriginSlot {
         Generation::next(state.generation).ok_or(Error::Exhausted)
     }
 
+    pub(super) fn check_capacity(
+        &self,
+        held: &mut TurnAccess<'_>,
+        roots: usize,
+    ) -> Result<(), Error> {
+        self.next_generation(held)?;
+        if held
+            .access(&self.0)
+            .expect("protected Origin")
+            .roots
+            .entries()
+            .len()
+            < roots
+        {
+            return Err(Error::Capacity);
+        }
+        Ok(())
+    }
+
     pub(super) fn publish(&'static self, held: &mut TurnAccess<'_>) -> Result<Origin, Error> {
         let generation = self.next_generation(held)?;
         let s = held.access(&self.0).expect("protected Origin");
@@ -182,8 +201,18 @@ impl Origin {
         held: &mut TurnAccess<'_>,
         holding: HoldingAccess<P>,
     ) {
-        debug_assert_eq!(self.state(held).expect("fresh Origin").retained, 0);
-        self.attach(held, holding, 0, 1);
+        self.attach_initial(held, holding, 0);
+    }
+
+    /// Each preflighted founding position is installed once under the publication Turn.
+    pub(in crate::basis) fn attach_initial<P: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<P>,
+        index: usize,
+    ) {
+        debug_assert_eq!(self.state(held).expect("fresh Origin").retained, index);
+        self.attach(held, holding, index, index + 1);
     }
 
     fn attach<P: Copy + Send>(

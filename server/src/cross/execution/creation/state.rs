@@ -5,8 +5,8 @@ use core::{num::NonZeroU64, ptr};
 use super::{Creation, Error, Request, materials::Materials};
 use crate::{
     basis::{
-        cage::{CageId, CageOwner, CageTarget},
-        unit::UnitId,
+        cage::{CageId, CageOwner, CageTarget, Published},
+        unit::{UnitCustody, UnitId},
     },
     metal::sync::treaty::TurnLock,
 };
@@ -32,6 +32,7 @@ pub(super) struct Record {
     pub generation: Option<NonZeroU64>,
     pub accepted: Option<Accepted>,
     fresh_owner: Option<(NonZeroU64, CageOwner)>,
+    object: Option<(NonZeroU64, Published<UnitCustody>)>,
 }
 
 /// An accepted request keeps its original inputs through publication or
@@ -44,7 +45,12 @@ pub(super) struct Accepted {
 
 impl Record {
     /// Commit the history and the supplier's one-time handoff under the same Turn.
-    pub(super) fn publish(&mut self, unit: UnitId, owner: Option<CageOwner>) -> CreateReceipt {
+    pub(super) fn publish(
+        &mut self,
+        unit: UnitId,
+        owner: Option<CageOwner>,
+        object: Option<Published<UnitCustody>>,
+    ) -> CreateReceipt {
         let receipt = CreateReceipt {
             unit,
             fresh_cage: owner.as_ref().map(|owner| owner.reference().id()),
@@ -52,6 +58,10 @@ impl Record {
         if let Some(owner) = owner {
             debug_assert!(self.fresh_owner.is_none());
             self.fresh_owner = Some((self.generation.expect("accepted request"), owner));
+        }
+        if let Some(object) = object {
+            debug_assert!(self.object.is_none());
+            self.object = Some((self.generation.expect("accepted request"), object));
         }
         self.accepted.as_mut().expect("accepted request").stage = Stage::Published(receipt);
         receipt
@@ -79,6 +89,7 @@ impl CreateSlot {
             generation: Some(NonZeroU64::MIN),
             accepted: None,
             fresh_owner: None,
+            object: None,
         }))
     }
 
@@ -86,16 +97,32 @@ impl CreateSlot {
     /// identifies its generation, and the supplier presents the receiving
     /// slot. Acknowledging the history does not discard this handoff.
     pub fn take_fresh_cage(&self, key: CreateKey) -> Result<Option<CageOwner>, Error> {
+        self.take(key, |record| &mut record.fresh_owner)
+    }
+
+    /// Take management of the exact Unit publication from the original request slot.
+    pub fn take_unit_object(
+        &self,
+        key: CreateKey,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        self.take(key, |record| &mut record.object)
+    }
+
+    fn take<T>(
+        &self,
+        key: CreateKey,
+        position: impl FnOnce(&mut Record) -> &mut Option<(NonZeroU64, T)>,
+    ) -> Result<Option<T>, Error> {
         if !ptr::eq(self, key.slot) {
             return Err(Error::Gone);
         }
         Ok(self.0.acquire(|record| {
-            if record
-                .fresh_owner
+            let handoff = position(record);
+            if handoff
                 .as_ref()
                 .is_some_and(|(generation, _)| *generation == key.generation)
             {
-                record.fresh_owner.take().map(|(_, owner)| owner)
+                handoff.take().map(|(_, value)| value)
             } else {
                 None
             }
@@ -206,6 +233,9 @@ impl CreateKey {
         self.check(record)?;
         let Some(accepted) = &record.accepted else {
             if matches!(request.cage, Some(CageTarget::Fresh(_))) && record.fresh_owner.is_some() {
+                return Err(Error::Capacity);
+            }
+            if request.issues.is_some() && record.object.is_some() {
                 return Err(Error::Capacity);
             }
             return Ok(None);
