@@ -31,9 +31,10 @@ pub struct ProjectionRetired {
 pub type MappingRetirement = Retirement<MappingId, (), MappingRetired>;
 pub type ProjectionRetirement = Retirement<ProjectionId, u64, ProjectionRetired>;
 
-#[cfg(feature = "verification")]
-#[path = "../../../tests/basis/nest/retirement.rs"]
-mod verification;
+native_fixture! {
+    #[path = "../../../tests/basis/nest/retirement.rs"]
+    mod verification;
+}
 
 /// Original one-shot Protect decision, including its intended revision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -824,9 +824,10 @@ impl ContextSlot {
     }
 }
 
-#[cfg(all(feature = "verification", limen_target))]
-#[path = "../../../../tests/basis/nest/installation.rs"]
-pub(crate) mod verification;
+native_fixture! {
+    #[path = "../../../../tests/basis/nest/installation.rs"]
+    pub(crate) mod verification;
+}
 
 impl ContextSlot {
     pub(crate) fn with_fault_usage(

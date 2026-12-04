@@ -12,7 +12,7 @@ build() {
 }
 
 directives() {
-    awk '/^cargo::rustc-cfg=|^cargo::metadata=|^cargo::rerun-if-changed=src\//'
+    awk '/^cargo::rustc-cfg=|^cargo::metadata=|^cargo::rerun-if-changed=.*linker\.ld$/'
 }
 
 linker=src/metal/platform/image/elf/riscv64/linker.ld
@@ -21,7 +21,7 @@ riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
     'cargo::metadata=handoff=sbi' 'cargo::rustc-cfg=limen_firmware="sbi"' \
     'cargo::rustc-cfg=limen_image="elf"' 'cargo::metadata=image_format=elf' \
-    "cargo::rerun-if-changed=$linker" "cargo::metadata=linker_script=$root/server/$linker")
+    "cargo::rerun-if-changed=$root/server/$linker" "cargo::metadata=linker_script=$root/server/$linker")
 [[ $riscv64 == "$expected" ]]
 
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="uefi"' \
