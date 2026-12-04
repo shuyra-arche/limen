@@ -3,6 +3,20 @@
 use super::{Error, MappingId};
 
 impl super::State {
+    /// Enter the original draining phase only after the last retained
+    /// execution has settled. Native retirement remains independently owned.
+    pub(crate) fn begin_drain(&mut self, id: super::NestId) -> Result<(), Error> {
+        let record = self.record_mut(id)?;
+        if record.phase == super::Phase::Open {
+            return Err(Error::State);
+        }
+        if record.recoverable_refs != 0 {
+            return Err(Error::Busy);
+        }
+        record.phase = super::Phase::Draining;
+        Ok(())
+    }
+
     /// One bounded logical cleanup step. Each real native owner advances its
     /// own effects independently after this shared address closure.
     pub(crate) fn retirement_work(

@@ -1,57 +1,55 @@
 //! Logical address-space ownership and exact Context identity.
 
-use limen_treaty::model::NestRange;
-
-mod error;
-pub use error::{DeliveryError, Error};
-
-mod authority;
-mod construction;
 mod address;
-pub use construction::{NestClose, NestManagement};
-pub use address::{Exclusion, ExclusionStorage};
-pub(crate) mod identity;
-pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
-mod qualification;
-pub use qualification::Qualification;
-pub(crate) mod context;
-use context::Contexts;
-pub use context::{
-    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
-    ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
-};
-pub(crate) use address::MappingSource;
-use address::Address;
-pub(crate) mod projection;
-pub(crate) mod recovery;
-use recovery::RecoveryState;
-pub use recovery::{FaultNotice, delivery};
-pub use recovery::{
-    RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
-    RecoveryRequestId, RecoveryRequests, RecoveryStorage,
-};
+mod authority;
 mod completion;
+mod construction;
+pub(crate) mod context;
+mod error;
+pub(crate) mod identity;
+pub(crate) mod projection;
+mod qualification;
+pub(crate) mod recovery;
 mod retirement;
-pub use authority::{NestReserve, RevocationProgress};
-pub use address::{MappingId, MappingObservation, MappingStorage, Placement};
-use projection::ProjectionIndex;
-pub use projection::{
-    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
-    ProjectionStorage, ProtectRequest,
-};
-pub use completion::{
-    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
-    ProtectId, ProtectOutcome,
-};
-pub use address::{SpanId, SpanObservation, SpanPhase, SpanStorage};
-
-pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
-pub(crate) use identity::NestLocator;
 
 use crate::basis::pend::UseTarget;
 use crate::metal::{
     identity::treaty::{Generation, Key},
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
+};
+use limen_treaty::model::NestRange;
+
+use address::Address;
+pub(crate) use address::MappingSource;
+pub use address::{
+    Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement,
+    SpanId, SpanObservation, SpanPhase, SpanStorage,
+};
+pub use authority::{NestReserve, RevocationProgress};
+pub use completion::{
+    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
+    ProtectId, ProtectOutcome,
+};
+pub use construction::{NestClose, NestManagement};
+use context::Contexts;
+pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
+pub use context::{
+    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
+    ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
+};
+pub use error::{DeliveryError, Error};
+pub(crate) use identity::NestLocator;
+pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
+use projection::ProjectionIndex;
+pub use projection::{
+    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
+    ProjectionStorage, ProtectRequest,
+};
+pub use qualification::Qualification;
+use recovery::RecoveryState;
+pub use recovery::{
+    FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
+    RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

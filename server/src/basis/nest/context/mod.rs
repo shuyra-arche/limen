@@ -44,7 +44,7 @@ struct ContextRecord {
     units: usize,
     preparing_units: usize,
     projections: usize,
-    projection: Option<super::ProjectionId>,
+    projection_head: Option<super::ProjectionId>,
 }
 
 pub struct ContextStorage<const N: usize> {
@@ -140,7 +140,7 @@ impl ContextIndex {
                         units: 0,
                         preparing_units: 0,
                         projections: 0,
-                        projection: None,
+                        projection_head: None,
                     }
                 )
                 .is_ok()
@@ -227,7 +227,7 @@ impl super::State {
         if record.units != 0
             || record.preparing_units != 0
             || record.projections != 0
-            || record.projection.is_some()
+            || record.projection_head.is_some()
             || record.associations != 0
         {
             return Err(Error::Busy);
@@ -252,7 +252,7 @@ impl super::State {
         &mut self,
         id: ContextId,
     ) -> Result<Option<super::ProjectionId>, Error> {
-        Ok(self.context_record(id)?.projection)
+        Ok(self.context_record(id)?.projection_head)
     }
     pub(super) fn link_context_projection(
         &mut self,
@@ -260,7 +260,7 @@ impl super::State {
     ) -> Option<super::ProjectionId> {
         let context = self.context_record(id.context()).expect("retained Context");
         context.projections += 1;
-        context.projection.replace(id)
+        context.projection_head.replace(id)
     }
 
     pub(super) fn unlink_context_projection(
@@ -269,8 +269,8 @@ impl super::State {
         next: Option<super::ProjectionId>,
     ) {
         let context = self.context_record(id.context()).expect("retained Context");
-        if context.projection == Some(id) {
-            context.projection = next;
+        if context.projection_head == Some(id) {
+            context.projection_head = next;
         }
         context.projections -= 1;
     }
@@ -301,7 +301,7 @@ impl super::State {
             || record.units != 0
             || record.preparing_units != 0
             || record.projections != 0
-            || record.projection.is_some()
+            || record.projection_head.is_some()
             || record.associations != 0
         {
             return Err(Error::Busy);

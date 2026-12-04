@@ -396,14 +396,7 @@ impl Custody<'_, '_> {
     pub fn begin_drain(&mut self) -> Result<(), Error> {
         let locator = self.locator();
         locator.state().acquire(|state| {
-            let record = state.record(locator.id())?;
-            if record.phase == Phase::Open {
-                return Err(Error::State);
-            }
-            if record.recoverable_refs != 0 {
-                return Err(Error::Busy);
-            }
-            record.phase = Phase::Draining;
+            state.begin_drain(locator.id())?;
             if !self.payload.retired {
                 state.close_context(self.context())?;
             }

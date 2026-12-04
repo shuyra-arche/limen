@@ -200,14 +200,11 @@ impl Nest {
     /// Inspect a bounded set of logical obligations. Native owners advance separately.
     pub fn advance_retirement(&self, id: NestId) -> Result<Progress, Error> {
         self.state.acquire(|state| {
-            let record = state.record_mut(id)?;
-            if record.phase == Phase::Open {
-                return Err(Error::State);
+            match state.begin_drain(id) {
+                Ok(()) => (),
+                Err(Error::Busy) => return Ok(Progress::Pending),
+                Err(error) => return Err(error),
             }
-            if record.recoverable_refs != 0 {
-                return Ok(Progress::Pending);
-            }
-            record.phase = Phase::Draining;
             if state.drain_rootless_context(id)? {
                 return Ok(Progress::Pending);
             }
