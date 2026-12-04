@@ -69,7 +69,7 @@ impl Nest {
         source.source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
             .state
-            .acquire(|s| s.spans.authorization(span))??
+            .acquire(|s| s.address.spans.authorization(span))??
             .ok_or(Error::State)?;
         if reservation.branch_id() != reserve.branch_id() {
             return Err(Error::Scope);
@@ -85,7 +85,7 @@ impl Nest {
             source.source.validate(held).map_err(Error::Flat)?;
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
-            let observation = state.spans.observe(span)?;
+            let observation = state.address.spans.observe(span)?;
             if state.record(span.0.scope())?.phase != Phase::Open
                 || observation.phase != SpanPhase::Open
             {

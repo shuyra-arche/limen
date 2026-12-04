@@ -467,11 +467,7 @@ impl Custody {
                 return Err(Error::Shut);
             }
             if local.guarded_nest.is_some()
-                && !state
-                    .exclusions
-                    .iter()
-                    .flatten()
-                    .any(|duty| duty.source == source.id() && Some(duty.projection) == projection)
+                && !projection.is_some_and(|id| state.has_projection_exclusion(source.id(), id))
             {
                 return Err(Error::Busy);
             }
@@ -742,11 +738,7 @@ impl Custody {
             {
                 return Err(Error::Shut);
             }
-            if state
-                .exclusions
-                .iter()
-                .flatten()
-                .any(|duty| duty.source == source.id() && duty.projection == projection)
+            if state.has_projection_exclusion(source.id(), projection)
             {
                 return Err(Error::Busy);
             }
@@ -793,11 +785,7 @@ impl Nest {
         }
         self.state.acquire(|state| {
             state.settle_exclusion(duty)?;
-            if !state
-                .exclusions
-                .iter()
-                .flatten()
-                .any(|record| record.source == source.id())
+            if !state.has_source_exclusions(source.id())
             {
                 local.guarded_nest = None;
             }

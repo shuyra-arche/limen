@@ -8,7 +8,7 @@ mod retirement;
 use super::{
     AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId, Nest,
     NestId, NestLocator, Phase, Placement, ProjectionRetirement, ProtectCompletion, ProtectId,
-    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State, mapping::Mapping,
+    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State, address::Mapping,
 };
 use crate::{
     basis::{
@@ -420,7 +420,7 @@ impl State {
         while let Some(id) = cursor {
             let view = self.projection_index.original(id)?;
             if view.projection.phase() != ProjectionPhase::Active
-                || !self.mappings.original(id.mapping())?.admits_project()
+                || !self.address.mappings.original(id.mapping())?.admits_project()
             {
                 return Err(Error::Busy);
             }
@@ -465,7 +465,7 @@ impl State {
     }
 
     pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
-        let mapping = self.mappings.original(id.mapping())?;
+        let mapping = self.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
         Ok(View {
@@ -508,7 +508,7 @@ impl Nest {
     pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.mappings.original(id)?;
+            let mapping = state.address.mappings.original(id)?;
             Ok(mapping.views.counts())
         })?
     }
@@ -522,7 +522,7 @@ impl Nest {
     ) -> Result<Option<ProjectionId>, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.mappings.original(id)?;
+            let mapping = state.address.mappings.original(id)?;
             let Some(cursor) = after else {
                 return Ok(mapping.projection_head);
             };
@@ -655,7 +655,7 @@ impl State {
         {
             return Err(Error::Scope);
         }
-        let mapping = self.mappings.original(id.mapping())?;
+        let mapping = self.address.mappings.original(id.mapping())?;
         if !mapping.admits_project() {
             return Err(Error::Shut);
         }

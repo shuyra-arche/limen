@@ -31,7 +31,7 @@ impl State {
         {
             return Err(Error::Shut);
         }
-        let mapping = self.mappings.original(request.mapping)?;
+        let mapping = self.address.mappings.original(request.mapping)?;
         let relation = mapping.relation();
         if !mapping.admits_project() {
             return Err(Error::Shut);
@@ -44,7 +44,7 @@ impl State {
             .placement
             .check(self, context.nest(), relation.range)?;
         let span = match relation.placement {
-            Placement::Reserved(id) => self.spans.authorization(id)?,
+            Placement::Reserved(id) => self.address.spans.authorization(id)?,
             Placement::Standalone => None,
         };
         let id = self.projection_index.prepare(request.mapping, context)?;
@@ -175,7 +175,7 @@ impl NestLocator {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                    super::Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
                         Some(self.slot)
                     }
                     _ => None,
@@ -338,7 +338,7 @@ impl ProjectionAdmission {
         // its Context stays Open. General domains acquire no such permission.
         let nest_open = parent.phase == Phase::Open
             || (parent.domain.is_none() && parent.phase == Phase::Shutting);
-        let mapping = state.mappings.original(id.mapping())?;
+        let mapping = state.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let placement_open = match placement.check(state, binding.id(), range) {
             Ok(()) => true,

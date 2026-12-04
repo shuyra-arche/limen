@@ -139,12 +139,12 @@ impl super::State {
         if record.phase != super::Phase::Draining || record.recoverable_refs != 0 {
             return Err(Error::Busy);
         }
-        let mapping = self.mappings.next_retirement();
+        let mapping = self.address.mappings.next_retirement();
         if let Some(id) = mapping {
-            self.mappings.close(id)?;
+            self.address.mappings.close(id)?;
         }
-        let span = self.spans.next_retirement().and_then(|(id, phase, range)| {
-            (phase == super::SpanPhase::Open || !self.mappings.overlaps(range))
+        let span = self.address.spans.next_retirement().and_then(|(id, phase, range)| {
+            (phase == super::SpanPhase::Open || !self.address.mappings.overlaps(range))
                 .then_some((id, phase))
         });
         self.drain_rootless_context(nest)?;
@@ -152,11 +152,11 @@ impl super::State {
     }
 
     pub(crate) fn check_span_release(&mut self, id: super::SpanId) -> Result<(), Error> {
-        let span = self.spans.observe(id)?;
+        let span = self.address.spans.observe(id)?;
         if span.phase != super::SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if self.mappings.overlaps(span.range) {
+        if self.address.mappings.overlaps(span.range) {
             return Err(Error::Busy);
         }
         Ok(())

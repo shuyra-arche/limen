@@ -7,9 +7,9 @@ pub use error::{DeliveryError, Error};
 
 mod authority;
 mod construction;
-mod exclusion;
+mod address;
 pub use construction::{NestClose, NestManagement};
-pub use exclusion::{Exclusion, ExclusionStorage};
+pub use address::{Exclusion, ExclusionStorage};
 pub(crate) mod identity;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
 mod qualification;
@@ -20,8 +20,8 @@ pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
-pub(crate) mod mapping;
-pub(crate) use mapping::MappingSource;
+pub(crate) use address::MappingSource;
+use address::Address;
 pub(crate) mod projection;
 pub(crate) mod recovery;
 pub use recovery::{FaultNotice, delivery};
@@ -30,10 +30,8 @@ pub use recovery::{
     RecoveryRequestId, RecoveryRequests, RecoveryStorage,
 };
 mod retirement;
-mod span;
 pub use authority::{NestReserve, RevocationProgress};
-use mapping::MappingIndex;
-pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
+pub use address::{MappingId, MappingObservation, MappingStorage, Placement};
 use projection::ProjectionIndex;
 pub use projection::{
     ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
@@ -43,8 +41,7 @@ pub use retirement::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
 };
-use span::SpanIndex;
-pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
+pub use address::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
 mod state;
 pub use state::Nest;

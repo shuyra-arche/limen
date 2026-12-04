@@ -1,8 +1,6 @@
 //! Address ownership and retirement of ordinary Mapping relations.
 
-mod recovery;
-
-use super::{
+use super::super::{
     Error, MappingRetirement, Nest, NestId, NestManagement, Phase, ProjectionId, SpanId,
     projection::Projection,
 };
@@ -54,7 +52,7 @@ impl From<SpanId> for Placement {
     }
 }
 
-impl super::State {
+impl super::super::State {
     /// Advance the bounded logical retirement cursor without exposing its storage.
     pub(crate) fn revoked_span_mapping(
         &mut self,
@@ -62,18 +60,18 @@ impl super::State {
         id: SpanId,
     ) -> Result<(bool, Option<MappingId>), Error> {
         self.record(nest)?;
-        let span = self.spans.observe(id)?;
-        if span.phase != super::SpanPhase::Shutting {
+        let span = self.address.spans.observe(id)?;
+        if span.phase != super::super::SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if self.mappings.first_in(id, span.range).is_none() {
+        if self.address.mappings.first_in(id, span.range).is_none() {
             return Ok((false, None));
         }
         let slot = self
-            .spans
-            .next_mapping_slot(id, self.mappings.entries.capacity())?;
+            .address.spans
+            .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
         let next = self
-            .mappings
+            .address.mappings
             .entries
             .published_at(slot)
             .and_then(|(_, mapping)| {
@@ -83,16 +81,16 @@ impl super::State {
     }
 
     pub(crate) fn mapping_at(&self, address: NestAddress) -> Option<MappingId> {
-        self.mappings.at(address).map(|mapping| mapping.id)
+        self.address.mappings.at(address).map(|mapping| mapping.id)
     }
 
     pub(crate) fn mapping_range(&mut self, id: MappingId) -> Result<NestRange, Error> {
-        Ok(self.mappings.original(id)?.range)
+        Ok(self.address.mappings.original(id)?.range)
     }
 
     pub(crate) fn mapping_position(
         &mut self,
-        context: super::ContextId,
+        context: super::super::ContextId,
         placement: Placement,
         range: NestRange,
         recoverable: bool,
@@ -105,15 +103,15 @@ impl super::State {
         self.allows_new_effect(range)?;
         placement.check(self, context.nest(), range)?;
         if let Placement::Reserved(span) = placement
-            && self.spans.is_recoverable(span)? != recoverable
+            && self.address.spans.is_recoverable(span)? != recoverable
         {
             return Err(Error::Scope);
         }
-        self.mappings.position(range)
+        self.address.mappings.position(range)
     }
 
-    pub(crate) fn prepare_mapping(&self, context: super::ContextId) -> Result<ProjectionId, Error> {
-        let mapping = self.mappings.prepare(context.nest())?;
+    pub(crate) fn prepare_mapping(&self, context: super::super::ContextId) -> Result<ProjectionId, Error> {
+        let mapping = self.address.mappings.prepare(context.nest())?;
         self.projection_index.prepare(mapping, context)
     }
 
@@ -128,7 +126,7 @@ impl super::State {
         projection: Projection,
         span: Option<crate::basis::pend::Registration>,
     ) {
-        self.mappings.publish(
+        self.address.mappings.publish(
             position,
             Mapping {
                 id: id.mapping(),
@@ -147,7 +145,7 @@ impl super::State {
 impl Placement {
     pub(crate) fn check(
         self,
-        state: &mut super::State,
+        state: &mut super::super::State,
         nest: NestId,
         range: NestRange,
     ) -> Result<(), Error> {
@@ -160,7 +158,7 @@ impl Placement {
             return Err(Error::Shut);
         }
         match self {
-            Self::Reserved(span) => state.spans.check_map(span, range),
+            Self::Reserved(span) => state.address.spans.check_map(span, range),
             Self::Standalone => {
                 if state.record(nest)?.phase != Phase::Open {
                     return Err(Error::Shut);
@@ -172,7 +170,7 @@ impl Placement {
                 {
                     return Err(Error::Scope);
                 }
-                state.spans.position(range).map(|_| ())
+                state.address.spans.position(range).map(|_| ())
             }
         }
     }
@@ -189,8 +187,8 @@ pub struct MappingObservation {
 
 pub(crate) struct Mapping {
     pub(crate) target: cell::CellRegion,
-    pub(super) projection_head: Option<ProjectionId>,
-    pub(super) views: MappingViews,
+    pub(in crate::basis::nest) projection_head: Option<ProjectionId>,
+    pub(in crate::basis::nest) views: MappingViews,
     id: MappingId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
@@ -199,14 +197,14 @@ pub(crate) struct Mapping {
 
 /// K counts views outside Removing; R counts every unsettled view.
 /// Explicit closure is independent: a closed Mapping may still have K > 0.
-pub(super) struct MappingViews {
+pub(in crate::basis::nest) struct MappingViews {
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
 }
 
 impl MappingViews {
-    pub(super) const fn new() -> Self {
+    pub(in crate::basis::nest) const fn new() -> Self {
         Self {
             explicitly_closed: false,
             not_removing: 0,
@@ -214,29 +212,29 @@ impl MappingViews {
         }
     }
 
-    pub(super) fn counts(&self) -> (usize, usize) {
+    pub(in crate::basis::nest) fn counts(&self) -> (usize, usize) {
         (self.not_removing, self.retained)
     }
 
-    pub(super) fn closed(&self) -> bool {
+    pub(in crate::basis::nest) fn closed(&self) -> bool {
         self.explicitly_closed
     }
 
-    pub(super) fn close(&mut self) {
+    pub(in crate::basis::nest) fn close(&mut self) {
         self.explicitly_closed = true;
     }
 
-    pub(super) fn retain(&mut self) {
+    pub(in crate::basis::nest) fn retain(&mut self) {
         self.not_removing += 1;
         self.retained += 1;
     }
 
-    pub(super) fn begin_removal(&mut self) {
+    pub(in crate::basis::nest) fn begin_removal(&mut self) {
         assert!(self.not_removing > 0 && self.not_removing <= self.retained);
         self.not_removing -= 1;
     }
 
-    pub(super) fn settle(&mut self) {
+    pub(in crate::basis::nest) fn settle(&mut self) {
         assert!(
             self.retained > self.not_removing,
             "an original Removing view"
@@ -244,7 +242,7 @@ impl MappingViews {
         self.retained -= 1;
     }
 
-    pub(super) fn admits_project(&self) -> bool {
+    pub(in crate::basis::nest) fn admits_project(&self) -> bool {
         !self.explicitly_closed && self.not_removing != 0
     }
 }
@@ -284,7 +282,7 @@ impl<const CAPACITY: usize> Default for MappingStorage<CAPACITY> {
     }
 }
 
-pub(super) struct MappingIndex {
+pub(in crate::basis::nest) struct MappingIndex {
     retirement_after: NestAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Mapping>,
@@ -302,7 +300,7 @@ fn compare(range: NestRange, existing: NestRange) -> Ordering {
 }
 
 impl MappingIndex {
-    pub(super) fn new<const CAPACITY: usize>(
+    pub(in crate::basis::nest) fn new<const CAPACITY: usize>(
         storage: &'static mut MappingStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         let scope = ptr::from_ref(storage).addr();
@@ -316,7 +314,7 @@ impl MappingIndex {
         })
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::basis::nest) fn is_empty(&self) -> bool {
         self.tree.is_empty()
     }
 
@@ -431,7 +429,7 @@ impl MappingIndex {
             .ok_or(Error::Gone)
     }
 
-    pub(super) fn settle(&mut self, id: MappingId) {
+    pub(in crate::basis::nest) fn settle(&mut self, id: MappingId) {
         let original = self.original(id).expect("retained Mapping");
         assert_eq!(
             original.views.counts(),
@@ -452,7 +450,7 @@ impl Nest {
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            Ok(state.mappings.original(id)?.relation())
+            Ok(state.address.mappings.original(id)?.relation())
         })?
     }
 
@@ -465,7 +463,7 @@ impl Nest {
     ) -> Result<Option<MappingObservation>, Error> {
         self.state.acquire(|state| {
             state.record(nest)?;
-            Ok(state.mappings.at(address))
+            Ok(state.address.mappings.at(address))
         })?
     }
 }
@@ -478,7 +476,7 @@ impl Nest {
         receiver: &'static MappingRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = super::NestLocator::new(self, id.nest());
+        let binding = super::super::NestLocator::new(self, id.nest());
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -486,7 +484,7 @@ impl Nest {
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
-            let mapping = state.mappings.original(id)?;
+            let mapping = state.address.mappings.original(id)?;
             if mapping
                 .retirement
                 .is_some_and(|original| !ptr::eq(original, receiver))
@@ -496,7 +494,7 @@ impl Nest {
             receiver.attach(held, id, ())?;
             held.access(binding.state())
                 .expect("original Nest")
-                .mappings
+                .address.mappings
                 .original(id)
                 .expect("validated original Mapping")
                 .retirement = Some(receiver);
@@ -527,18 +525,18 @@ impl Nest {
             }
             let state = held.access(&self.state).expect("Nest");
             state.record(id.nest())?;
-            let record = state.mappings.original(id)?;
+            let record = state.address.mappings.original(id)?;
             if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
             }
             receipt.attach(held, id, ())?;
             let state = held.access(&self.state).expect("Nest");
             state
-                .mappings
+                .address.mappings
                 .original(id)
                 .expect("original Mapping")
                 .retirement = Some(receipt);
-            state.mappings.close(id)?;
+            state.address.mappings.close(id)?;
             Ok(())
         })?
     }
@@ -548,23 +546,23 @@ impl Nest {
     pub fn begin_unmap(&self, id: MappingId) -> Result<(), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            state.mappings.close(id)
+            state.address.mappings.close(id)
         })?
     }
 }
 
-impl super::State {
-    pub(super) fn close_next_source_mapping(&mut self, id: SpanId) -> Result<(), Error> {
+impl super::super::State {
+    pub(in crate::basis::nest) fn close_next_source_mapping(&mut self, id: SpanId) -> Result<(), Error> {
         let pos = self
-            .spans
-            .next_mapping_slot(id, self.mappings.entries.capacity())?;
+            .address.spans
+            .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
         let map = self
-            .mappings
+            .address.mappings
             .entries
             .published_at(pos)
             .and_then(|(_, m)| (m.placement == Placement::Reserved(id)).then_some(m.id));
         if let Some(map) = map {
-            self.mappings.close(map)?;
+            self.address.mappings.close(map)?;
         }
         Ok(())
     }

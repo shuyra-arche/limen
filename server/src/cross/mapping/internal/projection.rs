@@ -296,7 +296,7 @@ impl Editor<'_, '_, '_> {
             }
             state.prepare_mapping(binding.context())?;
             let authorization = match placement {
-                Placement::Reserved(span) => state.spans.authorization(span)?,
+                Placement::Reserved(span) => state.span_authorization(span)?,
                 Placement::Standalone => None,
             };
             let custody = state
@@ -400,8 +400,7 @@ impl Editor<'_, '_, '_> {
                     let interval = held
                         .access(binding.state())
                         .expect("original Nest")
-                        .spans
-                        .observe(span)?
+                        .span_observation(span)?
                         .range;
                     source.validate(held, interval, candidate.range, input.region())?;
                 }
@@ -824,8 +823,7 @@ impl Editor<'_, '_, '_> {
                             let interval = held
                                 .access(binding.state())
                                 .expect("original Nest")
-                                .spans
-                                .observe(span)?
+                                .span_observation(span)?
                                 .range;
                             MappingSource::validate(
                                 publish,

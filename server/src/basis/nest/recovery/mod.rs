@@ -1,5 +1,6 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
 pub mod delivery;
+mod view;
 pub(crate) mod fault;
 pub(super) mod publication;
 pub(crate) mod request;
@@ -164,7 +165,7 @@ impl ContextRef {
         let id = self.reserve_span_held(held, range, grant)?;
         source.register(held, id, NestId::use_target::<SpanId>(id.0));
         let state = held.access(self.state()).expect("reserved Nest");
-        state.spans.mark_recoverable(id);
+        state.address.spans.mark_recoverable(id);
         state.recovery[at] = Some(Recovery {
             route: None,
             id,
@@ -180,7 +181,7 @@ impl ContextRef {
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
         let binding = self.nest;
         let (at, original) = binding.state().acquire(|state| {
-            state.spans.observe(id)?;
+            state.address.spans.observe(id)?;
             state
                 .recovery
                 .iter()
@@ -197,7 +198,7 @@ impl ContextRef {
             if state.recovery[at].is_none_or(|r| r.id != id) {
                 return Err(Error::Gone);
             }
-            let span = state.spans.observe(id)?;
+            let span = state.address.spans.observe(id)?;
             let open =
                 span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Open;
             if open && original.open(held).map_err(Error::Flat)? {
@@ -207,7 +208,7 @@ impl ContextRef {
             if let Some(attempt) = state.waiting_on(id) {
                 return Ok(SourceExit::Cancel(attempt));
             }
-            if state.mappings.overlaps(span.range) {
+            if state.address.mappings.overlaps(span.range) {
                 state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
             }
@@ -249,7 +250,7 @@ impl super::State {
         placement: super::Placement,
     ) -> Result<Option<Recovery>, Error> {
         match placement {
-            super::Placement::Reserved(span) if self.spans.is_recoverable(span)? => {
+            super::Placement::Reserved(span) if self.address.spans.is_recoverable(span)? => {
                 self.recovery_for(span).map(Some)
             }
             _ => Ok(None),
@@ -284,7 +285,7 @@ impl super::State {
         {
             return Err(Error::Shut);
         }
-        let span = self.spans.observe(terms.span)?;
+        let span = self.address.spans.observe(terms.span)?;
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }

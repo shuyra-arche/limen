@@ -9,7 +9,7 @@ pub struct Nest {
 }
 
 pub(crate) struct State {
-    pub(crate) exclusions: &'static mut [Option<Exclusion>],
+    pub(super) address: Address,
     pub(crate) recovery: &'static mut [Option<recovery::Recovery>],
     pub(crate) requests: &'static mut [recovery::request::Entry],
     pub(crate) generation: Option<Generation>,
@@ -19,8 +19,6 @@ pub(crate) struct State {
     pub(crate) members: Option<context::members::Members>,
     pub(super) projection_index: ProjectionIndex,
 
-    pub(crate) spans: SpanIndex,
-    pub(super) mappings: MappingIndex,
 }
 
 pub(crate) struct Record {
@@ -42,7 +40,7 @@ impl State {
         }
         // Reservations own logical coordinates, not native effects. A retained
         // exclusion is checked when a new effect is admitted.
-        if self.mappings.overlaps(range) {
+        if self.address.mappings.overlaps(range) {
             return Err(Error::Conflict);
         }
         Ok(())
@@ -289,13 +287,13 @@ impl Nest {
         contexts: &'static mut ContextStorage<C>,
         associations: &'static mut AssociationStorage<A>,
     ) -> Result<Self, Error> {
-        let mappings = MappingIndex::new(mappings)?;
+        let address = Address::new(spans, mappings)?;
         let projection_index = ProjectionIndex::new(projections)?;
         let contexts = ContextIndex::new(contexts)?;
         let associations = context::association::Associations::new(associations)?;
         Ok(Self {
             state: TurnLock::new(State {
-                exclusions: &mut [],
+                address,
                 recovery: &mut [],
                 requests: &mut [],
                 generation: None,
@@ -304,8 +302,6 @@ impl Nest {
                 associations,
                 members: None,
                 projection_index,
-                spans: SpanIndex::new(spans)?,
-                mappings,
             }),
         })
     }

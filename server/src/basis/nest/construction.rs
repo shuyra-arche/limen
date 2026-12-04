@@ -89,8 +89,8 @@ impl State {
     pub(crate) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
         if self.record.is_some()
             || !self.contexts.is_empty()
-            || !self.spans.is_empty()
-            || !self.mappings.is_empty()
+            || !self.address.spans.is_empty()
+            || !self.address.mappings.is_empty()
         {
             return Err(Error::Busy);
         }
@@ -212,7 +212,7 @@ impl Nest {
             if state.drain_rootless_context(id)? {
                 return Ok(Progress::Pending);
             }
-            if !state.spans.is_empty() || !state.mappings.is_empty() || state.has_exclusions() {
+            if !state.address.spans.is_empty() || !state.address.mappings.is_empty() || state.has_exclusions() {
                 return Ok(Progress::Pending);
             }
             state.record = None;

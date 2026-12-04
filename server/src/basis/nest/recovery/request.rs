@@ -166,7 +166,7 @@ impl Nest {
         let (source, reservation) = self.state.acquire(|state| {
             Ok::<_, Error>((
                 state.check_recovery_address(terms)?.source,
-                state.spans.authorization(terms.span)?.ok_or(Error::State)?,
+                state.address.spans.authorization(terms.span)?.ok_or(Error::State)?,
             ))
         })??;
         Ok(RequestAdmission {
@@ -300,7 +300,7 @@ impl Nest {
                 original,
                 source: state.check_recovery_address(original.terms)?.source,
                 reservation: state
-                    .spans
+                    .address.spans
                     .authorization(original.terms.span)?
                     .ok_or(Error::State)?,
                 grant: original.grant.ok_or(Error::Shut)?,

@@ -59,7 +59,7 @@ impl MappingSource for Publish {
 
         if !source.ceiling.covers(self.rights)
             || !self.rights.covers(request.terms.access)
-            || state.spans.observe(request.terms.span)?.range != span
+            || state.span_observation(request.terms.span)?.range != span
             || target != extent.range
         {
             return Err(Error::Scope);

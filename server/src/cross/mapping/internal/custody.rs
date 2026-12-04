@@ -195,8 +195,7 @@ impl Custody<'_, '_> {
             original.check_open(held)?;
             self.payload.root.installed().ok_or(Error::Scope)?;
             let state = held.access(self.locator().state()).expect("original Nest");
-            state.check_reservation(range)?;
-            state.spans.reserve(self.id(), range)
+            state.reserve_plain_span(self.id(), range)
         })?
     }
 

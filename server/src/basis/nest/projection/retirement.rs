@@ -41,7 +41,7 @@ impl NestLocator {
         let mapping_id = id.mapping();
         let (slot, retirement, projection_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
-                let retirement = state.mappings.original(mapping_id)?.retirement;
+                let retirement = state.address.mappings.original(mapping_id)?.retirement;
                 let view = state.refresh_view(id)?.projection;
                 Ok::<_, Error>((
                     view.current.access.slot(),
@@ -69,7 +69,7 @@ impl NestLocator {
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            let mapping = state.mappings.original(mapping_id)?;
+            let mapping = state.address.mappings.original(mapping_id)?;
             if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
@@ -126,7 +126,7 @@ impl NestLocator {
                 {
                     record.origin = None;
                 }
-                state.mappings.settle(mapping_id);
+                state.address.mappings.settle(mapping_id);
             }
             for grant in grants.into_iter().flatten() {
                 grant

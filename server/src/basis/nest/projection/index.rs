@@ -119,7 +119,7 @@ impl State {
         mapping: MappingId,
         context: ContextId,
     ) -> Result<Option<ProjectionId>, Error> {
-        let mut cursor = self.mappings.original(mapping)?.projection_head;
+        let mut cursor = self.address.mappings.original(mapping)?.projection_head;
         while let Some(id) = cursor {
             if id.context() == context {
                 return Ok(Some(id));
@@ -135,7 +135,7 @@ impl State {
         span: Option<Registration>,
     ) {
         let mapping = self
-            .mappings
+            .address.mappings
             .original(id.mapping())
             .expect("retained address");
         let previous = mapping.projection_head;
@@ -192,7 +192,7 @@ impl State {
             record.context_next,
         );
         let mapping = self
-            .mappings
+            .address.mappings
             .original(id.mapping())
             .expect("retained address");
         mapping.views.settle();
