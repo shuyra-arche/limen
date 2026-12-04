@@ -67,9 +67,10 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
                 .unwrap()
         }
     });
-    let (flat, delete, receipts) = prepared
+    let receipts = prepared
         .publish(&issuer, offer, accepted, retirement, Fast)
         .unwrap();
+    let (flat, delete) = retirement.resume().unwrap().unwrap();
     let grants = core::array::from_fn(|position| {
         receivers[position]
             .read(receipts[position])

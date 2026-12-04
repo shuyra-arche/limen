@@ -143,12 +143,16 @@ impl FlatRetirement {
             .expect("original Flat retirement position");
     }
 
+    pub(in crate::basis::flat) fn receives_delete(&self, delete: &RecoveryConsent) -> bool {
+        self.recoverable.matches_consent(delete)
+    }
+
     pub(in crate::basis::flat) fn preflight_recovery(
         &'static self,
         held: &mut TurnAccess<'_>,
         delete: &RecoveryConsent,
     ) -> Result<(), Error> {
-        if !self.recoverable.matches_consent(delete) {
+        if !self.receives_delete(delete) {
             return Err(Error::Scope);
         }
         if !matches!(
@@ -166,7 +170,7 @@ impl FlatRetirement {
         held: &mut TurnAccess<'_>,
         flat: &Flat,
         delete: RecoveryConsent,
-    ) -> FlatDelete {
+    ) {
         let holding = self
             .recoverable
             .installed(held, delete)
@@ -177,10 +181,6 @@ impl FlatRetirement {
             binding: Binding::new(flat),
             holding: DeleteHolding::Recoverable(holding),
         };
-        FlatDelete {
-            owner: self,
-            flat: flat.id,
-        }
     }
 
     pub(in crate::basis::flat) fn recovery_returns(&self) -> &CellReturn {

@@ -176,6 +176,38 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Issuer<Source, Permit
         Ok(())
     }
 
+    pub(in crate::basis) fn plan_history(
+        &self,
+        offer: Offer<Source, Permit, N>,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.check_owner(offer)?;
+        plan.insert(&self.0.0).map_err(|_| Error::Protection)
+    }
+
+    /// Only the issuer history is needed. Reuse or retirement of any receiver
+    /// must never turn an exact historical reply into a new installation.
+    pub(in crate::basis) fn replay(
+        &self,
+        held: &mut TurnAccess<'_>,
+        offer: Offer<Source, Permit, N>,
+        accepted: &[Consent<Source, Permit>; N],
+    ) -> Result<[ReceiveId; N], Error> {
+        self.check_owner(offer)?;
+        let state = held.access(&self.0.0).ok_or(Error::Protection)?;
+        offer.check(state)?;
+        let IssueRecord::Published { receipts, .. } = &state.record else {
+            return Err(Error::Receiver);
+        };
+        for (index, consent) in accepted.iter().enumerate() {
+            if consent.issue != offer.id || consent.index != index || consent.id != receipts[index]
+            {
+                return Err(Error::Receiver);
+            }
+        }
+        Ok(*receipts)
+    }
+
     /// Include the issuer and all exact independent receiver Turns. Add
     /// any resource- and authorization-owner Turns to this same plan.
     pub fn plan(
@@ -184,8 +216,7 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Issuer<Source, Permit
         accepted: &[Consent<Source, Permit>; N],
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        self.check_owner(offer)?;
-        plan.insert(&self.0.0).map_err(|_| Error::Protection)?;
+        self.plan_history(offer, plan)?;
         for (index, consent) in accepted.iter().enumerate() {
             if consent.issue != offer.id
                 || consent.index != index

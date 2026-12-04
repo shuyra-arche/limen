@@ -562,9 +562,10 @@ pub(crate) unsafe fn check(
                 .unwrap()
         }
     });
-    let (flat, delete, receipts) = pending
+    let receipts = pending
         .publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast)
         .unwrap();
+    let (flat, delete) = RECOVERY_RETURN.resume().unwrap().unwrap();
     let roles: [RecoveryHolding; ROLES] = core::array::from_fn(|position| {
         recipients[position]
             .read(receipts[position])
@@ -583,6 +584,10 @@ pub(crate) unsafe fn check(
         candidate_hold,
         history,
     ] = roles;
+    assert_eq!(
+        pending.publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast),
+        Ok(receipts)
+    );
     issuer.acknowledge(offer, receipts).unwrap();
     let control = flat.recovery_maintenance_control(current, Fast).unwrap();
     assert!(

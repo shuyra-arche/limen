@@ -52,9 +52,22 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         consents[DELETE_POSITION] = recovery_delete
             .consent(offer, id, delete_permit, mode)
             .unwrap();
-        let (flat, _original_delete, receipts) = pending
+        let receipts = pending
             .publish(&issuer, offer, consents, owner, mode)
             .unwrap();
+        let (flat, _original_delete) = owner.resume().unwrap().unwrap();
+        let mut swapped = consents;
+        swapped.swap(0, 1);
+        assert!(
+            pending
+                .publish(&issuer, offer, swapped, owner, mode)
+                .is_err()
+        );
+        assert!(
+            pending
+                .publish(&issuer, offer, consents, wrong_owner, mode)
+                .is_err()
+        );
         assert_eq!(flat.id(), id);
         assert_eq!(offer.receipt(), Ok(Some(receipts)));
         assert_eq!(flat.phase(), Ok(Phase::Open));
@@ -136,6 +149,27 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         delete.acknowledge(receipt, mode).unwrap();
         let (later, _, _) = slot.publish(pages, granule, owner, mode).unwrap();
         assert_ne!(later.id(), flat.id());
+        // The original resource and its DELETE receiver have both been reused.
+        // Replay needs only constructor and issuer history, even after revocation.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    crate::metal::processor::executor::local::supply::<2>();
+                    assert_eq!(
+                        pending.publish(&issuer, offer, consents, owner, mode),
+                        Ok(receipts)
+                    );
+                })
+                .join()
+                .unwrap();
+        });
+        assert_eq!(owner.resume().unwrap().unwrap().0.id(), later.id());
+        issuer.acknowledge(offer, receipts).unwrap();
+        assert!(
+            pending
+                .publish(&issuer, offer, consents, owner, mode)
+                .is_err()
+        );
         assert_eq!(flat.phase(), Err(Error::Gone));
         assert_eq!(
             later.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
