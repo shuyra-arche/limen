@@ -322,7 +322,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             resolve(bound, &first_proof, |_| ()).err(),
             Some(ContentError::Pend(pend::Error::Revoked))
         );
-        let plan = index.plan_cancel(before.held, &holding, before).unwrap().unwrap();
+        let plan = index
+            .plan_cancel(before.held, &holding, before)
+            .unwrap()
+            .unwrap();
         index.publish_cancel(before.held, &mut holding, plan);
         let cancelled = index.replay(id, first, Phase::Open).unwrap();
         assert_eq!(cancelled.state, ContentState::Cancelled);
@@ -404,7 +407,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         };
         assert_eq!(
             index
-                .plan_prepare(before.held, &holding, Phase::Open, stable(after), invalid_preserve)
+                .plan_prepare(
+                    before.held,
+                    &holding,
+                    Phase::Open,
+                    stable(after),
+                    invalid_preserve,
+                )
                 .err(),
             Some(ContentError::Action)
         );

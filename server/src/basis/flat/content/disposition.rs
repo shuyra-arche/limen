@@ -10,7 +10,8 @@ use super::super::{
 use super::{
     ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
     ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference,
-    RecoveryRole, index::{ContentCancellation, ContentCommit},
+    RecoveryRole,
+    index::{ContentCancellation, ContentCommit},
 };
 use crate::{
     basis::{
@@ -52,7 +53,11 @@ impl State {
     // can return the sole Cell. All steps remain in the same Flat Turn.
     fn detach_content(&mut self, at: HeldAt) {
         let content = &mut self.original_mut(at).expect("original Holding").content;
-        assert!(content.as_ref().is_some_and(|content| content.prepared.is_none()));
+        assert!(
+            content
+                .as_ref()
+                .is_some_and(|content| content.prepared.is_none())
+        );
         *content = None;
     }
 }
