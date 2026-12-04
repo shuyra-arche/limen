@@ -130,14 +130,19 @@ fn close_probe() -> &'static CloseProbe {
 fn use_closing_space(current: &mut Current) -> u64 {
     let probe = close_probe();
     let source = current.cage_source().unwrap().unwrap();
-    transfer_reserve_to_cage(
+    let transfer = transfer_reserve_to_cage(
         &probe.owner.borrow().reserve_issuer(),
         (source, probe.handles[0]),
         &probe.peer,
         probe.peer_receive,
         Fast,
-    )
-    .unwrap();
+    );
+    assert_eq!(
+        transfer,
+        Err(DeliveryError::Cage(cage::Error::Pend(pend::Error::DistributionClosed)))
+    );
+    assert_eq!(probe.peer.receipts().result(probe.peer_receive), Ok(None));
+    source.release(probe.handles[0], Fast).unwrap();
     source.release(probe.handles[1], Fast).unwrap();
     assert_eq!(
         source.release(probe.handles[1], Fast),
@@ -1189,23 +1194,13 @@ fn exercise_members(initial: &Initial) {
         fixture.space.advance_close(Fast),
         Ok(CloseProgress::Retired)
     );
-    let moved = fixture
-        .peer
-        .receipts()
-        .result(fixture.peer_receive)
-        .unwrap()
-        .unwrap();
-    CageSource::from_owner(&fixture.peer)
-        .release(moved, Fast)
-        .unwrap();
-    fixture
-        .peer
-        .receipts()
-        .forget(fixture.peer_receive)
-        .unwrap();
+    let peer = fixture.peer.receipts();
+    assert_eq!(peer.result(fixture.peer_receive), Ok(None));
+    peer.cancel(fixture.peer_receive).unwrap();
+    peer.forget(fixture.peer_receive).unwrap();
     PROBE_ROOT.reclaim(fixture.branch, Fast).unwrap();
     limen_server::metal::platform::boot::treaty::write(
-        "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
+        "PASS pendspace-shutting bound-source=1 transfer-refused=1 release=1 last-binding=1 receipts=1\n",
     );
 }
 

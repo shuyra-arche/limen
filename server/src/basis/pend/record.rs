@@ -270,6 +270,15 @@ impl<Permit: Copy + Send> PositionAccess for DirectSlot<Permit> {
         RecordStorage::plan(self, plan);
     }
 
+    fn check_distribution(
+        &'static self,
+        _held: &mut TurnAccess<'_>,
+        _epoch: Option<Generation>,
+    ) -> Result<(), Error> {
+        // A direct position has no enclosing namespace admission.
+        Ok(())
+    }
+
     fn position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,

@@ -190,7 +190,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     receiver: Installation,
     narrowed: Permit,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-    source.resolve(held)?;
+    source.check_distribution(held)?;
     let parent = source.0.pend.branch();
     if usize::from(parent.depth()) == MAX_DEPTH {
         return Err(Error::Capacity);

@@ -91,6 +91,13 @@ impl HoldingPosition {
 
 pub(in crate::basis) trait PositionAccess: Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
+    /// Recheck the source owner's distribution gate under the planned position Turn.
+    fn check_distribution(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<(), Error>;
+
     fn position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
@@ -305,6 +312,12 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.resolve(held)
     }
 
+    pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.resolve(held)?;
+        let slot = self.0.slot;
+        slot.storage.check_distribution(held, slot.epoch)
+    }
+
     pub(crate) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
@@ -324,7 +337,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         receiver: Installation,
         mode: DeliveryMode,
     ) -> Result<Self, Error> {
-        self.resolve(held)?;
+        self.check_distribution(held)?;
         let pend = self.0.pend;
         let holding = match mode {
             DeliveryMode::Transfer => self.0.slot.take(held),

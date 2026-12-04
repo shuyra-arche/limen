@@ -21,6 +21,22 @@ impl PositionAccess for CageStorage {
         let _ = plan.insert(&self.state);
     }
 
+    fn check_distribution(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<(), pend::Error> {
+        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
+        if state.generation != epoch {
+            return Err(pend::Error::Receiver);
+        }
+        match state.phase {
+            Phase::Open => Ok(()),
+            Phase::Shutting => Err(pend::Error::DistributionClosed),
+            Phase::Vacant | Phase::Preparing => Err(pend::Error::Receiver),
+        }
+    }
+
     fn position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,

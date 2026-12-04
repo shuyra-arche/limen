@@ -35,6 +35,7 @@ pub enum Error {
     Receiver,
     Installed,
     Revoked,
+    DistributionClosed,
     Exhausted,
     Capacity,
     References,
