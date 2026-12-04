@@ -184,7 +184,7 @@ impl PositionRef {
     }
 }
 
-pub(in crate::basis) struct Installation {
+pub(crate) struct Installation {
     position: PositionRef,
     generation: Generation,
 }
@@ -381,6 +381,20 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     ) -> Result<super::branch::PreparedUse, Error> {
         self.resolve(held)?;
         self.0.pend.branch().prepare_use(held, target)
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn prepare_use_after(
+        self,
+        held: &mut TurnAccess<'_>,
+        target: UseTarget,
+        earlier: usize,
+    ) -> Result<super::branch::PreparedUse, Error> {
+        self.resolve(held)?;
+        self.0
+            .pend
+            .branch()
+            .prepare_use_after(held, target, earlier)
     }
 
     #[cfg(any(limen_target, test))]

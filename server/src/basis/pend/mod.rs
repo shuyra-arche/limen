@@ -8,17 +8,22 @@ mod leaf;
 mod record;
 mod reference;
 
+#[cfg(any(limen_target, test))]
+pub(crate) use branch::Registration;
+pub(crate) use branch::UseTarget;
 #[cfg(limen_target)]
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_target)]
-pub(crate) use branch::{Discovery, MAX_DEPTH};
-pub(crate) use branch::{Registration, UseTarget};
+pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
+#[cfg(limen_target)]
+pub(crate) use branch::{ShutBranch, ShutObservation};
+#[cfg(limen_target)]
+pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
+pub(crate) use holding::Installation;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
-pub(super) use holding::{
-    ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
-};
+pub(super) use holding::{ErasedHoldingRef, HoldingPosition, PositionAccess, PositionRef};
 pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;

@@ -138,6 +138,7 @@ impl HoldingOperation {
 struct Slot {
     generation: Option<Generation>,
     state: State,
+    observers: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -155,6 +156,7 @@ impl HoldingRequest {
         Self(TurnLock::new(Slot {
             generation: None,
             state: State::Empty,
+            observers: 0,
         }))
     }
 
@@ -170,7 +172,7 @@ impl HoldingRequest {
         plan.insert(&self.0).expect("holding request position");
         plan.acquire(mode, |held| {
             let slot = held.access(&self.0).expect("holding request position");
-            if !matches!(slot.state, State::Empty) {
+            if !matches!(slot.state, State::Empty) || slot.observers != 0 {
                 return Err(Error::Conflict);
             }
             let generation = Generation::next(slot.generation).ok_or(Error::Exhausted)?;
@@ -222,7 +224,7 @@ pub struct HoldingReceipt {
 }
 
 impl HoldingRequestId {
-    pub(super) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         plan.insert(&self.request.0)
             .expect("original holding request");
     }
@@ -285,16 +287,44 @@ impl HoldingRequestId {
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
     pub fn receipt(self) -> Result<Option<HoldingReceipt>, Error> {
-        self.request.0.acquire(|slot| {
-            let receipt = match *self.original(slot)? {
-                State::Done(_, result) => Some(HoldingReceipt {
-                    request: self,
-                    result,
-                }),
-                _ => None,
-            };
-            Ok(receipt)
-        })?
+        self.request.0.acquire(|slot| self.receipt_at(slot))?
+    }
+
+    fn receipt_at(self, slot: &mut Slot) -> Result<Option<HoldingReceipt>, Error> {
+        Ok(match *self.original(slot)? {
+            State::Done(_, result) => Some(HoldingReceipt {
+                request: self,
+                result,
+            }),
+            _ => None,
+        })
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        let slot = held
+            .access(&self.request.0)
+            .expect("original holding request");
+        self.receipt_at(slot).map(|receipt| receipt.is_some())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let slot = held
+            .access(&self.request.0)
+            .expect("original holding request");
+        self.original(slot)?;
+        slot.observers = slot.observers.checked_add(1).ok_or(Error::Capacity)?;
+        Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
+        let slot = held
+            .access(&self.request.0)
+            .expect("original holding request");
+        assert_eq!(slot.generation, Some(self.generation));
+        slot.observers = slot.observers.checked_sub(1).expect("original observation");
     }
 
     /// Abandon the exact request if its business operation has not committed.
@@ -312,11 +342,15 @@ impl HoldingRequestId {
     /// Acknowledging the exact terminal receipt permits receiver reuse.
     pub fn acknowledge(self, receipt: HoldingReceipt) -> Result<(), Error> {
         self.request.0.acquire(|slot| {
+            let observed = slot.observers != 0;
             let state = self.original(slot)?;
             if self != receipt.request
                 || !matches!(*state, State::Done(_, result) if result == receipt.result)
             {
                 return Err(Error::Scope);
+            }
+            if observed {
+                return Err(Error::Conflict);
             }
             *state = State::Empty;
             Ok(())

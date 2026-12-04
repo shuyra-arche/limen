@@ -1,0 +1,172 @@
+//! Copy capacity and head observations share the queue and its original grant.
+
+use core::num::NonZeroUsize;
+use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
+use limen_server::{
+    basis::{
+        copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
+        pend::{self, DirectSlot, HoldingAccess},
+        sign::{WaitOutcome, WaitResult},
+        unit::UnitId,
+    },
+    cross::{
+        cage::SourceError,
+        execution::{self, Current, Error, WaitSet, WaitSource},
+    },
+    metal::{
+        platform::boot::treaty::write,
+        sync::treaty::{TurnLock, TurnMode::Slow},
+    },
+};
+
+use super::{dispatch, finish, vacate};
+
+static QUEUE: Queue<2> = Queue::new();
+static GRANT: DirectSlot<Permit> = DirectSlot::new();
+static PRODUCER: DirectSlot<Permit> = DirectSlot::new();
+static WAITS: CopyWaits<5> = CopyWaits::new();
+static SET: WaitSet<1, 5> = WaitSet::new();
+static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
+const LIMITS: Limits = Limits {
+    message_bytes: 8,
+    queued_bytes: 8,
+};
+
+fn push(length: usize) -> WaitSource<'static> {
+    let (id, permit) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    WaitSource::CopyPush {
+        queue: &QUEUE,
+        id,
+        waits: &WAITS,
+        length,
+        permit: permit.into(),
+    }
+}
+
+fn rollback(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    let sources = core::array::from_fn::<_, 5, _>(|index| push(index + 1));
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &sources) },
+        Err(Error::Source(SourceError::Pend(pend::Error::Capacity)))
+    );
+    assert_eq!(current.occupancy(), Ok(original));
+    70
+}
+
+fn writer(current: &mut Current) -> u64 {
+    let (id, permit) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    let pull = WaitSource::Copy {
+        queue: &QUEUE,
+        id,
+        waits: &WAITS,
+        permit: permit.into(),
+    };
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[pull, push(1)]) },
+        Ok(WaitResult {
+            outcome: WaitOutcome::Event,
+            source: Some(1)
+        })
+    );
+    // A second producer has used the capacity while this Unit was leaving.
+    assert_eq!(
+        QUEUE.reserve(id, permit, 1, Slow),
+        Err(copy::Error::Capacity)
+    );
+    71
+}
+
+fn revoked(current: &mut Current) -> u64 {
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[push(1)]) },
+        Ok(WaitResult {
+            outcome: WaitOutcome::Cancelled,
+            source: Some(0)
+        })
+    );
+    72
+}
+
+fn closed(current: &mut Current) -> u64 {
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[push(1)]) },
+        Ok(WaitResult {
+            outcome: WaitOutcome::SourceShut,
+            source: Some(0)
+        })
+    );
+    73
+}
+
+fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId {
+    let unit = unsafe { execution::create(&runtime.units, entry) }.unwrap();
+    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    unit
+}
+
+pub(super) fn check(runtime: &'static Resident) {
+    let owner = QUEUE.create(LIMITS).unwrap();
+    let id = owner.id();
+    let (both, revoke) = owner
+        .issue(Rights::PULL.union(Rights::PUSH), &GRANT, Slow)
+        .unwrap();
+    let (producer, _) = owner
+        .issue(Rights::PUSH.union(Rights::DELETE), &PRODUCER, Slow)
+        .unwrap();
+    INPUT.acquire(|input| *input = Some((id, both))).unwrap();
+    let held = QUEUE.reserve(id, producer, 8, Slow).unwrap();
+    let service = || {
+        execution::service_waits(
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            &SET,
+            NonZeroUsize::new(5).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let rejected = submit(runtime, rollback);
+    finish(runtime, rejected, 70);
+    assert_eq!(service().settled, 0);
+
+    let unit = submit(runtime, writer);
+    let leave = dispatch(runtime, unit);
+    assert_eq!(service().settled, 0);
+    QUEUE.cancel(held, producer).unwrap();
+    let selected = service();
+    assert_eq!(selected.settled, 0);
+    assert!(selected.recheck);
+    let consumed = QUEUE.reserve(id, producer, 8, Slow).unwrap();
+    vacate(runtime, leave);
+    assert_eq!(service().settled, 1);
+    finish(runtime, unit, 71);
+
+    let unit = submit(runtime, revoked);
+    let leave = dispatch(runtime, unit);
+    revoke.revoke().unwrap();
+    assert!(service().recheck);
+    both.release().unwrap();
+    GRANT.reclaim(revoke.branch_id(), Slow).unwrap();
+    vacate(runtime, leave);
+    assert_eq!(service().settled, 1);
+    finish(runtime, unit, 72);
+
+    INPUT
+        .acquire(|input| *input = Some((id, producer)))
+        .unwrap();
+    let unit = submit(runtime, closed);
+    let leave = dispatch(runtime, unit);
+    QUEUE.delete(id, producer, Slow).unwrap();
+    QUEUE.cancel(consumed, producer).unwrap();
+    assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    assert!(service().recheck);
+    assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    assert_ne!(QUEUE.create(LIMITS).unwrap().id(), id);
+    vacate(runtime, leave);
+    assert_eq!(service().settled, 1);
+    finish(runtime, unit, 73);
+    write("PASS sign-copy-push bytes=1 shared-grant=1 rollback=1 contention=1 revoke=1 reuse=1\n");
+}

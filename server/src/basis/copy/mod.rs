@@ -1,19 +1,25 @@
 //! Bounded message ownership and cooperative delivery between Cages.
 
 #[cfg(limen_target)]
+mod observation;
+#[cfg(limen_target)]
 mod payload;
 mod queue;
 mod receive;
 
 #[cfg(limen_target)]
+pub use observation::CopyWaits;
+#[cfg(limen_target)]
 pub(in crate::basis) use payload::PayloadRef;
 #[cfg(limen_target)]
 pub use payload::PayloadSlot;
+pub(crate) use queue::Message;
 pub use queue::{CloseProgress, Limits, MessageId, Queue, QueueOwner, QueueStatus, ReservationId};
+pub(crate) use receive::{Claim, PullState};
 pub use receive::{PullKey, PullOutcome, PullSlot, Receipt};
 
 use crate::{
-    basis::{cage, pend},
+    basis::pend,
     metal::{identity::treaty::Generation, sync::treaty::TurnAcquireError},
 };
 
@@ -49,7 +55,7 @@ pub struct Permit {
 }
 
 impl Permit {
-    fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
+    pub(crate) fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
         if self.queue != queue || !self.rights.contains(right) {
             return Err(Error::Scope);
         }
@@ -60,7 +66,6 @@ impl Permit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Acquisition(TurnAcquireError),
-    Cage(cage::Error),
     Cell(crate::basis::cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
@@ -76,12 +81,6 @@ pub enum Error {
 impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
         Self::Acquisition(error)
-    }
-}
-
-impl From<cage::Error> for Error {
-    fn from(error: cage::Error) -> Self {
-        Self::Cage(error)
     }
 }
 

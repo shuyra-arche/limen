@@ -24,7 +24,7 @@ fn managed_tick_publication_failure_and_reuse_preserve_grants() {
 #[test]
 fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     let grants = Box::leak(Box::new(TickGrants::<2>::new()));
-    let tick = &*Box::leak(Box::new(Tick::<1, ()>::with_grants(grants)));
+    let tick = &*Box::leak(Box::new(Tick::<1>::with_grants(grants)));
     let root = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let child = &*Box::leak(Box::new(DirectSlot::<SignPermit>::new()));
     let storage = &*Box::leak(Box::new(CageStorage::new()));

@@ -29,12 +29,27 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
     }
 
     pub(super) fn prepare(&self) -> Result<Position, super::Error> {
+        self.prepare_after(0)
+    }
+
+    /// Reserve a position behind earlier preparations in the same Turn.
+    /// Nothing is published until all participants can commit.
+    pub(super) fn prepare_after(&self, earlier: usize) -> Result<Position, super::Error> {
         let index = self
             .edges
             .iter()
-            .position(Option::is_none)
+            .enumerate()
+            .filter_map(|(index, edge)| edge.is_none().then_some(index))
+            .nth(earlier)
             .ok_or(super::Error::Capacity)?;
-        let ordinal = self.last.checked_add(1).ok_or(super::Error::Exhausted)?;
+        let distance = u64::try_from(earlier)
+            .ok()
+            .and_then(|count| count.checked_add(1))
+            .ok_or(super::Error::Exhausted)?;
+        let ordinal = self
+            .last
+            .checked_add(distance)
+            .ok_or(super::Error::Exhausted)?;
         Ok(Position { index, ordinal })
     }
 

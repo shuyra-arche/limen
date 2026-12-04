@@ -5,22 +5,24 @@ use limen_server::{
     basis::{
         cage::CageStorage,
         pend::{self, DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::Tick,
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
         cage::{CageSource, SourceError},
-        execution::{self as handoff, Current, Error, Inspection, ObservedEnd, Stop},
+        execution::{
+            self as handoff, Current, Error, Inspection, ObservedEnd, Stop, WaitSet, WaitSource,
+        },
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+static SET: WaitSet<1, 1> = WaitSet::new();
 static ROOT: DirectSlot<UnitPermit> = DirectSlot::new();
 static VIEW: DirectSlot<UnitPermit> = DirectSlot::new();
 static CAGE: CageStorage = CageStorage::new();
 static STOP: TurnLock<Option<HoldingAccess<UnitPermit>>> = TurnLock::new(None);
-static TICK: Tick<1, Occupancy> = Tick::new();
+static TICK: Tick<1> = Tick::new();
 
 fn stopped(current: &mut Current) -> u64 {
     let execution = execution();
@@ -38,7 +40,7 @@ fn stopped(current: &mut Current) -> u64 {
 }
 
 fn parked(current: &mut Current) -> u64 {
-    unsafe { current.wait_tick(&TICK) }.unwrap();
+    unsafe { current.wait_any(&SET, &[WaitSource::Tick(&TICK)]) }.unwrap();
     panic!("terminated parked continuation resumed")
 }
 
@@ -135,16 +137,16 @@ pub(super) fn check() {
         Err(Error::Busy)
     );
     assert_eq!(
-        handoff::stop_tick_with_permit(units, room, root, &TICK, Slow),
+        handoff::stop_wait_with_permit(units, room, &SET, occupancy.admission(), root, Slow),
         Ok(Stop::Selected)
     );
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
     handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
-    handoff::service_tick(
+    handoff::service_waits(
         units,
         room,
         &execution.dispatchers,
-        &TICK,
+        &SET,
         core::num::NonZeroUsize::MIN,
     )
     .unwrap();

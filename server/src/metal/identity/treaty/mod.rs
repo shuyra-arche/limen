@@ -32,6 +32,11 @@ impl Generation {
         }
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn widen(self) -> core::num::NonZeroU64 {
+        self.0.into()
+    }
+
     pub(crate) fn exhausted(self) -> bool {
         self == Self::LAST
     }
