@@ -238,7 +238,7 @@ pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
 }
 
-#[path = "../../../../basis/ordinary_ram.rs"]
+#[path = "../../../../basis/ordinary_ram/mod.rs"]
 mod ordinary_ram;
 pub(super) use ordinary_ram::publish_data;
 use ordinary_ram::publish_initialized;

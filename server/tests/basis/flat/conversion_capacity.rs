@@ -21,7 +21,7 @@ use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../ordinary_ram.rs"]
+#[path = "../ordinary_ram/mod.rs"]
 mod ordinary_ram;
 #[path = "../../../benches/metal/machine/stack.rs"]
 mod stack;

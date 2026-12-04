@@ -244,6 +244,8 @@ pub(crate) use access::Audience;
 use access::Preparation;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
+mod publication;
+pub use publication::PrivateCell;
 mod origin;
 use construction::OrdinaryPublication;
 pub use origin::CellOrigin;

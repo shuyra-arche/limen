@@ -4,10 +4,10 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cage::{CageOwner, CloseProgress},
+        cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
             AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
-            MaintenanceObservation, MaintenancePhase,
+            MaintenanceObservation, MaintenancePhase, PrivateCell,
         },
         flat::{
             self, Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
@@ -29,8 +29,8 @@ use limen_server::{
 };
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize, PhysicalRange};
 
-#[path = "../../ordinary_ram.rs"]
-mod ordinary_ram;
+#[path = "../../ordinary_ram/allocation.rs"]
+mod allocation;
 
 use super::{dispatch, finish, memory::mapped};
 
@@ -40,6 +40,8 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
+static CELL_OBJECT: ObjectSlot<PrivateCell> = ObjectSlot::new();
+static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
@@ -179,17 +181,40 @@ pub(super) fn check(
                 .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
-    let (cell, allocation) = unsafe {
-        ordinary_ram::publish_data(
-            allowance,
-            physical,
-            mapped,
-            cell,
-            &SPENDING,
-            &CONSTRUCTION,
-            &ORIGIN,
-        )
-    };
+    let (material, spending, spending_revoker) =
+        unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &CONSTRUCTION) };
+    let allocation = material.id();
+    let private = cell
+        .create_private(spending, material, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let id = private.id();
+    spending_revoker.revoke().unwrap();
+    spending.release().unwrap();
+
+    let closed = CLOSED.create().unwrap();
+    closed.begin_close().unwrap();
+    let (private, error) = private
+        .publish_in(closed.directory(), &CELL_OBJECT, Fast)
+        .err()
+        .unwrap();
+    assert_eq!(error, cage::Error::Shutting);
+    assert_eq!(private.id(), id);
+    let shared = private
+        .publish_in(home.directory(), &CELL_OBJECT, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert!(CELL_OBJECT.returned().unwrap().is_none());
+    shared.revoke(Fast).unwrap();
+    assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let private = returned.take().unwrap();
+    assert_eq!(private.id(), id);
+    let cell = private
+        .install(&ORIGIN, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    returned.retire(Fast).unwrap();
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();

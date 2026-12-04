@@ -2,20 +2,18 @@
 use limen_server::{
     basis::{
         cell::{self, CellId, CellOrigin, CellSlot},
-        pend::initial::{Initial as InitialPend, InitialSpend},
+        pend::initial::InitialSpend,
     },
     metal::{
         memory::{
             access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
-            },
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         },
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use limen_treaty::model::PhysicalRange;
+mod allocation;
 
 /// Obtain and publish an ordinary RAM Cell. Each construction
 /// has its own original spending holding and allocation receiver; the
@@ -55,52 +53,9 @@ pub(crate) unsafe fn publish_initialized(
     authority: &'static CellOrigin,
     image: Option<&[u8]>,
 ) -> (CellId, AllocationId) {
-    let length = physical.length().get();
-    assert!(length.is_power_of_two());
-    let mut spending = None;
-    let mut closing = None;
-    unsafe {
-        space.publish_initial(
-            allowance,
-            ByteLength::new(length),
-            Alignment::new(length).unwrap(),
-            InitialPend {
-                spending: &mut spending,
-                closing: &mut closing,
-            },
-            Fast,
-        )
-    }
-    .unwrap();
-    let spending = spending.unwrap();
-    let request = Request::new(
-        ByteLength::new(length),
-        Alignment::new(length).unwrap(),
-        physical,
-        None,
-        RamPurpose::Cell,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
-        .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original ordinary page is available"),
-        }
-    };
-    assert_eq!(candidate.physical(), physical);
-    let allocation = spending.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(spending.issue(construction, Fast), Ok(allocation));
-    let mut material = None;
-    unsafe { construction.take(&mut material) }.unwrap();
-    let material = unsafe { MappedStorage::prepare(material.take().unwrap(), mapped(physical)) }
-        .ok()
-        .unwrap();
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(allowance, physical, mapped, space, construction) };
+    let allocation = material.id();
     let cell = match image {
         Some(image) => {
             let (material, error) = authority
@@ -114,7 +69,7 @@ pub(crate) unsafe fn publish_initialized(
     }
     .ok()
     .unwrap();
-    closing.unwrap().revoke().unwrap();
+    closing.revoke().unwrap();
     spending.release().unwrap();
     (cell, allocation)
 }

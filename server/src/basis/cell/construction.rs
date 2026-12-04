@@ -117,6 +117,42 @@ impl InitializedCell {
         self.0.physical()
     }
 
+    pub(super) fn check_spending(
+        &self,
+        issuer: Handle,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        if issuer.initial_access(held, &self.0, RamPurpose::Cell)? != self.1 {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
+    pub(super) fn install<'held>(
+        self,
+        slot: &'static CellSlot,
+        held: &mut TurnAccess<'held>,
+        publication: OrdinaryPublication<'held>,
+        maintenance: Option<Maintenance>,
+        rights: Rights,
+    ) -> (Cell, CellPermit) {
+        let (allocation, mapping) = self.into_material().into_parts();
+        let cell = slot.install_ordinary(
+            held,
+            publication,
+            allocation,
+            mapping.into_retained(),
+            maintenance,
+        );
+        let permit = CellPermit {
+            cell: cell.id(),
+            role: Role::Ordinary,
+            range: full_range(cell.physical()),
+            rights,
+        };
+        (cell, permit)
+    }
+
     /// Hand back complete, unpublished material after failed admission.
     pub(in crate::basis) fn into_material(self) -> MappedStorage<'static> {
         self.0
@@ -229,9 +265,7 @@ impl CellOrigin {
         issuer: Handle,
         initialized: &InitializedCell,
     ) -> Result<PreparedInitialCell<'held>, Error> {
-        if issuer.initial_access(held, &initialized.0, RamPurpose::Cell)? != initialized.1 {
-            return Err(Error::Scope);
-        }
+        initialized.check_spending(issuer, held)?;
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
@@ -261,21 +295,7 @@ impl<'held> PreparedInitialCell<'held> {
         maintenance: Option<Maintenance>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
-        let (allocation, mapping) = initialized.into_material().into_parts();
-        let cell = self.slot.install_ordinary(
-            held,
-            self.publication,
-            allocation,
-            mapping.into_retained(),
-            maintenance,
-        );
-        let permit = CellPermit {
-            cell: cell.id(),
-            role: Role::Ordinary,
-            range: full_range(cell.physical()),
-            rights,
-        };
-        (cell, permit)
+        initialized.install(self.slot, held, self.publication, maintenance, rights)
     }
 
     fn initial_rights(initialized: &InitializedCell) -> Rights {
@@ -294,16 +314,12 @@ impl<'held> PreparedInitialCell<'held> {
         self.assert_material(&initialized);
         let rights = Self::initial_rights(&initialized);
         let (cell, permit) = self.publish_material(held, initialized, None, rights);
-        let original = cell.0;
+        let id = cell.id();
         self.publish_construction(
             held,
-            Construction {
-                cell: original,
-                disposition: Some(cell),
-                holding: LeafAuthorization::held(permit),
-            },
+            super::PrivateCell::new(cell, permit).into_construction(),
         );
-        original.id()
+        id
     }
 
     pub(in crate::basis) fn publish_snapshot(

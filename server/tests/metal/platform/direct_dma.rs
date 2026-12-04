@@ -34,7 +34,7 @@ mod aperture;
 mod edu;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../../basis/ordinary_ram.rs"]
+#[path = "../../basis/ordinary_ram/mod.rs"]
 mod ordinary_ram;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
