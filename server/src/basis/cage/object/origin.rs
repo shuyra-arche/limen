@@ -1,6 +1,7 @@
 //! Stable authorization roots supplied by a publishing Cage object.
-use super::record::PendLocator;
-use super::{BranchRevoker, DirectSlot, Error, HoldingAccess, Sweep, SweepProgress};
+use crate::basis::pend::{
+    BranchRevoker, DirectSlot, Error, HoldingAccess, PendLocator, Sweep, SweepProgress,
+};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -56,16 +57,14 @@ struct State {
     next: usize,
 }
 
-pub(in crate::basis) struct OriginSlot(TurnLock<State>);
+pub(super) struct OriginSlot(TurnLock<State>);
 
 impl OriginSlot {
-    pub(in crate::basis) const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self::with_index(Roots::Inline([None; 4]))
     }
 
-    pub(in crate::basis) const fn supplied<const N: usize>(
-        roots: &'static mut ObjectRoots<N>,
-    ) -> Self {
+    pub(super) const fn supplied<const N: usize>(roots: &'static mut ObjectRoots<N>) -> Self {
         Self::with_index(Roots::Supplied(&mut roots.0))
     }
 
@@ -80,14 +79,11 @@ impl OriginSlot {
         }))
     }
 
-    pub(in crate::basis) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+    pub(super) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.0);
     }
 
-    pub(in crate::basis) fn next_generation(
-        &self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<Generation, Error> {
+    pub(super) fn next_generation(&self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {
         let state = held.access(&self.0).ok_or(Error::Protection)?;
         if state.phase != Phase::Vacant {
             return Err(Error::Installed);
@@ -95,10 +91,7 @@ impl OriginSlot {
         Generation::next(state.generation).ok_or(Error::Exhausted)
     }
 
-    pub(in crate::basis) fn publish(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<Origin, Error> {
+    pub(super) fn publish(&'static self, held: &mut TurnAccess<'_>) -> Result<Origin, Error> {
         let generation = self.next_generation(held)?;
         let s = held.access(&self.0).expect("protected Origin");
         s.generation = Some(generation);
@@ -136,7 +129,11 @@ impl Origin {
         Ok(s)
     }
 
-    pub(super) fn check(self, held: &mut TurnAccess<'_>, distribute: bool) -> Result<(), Error> {
+    pub(in crate::basis) fn check(
+        self,
+        held: &mut TurnAccess<'_>,
+        distribute: bool,
+    ) -> Result<(), Error> {
         match self.state(held)?.phase {
             Phase::Open => Ok(()),
             Phase::Sealed if !distribute => Ok(()),
@@ -152,7 +149,7 @@ impl Origin {
         self.check(held, true)
     }
 
-    pub(super) fn usable(self) -> Result<bool, Error> {
+    pub(in crate::basis) fn usable(self) -> Result<bool, Error> {
         Ok(self.storage.0.acquire(|s| {
             s.generation == Some(self.generation) && matches!(s.phase, Phase::Open | Phase::Sealed)
         })?)
@@ -196,8 +193,7 @@ impl Origin {
         position: usize,
         retained: usize,
     ) {
-        let root = holding.0.pend;
-        root.get(held).expect("published root").attach_origin(self);
+        let root = holding.attach_origin(held, self);
         let state = self.state(held).expect("protected Origin");
         state.roots.entries()[position] = Some(root);
         state.active += 1;
@@ -230,11 +226,11 @@ impl Origin {
         Ok(())
     }
 
-    pub(super) fn check_reclaim(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis) fn check_reclaim(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.state(held).map(|_| ())
     }
 
-    pub(super) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
+    pub(in crate::basis) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
         let s = self.state(held).expect("protected Origin");
         if let Some(entry) = s.roots.entries().iter_mut().find(|e| **e == Some(root)) {
             *entry = None;
@@ -269,15 +265,14 @@ impl Origin {
         let mut plan = work.plan();
         self.plan(&mut plan);
         root.plan(&mut plan);
-        let current = plan.acquire(mode, |held| -> Result<bool, Error> {
+        let sweep = plan.acquire(mode, |held| {
             if self.state(held)?.roots.entries()[pos] != Some(root) {
-                return Ok(false);
+                return Ok(None);
             }
-            root.shut(held)?;
-            Ok(true)
+            Ok::<_, Error>(Some(root.close_from_origin(held, self)?))
         })??;
-        if current {
-            match Sweep(root).advance(mode) {
+        if let Some(sweep) = sweep {
+            match sweep.advance(mode) {
                 Ok(SweepProgress::Settled) => {
                     let mut plan = work.plan();
                     self.plan(&mut plan);
@@ -290,7 +285,7 @@ impl Origin {
                         Ok::<_, Error>(())
                     })??;
                 }
-                Ok(SweepProgress::AwaitUse) => return Ok(Some(Sweep(root))),
+                Ok(SweepProgress::AwaitUse) => return Ok(Some(sweep)),
                 Ok(_) | Err(Error::Receiver) => {}
                 Err(error) => return Err(error),
             }

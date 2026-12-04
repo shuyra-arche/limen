@@ -5,9 +5,8 @@ pub mod first_issue;
 mod holding;
 pub mod initial;
 mod leaf;
-mod origin;
-pub use origin::ObjectRoots;
-pub(super) use origin::{Origin, OriginSlot};
+use super::cage::Origin;
+pub(super) use record::PendLocator;
 mod record;
 mod reference;
 

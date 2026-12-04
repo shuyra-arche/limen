@@ -156,7 +156,34 @@ impl Branch {
     }
 }
 
+impl<P: Copy + Send> HoldingAccess<P> {
+    pub(in crate::basis) fn attach_origin(
+        self,
+        held: &mut TurnAccess<'_>,
+        origin: super::Origin,
+    ) -> PendLocator {
+        let root = self.0.pend;
+        root.get(held)
+            .expect("just published root")
+            .attach_origin(origin);
+        root
+    }
+}
+
 impl PendLocator {
+    pub(in crate::basis) fn close_from_origin(
+        self,
+        held: &mut TurnAccess<'_>,
+        origin: super::Origin,
+    ) -> Result<Sweep, Error> {
+        let branch = self.get(held)?;
+        if branch.origin() != Some(origin) {
+            return Err(Error::Receiver);
+        }
+        branch.admission = Admission::Shut;
+        Ok(Sweep(self))
+    }
+
     pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Branch, Error> {
         self.storage.branch(held, self.generation)
     }
@@ -183,11 +210,6 @@ impl PendLocator {
 
     pub(super) fn check_chain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.check_ancestry(held, false).map(|_| ())
-    }
-
-    pub(super) fn shut(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.get(held)?.admission = Admission::Shut;
-        Ok(())
     }
 
     pub(super) fn check_ancestry(

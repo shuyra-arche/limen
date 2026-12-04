@@ -1,8 +1,13 @@
 //! The publishing directory owns typed custody until the prepaid return
 //! position has accepted it. Old Pend roots retain only their Origin slot.
+mod origin;
+pub use origin::ObjectRoots;
+pub(in crate::basis) use origin::Origin;
+use origin::OriginSlot;
+
 use super::{CageOwner, CageRef, CageStorage, Error, Phase};
 use crate::{
-    basis::pend::{Origin, OriginSlot, Sweep},
+    basis::pend::Sweep,
     metal::sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
     },

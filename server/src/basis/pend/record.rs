@@ -106,7 +106,7 @@ pub struct PendId {
 
 /// A weak locator to one generation of a permanently supplied record.
 #[derive(Clone, Copy)]
-pub(super) struct PendLocator {
+pub(in crate::basis) struct PendLocator {
     pub(super) storage: &'static dyn PendStorage,
     pub(super) generation: Generation,
     pub(super) depth: u8,
@@ -128,7 +128,7 @@ impl PendLocator {
         }
     }
 
-    pub(super) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.storage.plan(plan);
     }
 
