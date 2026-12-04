@@ -85,7 +85,7 @@ fn select_return(
     if !span.contains(&interrupt._native.frame.pc) || interrupt._native.returning.is_some() {
         return false;
     }
-    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
+    *interrupt._native.returning = Some(Return::new(dispatcher, retain, span.clone()));
     true
 }
 

@@ -547,6 +547,13 @@ impl RoomState {
         self.occupy_nomination(candidate, Queue::Ordinary, false)
     }
 
+    pub(crate) fn occupy_candidate_recoverable(
+        &mut self,
+        candidate: DispatchCandidate,
+    ) -> Result<Occupancy, Error> {
+        self.occupy_nomination(candidate, Queue::Ordinary, true)
+    }
+
     pub(super) fn occupy_nomination(
         &mut self,
         candidate: DispatchCandidate,

@@ -22,14 +22,20 @@ use super::{
 pub(in crate::metal::processor::execution) struct Return {
     dispatcher: &'static Continuation,
     retain: Option<&'static Continuation>,
+    span: Range<usize>,
 }
 
 impl Return {
     pub(in crate::metal::processor::execution) fn new(
         dispatcher: &'static Continuation,
         retain: Option<&'static Continuation>,
+        span: Range<usize>,
     ) -> Self {
-        Self { dispatcher, retain }
+        Self {
+            dispatcher,
+            retain,
+            span,
+        }
     }
 
     /// # Safety
@@ -42,7 +48,7 @@ impl Return {
         frame: &mut Frame,
     ) {
         if let Some(continuation) = self.retain {
-            unsafe { continuation.retain(Suspension::new(processor, *frame)) };
+            unsafe { continuation.retain(Suspension::new(processor, *frame, self.span)) };
         }
         unsafe { frame.return_to(self.dispatcher.saved()) };
     }

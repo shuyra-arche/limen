@@ -177,6 +177,26 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .ok_or(DispatchError::Unsupported)
     }
 
+    /// Request a resumable preemption of the exact ordinary occupancy.
+    ///
+    /// Ok(true) means the accepted timer selected the resident dispatcher;
+    /// only that dispatcher can publish the Leave receipt after native return.
+    /// Ok(false) means this timer did not preempt a preemptible Unit. The
+    /// original stack is never discarded. The timer owner remains responsible
+    /// for its next quantum and any unfinished native timer effects.
+    ///
+    /// This does not replace Current::yield_now: an explicit cooperative
+    /// yield remains available and follows the same Room scheduling path.
+    pub fn request_preempt(&self, receipt: TimerReceipt<'_>) -> Result<bool, DispatchError> {
+        let Some(local) = current_in_interrupt(self.records, &receipt) else {
+            return Ok(false);
+        };
+        let Some(occupancy) = local.running() else {
+            return Ok(false);
+        };
+        Ok(local.request_preempt(occupancy, receipt))
+    }
+
     /// Park the faulting instruction only inside the original Unit's
     /// explicitly recoverable span. The report becomes visible on Leave.
     #[cfg(target_arch = "riscv64")]
@@ -355,6 +375,7 @@ enum Stop {
         end: usize,
         retain: Option<&'static Continuation>,
     },
+    Preemptible(&'static Continuation),
     Returning(Departure),
 }
 
@@ -527,6 +548,31 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
+    /// Enter or resume a fixed-local Unit whose complete native frame may be
+    /// retained at any supervisor instruction outside local protection.
+    ///
+    /// The caller has revalidated the original Unit, Room admission, processor
+    /// affinity and execution environment under their joint commit.
+    pub(crate) unsafe fn enter_preemptible(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Continuation,
+        argument: *const (),
+        processor: ProcessorId,
+        native: Option<crate::metal::memory::mmu::treaty::Context>,
+    ) {
+        assert!(can_switch());
+        assert!(unsafe { self.permits_preemption(context, processor, native) });
+        let suspended = unsafe { context.take_suspension() };
+        self.record.stop.set(Stop::Preemptible(context));
+        self.transfer(occupancy, |dispatcher| unsafe {
+            match suspended {
+                Some(saved) => saved.resume(dispatcher),
+                None => dispatcher.switch(context, argument),
+            }
+        });
+    }
+
     fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
@@ -589,6 +635,36 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ///
     /// # Safety
     /// The caller owns the inactive context and the current local dispatcher.
+    /// Check whether this local dispatcher can retain a complete native frame.
+    /// A retained frame is processor-local and therefore cannot migrate.
+    pub(crate) fn preemption_ready(
+        &self,
+        processor: ProcessorId,
+        native: Option<crate::metal::memory::mmu::treaty::Context>,
+    ) -> bool {
+        matches!(self.record.state.get(), State::Idle)
+            && matches!(self.record.stop.get(), Stop::Closed)
+            && local::ordinary_local().is_some_and(|executor| {
+                executor.identity() == processor
+                    && executor.runtime().is_some()
+                    && cooperative_ready_in(native)
+            })
+    }
+
+    /// Validate a saved native frame before committing its next occupancy.
+    ///
+    /// # Safety
+    /// The caller owns the inactive Unit continuation and current dispatcher.
+    pub(crate) unsafe fn permits_preemption(
+        &self,
+        context: &Continuation,
+        processor: ProcessorId,
+        native: Option<crate::metal::memory::mmu::treaty::Context>,
+    ) -> bool {
+        self.preemption_ready(processor, native)
+            && unsafe { context.permits_recovery(processor, &(0..usize::MAX)) }
+    }
+
     pub(crate) unsafe fn permits_recovery(
         &self,
         context: &Continuation,
@@ -763,6 +839,28 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
             Departure::Discarded
         };
         self.record.stop.set(Stop::Returning(departure));
+        true
+    }
+
+    pub(crate) fn request_preempt(
+        &self,
+        occupancy: Occupancy,
+        receipt: TimerReceipt<'_>,
+    ) -> bool {
+        let Stop::Preemptible(context) = self.record.stop.get() else {
+            return false;
+        };
+        if self.running() != Some(occupancy)
+            || !request_return(
+                receipt,
+                &(0..usize::MAX),
+                &self.record.dispatcher,
+                Some(context),
+            )
+        {
+            return false;
+        }
+        self.record.stop.set(Stop::Returning(Departure::Suspended));
         true
     }
 }

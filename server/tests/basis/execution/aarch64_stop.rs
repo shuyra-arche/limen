@@ -3,7 +3,7 @@
 use core::{
     arch::{asm, naked_asm},
     ptr,
-    sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed},
     time::Duration,
 };
 use guest::execution::Resident;
@@ -30,8 +30,12 @@ const OUTSIDE: u8 = 1;
 const STALE: u8 = 2;
 const STOP: u8 = 3;
 const RETURNED: u64 = 11;
+const PREEMPT: u8 = 4;
 
 static MODE: AtomicU8 = AtomicU8::new(0);
+static PREEMPTED: AtomicBool = AtomicBool::new(false);
+static B_RAN: AtomicBool = AtomicBool::new(false);
+static A_ENTRIES: AtomicU8 = AtomicU8::new(0);
 static STACK: AtomicUsize = AtomicUsize::new(0);
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 static CAPTURED: AtomicPtr<bool> = AtomicPtr::new(ptr::null_mut());
@@ -150,6 +154,117 @@ pub(super) fn check(
     check_recovery(execution, clock, timer);
 }
 
+fn check_preemption(
+    execution: &'static Resident,
+    clock: &Clock,
+    timer: &mut LocalTimer<'_, '_, 'static>,
+) {
+    PREEMPTED.store(false, Relaxed);
+    B_RAN.store(false, Relaxed);
+    A_ENTRIES.store(0, Relaxed);
+
+    let a = unsafe { handoff::create(&execution.units, preempted_a) }.unwrap();
+    let b = unsafe { handoff::create(&execution.units, preempted_b) }.unwrap();
+    handoff::submit(&execution.units, &execution.room, a).unwrap();
+    handoff::submit(&execution.units, &execution.room, b).unwrap();
+
+    let target = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_millis(20))
+        .unwrap();
+    timer.arm_at(target).unwrap();
+    assert!(matches!(
+        unsafe { timer.settle_idle() },
+        Ok(ReminderProgress::Armed | ReminderProgress::AwaitInterrupt)
+    ));
+    MODE.store(PREEMPT, Relaxed);
+    let interrupted = reception::capture(timer, Some(after_receipt), |_| {
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .expect("timer preempted the first Unit")
+    });
+    MODE.store(0, Relaxed);
+    assert_eq!(interrupted.unit(), a);
+    assert!(PREEMPTED.load(Ordering::Acquire));
+    assert!(timer.confirmed_deadline().unwrap().is_none());
+    assert!(timer.pending_effect().unwrap().is_none());
+    assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
+
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        interrupted,
+    )
+    .unwrap();
+    let b_leave = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("B runs before A resumes");
+    assert_eq!(b_leave.unit(), b);
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        b_leave,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, b).unwrap();
+    assert_eq!(execution.units.reap(b), Ok(End::Returned { value: 0xb }));
+
+    let a_return = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("A resumes its original native frame");
+    assert_eq!(a_return.unit(), a);
+    assert!(B_RAN.load(Ordering::Acquire));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        a_return,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, a).unwrap();
+    assert_eq!(execution.units.reap(a), Ok(End::Returned { value: 0xa }));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    write("PASS arm-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-api=retained\n");
+}
+
+fn preempted_a(_: &mut Current) -> u64 {
+    assert_eq!(A_ENTRIES.fetch_add(1, Relaxed), 0);
+    unsafe {
+        asm!("msr daifclr, #2", "isb", options(nostack));
+    }
+    while !PREEMPTED.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    unsafe {
+        asm!("msr daifset, #2", "isb", options(nostack));
+    }
+    assert!(B_RAN.load(Ordering::Acquire));
+    0xa
+}
+
+fn preempted_b(_: &mut Current) -> u64 {
+    assert!(!B_RAN.swap(true, Ordering::AcqRel));
+    0xb
+}
+
 #[inline(never)]
 fn ordinary_state() -> (usize, usize, u64, u64) {
     let (stack, mask, fpcr, fpsr);
@@ -165,6 +280,11 @@ fn ordinary_state() -> (usize, usize, u64, u64) {
 
 fn after_receipt(receipt: TimerReceipt<'_>) {
     let execution = unsafe { (&raw const EXECUTION).read() }.unwrap();
+    if MODE.load(Relaxed) == PREEMPT {
+        assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true));
+        PREEMPTED.store(true, Ordering::Release);
+        return;
+    }
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
         execution.dispatchers.request_stop(receipt, occupancy),
@@ -406,6 +526,7 @@ fn check_recovery(
         Ok(None)
     );
     write("PASS arm-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
+    check_preemption(execution, clock, timer);
 }
 
 fn recoverable_work(current: &mut Current) -> u64 {

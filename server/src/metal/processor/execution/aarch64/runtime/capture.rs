@@ -42,7 +42,7 @@ pub(in crate::metal::processor) fn request_return(
     if !interrupt._native.frame.valid_for(span) || interrupt._native.returning.is_some() {
         return false;
     }
-    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
+    *interrupt._native.returning = Some(Return::new(dispatcher, retain, span.clone()));
     true
 }
 

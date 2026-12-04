@@ -12,6 +12,7 @@ use super::backend::continuation::{Frame, Saved};
 /// Full original asynchronous frame, retained independently of the live Trap.
 pub(in crate::metal::processor::execution) struct Suspension {
     processor: ProcessorId,
+    span: Range<usize>,
     frame: Frame,
 }
 
@@ -19,12 +20,17 @@ impl Suspension {
     pub(in crate::metal::processor::execution) fn new(
         processor: ProcessorId,
         frame: Frame,
+        span: Range<usize>,
     ) -> Self {
-        Self { processor, frame }
+        Self {
+            processor,
+            span,
+            frame,
+        }
     }
 
     fn valid_for(&self, processor: ProcessorId, span: &Range<usize>) -> bool {
-        self.processor == processor && self.frame.valid_for(span)
+        self.processor == processor && self.span == *span && self.frame.valid_for(span)
     }
 
     pub(super) unsafe fn resume(&self, dispatcher: &Continuation) {

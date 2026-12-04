@@ -42,9 +42,15 @@ pub fn enter(
             return Ok(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
-        Ok(Some((candidate, binding.memory.native())))
+        Ok(Some((
+            candidate,
+            binding.memory.native(),
+            binding.affinity,
+            binding.stoppable,
+            binding.extension.is_some(),
+        )))
     })?;
-    let Some((candidate, memory)) = prepared else {
+    let Some((candidate, memory, affinity, stoppable, has_extension)) = prepared else {
         return Ok(None);
     };
     let unit = candidate.unit();
@@ -52,6 +58,12 @@ pub fn enter(
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
+    // A retained asynchronous frame belongs to its original processor.
+    // Migratable Units keep their existing cooperative-only contract.
+    let preemptible = affinity == Some(id)
+        && !stoppable
+        && !has_extension
+        && local.preemption_ready(id, native);
     let occupy = |held: &mut TurnAccess<'_>| {
         if let Some(origin) = memory {
             if Some(origin.check_execution(held)?) != native {
@@ -69,7 +81,10 @@ pub fn enter(
         {
             return Err(Error::State);
         }
-        if unsafe { context.suspended() }
+        let suspended = unsafe { context.suspended() };
+        if (suspended
+            && (!preemptible
+                || !unsafe { local.permits_preemption(context, id, native) }))
             || binding.extension.as_ref().is_some_and(|lease| {
                 let supply = lease.supply();
                 supply.recovery().is_some() || !supply.permits(id)
@@ -78,8 +93,13 @@ pub fn enter(
             return Err(Error::Unsupported);
         }
         let entry = binding.entry;
+        let occupancy = if preemptible {
+            room.occupy_candidate_recoverable(candidate)?
+        } else {
+            room.occupy_candidate(candidate)?
+        };
         Ok((
-            room.occupy_candidate(candidate)?,
+            occupancy,
             context,
             entry,
             binding.extension.is_some(),
@@ -114,7 +134,19 @@ pub fn enter(
     };
     // Room retains this exact occupancy until this processor completes the
     // leave. The initial continuation copies Start before it can suspend.
-    unsafe { local.enter(occupancy, context, (&raw const start).cast()) };
+    unsafe {
+        if preemptible {
+            local.enter_preemptible(
+                occupancy,
+                context,
+                (&raw const start).cast(),
+                id,
+                native,
+            );
+        } else {
+            local.enter(occupancy, context, (&raw const start).cast());
+        }
+    };
     Ok(Some(occupancy))
 }
 

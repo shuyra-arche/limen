@@ -3,7 +3,7 @@
 use core::{
     arch::{asm, naked_asm},
     ops::Range,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::Duration,
 };
 use guest::execution::Resident;
@@ -26,8 +26,12 @@ const OUTSIDE: u8 = 1;
 const STALE: u8 = 2;
 const STOP: u8 = 3;
 const RETURNED: u64 = 11;
+const PREEMPT: u8 = 4;
 
 static MODE: AtomicU8 = AtomicU8::new(0);
+static PREEMPTED: AtomicBool = AtomicBool::new(false);
+static B_RAN: AtomicBool = AtomicBool::new(false);
+static A_ENTRIES: AtomicU8 = AtomicU8::new(0);
 static GATES: [AtomicU8; 2] = [const { AtomicU8::new(1) }; 2];
 static STAGES: AtomicU8 = AtomicU8::new(0);
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
@@ -40,6 +44,11 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     }
     let receipt = receipt.expect("actual expired one-shot receipt");
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
+    if mode == PREEMPT {
+        assert_eq!(execution.dispatchers.request_preempt(receipt), Ok(true));
+        PREEMPTED.store(true, Ordering::Release);
+        return;
+    }
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
         execution.dispatchers.request_stop(receipt, occupancy),
@@ -154,6 +163,103 @@ pub(super) fn check(execution: &'static Resident) {
     }
     write("PASS x86-native-stop outside=2 stale=1 cancelled=1 leaves=4\n");
     check_recovery(execution);
+    check_preemption(execution);
+}
+
+fn check_preemption(execution: &'static Resident) {
+    PREEMPTED.store(false, Ordering::Relaxed);
+    B_RAN.store(false, Ordering::Relaxed);
+    A_ENTRIES.store(0, Ordering::Relaxed);
+
+    let a = unsafe { handoff::create(&execution.units, preempted_a) }.unwrap();
+    let b = unsafe { handoff::create(&execution.units, preempted_b) }.unwrap();
+    handoff::submit(&execution.units, &execution.room, a).unwrap();
+    handoff::submit(&execution.units, &execution.room, b).unwrap();
+
+    let previous = RECEPTION.owner().captured.load(Ordering::Acquire);
+    MODE.store(PREEMPT, Ordering::Relaxed);
+    arm();
+    let interrupted = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("timer preempted the first Unit");
+    MODE.store(0, Ordering::Relaxed);
+    assert_eq!(interrupted.unit(), a);
+    assert_eq!(
+        RECEPTION.owner().captured.load(Ordering::Acquire),
+        previous + 1
+    );
+    assert!(PREEMPTED.load(Ordering::Acquire));
+    drain();
+
+    // The preempted A is requeued behind the already-ready B.
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        interrupted,
+    )
+    .unwrap();
+    let b_leave = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("B runs before A resumes");
+    assert_eq!(b_leave.unit(), b);
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        b_leave,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, b).unwrap();
+    assert_eq!(execution.units.reap(b), Ok(End::Returned { value: 0xb }));
+
+    let a_return = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("A resumes its original native frame");
+    assert_eq!(a_return.unit(), a);
+    assert!(B_RAN.load(Ordering::Acquire));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        a_return,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, a).unwrap();
+    assert_eq!(execution.units.reap(a), Ok(End::Returned { value: 0xa }));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    write("PASS x86-kernel-preemption timer=1 fifo=1 resumed=1 cooperative-api=retained\n");
+}
+
+fn preempted_a(_: &mut Current) -> u64 {
+    assert_eq!(A_ENTRIES.fetch_add(1, Ordering::Relaxed), 0);
+    unsafe { asm!("sti", options(nostack)) };
+    while !PREEMPTED.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    unsafe { asm!("cli", options(nostack)) };
+    assert!(B_RAN.load(Ordering::Acquire));
+    0xa
+}
+
+fn preempted_b(_: &mut Current) -> u64 {
+    assert!(!B_RAN.swap(true, Ordering::AcqRel));
+    0xb
 }
 
 unsafe extern "C" {
