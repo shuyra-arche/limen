@@ -24,7 +24,7 @@ use super::{
 #[cfg(test)]
 use super::{holding::DeliveryMode, record::DirectSlot};
 use super::{
-    holding::{HeldPend, HoldingAccess, Installation},
+    holding::{HeldPend, HoldingAccess, PreparedPosition},
     record::RecordStorage,
 };
 
@@ -217,7 +217,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     source: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
     storage: &'static RecordStorage<Permit, Placement>,
-    receiver: Installation,
+    receiver: PreparedPosition,
     narrowed: Permit,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
     source.resolve_distribution(held)?;

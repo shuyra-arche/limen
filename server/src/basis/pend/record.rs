@@ -17,7 +17,7 @@ use crate::metal::{
 use super::{
     Error,
     branch::{Ancestry, Branch},
-    holding::{HoldingPosition, PositionAccess},
+    holding::{HoldingOwner, HoldingPosition},
     reference::RecordObservation,
 };
 use super::{
@@ -251,7 +251,7 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     }
 }
 
-impl<Permit: Copy + Send> PositionAccess for DirectSlot<Permit> {
+impl<Permit: Copy + Send> HoldingOwner for DirectSlot<Permit> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         RecordStorage::plan(self, plan);
     }
@@ -265,7 +265,42 @@ impl<Permit: Copy + Send> PositionAccess for DirectSlot<Permit> {
         Ok(())
     }
 
-    fn position<'a>(
+    fn inspect<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+    ) -> Result<&'a HoldingPosition, Error> {
+        Ok(self.protected_position(held, epoch, index)?)
+    }
+
+    fn withdraw(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+    ) -> Result<HeldPend, Error> {
+        self.protected_position(held, epoch, index)?
+            .withdraw(generation)
+    }
+
+    fn accept(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+        holding: HeldPend,
+    ) {
+        self.protected_position(held, epoch, index)
+            .expect("protected receive position")
+            .accept(generation, holding)
+    }
+}
+
+impl<Permit: Copy + Send> DirectSlot<Permit> {
+    fn protected_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
@@ -663,7 +698,7 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
     pub(in crate::basis) fn issue_root(
         &'static self,
         held: &mut TurnAccess<'_>,
-        receiver: super::holding::Installation,
+        receiver: super::holding::PreparedPosition,
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let root = self.publish_record(held, permit, None)?;

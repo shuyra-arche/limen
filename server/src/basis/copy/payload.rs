@@ -341,7 +341,7 @@ impl PayloadRef {
     pub(crate) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
-        positions: [pend::Installation; 2],
+        positions: [pend::PreparedPosition; 2],
     ) -> Result<(), Error> {
         let [select, read] = positions;
         let snapshot = self.queued(held)?;
