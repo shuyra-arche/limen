@@ -49,14 +49,49 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert!(owner.resume().unwrap().is_none());
         wrong_delete.withdraw(wrong).unwrap();
 
+        let spare = Box::leak(Box::new(ContentStorage::<2>::new()));
+        let address = core::ptr::from_mut(&mut *spare).addr();
+        let competing = slot
+            .prepare_recoverable(pages, granule, false, spare)
+            .ok()
+            .unwrap();
+        assert_eq!(competing.id(), pending.id());
+        assert!(matches!(
+            competing.offer(&issuer),
+            Err(Error::Pend(crate::basis::pend::Error::Installed))
+        ));
+        assert_eq!(pending.offer(&issuer).unwrap().id(), offer.id());
+        let other = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        assert!(pending.offer(&other).is_err());
+        let abandoned = competing.offer(&other).unwrap();
+        let spare = competing.into_storage().ok().unwrap();
+        assert_eq!(core::ptr::from_mut(&mut *spare).addr(), address);
+        let replacement = slot
+            .prepare_recoverable(pages, granule, false, spare)
+            .ok()
+            .unwrap();
+        assert!(replacement.offer(&other).is_err());
+        other.withdraw(abandoned).unwrap();
+        assert_ne!(replacement.offer(&other).unwrap().id(), abandoned.id());
+
         let mut consents = consents;
         consents[DELETE_POSITION] = recovery_delete
             .consent(offer, id, delete_permit, mode)
             .unwrap();
+        assert_eq!(
+            replacement.publish(&issuer, offer, consents, owner, mode),
+            Err(Error::Scope)
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
         let receipts = pending
             .publish(&issuer, offer, consents, owner, mode)
             .unwrap();
         let (flat, _original_delete) = owner.resume().unwrap().unwrap();
+        let pending = pending
+            .into_storage()
+            .err()
+            .expect("published constructor retains its receipt");
         let mut swapped = consents;
         swapped.swap(0, 1);
         assert!(

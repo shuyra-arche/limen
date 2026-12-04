@@ -120,27 +120,55 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize> Issuer<
         source: Source,
         permits: [Permit; N],
     ) -> Result<Offer<Source, Permit, N>, Error> {
+        self.0.0.acquire(|state| {
+            if let IssueRecord::Offered {
+                source: original,
+                permits: terms,
+            } = &state.record
+                && *original == source
+                && *terms == permits
+            {
+                return Ok(self.offer_at(state.generation.expect("existing issue generation")));
+            }
+            self.begin_offer(state, source, permits)
+        })?
+    }
+
+    pub(in crate::basis) fn plan_offer(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.0.0).map_err(|_| Error::Protection)
+    }
+
+    /// A constructor can resume only the offer it recorded in the original
+    /// joint Turn. Equal terms from a different private supply are insufficient.
+    pub(in crate::basis) fn begin_offer_locked(
+        &self,
+        held: &mut TurnAccess<'_>,
+        source: Source,
+        permits: [Permit; N],
+    ) -> Result<Offer<Source, Permit, N>, Error> {
+        self.begin_offer(
+            held.access(&self.0.0).ok_or(Error::Protection)?,
+            source,
+            permits,
+        )
+    }
+
+    fn begin_offer(
+        &self,
+        state: &mut IssuerState<Source, Permit, N>,
+        source: Source,
+        permits: [Permit; N],
+    ) -> Result<Offer<Source, Permit, N>, Error> {
         if N == 0 || N > MAX_RECEIVERS {
             return Err(Error::Exhausted);
         }
-        self.0.0.acquire(|state| {
-            let generation = match &state.record {
-                IssueRecord::Vacant => {
-                    let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-                    state.generation = Some(generation);
-                    state.record = IssueRecord::Offered { source, permits };
-                    generation
-                }
-                IssueRecord::Offered {
-                    source: original,
-                    permits: terms,
-                } if *original == source && *terms == permits => {
-                    state.generation.expect("existing issue generation")
-                }
-                _ => return Err(Error::Installed),
-            };
-            Ok(self.offer_at(generation))
-        })?
+        if !matches!(state.record, IssueRecord::Vacant) {
+            return Err(Error::Installed);
+        }
+        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        state.generation = Some(generation);
+        state.record = IssueRecord::Offered { source, permits };
+        Ok(self.offer_at(generation))
     }
 
     pub fn withdraw(&self, offer: Offer<Source, Permit, N>) -> Result<(), Error> {
@@ -172,7 +200,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize> Issuer<
         })?
     }
 
-    fn check_owner(&self, offer: Offer<Source, Permit, N>) -> Result<(), Error> {
+    pub(in crate::basis) fn check_owner(
+        &self,
+        offer: Offer<Source, Permit, N>,
+    ) -> Result<(), Error> {
         if !ptr::eq(offer.position, self.0) {
             return Err(Error::Receiver);
         }
@@ -288,6 +319,16 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize> Issuer<
 impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
     pub fn id(self) -> IssueId {
         self.id
+    }
+
+    pub(in crate::basis) fn plan_record(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.position.0).map_err(|_| Error::Protection)
+    }
+
+    pub(in crate::basis) fn pending(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        let state = held.access(&self.position.0).ok_or(Error::Protection)?;
+        Ok(state.generation == Some(self.id.generation)
+            && matches!(state.record, IssueRecord::Offered { .. }))
     }
 
     fn check(&self, state: &IssuerState<Source, Permit, N>) -> Result<(), Error> {
