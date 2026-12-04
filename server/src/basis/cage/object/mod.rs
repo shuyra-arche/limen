@@ -24,6 +24,13 @@ pub struct ObjectSlot<T> {
 }
 
 impl<T> ObjectSlot<T> {
+    pub const fn with_roots<const N: usize>(roots: &'static mut super::ObjectRoots<N>) -> Self {
+        Self {
+            origin: OriginSlot::supplied(roots),
+            custody: TurnLock::new(Custody::Vacant),
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             origin: OriginSlot::new(),

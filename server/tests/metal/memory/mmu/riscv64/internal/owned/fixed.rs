@@ -1,6 +1,9 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
+#[path = "../../../../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 use super::*;
 use guest::execution::Resident;
+use limen_server::basis::cage::CageStorage;
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::{
@@ -55,12 +58,15 @@ fn retain_byte(current: &mut Current) -> u64 {
     panic!("Unit with a closed Fixed qualification resumed")
 }
 
+static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
 static MANAGE: DirectSlot<nest::NestManagement> = DirectSlot::new();
+static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
 static WITHDRAW: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 struct Fixed<'control, 'scope> {
+    object: limen_server::basis::cage::Published<nest::NestOwner>,
     custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static Nest,
     owner: nest::NestId,
@@ -77,8 +83,14 @@ fn open<'control, 'scope>(
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (owner, management, _) = nest
-        .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
+    let home = HOME.create().unwrap();
+    let nest::NestPublication {
+        id: owner,
+        management,
+        object,
+        ..
+    } = nest
+        .publish_empty(home.directory(), window.into(), &MANAGE, &CLOSE, Fast)
         .unwrap();
     let (custody, permit, _) = unsafe {
         fixed_path::attach(
@@ -103,6 +115,7 @@ fn open<'control, 'scope>(
     let context = custody.context();
     assert_eq!(custody.observe_context(context).unwrap().root, None);
     Fixed {
+        object,
         custody,
         nest,
         owner,
@@ -167,7 +180,6 @@ fn map(
         permit,
         ..
     } = *fixed;
-    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (project, revoke) = nest
         .derive_context(
             fixed.owner,
@@ -484,7 +496,8 @@ fn retire(
     nest.shut_context_authorized(permit, Fast).unwrap();
     assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
     management.release().unwrap();
-    CLOSE.shut(nest, owner, Fast).unwrap();
+    let (close_owner, metadata) = retirement_owner::detach(&fixed.object, &CLOSE);
+    close_owner.shut(Fast).unwrap();
     let mut returned = false;
     for _ in 0..8 {
         if !returned {
@@ -509,8 +522,18 @@ fn retire(
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
     assert_eq!((withdrawn.access, withdrawn.revision), (access, 1));
     WITHDRAW.acknowledge(withdrawn).unwrap();
-    CLOSE.acknowledge(nest, owner, Fast).unwrap();
+    close_owner.acknowledge(Fast).unwrap();
+    MANAGE.reclaim(management.pend_id(), Fast).unwrap();
+    assert!(matches!(
+        metadata.retire(Fast),
+        Err(limen_server::basis::cage::Error::Pend(
+            pend::Error::References
+        ))
+    ));
+    assert!(PROJECT.advance_child_reclamation(Fast).unwrap());
     permit.release().unwrap();
+    GRANT.reclaim(permit.pend_id(), Fast).unwrap();
+    metadata.retire(Fast).unwrap();
     assert_eq!(Context::current(), Some(Context::BARE));
 }
 

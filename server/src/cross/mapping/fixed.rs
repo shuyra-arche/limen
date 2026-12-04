@@ -62,7 +62,7 @@ pub unsafe fn attach<'control, 'scope>(
     initial.plan(&mut plan);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {
-        let grant = management.resolve(held).map_err(Error::Pend)?;
+        let grant = management.resolve_distribution(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
         let id = state.prepare_context(grant.id())?;
         let association = state.prepare_association()?;
@@ -70,7 +70,7 @@ pub unsafe fn attach<'control, 'scope>(
         if control.current() != Some(native) || !native.is_current() {
             return Err(Error::Scope);
         }
-        let (permit, revoker) = initial.publish(held, ContextPermit::fixed_management(id))?;
+        let (permit, revoker) = initial.publish(nest, held, ContextPermit::fixed_management(id))?;
         original.publish(held);
         original.install(held, native);
         let local = Slot::new(0).expect("one original path");

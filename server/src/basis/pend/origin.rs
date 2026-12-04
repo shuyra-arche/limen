@@ -15,10 +15,43 @@ enum Phase {
     Revoked,
 }
 
+/// Additional root capacity explicitly supplied for a publication.
+pub struct ObjectRoots<const N: usize>([Option<PendLocator>; N]);
+
+impl<const N: usize> ObjectRoots<N> {
+    pub const fn new() -> Self {
+        const {
+            assert!(N > 0);
+        }
+        Self([None; N])
+    }
+}
+
+impl<const N: usize> Default for ObjectRoots<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+enum Roots {
+    Inline([Option<PendLocator>; 4]),
+    Supplied(&'static mut [Option<PendLocator>]),
+}
+
+impl Roots {
+    fn entries(&mut self) -> &mut [Option<PendLocator>] {
+        match self {
+            Self::Inline(roots) => roots,
+            Self::Supplied(roots) => roots,
+        }
+    }
+}
+
 struct State {
     generation: Option<Generation>,
     phase: Phase,
-    roots: [Option<PendLocator>; 4],
+    roots: Roots,
+    active: usize,
     retained: usize,
     next: usize,
 }
@@ -27,10 +60,21 @@ pub(in crate::basis) struct OriginSlot(TurnLock<State>);
 
 impl OriginSlot {
     pub(in crate::basis) const fn new() -> Self {
+        Self::with_index(Roots::Inline([None; 4]))
+    }
+
+    pub(in crate::basis) const fn supplied<const N: usize>(
+        roots: &'static mut ObjectRoots<N>,
+    ) -> Self {
+        Self::with_index(Roots::Supplied(&mut roots.0))
+    }
+
+    const fn with_index(roots: Roots) -> Self {
         Self(TurnLock::new(State {
             generation: None,
             phase: Phase::Vacant,
-            roots: [None; 4],
+            roots,
+            active: 0,
             retained: 0,
             next: 0,
         }))
@@ -124,6 +168,7 @@ impl Origin {
         let state = self.state(held)?;
         let position = state
             .roots
+            .entries()
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
@@ -154,7 +199,8 @@ impl Origin {
         let root = holding.0.pend;
         root.get(held).expect("published root").attach_origin(self);
         let state = self.state(held).expect("protected Origin");
-        state.roots[position] = Some(root);
+        state.roots.entries()[position] = Some(root);
+        state.active += 1;
         state.retained = retained;
     }
 
@@ -173,7 +219,7 @@ impl Origin {
 
     pub(in crate::basis) fn drained(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let s = self.state(held)?;
-        Ok(s.phase == Phase::Revoked && s.roots.iter().all(Option::is_none))
+        Ok(s.phase == Phase::Revoked && s.active == 0)
     }
 
     pub(in crate::basis) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -190,8 +236,9 @@ impl Origin {
 
     pub(super) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
         let s = self.state(held).expect("protected Origin");
-        if let Some(entry) = s.roots.iter_mut().find(|e| **e == Some(root)) {
+        if let Some(entry) = s.roots.entries().iter_mut().find(|e| **e == Some(root)) {
             *entry = None;
+            s.active -= 1;
         }
         s.retained = s.retained.checked_sub(1).expect("retained root");
     }
@@ -207,13 +254,14 @@ impl Origin {
             if s.phase != Phase::Revoked {
                 return Err(Error::Protection);
             }
-            let pos = (0..s.roots.len())
-                .map(|n| (s.next + n) % s.roots.len())
-                .find(|&n| s.roots[n].is_some());
-            Ok(pos.map(|n| {
-                s.next = (n + 1) % s.roots.len();
-                (n, s.roots[n].unwrap())
-            }))
+            if s.active == 0 {
+                return Ok(None);
+            }
+            // Examine one prepaid position per step, even for a large supplied index.
+            let pos = s.next;
+            let roots = s.roots.entries();
+            s.next = (pos + 1) % roots.len();
+            Ok(roots[pos].map(|root| (pos, root)))
         })??;
         let Some((pos, root)) = candidate else {
             return Ok(None);
@@ -222,7 +270,7 @@ impl Origin {
         self.plan(&mut plan);
         root.plan(&mut plan);
         let current = plan.acquire(mode, |held| -> Result<bool, Error> {
-            if self.state(held)?.roots[pos] != Some(root) {
+            if self.state(held)?.roots.entries()[pos] != Some(root) {
                 return Ok(false);
             }
             root.shut(held)?;
@@ -235,8 +283,9 @@ impl Origin {
                     self.plan(&mut plan);
                     plan.acquire(mode, |held| {
                         let s = self.state(held)?;
-                        if s.roots[pos] == Some(root) {
-                            s.roots[pos] = None;
+                        if s.roots.entries()[pos] == Some(root) {
+                            s.roots.entries()[pos] = None;
+                            s.active -= 1;
                         }
                         Ok::<_, Error>(())
                     })??;

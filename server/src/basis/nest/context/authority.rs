@@ -144,6 +144,7 @@ impl ContextPublication {
 
     pub(crate) fn publish(
         &self,
+        nest: &Nest,
         held: &mut TurnAccess<'_>,
         permit: ContextPermit,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
@@ -154,7 +155,7 @@ impl ContextPublication {
         {
             return Err(Error::Busy);
         }
-        let grant = self.receiver.publish(held, permit).map_err(Error::Pend)?;
+        let grant = nest.issue_root(held, permit.id.nest(), self.receiver, permit)?;
         *held
             .access(&self.close.0)
             .expect("original Context close position") = Some(permit.id);

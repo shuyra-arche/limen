@@ -30,7 +30,7 @@ pub use completion::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
 };
-pub use construction::{NestClose, NestManagement};
+pub use construction::{NestClose, NestManagement, NestOwner, NestPublication};
 use context::Contexts;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
@@ -117,6 +117,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Record {
+    origin: Option<super::pend::Origin>,
     pub(crate) id: NestId,
     pub(crate) domain: Option<NestRange>,
     pub(crate) phase: Phase,

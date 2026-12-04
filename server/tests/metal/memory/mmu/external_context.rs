@@ -1,6 +1,9 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
+#[path = "../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 use core::mem::MaybeUninit;
+use limen_server::basis::cage::CageStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{ContextOperation, ContextRights, ProjectionStorage};
 use limen_server::cross::mapping::external::{
@@ -50,6 +53,7 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
 static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
+static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
 static CONTEXT_CLOSE: ContextClose = ContextClose::new();
 
@@ -320,8 +324,14 @@ pub(crate) fn check(
     static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
-    let (id, management, _) = nest
-        .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
+    let home = HOME.create().unwrap();
+    let nest::NestPublication {
+        id,
+        management,
+        object,
+        ..
+    } = nest
+        .publish_empty(home.directory(), domain.into(), &CONTROL, &CLOSE, Fast)
         .unwrap();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
@@ -413,10 +423,14 @@ pub(crate) fn check(
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
     CONTEXT_CLOSE.acknowledge(nest, context, Fast).unwrap();
-    CLOSE.shut(nest, id, Fast).unwrap();
+    let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
+    custody.shut(Fast).unwrap();
     management.release().unwrap();
     assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
-    CLOSE.acknowledge(nest, id, Fast).unwrap();
+    custody.acknowledge(Fast).unwrap();
+    ADMIN.reclaim(admin.pend_id(), Fast).unwrap();
+    CONTROL.reclaim(management.pend_id(), Fast).unwrap();
+    returned.retire(Fast).unwrap();
     pages.settle();
     assert_eq!(allowance.balance(), Ok(baseline));
     limen_server::metal::platform::boot::treaty::write(

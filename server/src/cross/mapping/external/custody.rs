@@ -42,7 +42,7 @@ where
         |plan| management.plan(plan).map_err(Error::Pend),
         |held| {
             management
-                .resolve(held)
+                .resolve_distribution(held)
                 .map(|grant| grant.id())
                 .map_err(Error::Pend)
         },
@@ -66,13 +66,13 @@ where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
     let binding = owner.binding();
-    attach_original::<F, 4>(
+    attach_original::<F, 5>(
         binding.owner(),
         root,
         initial,
         rights,
         mode,
-        |_| Ok(()),
+        |plan| binding.owner().plan_origin(plan),
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
             owner.check(state)?;
@@ -134,7 +134,7 @@ where
             // This value is the sole payload in this owner, not a first-Context
             // privilege in the Nest directory. Exact ContextId distinguishes it.
             let local = Slot::new(0).expect("one caller-owned custody position");
-            let (permit, revoker) = initial.publish(held, ContextPermit { id, rights })?;
+            let (permit, revoker) = initial.publish(nest, held, ContextPermit { id, rights })?;
             let material = Material {
                 native: native::Custody::new(original.take().expect("unconsumed root").into()),
                 effects: EffectStorage::new(),

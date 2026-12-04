@@ -6,6 +6,7 @@ mod holding;
 pub mod initial;
 mod leaf;
 mod origin;
+pub use origin::ObjectRoots;
 pub(super) use origin::{Origin, OriginSlot};
 mod record;
 mod reference;

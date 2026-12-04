@@ -1,5 +1,8 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
+#[path = "../../../../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 use super::*;
+use limen_server::basis::cage::CageStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication, ProjectionStorage};
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
@@ -152,7 +155,11 @@ pub(super) fn check_empty_domain() -> Domain {
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
-    static CLOSE: nest::NestClose = nest::NestClose::new();
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: limen_server::basis::cage::ObjectRoots<5> =
+        limen_server::basis::cage::ObjectRoots::new();
+    // These positions are lent once, exclusively to the stable Nest close receiver.
+    static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
@@ -178,8 +185,14 @@ pub(super) fn check_empty_domain() -> Domain {
     let domain = limen_treaty::model::NestAddress::new(ADDRESS + 1)
         .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2))
         .unwrap();
-    let (id, grant, _) = nest
-        .publish_empty(domain, &MANAGEMENT, &CLOSE, Fast)
+    let home = HOME.create().unwrap();
+    let nest::NestPublication {
+        id,
+        management: grant,
+        object,
+        ..
+    } = nest
+        .publish_empty(home.directory(), domain, &MANAGEMENT, &CLOSE, Fast)
         .unwrap();
     assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
@@ -216,8 +229,9 @@ pub(super) fn check_empty_domain() -> Domain {
     assert!(nest.inspect_context(ids[1].1, Fast).is_ok());
     grant.release().unwrap();
     assert_eq!(CLOSE.original(), Ok(Some(id)));
-    assert_eq!(CLOSE.acknowledge(nest, id, Fast), Err(nest::Error::Busy));
-    CLOSE.shut(nest, id, Fast).unwrap();
+    let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
+    assert_eq!(custody.acknowledge(Fast), Err(nest::Error::Busy));
+    custody.shut(Fast).unwrap();
     for _ in 0..4 {
         if nest.advance_retirement(id).unwrap() == nest::Progress::Retired {
             break;
@@ -226,19 +240,27 @@ pub(super) fn check_empty_domain() -> Domain {
     assert_eq!(nest.observe(id), Err(nest::Error::Gone));
     assert_eq!(nest.observe_context(reused), Err(nest::Error::Gone));
     admin.release().unwrap();
-    for (_, admin) in ids {
+    CONTROLS[3].reclaim(admin.pend_id(), Fast).unwrap();
+    for (slot, (_, admin)) in CONTROLS.iter().zip(ids) {
         admin.release().unwrap();
+        slot.reclaim(admin.pend_id(), Fast).unwrap();
     }
     assert!(matches!(
-        nest.publish_empty(window.into(), &NEXT, &CLOSE, Fast),
+        nest.publish_empty(home.directory(), window.into(), &NEXT, &CLOSE, Fast),
         Err(nest::Error::Busy)
     ));
-    CLOSE.acknowledge(nest, id, Fast).unwrap();
-    let (next, management, _) = nest
-        .publish_empty(window.into(), &NEXT, &CLOSE, Fast)
+    custody.acknowledge(Fast).unwrap();
+    MANAGEMENT.reclaim(grant.pend_id(), Fast).unwrap();
+    returned.retire(Fast).unwrap();
+    let nest::NestPublication {
+        id: next,
+        management,
+        ..
+    } = nest
+        .publish_empty(home.directory(), window.into(), &NEXT, &CLOSE, Fast)
         .unwrap();
     assert_ne!(next, id);
-    assert_eq!(CLOSE.shut(nest, id, Fast), Err(nest::Error::Gone));
+    assert_eq!(custody.shut(Fast), Err(nest::Error::Gone));
     Domain {
         nest,
         id: next,

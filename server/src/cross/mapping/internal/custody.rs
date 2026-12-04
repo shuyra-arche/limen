@@ -122,7 +122,12 @@ impl Nest {
         let result = plan
             .acquire(mode, |held| {
                 let existing = management
-                    .map(|grant| grant.resolve(held).map(|g| g.id()).map_err(Error::Pend))
+                    .map(|grant| {
+                        grant
+                            .resolve_distribution(held)
+                            .map(|g| g.id())
+                            .map_err(Error::Pend)
+                    })
                     .transpose()?;
                 let state = held.access(&self.state).expect("Nest");
                 let nest = if let Some(nest) = existing {
@@ -141,7 +146,7 @@ impl Nest {
                 let association = state.prepare_association()?;
                 let original = source.prepare(held, context)?;
                 let (permit, revoker) =
-                    initial.publish(held, ContextPermit::fixed_management(context))?;
+                    initial.publish(self, held, ContextPermit::fixed_management(context))?;
                 original.publish(held);
                 original.install(held, native);
                 let state = held.access(&self.state).expect("Nest");

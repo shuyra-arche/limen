@@ -307,12 +307,12 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.resolve(held)
     }
 
-    pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(crate) fn resolve_distribution(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.0.check_holding(held)?;
         self.0.pend.check_ancestry(held, true)?;
-        self.0.pend.ledger::<Permit>(held)?.resolve()?;
         let slot = self.0.slot;
-        slot.storage.check_distribution(held, slot.epoch)
+        slot.storage.check_distribution(held, slot.epoch)?;
+        self.0.pend.ledger::<Permit>(held)?.resolve()
     }
 
     pub(crate) fn deliver(
@@ -334,7 +334,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         receiver: Installation,
         mode: DeliveryMode,
     ) -> Result<Self, Error> {
-        self.check_distribution(held)?;
+        self.resolve_distribution(held)?;
         let pend = self.0.pend;
         let holding = match mode {
             DeliveryMode::Transfer => self.0.slot.take(held),
