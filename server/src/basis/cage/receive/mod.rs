@@ -8,7 +8,7 @@ mod copy;
 mod delivery;
 
 use crate::basis::copy::Bytes;
-pub(crate) use copy::CopyDelivery;
+pub use copy::CopyDelivery;
 pub use copy::CopyReceive;
 use copy::CopyTarget;
 #[cfg(limen_target)]

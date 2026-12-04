@@ -3,7 +3,7 @@
 use core::{num::NonZeroUsize, ptr};
 
 use crate::{
-    basis::sign::{ObservationOwner, Tocks, WaitOutcome},
+    basis::sign::{Registrations, SourceId, WaitOutcome},
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
@@ -12,24 +12,24 @@ use super::{
     queue::{Entry, Observers, State},
 };
 
-/// Prepaid local Tocks for one resident queue at a time. Its capacity is
+/// Prepaid source registrations for one resident queue at a time. Its capacity is
 /// supplied independently of message slots and remains resident through
 /// source close, revocation and the waiting continuations' actual departure.
-pub struct CopyWaits<const CAPACITY: usize, Target> {
-    pub(crate) tocks: TurnLock<Tocks<Target, CAPACITY>>,
+pub struct CopyWaits<const CAPACITY: usize> {
+    pub(crate) links: TurnLock<Registrations<CAPACITY>>,
 }
 
-impl<const W: usize, Target: Copy + Eq> CopyWaits<W, Target> {
+impl<const W: usize> CopyWaits<W> {
     pub const fn new() -> Self {
         Self {
-            tocks: TurnLock::new(Tocks::new()),
+            links: TurnLock::new(Registrations::new()),
         }
     }
 
-    pub(crate) fn identity(&self, queue: QueueId) -> ObservationOwner {
-        ObservationOwner::Copy {
-            queue,
-            owner: self.owner(),
+    pub(crate) fn identity(&self, queue: QueueId) -> SourceId {
+        SourceId {
+            address: queue.position,
+            generation: queue.generation.widen(),
         }
     }
 
@@ -38,13 +38,13 @@ impl<const W: usize, Target: Copy + Eq> CopyWaits<W, Target> {
     }
 }
 
-impl<const W: usize, Target: Copy + Eq> Default for CopyWaits<W, Target> {
+impl<const W: usize> Default for CopyWaits<W> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize> Queue<N> {
+impl<const N: usize, D: Copy> Queue<N, D> {
     pub(crate) fn plan_observation<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         plan.insert(&self.0).expect("original Copy source");
     }
@@ -101,7 +101,7 @@ impl<const N: usize> Queue<N> {
         held: &'a mut TurnAccess<'_>,
         id: QueueId,
         owner: usize,
-    ) -> Result<&'a mut State<N>, Error> {
+    ) -> Result<&'a mut State<N, D>, Error> {
         let state = self.locked(held, id)?;
         if state
             .observers
@@ -113,7 +113,7 @@ impl<const N: usize> Queue<N> {
         Ok(state)
     }
 
-    /// Only the jointly preflighted Arm of an exact local Tock can retain
+    /// Only the jointly preflighted Arm of an exact source registration can retain
     /// this queue generation. All readiness remains in the actual FIFO.
     pub(crate) fn retain_observation(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         let state = self.locked(held, id).expect("preflighted Copy queue");

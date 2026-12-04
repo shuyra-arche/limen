@@ -1,12 +1,12 @@
-//! Fixed Tock storage, ordered scheduled deadlines and retained due work.
+//! Clock registrations, ordered scheduled deadlines and retained due work.
 
 use core::num::NonZeroU64;
 
-use super::{ObservationId, ObservationOwner};
+use super::{TockId, WaitSetId};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TockId {
+pub struct DeadlineId {
     slot: usize,
     generation: NonZeroU64,
 }
@@ -28,11 +28,11 @@ enum Position {
     },
 }
 
-struct Tock<Target> {
+struct Entry<Target> {
     target: Target,
     deadline: u64,
     position: Position,
-    observation: Option<ObservationId>,
+    observation: Option<TockId>,
 }
 
 enum Slot<Target> {
@@ -42,7 +42,7 @@ enum Slot<Target> {
     },
     Armed {
         generation: NonZeroU64,
-        tock: Tock<Target>,
+        entry: Entry<Target>,
     },
     Retired,
 }
@@ -60,7 +60,7 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     // One mixed comparator service covers an observation owner and ordinary
     // deadline-only registrations. Keep the binding until the last finite
     // Tock's target accepts settlement.
-    owner: Option<(ObservationOwner, usize)>,
+    owner: Option<(WaitSetId, usize)>,
 }
 
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
@@ -82,7 +82,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         }
     }
 
-    pub(crate) fn accepts_owner(&self, owner: ObservationOwner) -> bool {
+    pub(crate) fn accepts_owner(&self, owner: WaitSetId) -> bool {
         self.owner.is_none_or(|(original, _)| original == owner)
     }
 
@@ -95,7 +95,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.free.is_some() || self.unused < CAPACITY
     }
 
-    pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<TockId, Failure> {
+    pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<DeadlineId, Failure> {
         self.insert(target, deadline, None)
     }
 
@@ -103,8 +103,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         &mut self,
         target: Target,
         deadline: u64,
-        wait: ObservationId,
-    ) -> Result<TockId, Failure> {
+        wait: TockId,
+    ) -> Result<DeadlineId, Failure> {
         if !self.accepts_owner(wait.owner()) {
             return Err(Failure::Gone);
         }
@@ -117,7 +117,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// The original source just retired this exact finite Tock under the same
     /// joint protection. Its deadline may have been unregistered before
     /// Vacate, but the original comparator service still owed delivery.
-    pub(crate) fn finish_observation(&mut self, wait: ObservationId) {
+    pub(crate) fn finish_observation(&mut self, wait: TockId) {
         let (owner, count) = self.owner.as_mut().expect("original finite source");
         assert_eq!(*owner, wait.owner());
         *count -= 1;
@@ -130,8 +130,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         &mut self,
         target: Target,
         deadline: u64,
-        observation: Option<ObservationId>,
-    ) -> Result<TockId, Failure> {
+        observation: Option<TockId>,
+    ) -> Result<DeadlineId, Failure> {
         let slot = match self.free {
             Some(slot) => slot,
             None if self.unused < CAPACITY => {
@@ -148,7 +148,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         let position = self.scheduled;
         self.slots[slot] = Slot::Armed {
             generation,
-            tock: Tock {
+            entry: Entry {
                 target,
                 deadline,
                 position: Position::Scheduled(position),
@@ -158,20 +158,20 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.heap[position] = slot;
         self.scheduled += 1;
         self.sift_up(position);
-        Ok(TockId { slot, generation })
+        Ok(DeadlineId { slot, generation })
     }
 
     pub(crate) fn observation(
         &self,
-        id: TockId,
+        id: DeadlineId,
         target: Target,
-    ) -> Result<Option<ObservationId>, Failure> {
+    ) -> Result<Option<TockId>, Failure> {
         self.original(id, target)?;
-        Ok(self.tock(id.slot).observation)
+        Ok(self.entry(id.slot).observation)
     }
 
     pub(crate) fn earliest(&self) -> Option<u64> {
-        (self.scheduled != 0).then(|| self.tock(self.heap[0]).deadline)
+        (self.scheduled != 0).then(|| self.entry(self.heap[0]).deadline)
     }
 
     /// Transfer at most the supplied number of reached deadlines into the
@@ -186,22 +186,26 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         discovered
     }
 
-    pub(crate) fn due(&self) -> Option<(TockId, Target, u64)> {
+    pub(crate) fn due(&self) -> Option<(DeadlineId, Target, u64)> {
         let slot = self.first_due?;
-        let Slot::Armed { generation, tock } = &self.slots[slot] else {
+        let Slot::Armed { generation, entry } = &self.slots[slot] else {
             unreachable!("original Due deadline slot");
         };
         Some((
-            TockId {
+            DeadlineId {
                 slot,
                 generation: *generation,
             },
-            tock.target,
-            tock.deadline,
+            entry.target,
+            entry.deadline,
         ))
     }
 
-    pub(in crate::basis) fn check_due(&self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(in crate::basis) fn check_due(
+        &self,
+        id: DeadlineId,
+        target: Target,
+    ) -> Result<(), Failure> {
         match self.original(id, target)? {
             Position::Due { .. } => Ok(()),
             Position::Scheduled(_) => Err(Failure::NotDue),
@@ -209,7 +213,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     /// Move a still-unsettled candidate behind the other Due candidates.
-    pub(crate) fn rotate_due(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(crate) fn rotate_due(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
         if self.last_due != Some(id.slot) {
             self.unlink_due(id.slot);
@@ -220,7 +224,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
 
     /// Consume the original index registration after the Room timeout commits
     /// under the same protected transition.
-    pub(crate) fn retire_due(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(crate) fn retire_due(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
         self.unlink_due(id.slot);
         self.recycle(id);
@@ -228,7 +232,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     /// Withdraw a scheduled Arm when its joint Room publication cannot commit.
-    pub(crate) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(crate) fn unarm(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         let Position::Scheduled(position) = self.original(id, target)? else {
             return Err(Failure::AlreadyDue);
         };
@@ -240,14 +244,14 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// Remove the exact original registration from either discovery position.
     /// The caller commits the original target's cancellation or other winning
     /// result under the same protection; this index does not decide an outcome.
-    pub(crate) fn withdraw(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(crate) fn withdraw(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         match self.original(id, target)? {
             Position::Scheduled(_) => self.unarm(id, target),
             Position::Due { .. } => self.retire_due(id, target),
         }
     }
 
-    fn recycle(&mut self, id: TockId) {
+    fn recycle(&mut self, id: DeadlineId) {
         self.slots[id.slot] = match id.generation.checked_add(1) {
             Some(generation) => {
                 let next = self.free.replace(id.slot);
@@ -257,40 +261,40 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         };
     }
 
-    fn original(&self, id: TockId, target: Target) -> Result<Position, Failure> {
+    fn original(&self, id: DeadlineId, target: Target) -> Result<Position, Failure> {
         match self.slots.get(id.slot) {
-            Some(Slot::Armed { generation, tock })
-                if *generation == id.generation && tock.target == target =>
+            Some(Slot::Armed { generation, entry })
+                if *generation == id.generation && entry.target == target =>
             {
-                Ok(tock.position)
+                Ok(entry.position)
             }
             _ => Err(Failure::Gone),
         }
     }
 
-    fn tock(&self, slot: usize) -> &Tock<Target> {
-        let Slot::Armed { tock, .. } = &self.slots[slot] else {
+    fn entry(&self, slot: usize) -> &Entry<Target> {
+        let Slot::Armed { entry, .. } = &self.slots[slot] else {
             unreachable!("original armed deadline slot");
         };
-        tock
+        entry
     }
 
-    fn tock_mut(&mut self, slot: usize) -> &mut Tock<Target> {
-        let Slot::Armed { tock, .. } = &mut self.slots[slot] else {
+    fn entry_mut(&mut self, slot: usize) -> &mut Entry<Target> {
+        let Slot::Armed { entry, .. } = &mut self.slots[slot] else {
             unreachable!("original armed deadline slot");
         };
-        tock
+        entry
     }
 
     fn precedes(&self, left: usize, right: usize) -> bool {
         let left = self.heap[left];
         let right = self.heap[right];
-        (self.tock(left).deadline, left) < (self.tock(right).deadline, right)
+        (self.entry(left).deadline, left) < (self.entry(right).deadline, right)
     }
 
     fn move_scheduled(&mut self, position: usize, slot: usize) {
         self.heap[position] = slot;
-        self.tock_mut(slot).position = Position::Scheduled(position);
+        self.entry_mut(slot).position = Position::Scheduled(position);
     }
 
     fn swap_scheduled(&mut self, left: usize, right: usize) {
@@ -343,7 +347,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
 
     fn append_due(&mut self, slot: usize) {
         let previous = self.last_due.replace(slot);
-        self.tock_mut(slot).position = Position::Due {
+        self.entry_mut(slot).position = Position::Due {
             previous,
             next: None,
         };
@@ -355,7 +359,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     fn unlink_due(&mut self, slot: usize) {
-        let Position::Due { previous, next } = self.tock(slot).position else {
+        let Position::Due { previous, next } = self.entry(slot).position else {
             unreachable!("original Due member");
         };
         if let Some(previous) = previous {
@@ -366,7 +370,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         if let Some(next) = next {
             let Position::Due {
                 previous: former, ..
-            } = &mut self.tock_mut(next).position
+            } = &mut self.entry_mut(next).position
             else {
                 unreachable!("original next Due member");
             };
@@ -377,7 +381,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     fn set_due_next(&mut self, slot: usize, successor: Option<usize>) {
-        let Position::Due { next, .. } = &mut self.tock_mut(slot).position else {
+        let Position::Due { next, .. } = &mut self.entry_mut(slot).position else {
             unreachable!("original previous Due member");
         };
         *next = successor;

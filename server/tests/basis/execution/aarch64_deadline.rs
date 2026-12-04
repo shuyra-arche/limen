@@ -196,12 +196,12 @@ fn schedule(
         clock,
         (wait_late, LATE_END),
         &mut timer,
-        |timer, tick| tick_deadline::service(execution, tick, sign, timer).unwrap(),
+        |timer, set| tick_deadline::service(execution, set, sign, timer).unwrap(),
         |timer| {
             let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
             reception::receive(timer, until)
         },
-        |timer, id| tick_deadline::copy::service(execution, id, sign, timer).unwrap(),
+        |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);

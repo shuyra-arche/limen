@@ -33,7 +33,7 @@ mod ordinary_ram;
 
 use super::{dispatch, finish, memory::mapped};
 
-static SET: WaitSet<1, 2, 0, 0, 0> = WaitSet::new();
+static SET: WaitSet<1, 2> = WaitSet::new();
 static INPUT: TurnLock<Option<(Interest, Result<WaitResult, Error>)>> = TurnLock::new(None);
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
