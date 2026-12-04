@@ -112,7 +112,7 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Issuer<Source, Permit
         }
     }
 
-    pub fn offer(
+    pub(in crate::basis) fn offer(
         &self,
         source: Source,
         permits: [Permit; N],
@@ -210,7 +210,7 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Issuer<Source, Permit
 
     /// Include the issuer and all exact independent receiver Turns. Add
     /// any resource- and authorization-owner Turns to this same plan.
-    pub fn plan(
+    pub(in crate::basis) fn plan(
         &self,
         offer: Offer<Source, Permit, N>,
         accepted: &[Consent<Source, Permit>; N],
@@ -235,7 +235,7 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Issuer<Source, Permit
     /// Check exact source-owned terms and live target consent before any
     /// resource or receiver is published. A Held root resolves only for
     /// the original source and IssueId subsequently recorded by its domain.
-    pub fn preflight<'turn, 'held>(
+    pub(in crate::basis) fn preflight<'turn, 'held>(
         &self,
         held: &'turn mut TurnAccess<'held>,
         offer: Offer<Source, Permit, N>,
@@ -332,7 +332,13 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
 
 /// Preflighted group for this joint Turn. Finish it in the domain's real
 /// resource commit, with no intervening mutations to the checked owners.
-pub struct PreparedIssue<'turn, 'held, Source: 'static, Permit: 'static, const N: usize> {
+pub(in crate::basis) struct PreparedIssue<
+    'turn,
+    'held,
+    Source: 'static,
+    Permit: 'static,
+    const N: usize,
+> {
     offer: Offer<Source, Permit, N>,
     source: Source,
     permits: [Permit; N],
@@ -346,7 +352,7 @@ impl<'held, Source: Copy + Eq, Permit: Copy + Eq, const N: usize>
 {
     /// Commit the real owner's preflighted resource under this same Turn.
     /// The callback is the owner's infallible final write operation.
-    pub fn publish(
+    pub(in crate::basis) fn publish(
         self,
         publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId),
     ) -> [ReceiveId; N] {
