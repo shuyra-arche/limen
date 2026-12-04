@@ -5,8 +5,17 @@ use super::{
     OrdinarySlot, TurnAccess, conversion::ConversionSource,
 };
 pub(in crate::basis) mod access;
-mod control;
-pub(in crate::basis) use control::ControlRef;
+
+use crate::basis::pend::{
+    HoldingIdentity,
+    first_issue::{IssueId, ReceiveId},
+};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::basis) enum ControlRef {
+    Holding(HoldingIdentity),
+    Issued { receive: ReceiveId, issue: IssueId },
+}
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -96,7 +105,7 @@ fn phase(slot: &OrdinarySlot) -> MaintenancePhase {
     else {
         unreachable!("validated maintenance");
     };
-    if let Some(exception) = &slot.accesses.exception {
+    if let Some(exception) = slot.accesses.exception.current() {
         return MaintenancePhase::Accessing {
             access: exception.id(),
         };
@@ -203,12 +212,7 @@ impl CellRef {
         let state = held.access(&self.slot.0).expect("original Cell");
         let slot = state.ordinary()?;
         let accesses = &slot.accesses;
-        if accesses.exception.is_some() {
-            return Err(Error::Access);
-        }
-        if Generation::next(accesses.exception_generation).is_none() {
-            return Err(Error::Exhausted);
-        }
+        accesses.exception.next()?;
         let record = slot.record()?;
         if !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
             return Err(Error::Access);

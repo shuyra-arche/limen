@@ -1,0 +1,299 @@
+//! Exercise both maximum-fanout transactions on one target-owned allocation.
+use core::{fmt::Write, mem::MaybeUninit};
+use limen_server::{
+    basis::{
+        cell::{AccessStorage, CellOrigin, CellSlot},
+        flat::{
+            self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit,
+            FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingResult,
+            HoldingStorage, MaintenanceCopy, MaintenanceRequest, MaintenanceZero, Phase,
+        },
+        pend::{DirectSlot, initial::InitialSpend},
+    },
+    entry::boot::Boot,
+    metal::{
+        memory::allocator::treaty::{AllocationConstruction, Allowance, Config},
+        platform::boot::treaty::console,
+        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+    },
+};
+use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+
+#[path = "../../entry/boot/material/memory.rs"]
+mod memory;
+#[path = "../ordinary_ram.rs"]
+mod ordinary_ram;
+#[path = "../../../benches/metal/machine/stack.rs"]
+mod stack;
+#[cfg(target_os = "uefi")]
+#[path = "../../entry/boot/material/window.rs"]
+mod window;
+
+const PAGE: u64 = 4096;
+const PARTS: usize = 32;
+const PAGES: usize = 512;
+const SLOTS: usize = PARTS + 2;
+static mut ALLOWANCE: Option<Allowance> = None;
+static SPENDING: InitialSpend = InitialSpend::for_cells();
+static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+static CONSTRUCTION: CellOrigin = CellOrigin::new();
+static mut ACCESS_STORES: [AccessStorage<1>; SLOTS] = [const { AccessStorage::new() }; SLOTS];
+static mut CELLS: [MaybeUninit<CellSlot>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
+static mut HOLDINGS: HoldingStorage<PARTS> = HoldingStorage::new();
+static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static RETIREMENT: FlatRetirement = FlatRetirement::new();
+static GRANTS: [DirectSlot<FlatPermit>; 5] = [const { DirectSlot::new() }; 5];
+static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
+static MAINTENANCE: [MaintenanceRequest; PARTS + 1] =
+    [const { MaintenanceRequest::new() }; PARTS + 1];
+static SPLIT: FlatConversion<PARTS> = FlatConversion::new();
+static MERGE: FlatConversion<PARTS> = FlatConversion::new();
+#[cfg(target_os = "uefi")]
+static WINDOW: window::Window<PAGES> = window::Window::new();
+#[cfg(target_os = "uefi")]
+pub(crate) fn prepare() -> Result<(), uefi::Status> {
+    WINDOW.prepare()
+}
+
+fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange) {
+    #[cfg(target_os = "uefi")]
+    let (scope, evidence) = {
+        use limen_server::entry::boot::{Condition, Retirement};
+        let scope = WINDOW.inspect(boot);
+        let mut evidence = Retirement::new(scope);
+        // The conventional range belongs exclusively to this single-processor
+        // fixture after handoff. No driver or earlier translation user retains it.
+        unsafe {
+            evidence.record(Condition::NoEarlyBorrow);
+            evidence.record(Condition::TranslationRetired);
+            evidence.record(Condition::DevicesIsolated);
+        }
+        (scope, evidence)
+    };
+    #[cfg(target_arch = "riscv64")]
+    let (scope, evidence) = {
+        let scope = memory::extent(0x8400_0000, 0x8400_0000 + PAGES as u64 * PAGE);
+        (scope, memory::retirement(boot, scope))
+    };
+    let config = Config {
+        granule: ByteLength::new(PAGE),
+        maximum: ByteLength::new(PAGES as u64 * PAGE),
+        regions: 1,
+        grains: PAGES,
+        roots: 32,
+        allocations: 66,
+        returns: 66,
+        allowances: 1,
+        edits: 2048,
+    };
+    let mut descriptions = [None; 1];
+    let mut regions = boot
+        .regions(config.granule, Some(&evidence), &mut descriptions)
+        .unwrap();
+    assert!(regions.entries().map(|region| region.physical).eq([scope]));
+    let root_bytes = config
+        .layout()
+        .unwrap()
+        .size()
+        .next_multiple_of(PAGE as usize) as u64;
+    let root = memory::extent(scope.start().get(), scope.start().get() + root_bytes);
+    let length = PARTS as u64 * PAGE;
+    let start = root.end().get().next_multiple_of(length);
+    let data = memory::extent(start, start + length);
+    assert!(scope.covers(data));
+    // These disjoint ranges are claimed once by the original guest.
+    let mut mapping = Some(unsafe { memory::mapped(root) });
+    let receiver = unsafe { &mut *(&raw mut ALLOWANCE) };
+    unsafe { regions.allocator(&mut mapping, config, length, receiver, &mut []) }
+        .unwrap()
+        .unwrap();
+    (receiver.as_ref().unwrap(), data)
+}
+
+#[path = "conversion_fixture.rs"]
+mod fixture;
+use fixture::{begin_maintenance, cell_slots, converted, grant, quiesce};
+
+pub(crate) fn check(boot: &Boot<'_>) {
+    let (allowance, physical) = material(boot);
+    let before = allowance.balance().unwrap();
+    let slots = unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
+    let (original, _) = unsafe {
+        ordinary_ram::publish_data(
+            allowance,
+            physical,
+            memory::mapped,
+            slots[0],
+            &SPENDING,
+            &ALLOCATION,
+            &CONSTRUCTION,
+        )
+    };
+    let slot =
+        unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let (flat, issuer, delete) = slot
+        .publish(
+            PageCount::new(PARTS as u64),
+            PageSize::new(PAGE).unwrap(),
+            &RETIREMENT,
+            Fast,
+        )
+        .unwrap();
+    let start = PageOffset::new(0);
+    let extent = PageRange::new(start, PageOffset::new(PARTS as u64)).unwrap();
+    let [hold, split, merge, current, successor] = core::array::from_fn(|i| {
+        grant(
+            &flat,
+            &issuer,
+            extent,
+            [
+                FlatRight::Hold,
+                FlatRight::Split,
+                FlatRight::Merge,
+                FlatRight::Maintain,
+                FlatRight::Maintain,
+            ][i],
+            &GRANTS[i],
+        )
+    });
+    let hold_request = HOLD_REQUEST
+        .prepare(
+            HoldingOperation::Hold {
+                target: flat.id(),
+                at: start,
+                hold: hold.reference(),
+                construction: &CONSTRUCTION,
+                cell: original,
+            },
+            Fast,
+        )
+        .unwrap();
+    let held = flat
+        .hold(start, &CONSTRUCTION, original, hold, hold_request, Fast)
+        .unwrap();
+    let receipt = hold_request.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Held(held));
+    hold_request.acknowledge(receipt).unwrap();
+    let mut source = begin_maintenance(&flat, held, [current, successor], &MAINTENANCE[0]);
+    unsafe { quiesce(&flat, source) };
+    flat.takeover_maintenance(held, source.round, source.request, successor, Fast)
+        .unwrap();
+    let active = source.request.observe().unwrap();
+    let admission = flat
+        .observe_quiescence(held, source.round, None, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.open_maintained(held, source.round, None, source.request, current, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(source.request.observe(), Ok(active));
+    assert!(flat.observe_quiescence(held, source.round, None, Fast) == Ok(admission));
+    source.control = successor;
+    let cuts: [_; PARTS - 1] = core::array::from_fn(|i| PageOffset::new(i as u64 + 1));
+    let outputs = core::array::from_fn(|i| slots[i + 1]);
+    let charged = allowance.balance().unwrap();
+    let mark = unsafe { stack::Watermark::paint(boot.stack_range()) };
+    let split_receipt = flat
+        .split_many(source, &cuts, outputs, split, &SPLIT, Fast)
+        .unwrap();
+    mark.report("flat-split-32");
+    let ConversionReceipt::Split {
+        original: replaced,
+        outputs: parts,
+    } = split_receipt
+    else {
+        panic!("split receipt")
+    };
+    assert_eq!(replaced, held);
+    converted(source, true);
+    CONSTRUCTION.forget_retired(original, Fast).unwrap();
+    let inputs = core::array::from_fn(|i| {
+        let part = parts[i];
+        let address = physical.start().get() + i as u64 * PAGE;
+        let offset = PageOffset::new(i as u64);
+        assert_eq!(
+            part.range,
+            PageRange::new(offset, PageOffset::new(i as u64 + 1)).unwrap()
+        );
+        assert_eq!(part.physical, memory::extent(address, address + PAGE));
+        assert_ne!(part.held, held);
+        assert_ne!(part.cell, original);
+        assert_eq!(flat.inspect(offset), Ok(Some(part)));
+        let input = begin_maintenance(&flat, part.held, [current, successor], &MAINTENANCE[i + 1]);
+        unsafe { quiesce(&flat, input) };
+        input
+    });
+    let mark = unsafe { stack::Watermark::paint(boot.stack_range()) };
+    let merged = flat
+        .merge_many(inputs, slots[SLOTS - 1], merge, &MERGE, Fast)
+        .unwrap();
+    mark.report("flat-merge-32");
+    let ConversionReceipt::Merge { originals, output } = merged else {
+        panic!("merge receipt")
+    };
+    assert_eq!(originals, parts.map(|part| part.held));
+    assert_eq!(output.physical, physical);
+    assert_eq!(output.range, extent);
+    for (input, part) in inputs.into_iter().zip(parts) {
+        assert_ne!(output.cell, part.cell);
+        assert_ne!(output.held, part.held);
+        assert_eq!(flat.inspect(part.range.start()), Ok(Some(output)));
+        converted(input, false);
+    }
+    assert_eq!(allowance.balance(), Ok(charged));
+    SPLIT.acknowledge(split_receipt).unwrap();
+    MERGE.acknowledge(merged).unwrap();
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
+    let mut returned = None;
+    unsafe { delete.receiver().retire(output.cell, &mut returned, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { returned.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.phase(), Ok(Phase::Retired));
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    for authority in [hold, split, merge, current, successor] {
+        authority.release().unwrap();
+    }
+    assert_eq!(allowance.balance(), Ok(before));
+    let mut out = console().unwrap();
+    macro_rules! layout {
+        ($($kind:ty),+ $(,)?) => {
+            $(writeln!(out, "layout,{},bytes={}", stringify!($kind), size_of::<$kind>()).unwrap();)+
+        };
+    }
+    layout!(
+        CellSlot,
+        AccessStorage<1>,
+        AccessStorage<8>,
+        FlatSlot,
+        HoldingStorage<1>,
+        HoldingStorage<32>,
+        ContentStorage<1>,
+        ContentStorage<32>,
+        flat::MaintenanceReceiver,
+        flat::ContentEvidenceReceiver,
+        flat::RecoveryReceiver,
+        flat::RecoveryDeleteReceiver,
+        MaintenanceRequest,
+        MaintenanceZero,
+        MaintenanceCopy,
+        FlatConversion<32>,
+        ConversionReceipt<32>,
+        [ConversionSource; 32],
+        TurnWorkspace<48>,
+        TurnWorkspace<234>
+    );
+    writeln!(
+        out,
+        "PASS flat-conversion split=32 merge=32 source-refunded=1"
+    )
+    .unwrap();
+}

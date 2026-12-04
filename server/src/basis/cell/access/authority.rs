@@ -1,5 +1,38 @@
 //! Delegation and narrowing of a physical access ceiling.
-use super::super::*;
+use super::super::{
+    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, Error,
+    Role, TurnMode, TurnWorkspace,
+};
+
+/// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rights(u8);
+
+impl Rights {
+    pub const READ: Self = Self(1);
+    pub const WRITE: Self = Self(2);
+    pub const EXECUTE: Self = Self(4);
+    pub const READ_WRITE: Self = Self(3);
+    pub const READ_EXECUTE: Self = Self(5);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub(crate) fn covers(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+/// The first Read/Write ceiling covers this exact instance and range.
+/// Its role restricts dedicated table access to the original table node.
+#[derive(Clone, Copy)]
+pub struct CellPermit {
+    pub(in crate::basis::cell) cell: CellId,
+    pub(in crate::basis::cell) role: Role,
+    pub(in crate::basis::cell) range: ByteRange,
+    pub(in crate::basis::cell) rights: Rights,
+}
 
 /// A delegatable ceiling on one original ordinary Cell. A recipient can prepare
 /// the exact selection or narrow it again. The original construction and Cell

@@ -11,6 +11,11 @@ the processor protection required to observe a fault slot. No artificial
 Host Bench root is needed: the existing measurements use verification images,
 and ordinary Cargo test and bench discovery remains enabled.
 
+Native images in the verification workspace link the same kernel modules through
+the `guest-kernel` crate root. That root includes the private owner fixtures for
+installation, delivery and retirement contention. The ordinary `limen-server`
+crate omits those fixtures on every target.
+
 Run from the repository root to select the pinned toolchain.
 
 ```sh

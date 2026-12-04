@@ -35,8 +35,9 @@ use crate::{
     },
 };
 
-use super::index::{ContentIndex, ContentPreparation};
+use super::index::ContentIndex;
 use super::*;
+use crate::basis::flat::FlatTurn;
 
 // Use actual generated Holding, maintenance and access identities from the
 // existing Ordinary path. The independently exercised subject is the content
@@ -269,11 +270,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             boundary: before,
             action: ContentAction::Restore(version),
         };
-        let plan = index
-            .plan_prepare(before.held, &holding, Phase::Open, stable(before), first)
-            .unwrap();
         let (id, first_proof, first_revoker) =
-            publish_prepared(&mut index, &mut holding, plan, first);
+            publish_prepared(&mut index, &mut holding, Phase::Open, first);
         let pending = index.replay(id, first, Phase::Open).unwrap();
         assert_eq!(pending.state, ContentState::Prepared);
         let ContentHistoryDiscovery::Found {
@@ -295,14 +293,21 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Err(ContentError::Busy)
         );
         assert_eq!(
-            index
-                .plan_prepare(before.held, &holding, Phase::Open, stable(before), first)
-                .err(),
+            with_turn(|turn| index
+                .plan_prepare(
+                    turn,
+                    before.held,
+                    &holding,
+                    Phase::Open,
+                    stable(before),
+                    first
+                )
+                .err()),
             Some(ContentError::Busy)
         );
         let bound = index.evidence(id, Phase::Open).unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |verified| index
+            resolve(bound, &first_proof, |_, verified| index
                 .plan_commit(
                     before.held,
                     &holding,
@@ -319,14 +324,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         first_revoker.revoke().unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_| ()).err(),
+            resolve(bound, &first_proof, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Revoked))
         );
-        let plan = index
-            .plan_cancel(before.held, &holding, before)
-            .unwrap()
-            .unwrap();
-        index.publish_cancel(before.held, &mut holding, plan);
+        with_turn(|turn| {
+            let plan = index
+                .plan_cancel(turn, before.held, &holding, before)
+                .unwrap()
+                .unwrap();
+            index.publish_cancel(turn, before.held, &mut holding, plan);
+        });
         let cancelled = index.replay(id, first, Phase::Open).unwrap();
         assert_eq!(cancelled.state, ContentState::Cancelled);
 
@@ -334,11 +341,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             boundary: after,
             ..first
         };
-        let plan = index
-            .plan_prepare(before.held, &holding, Phase::Open, stable(after), second)
-            .unwrap();
         let (restored, restored_proof, _) =
-            publish_prepared(&mut index, &mut holding, plan, second);
+            publish_prepared(&mut index, &mut holding, Phase::Open, second);
         assert_eq!(
             index.replay(restored, first, Phase::Open),
             Err(ContentError::Scope)
@@ -350,16 +354,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let bound = index.evidence(restored, Phase::Open).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
-            resolve(bound, &unrelated, |_| ()).err(),
+            resolve(bound, &unrelated, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         revoker.revoke().unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_| ()).err(),
+            resolve(bound, &first_proof, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         assert_eq!(
-            resolve(bound, &restored_proof, |verified| index
+            resolve(bound, &restored_proof, |_, verified| index
                 .plan_commit(
                     before.held,
                     &holding,
@@ -374,7 +378,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap(),
             Some(ContentError::Action)
         );
-        resolve(bound, &restored_proof, |verified| {
+        resolve(bound, &restored_proof, |turn, verified| {
             let plan = index
                 .plan_commit(
                     before.held,
@@ -387,7 +391,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     verified,
                 )
                 .unwrap();
-            index.publish_commit(before.held, &mut holding, plan);
+            index.publish_commit(turn, before.held, &mut holding, plan);
         })
         .unwrap();
         let publication = ContentPublication {
@@ -406,15 +410,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: ContentAction::Preserve(wrong_version),
         };
         assert_eq!(
-            index
+            with_turn(|turn| index
                 .plan_prepare(
+                    turn,
                     before.held,
                     &holding,
                     Phase::Open,
                     stable(after),
                     invalid_preserve,
                 )
-                .err(),
+                .err()),
             Some(ContentError::Action)
         );
         assert_eq!(
@@ -431,16 +436,21 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: ContentAction::Resume(version),
         };
         assert_eq!(
-            index
-                .plan_prepare(before.held, &holding, Phase::Open, stable(after), resume)
-                .err(),
+            with_turn(|turn| index
+                .plan_prepare(
+                    turn,
+                    before.held,
+                    &holding,
+                    Phase::Open,
+                    stable(after),
+                    resume
+                )
+                .err()),
             Some(ContentError::Capacity)
         );
         index.acknowledge(cancelled, Phase::Open).unwrap();
-        let plan = index
-            .plan_prepare(before.held, &holding, Phase::Open, stable(after), resume)
-            .unwrap();
-        let (resumed, resume_proof, _) = publish_prepared(&mut index, &mut holding, plan, resume);
+        let (resumed, resume_proof, _) =
+            publish_prepared(&mut index, &mut holding, Phase::Open, resume);
         assert_ne!(resumed, id);
         let ContentHistoryDiscovery::Found {
             decision: reissued, ..
@@ -462,7 +472,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let bound = index.evidence(resumed, Phase::Open).unwrap();
         assert_eq!(
-            resolve(bound, &resume_proof, |verified| index
+            resolve(bound, &resume_proof, |_, verified| index
                 .plan_commit(
                     before.held,
                     &holding,
@@ -485,28 +495,26 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: ContentAction::Discard,
         };
         assert_eq!(
-            index
-                .plan_prepare(before.held, &holding, Phase::Open, stable(after), discard)
-                .err(),
+            with_turn(|turn| index
+                .plan_prepare(
+                    turn,
+                    before.held,
+                    &holding,
+                    Phase::Open,
+                    stable(after),
+                    discard
+                )
+                .err()),
             Some(ContentError::Action)
         );
-        let plan = index
-            .plan_prepare(
-                before.held,
-                &holding,
-                Phase::Shutting,
-                stable(after),
-                discard,
-            )
-            .unwrap();
         let (discarded, discard_proof, _) =
-            publish_prepared(&mut index, &mut holding, plan, discard);
+            publish_prepared(&mut index, &mut holding, Phase::Shutting, discard);
         let bound = index.evidence(discarded, Phase::Shutting).unwrap();
         assert_eq!(
-            resolve(bound, &resume_proof, |_| ()).err(),
+            resolve(bound, &resume_proof, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
-        resolve(bound, &discard_proof, |verified| {
+        resolve(bound, &discard_proof, |turn, verified| {
             let plan = index
                 .plan_commit(
                     before.held,
@@ -519,7 +527,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     verified,
                 )
                 .unwrap();
-            index.publish_commit(before.held, &mut holding, plan);
+            index.publish_commit(turn, before.held, &mut holding, plan);
         })
         .unwrap();
         assert_eq!(
@@ -570,10 +578,18 @@ fn issue(
     receiver.read(receipt).unwrap().unwrap()
 }
 
+fn with_turn<R>(f: impl for<'turn> FnOnce(FlatTurn<'turn>) -> R) -> R {
+    let mut work = TurnWorkspace::<1>::new();
+    let lock = crate::metal::sync::treaty::TurnLock::new(());
+    let mut plan = work.plan();
+    plan.insert(&lock).unwrap();
+    plan.acquire(Fast, |held| f(FlatTurn::new(held))).unwrap()
+}
+
 fn publish_prepared(
     index: &mut ContentIndex,
     holding: &mut ContentHolding,
-    plan: ContentPreparation,
+    phase: Phase,
     spec: ContentSpec,
 ) -> (
     ContentDecisionId,
@@ -581,8 +597,15 @@ fn publish_prepared(
     first_issue::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let mut id = None;
-    let (proof, revoke) = issue(spec, |_, issue| {
-        id = Some(index.publish_prepared(spec.boundary.held, holding, plan, issue))
+    let (proof, revoke) = issue(spec, |held, issue| {
+        let turn = FlatTurn::new(held);
+        let stable = MaintenancePhase::Quiescent {
+            after: spec.boundary.after,
+        };
+        let plan = index
+            .plan_prepare(turn, spec.boundary.held, holding, phase, stable, spec)
+            .unwrap();
+        id = Some(index.publish_prepared(turn, spec.boundary.held, holding, plan, issue))
     });
     (id.unwrap(), proof, revoke)
 }
@@ -590,11 +613,14 @@ fn publish_prepared(
 fn resolve<R>(
     binding: ContentEvidenceBinding,
     proof: &ContentEvidence,
-    operation: impl for<'held> FnOnce(ResolvedContentEvidence<'held>) -> R,
+    operation: impl for<'held> FnOnce(FlatTurn<'held>, ResolvedContentEvidence<'held>) -> R,
 ) -> Result<R, ContentError> {
     let mut workspace = TurnWorkspace::<1>::new();
     let mut plan = workspace.plan();
     proof.plan(&mut plan).unwrap();
-    plan.acquire(Fast, |held| binding.resolve(held, proof).map(operation))
-        .unwrap()
+    plan.acquire(Fast, |held| {
+        let turn = FlatTurn::new(held);
+        binding.resolve(held, proof).map(|p| operation(turn, p))
+    })
+    .unwrap()
 }

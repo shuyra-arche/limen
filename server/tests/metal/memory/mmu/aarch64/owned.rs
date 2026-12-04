@@ -1,8 +1,8 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::{self, ContextStorage, ProjectionStorage};
 use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
+use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 

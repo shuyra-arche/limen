@@ -5,14 +5,15 @@
     feature(fn_align)
 )]
 
+// Native guests supply the owner-local fixtures in their own crate root.
+macro_rules! native_fixture {
+    ($module:item) => {};
+}
+
 pub mod basis;
 pub mod cross;
 pub mod entry;
 pub mod metal;
-
-#[cfg(all(feature = "verification", limen_target))]
-#[path = "../tests/basis/nest/mod.rs"]
-pub mod verification;
 
 #[cfg(test)]
 extern crate std;

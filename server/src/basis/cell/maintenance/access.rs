@@ -38,6 +38,44 @@ impl Exception {
     }
 }
 
+#[derive(Default)]
+pub(in crate::basis::cell) struct ExceptionSlot {
+    generation: Option<Generation>,
+    record: Option<Exception>,
+}
+
+impl ExceptionSlot {
+    pub(in crate::basis::cell) fn current(&self) -> Option<&Exception> {
+        self.record.as_ref()
+    }
+
+    pub(super) fn next(&self) -> Result<Generation, Error> {
+        if self.record.is_some() {
+            return Err(Error::Access);
+        }
+        Generation::next(self.generation).ok_or(Error::Exhausted)
+    }
+
+    fn publish(&mut self, exception: Exception) {
+        let generation = exception.id().0.generation();
+        assert_eq!(self.next(), Ok(generation));
+        self.generation = Some(generation);
+        self.record = Some(exception);
+    }
+
+    fn original(&self, id: AccessId, receiver: ReceiverId) -> Result<&Exception, Error> {
+        self.current()
+            .filter(|original| original.id() == id && original.receiver == receiver)
+            .ok_or(Error::Scope)
+    }
+
+    fn settle(&mut self, id: AccessId, receiver: ReceiverId) {
+        self.original(id, receiver)
+            .expect("preflighted maintenance access");
+        self.record = None;
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct AccessSpec {
     pub round: MaintenanceId,
@@ -146,11 +184,8 @@ fn check_record(
     }: Check,
 ) -> Result<(), Error> {
     let store = &state.accesses;
-    let exception = store.exception.as_ref().ok_or(Error::Scope)?;
+    let exception = store.exception.original(id, receiver)?;
     let record = &exception.record;
-    if record.id != id || exception.receiver != receiver {
-        return Err(Error::Scope);
-    }
     if !store.ordinary_empty()
         || !ptr::eq(record.state, spec.authority)
         || record.range != spec.range
@@ -197,7 +232,7 @@ impl CellRef {
         }
         check_mode(state, rights)?;
         let store = &state.accesses;
-        let generation = Generation::next(store.exception_generation).ok_or(Error::Exhausted)?;
+        let generation = store.exception.next()?;
         let slot = Slot::new(store.capacity()).expect("prepaid exception position");
         Ok(Plan {
             check: Check {
@@ -226,10 +261,8 @@ impl CellRef {
             .maintained(held, spec.round)
             .expect("preflighted round");
         let store = &mut state.accesses;
-        assert!(store.exception.is_none());
         let (record, access) = AccessRecord::prepare(id, spec.range, rights, spec.authority);
-        store.exception_generation = Some(id.0.generation());
-        store.exception = Some(Exception { record, receiver });
+        store.exception.publish(Exception { record, receiver });
         PreparedAccess {
             spec,
             rights,
@@ -314,7 +347,10 @@ impl CellRef {
         if let Some(storage) = storage {
             state.record_mut().expect("live Cell").storage = OrdinaryMaterial::Retained(storage);
         }
-        state.accesses.exception = None;
+        state
+            .accesses
+            .exception
+            .settle(access.id(), access.receiver);
         set_progress(
             state,
             super::RoundProgress::Synchronizing {
@@ -334,10 +370,7 @@ impl CellRef {
         if phase(state) != (MaintenancePhase::Accessing { access }) {
             return Err(Error::Scope);
         }
-        let exception = state.accesses.exception.as_ref().ok_or(Error::Scope)?;
-        if exception.receiver != receiver || exception.record.id != access {
-            return Err(Error::Scope);
-        }
+        state.accesses.exception.original(access, receiver)?;
         Ok(())
     }
 }

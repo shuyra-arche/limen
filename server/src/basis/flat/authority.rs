@@ -2,8 +2,8 @@
 
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HoldingAccess, HoldingLocator},
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 use limen_treaty::model::{PageCount, PageRange};
 
@@ -102,5 +102,54 @@ impl Flat {
         let state = self.locked(held)?;
         let range = state.original(at)?.range;
         root.resolve(held)?.verify(at, range, right)
+    }
+}
+
+impl FlatIssuer {
+    /// Publish a narrower maintenance grant under the original live grant.
+    /// The recipient obtains one independent holding. Revoking an ancestor
+    /// still closes the whole descendant chain.
+    pub fn derive_maintenance(
+        &self,
+        flat: &Flat,
+        source: HoldingAccess<FlatPermit>,
+        receiver: &'static DirectSlot<FlatPermit>,
+        range: PageRange,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
+        let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+        let mut plan = work.plan();
+        self.plan_maintenance_delivery(flat, &mut plan);
+        source.plan(&mut plan)?;
+        receiver.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            let permit = self.check_maintenance_delivery(flat, held, source)?;
+            permit.verify_range(flat.id, range, FlatRight::Maintain)?;
+            Ok(receiver.derive(held, source, FlatPermit { range, ..permit })?)
+        })?
+    }
+
+    pub(crate) fn plan_maintenance_delivery<'a>(
+        &self,
+        flat: &'a Flat,
+        plan: &mut TurnPlan<'a, '_>,
+    ) {
+        let _ = plan.insert(&flat.slot.state);
+    }
+
+    pub(crate) fn check_maintenance_delivery(
+        &self,
+        flat: &Flat,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<FlatPermit>,
+    ) -> Result<FlatPermit, Error> {
+        let state = flat.locked(held)?;
+        state.check_open()?;
+        state.check_ordinary()?;
+        let permit = source.resolve(held)?;
+        if self.flat != flat.id || permit.flat != flat.id || permit.right != FlatRight::Maintain {
+            return Err(Error::Scope);
+        }
+        Ok(permit)
     }
 }

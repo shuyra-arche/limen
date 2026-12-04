@@ -139,17 +139,13 @@ impl super::super::State {
         qualification: &'static crate::basis::nest::Qualification,
         audience: Option<crate::basis::cell::Audience>,
     ) -> Result<crate::basis::cell::Audience, Error> {
-        use crate::basis::cell::{AccessRequest, Audience, SubjectSelection};
+        use crate::basis::cell::{AccessRequest, Audience};
         self.context_record(id)?;
         let qualification = qualification.id();
         let Some(allowed) =
             audience.and_then(|audience| audience.selected_units(id, qualification))
         else {
-            return Ok(Audience::units(
-                id,
-                qualification,
-                SubjectSelection::Admitted,
-            ));
+            return Ok(Audience::admitted(id, qualification));
         };
         let count = self.context_record(id)?.units;
         if count != 0 {
@@ -172,11 +168,7 @@ impl super::super::State {
                 return Err(Error::Scope);
             }
         }
-        Ok(Audience::units(
-            id,
-            qualification,
-            SubjectSelection::Units(allowed),
-        ))
+        Audience::units(id, qualification, allowed).map_err(Error::Cell)
     }
 }
 

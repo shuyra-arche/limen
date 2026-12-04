@@ -17,7 +17,8 @@ use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
 /// Candidate identity in the original, still protected ordinary slot.
 /// Preflight consumes neither an instance generation nor physical material.
 #[derive(Clone, Copy)]
-pub(super) struct OrdinaryPublication {
+pub(super) struct OrdinaryPublication<'held> {
+    turn: PhantomData<&'held mut ()>,
     pub(super) id: CellId,
 }
 
@@ -34,10 +35,10 @@ impl CellSlot {
         })
     }
 
-    pub(super) fn preflight_ordinary(
+    pub(super) fn preflight_ordinary<'held>(
         &'static self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<OrdinaryPublication, Error> {
+        held: &mut TurnAccess<'held>,
+    ) -> Result<OrdinaryPublication<'held>, Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.is_live() {
             return Err(Error::Occupied);
@@ -49,16 +50,17 @@ impl CellSlot {
             return Err(Error::Scope);
         }
         Ok(OrdinaryPublication {
+            turn: PhantomData,
             id: self.publication_id(state)?,
         })
     }
 
     /// The only ordinary instance installation, shared by initial construction
     /// and conversion. Converted material has no new first-access grant.
-    pub(super) fn install_ordinary(
+    pub(super) fn install_ordinary<'held>(
         &'static self,
-        held: &mut TurnAccess<'_>,
-        publication: OrdinaryPublication,
+        held: &mut TurnAccess<'held>,
+        publication: OrdinaryPublication<'held>,
         allocation: Allocation,
         storage: RetainedRange<'static>,
         maintenance: Option<Maintenance>,
@@ -126,7 +128,7 @@ impl InitializedCell {
 pub(in crate::basis) struct PreparedInitialCell<'held> {
     construction: &'static CellOrigin,
     slot: &'static CellSlot,
-    publication: OrdinaryPublication,
+    publication: OrdinaryPublication<'held>,
     allocation: AllocationId,
     physical: PhysicalRange,
     turn: PhantomData<&'held mut ()>,

@@ -1,8 +1,7 @@
 //! Ordinary access preparation, audience and retained effect.
 mod audience;
+pub use audience::AccessRequest;
 pub(crate) use audience::Audience;
-pub(in crate::basis) use audience::SubjectSelection;
-pub use audience::{AccessRequest, Rights};
 mod preparation;
 pub use preparation::AccessPreparation;
 pub(in crate::basis::cell) use preparation::Preparation;
@@ -19,5 +18,5 @@ pub(in crate::basis::cell) use store::OrdinaryAccesses;
 
 mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
-mod grant;
-pub use grant::PhysicalGrant;
+mod authority;
+pub use authority::{CellPermit, PhysicalGrant, Rights};

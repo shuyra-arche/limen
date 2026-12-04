@@ -624,6 +624,10 @@ fn restore_and_preserve<const DELETE: bool>() {
     assert_eq!(opened.result, MaintenanceResult::Opened);
     ticket.acknowledge(opened).unwrap();
 
+    if !DELETE {
+        resume_after_takeover(&flat, held, version, &content, &current, &settlement);
+    }
+
     // The resident has the same trusted all-zero snapshot after only a
     // read access was prepared and cancelled. Confirm that saved image
     // under the exact new read-only maintenance round before returning.
@@ -640,6 +644,94 @@ fn restore_and_preserve<const DELETE: bool>() {
     );
     accepted.release().unwrap();
     assert_eq!(allowance.balance(), Ok(baseline));
+}
+
+fn resume_after_takeover(
+    flat: &Flat,
+    held: flat::HeldAt,
+    version: NonZeroU64,
+    authority: &RecoveryHolding,
+    current: &RecoveryHolding,
+    successor: &RecoveryHolding,
+) {
+    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let ticket = flat
+        .prepare_resident_maintenance(held, current, successor.reference(), request, Fast)
+        .unwrap();
+    flat.accept_resident_maintenance(held, ticket, successor, Fast)
+        .unwrap();
+    let maintenance = flat
+        .begin_resident_maintenance(held, ticket, current, Fast)
+        .unwrap();
+    flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    let boundary = ContentBoundary {
+        held,
+        maintenance,
+        after: None,
+    };
+    let spec = ContentSpec {
+        boundary,
+        action: ContentAction::Resume(version),
+    };
+    let (confirmed, accepted, confirmation) = confirm(flat, authority, spec);
+    let pending = flat
+        .inspect_content(authority, confirmed.decision, Fast)
+        .unwrap();
+    assert_eq!(pending.state, ContentState::Prepared);
+    let active = ticket.observe().unwrap();
+    let admission = flat
+        .observe_quiescence(held, maintenance, None, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.open_content(
+            boundary,
+            ticket,
+            current,
+            confirmed.decision,
+            &accepted,
+            Fast
+        ),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(ticket.observe(), Ok(active));
+    assert!(flat.observe_quiescence(held, maintenance, None, Fast) == Ok(admission));
+    assert_eq!(
+        flat.inspect_content(authority, confirmed.decision, Fast),
+        Ok(pending)
+    );
+    flat.open_content(
+        boundary,
+        ticket,
+        successor,
+        confirmed.decision,
+        &accepted,
+        Fast,
+    )
+    .unwrap();
+    let resumed = flat
+        .inspect_content(authority, confirmed.decision, Fast)
+        .unwrap();
+    assert!(
+        matches!(resumed.state, ContentState::Resumed(publication) if publication.version == version && publication.decision == confirmed.decision)
+    );
+    let MaintenanceRequestState::Done(opened) = ticket.observe().unwrap() else {
+        panic!("resumed round");
+    };
+    assert_eq!(opened.result, MaintenanceResult::Opened);
+    assert!(opened.taken_over);
+    ticket.acknowledge(opened).unwrap();
+    flat.acknowledge_content(authority, resumed, Fast).unwrap();
+    confirmation.acknowledge(confirmed).unwrap();
+    accepted.release().unwrap();
 }
 
 fn fulfill_preserve_and_refund<const DELETE: bool>(

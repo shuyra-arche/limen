@@ -1,5 +1,9 @@
 //! Retained decisions, bounded discovery and exact acknowledgement.
-use super::*;
+#[cfg(test)]
+use super::ContentSpec;
+use super::{
+    ContentDecision, ContentDecisionId, ContentError, ContentIndex, ContentState, FlatId, Phase,
+};
 use core::num::NonZeroUsize;
 
 /// A bounded scan position in one exact Recoverable Flat generation.
@@ -27,7 +31,7 @@ impl ContentIndex {
         id: ContentDecisionId,
         phase: Phase,
     ) -> Result<ContentDecision, ContentError> {
-        Ok(self.original(id)?.observed(phase))
+        Ok(self.original(id)?.observed(id, phase))
     }
 
     pub(in crate::basis::flat::content) fn discover(
@@ -50,9 +54,9 @@ impl ContentIndex {
             .saturating_add(budget.get().min(MAX_SLOTS))
             .min(capacity);
         for index in cursor.next..end {
-            if let Some((_, record)) = self.records.published_at(index) {
+            if let Some((key, record)) = self.records.published_at(index) {
                 return Ok(ContentHistoryDiscovery::Found {
-                    decision: record.observed(phase),
+                    decision: record.observed(ContentDecisionId(key), phase),
                     next: ContentHistoryCursor {
                         next: index + 1,
                         ..cursor

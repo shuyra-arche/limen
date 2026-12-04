@@ -1,30 +1,10 @@
 //! The access ceiling and audience selected by the original physical grant.
-use super::super::Error;
+use super::super::{Error, Rights};
 
 use crate::basis::{
     nest::{AssociationId, ContextId, QualificationId, RequesterSlotId},
     unit::UnitId,
 };
-
-/// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Rights(u8);
-
-impl Rights {
-    pub const READ: Self = Self(1);
-    pub const WRITE: Self = Self(2);
-    pub const EXECUTE: Self = Self(4);
-    pub const READ_WRITE: Self = Self(3);
-    pub const READ_EXECUTE: Self = Self(5);
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub(crate) fn covers(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ConsumerKey {
@@ -51,12 +31,12 @@ pub(crate) enum Audience {
 pub(crate) struct ContextAudience {
     pub(in crate::basis::cell) context: ContextId,
     qualification: QualificationId,
-    pub(in crate::basis::cell) sources: SourceSelection,
+    pub(super) sources: SourceSelection,
     subjects: SubjectSelection,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) enum SourceSelection {
+pub(super) enum SourceSelection {
     Open,
     Slot(RequesterSlotId),
     Association(AssociationId),
@@ -84,7 +64,7 @@ impl SourceSelection {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) enum SubjectSelection {
+enum SubjectSelection {
     Any,
     Admitted,
     Units(&'static [UnitId]),
@@ -141,9 +121,26 @@ impl Audience {
     pub(in crate::basis) fn units(
         context: ContextId,
         qualification: QualificationId,
-        subjects: SubjectSelection,
-    ) -> Self {
-        Self::selected(context, qualification, SourceSelection::Open, subjects)
+        members: &'static [UnitId],
+    ) -> Result<Self, Error> {
+        if members.len() > AccessRequest::MAX_RESERVATIONS {
+            return Err(Error::Capacity);
+        }
+        Ok(Self::selected(
+            context,
+            qualification,
+            SourceSelection::Open,
+            SubjectSelection::Units(members),
+        ))
+    }
+
+    pub(in crate::basis) fn admitted(context: ContextId, qualification: QualificationId) -> Self {
+        Self::selected(
+            context,
+            qualification,
+            SourceSelection::Open,
+            SubjectSelection::Admitted,
+        )
     }
 
     pub(in crate::basis) fn selected_units(
@@ -251,16 +248,9 @@ impl AccessRequest {
         members: &'static [UnitId],
         rights: Rights,
     ) -> Result<Self, Error> {
-        if members.len() > Self::MAX_RESERVATIONS {
-            return Err(Error::Capacity);
-        }
         Ok(Self {
             rights,
-            audience: Some(Audience::units(
-                context,
-                qualification,
-                SubjectSelection::Units(members),
-            )),
+            audience: Some(Audience::units(context, qualification, members)?),
         })
     }
 
@@ -313,11 +303,7 @@ impl AccessRequest {
     ) -> Self {
         Self {
             rights,
-            audience: Some(Audience::units(
-                context,
-                qualification,
-                SubjectSelection::Admitted,
-            )),
+            audience: Some(Audience::admitted(context, qualification)),
         }
     }
 }

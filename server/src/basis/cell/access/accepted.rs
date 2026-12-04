@@ -5,8 +5,8 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::super::{
-    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
-    CellOrigin, CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
+    AccessConsumer, AccessId, AccessPreparation, Admission, Audience, CellAccess, CellOrigin,
+    CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
 
@@ -45,12 +45,7 @@ impl AccessPreparation {
             }
             let ordinary = state.ordinary_mut()?;
             let base = ordinary.record()?.allocation.physical().start();
-            let record = ordinary.accesses.original(id)?;
-            if !matches!(record.state, AccessState::Prepared { receiver, source }
-                if ptr::eq(receiver, self) && ptr::eq(source, original_source))
-            {
-                return Err(Error::Scope);
-            }
+            let record = ordinary.accesses.prepared(id, self, original_source)?;
             let physical = physical(base, record.range)?;
             Ok(PreparedAccess {
                 receiver: self,
@@ -196,7 +191,7 @@ impl PreparedAccess {
                 exclusive,
             )?;
         } else {
-            slot.accesses.original(self.id)?.check_prepared_ordinary(
+            slot.accesses.check_prepared(
                 &original.access,
                 self.receiver,
                 self.source,
@@ -324,7 +319,7 @@ impl AcceptedAccess {
         held: &'a mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         extent: PhysicalRange,
-    ) -> Result<&'a mut super::super::AccessRecord, Error> {
+    ) -> Result<&'a super::super::AccessRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
             return Err(Error::Scope);
         }
@@ -335,8 +330,7 @@ impl AcceptedAccess {
         }
         let slot = state.ordinary_mut()?;
         let base = slot.record()?.allocation.physical().start();
-        let record = slot.accesses.original(id)?;
-        record.check_consumer(&self.access, owner)?;
+        let record = slot.accesses.accepted(&self.access, owner)?;
         if physical(base, record.range)? != extent {
             return Err(Error::Scope);
         }
@@ -377,12 +371,8 @@ impl AcceptedAccess {
         owner: AccessConsumer,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
-        let record = self.original_locked(held, owner, extent)?;
-        if !matches!(record.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
-            return Err(Error::Access);
-        }
-        record.rights = Rights::READ;
-        Ok(())
+        self.original_locked(held, owner, extent)?;
+        held.state.ordinary_mut()?.accesses.narrow(self.id())
     }
 
     fn check_pair(

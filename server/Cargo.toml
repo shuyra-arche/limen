@@ -9,9 +9,6 @@ publish = false
 bench = false
 doctest = false
 
-[features]
-verification = []
-
 [dependencies]
 limen-treaty = { path = "../treaty" }
 

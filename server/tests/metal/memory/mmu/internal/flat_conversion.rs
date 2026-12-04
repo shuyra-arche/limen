@@ -6,20 +6,15 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cell::{
-            self, AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellSlot,
-            MaintenanceMode, MaintenancePhase, Rights,
+            self, AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellSlot, Rights,
         },
-        flat::ConversionSource,
+        flat::MaintenanceRequest,
         flat::{
-            self, ConversionReceipt, Flat, FlatConversion, FlatIssuer, FlatPermit, FlatRetirement,
-            FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest, HoldingResult,
-            HoldingStorage, Phase,
-        },
-        flat::{
-            MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
+            self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
+            FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
         nest::ProjectionProgress,
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{DirectSlot, initial::InitialSpend},
     },
     metal::{
         memory::{
@@ -59,86 +54,9 @@ static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
 static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
-type Control = HoldingAccess<FlatPermit>;
-
-fn grant(
-    flat: &Flat,
-    issuer: &FlatIssuer,
-    window: PageRange,
-    role: FlatRight,
-    slot: &'static DirectSlot<FlatPermit>,
-) -> Control {
-    issuer.issue(flat, slot, window, role, Fast).unwrap().0
-}
-
-fn begin_maintenance(
-    flat: &Flat,
-    held: HeldAt,
-    controls: [Control; 2],
-    index: usize,
-) -> ConversionSource {
-    let [control, successor] = controls;
-    let request = flat
-        .prepare_maintenance(
-            held,
-            MaintenanceMode::ReadOnly,
-            control,
-            successor.reference(),
-            &MAINTENANCE[index],
-            Fast,
-        )
-        .unwrap();
-    flat.accept_maintenance(held, request, successor, Fast)
-        .unwrap();
-    let round = flat
-        .begin_maintenance(held, request, control, Fast)
-        .unwrap();
-    ConversionSource {
-        held,
-        round,
-        after: None,
-        request,
-        control,
-    }
-}
-
-unsafe fn quiesce(flat: &Flat, source: ConversionSource) {
-    assert_eq!(
-        unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
-    );
-    assert_eq!(
-        unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
-    );
-}
-
-fn converted(source: ConversionSource) {
-    let expected = MaintenanceReceipt {
-        held: source.held,
-        round: source.round,
-        after: source.after,
-        result: MaintenanceResult::Converted,
-        taken_over: false,
-    };
-    assert_eq!(
-        source.request.observe(),
-        Ok(MaintenanceRequestState::Done(expected))
-    );
-    source.request.acknowledge(expected).unwrap();
-}
-
-unsafe fn cell_slots() -> [&'static CellSlot; 4] {
-    // This fixture runs once. Each distinct resident slot and its storage
-    // are claimed by this array initialization for the guest's lifetime.
-    let stores: &'static mut [AccessStorage<1>; 4] = unsafe { &mut *(&raw mut ACCESS_STORES) };
-    let slots: &'static mut [MaybeUninit<CellSlot>; 4] = unsafe { &mut *(&raw mut CELLS) };
-    let mut pairs = stores.into_iter().zip(slots);
-    core::array::from_fn(|_| {
-        let (storage, slot) = pairs.next().unwrap();
-        &*slot.write(CellSlot::for_ordinary(storage).unwrap())
-    })
-}
+#[path = "../../../../basis/flat/conversion_fixture.rs"]
+mod fixture;
+use fixture::{begin_maintenance, cell_slots, converted, grant, quiesce};
 
 /// The guest retains the real coherent identity mapping and owns all
 /// independent accesses to this RAM. The prior test released this exact
@@ -155,7 +73,8 @@ pub(super) unsafe fn check(
 ) {
     write("BEGIN flat conversion\n");
     let before = allowance.balance().unwrap();
-    let [input_slot, left_slot, right_slot, merged_slot] = unsafe { cell_slots() };
+    let [input_slot, left_slot, right_slot, merged_slot] =
+        unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
     let halves = [left_slot, right_slot];
     let (original, allocation) = unsafe {
         publish_data(
@@ -236,13 +155,13 @@ pub(super) unsafe fn check(
     assert_eq!(receipt.result, HoldingResult::Held(held));
     holding_request.acknowledge(receipt).unwrap();
     hold.release().unwrap();
-    let controls: [[Control; 2]; 3] = core::array::from_fn(|index| {
+    let controls: [[fixture::Control; 2]; 3] = core::array::from_fn(|index| {
         [&CONTROLS[index][0], &CONTROLS[index][1]]
             .map(|slot| grant(&flat, &issuer, windows[index], FlatRight::Maintain, slot))
     });
     let split = grant(&flat, &issuer, windows[0], FlatRight::Split, &SPLIT);
     let merge = grant(&flat, &issuer, windows[0], FlatRight::Merge, &MERGE);
-    let source = begin_maintenance(&flat, held, controls[0], 0);
+    let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
@@ -299,13 +218,13 @@ pub(super) unsafe fn check(
         Err(cell::Error::Scope)
     );
     CONSTRUCTION.forget_retired(original, Fast).unwrap();
-    converted(source);
+    converted(source, false);
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), before.occupied().get() + 2 * PAGE);
 
     let inputs = [
-        begin_maintenance(&flat, left.held, controls[1], 1),
-        begin_maintenance(&flat, right.held, controls[2], 2),
+        begin_maintenance(&flat, left.held, controls[1], &MAINTENANCE[1]),
+        begin_maintenance(&flat, right.held, controls[2], &MAINTENANCE[2]),
     ];
     for input in inputs {
         unsafe { quiesce(&flat, input) };
@@ -327,13 +246,13 @@ pub(super) unsafe fn check(
         Ok(merge_receipt)
     );
     for input in inputs {
-        converted(input);
+        converted(input, false);
     }
     MERGED.acknowledge(merge_receipt).unwrap();
     assert_eq!(FIRST_SPLIT.observe(), Ok(Some(split_receipt)));
     FIRST_SPLIT.acknowledge(split_receipt).unwrap();
 
-    let combined = begin_maintenance(&flat, output.held, controls[0], 0);
+    let combined = begin_maintenance(&flat, output.held, controls[0], &MAINTENANCE[0]);
     unsafe { quiesce(&flat, combined) };
     let final_receipt = flat
         .split(combined, cut, halves, split, &SECOND_SPLIT, Fast)
@@ -346,7 +265,7 @@ pub(super) unsafe fn check(
         assert_ne!(new.held, old.held);
         assert_ne!(new.cell, old.cell);
     }
-    converted(combined);
+    converted(combined, false);
     assert_eq!(allowance.balance(), Ok(charged));
 
     flat.begin_delete(delete, Fast).unwrap();

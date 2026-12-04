@@ -11,38 +11,69 @@ use super::{
     ContentSpec, ContentState, FlatId, HeldAt, Phase, ResolvedContentEvidence, admit_action,
 };
 
+use crate::basis::flat::FlatTurn;
+
 mod history;
 pub use history::{ContentHistoryCursor, ContentHistoryDiscovery};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    Prepared,
+    Cancelled,
+    Committed,
+}
+
 struct Record {
-    decision: ContentDecision,
+    spec: ContentSpec,
     original: ContentDisposition,
     issue: IssueId,
+    state: State,
 }
 
 impl Record {
-    fn evidence(&self) -> ContentEvidenceBinding {
+    fn evidence(&self, id: ContentDecisionId) -> ContentEvidenceBinding {
         ContentEvidenceBinding {
-            id: self.decision.id,
-            spec: self.decision.spec,
+            id,
+            spec: self.spec,
             issue: self.issue,
         }
     }
 
-    fn observed(&self, phase: Phase) -> ContentDecision {
-        let mut decision = self.decision;
-        if decision.state == ContentState::Prepared
-            && phase != Phase::Open
-            && matches!(
-                decision.spec.action,
-                ContentAction::Restore(_) | ContentAction::Resume(_)
-            )
-        {
-            // The same Flat close that ends new publication cancels these
-            // decisions. No scan of unrelated Holding or history is needed.
-            decision.state = ContentState::Cancelled;
+    fn committed(&self, id: ContentDecisionId) -> ContentState {
+        match self.spec.action {
+            ContentAction::Preserve(version) => ContentState::Preserved(version),
+            ContentAction::Restore(version) => ContentState::Restored(ContentPublication {
+                decision: id,
+                version,
+            }),
+            ContentAction::Resume(version) => ContentState::Resumed(ContentPublication {
+                decision: id,
+                version,
+            }),
+            ContentAction::Discard => ContentState::Discarded,
         }
-        decision
+    }
+
+    fn observed(&self, id: ContentDecisionId, phase: Phase) -> ContentDecision {
+        let state = match self.state {
+            State::Committed => self.committed(id),
+            State::Cancelled => ContentState::Cancelled,
+            State::Prepared
+                if phase != Phase::Open
+                    && matches!(
+                        self.spec.action,
+                        ContentAction::Restore(_) | ContentAction::Resume(_)
+                    ) =>
+            {
+                ContentState::Cancelled
+            }
+            State::Prepared => ContentState::Prepared,
+        };
+        ContentDecision {
+            id,
+            spec: self.spec,
+            state,
+        }
     }
 }
 
@@ -71,7 +102,8 @@ pub(in crate::basis::flat) struct ContentIndex {
 }
 
 /// The plan must be consumed under the same protection as its checks.
-pub(super) struct ContentPreparation {
+pub(super) struct ContentPreparation<'held> {
+    _turn: FlatTurn<'held>,
     spec: ContentSpec,
     original: ContentDisposition,
     previous: Option<ContentDecisionId>,
@@ -94,7 +126,11 @@ impl ContentCommit<'_> {
 }
 
 /// The plan must be consumed under the same protection as its checks.
-pub(in crate::basis::flat) struct ContentCancellation(ContentDecision);
+pub(in crate::basis::flat) struct ContentCancellation<'held>(
+    ContentDecisionId,
+    ContentBoundary,
+    FlatTurn<'held>,
+);
 
 impl ContentIndex {
     pub(super) fn new<const CAPACITY: usize>(
@@ -143,25 +179,26 @@ impl ContentIndex {
         self.records.get(id.0).ok_or(ContentError::Gone)
     }
 
-    fn change_state(&mut self, id: ContentDecisionId, state: ContentState) {
+    fn change_state(&mut self, id: ContentDecisionId, state: State) {
         let record = self
             .records
             .get_mut(id.0)
             .expect("preflighted content decision");
-        assert_eq!(record.decision.state, ContentState::Prepared);
-        record.decision.state = state;
+        assert_eq!(record.state, State::Prepared);
+        record.state = state;
     }
 
     /// The actual Cell phase must have been read for the supplied exact
     /// maintenance identity under the same joint protection.
-    pub(super) fn plan_prepare(
+    pub(super) fn plan_prepare<'turn>(
         &self,
+        turn: FlatTurn<'turn>,
         held: HeldAt,
         holding: &ContentHolding,
         phase: Phase,
         stable: MaintenancePhase,
         spec: ContentSpec,
-    ) -> Result<ContentPreparation, ContentError> {
+    ) -> Result<ContentPreparation<'turn>, ContentError> {
         self.check_boundary(held, spec.boundary)?;
         Self::check_stable(spec, stable)?;
         let original = holding.disposition();
@@ -169,13 +206,13 @@ impl ContentIndex {
         let previous = holding.prepared;
         if let Some(id) = previous {
             let record = self.original(id)?;
-            if record.decision.spec.boundary != spec.boundary
+            if record.spec.boundary != spec.boundary
                 || record.original != original
-                || record.decision.state != ContentState::Prepared
+                || record.state != State::Prepared
             {
                 return Err(ContentError::Scope);
             }
-            if record.observed(phase).state == ContentState::Prepared {
+            if record.observed(id, phase).state == ContentState::Prepared {
                 return Err(ContentError::Busy);
             }
             // Only the now-effectively-cancelled original preparation may
@@ -186,6 +223,7 @@ impl ContentIndex {
             _ => ContentError::Capacity,
         })?;
         Ok(ContentPreparation {
+            _turn: turn,
             spec,
             original,
             previous,
@@ -194,11 +232,12 @@ impl ContentIndex {
 
     /// Publish with the original trusted source's result and evidence role.
     /// All other involved owners must already have preflighted their writes.
-    pub(super) fn publish_prepared(
+    pub(super) fn publish_prepared<'turn>(
         &mut self,
+        _turn: FlatTurn<'turn>,
         held: HeldAt,
         holding: &mut ContentHolding,
-        plan: ContentPreparation,
+        plan: ContentPreparation<'turn>,
         issue: IssueId,
     ) -> ContentDecisionId {
         assert_eq!(held, plan.spec.boundary.held);
@@ -209,17 +248,14 @@ impl ContentIndex {
             .reserve()
             .expect("preflighted content capacity");
         if let Some(cancel) = plan.previous {
-            self.change_state(cancel, ContentState::Cancelled);
+            self.change_state(cancel, State::Cancelled);
         }
         let id = ContentDecisionId(reservation.key());
         let record = Record {
             original: plan.original,
             issue,
-            decision: ContentDecision {
-                id,
-                spec: plan.spec,
-                state: ContentState::Prepared,
-            },
+            spec: plan.spec,
+            state: State::Prepared,
         };
         assert!(self.records.publish(reservation, record).is_ok());
         self.retained += 1;
@@ -241,11 +277,11 @@ impl ContentIndex {
     ) -> Result<ContentCommit<'held>, ContentError> {
         self.check_boundary(held, boundary)?;
         let record = self.original(id)?;
-        let mut decision = record.observed(phase);
+        let mut decision = record.observed(id, phase);
         if decision.spec.boundary != boundary
             || holding.prepared != Some(id)
             || holding.disposition() != record.original
-            || evidence.original != record.evidence()
+            || evidence.original != record.evidence(id)
         {
             return Err(ContentError::Scope);
         }
@@ -255,18 +291,7 @@ impl ContentIndex {
         {
             return Err(ContentError::Action);
         }
-        decision.state = match decision.spec.action {
-            ContentAction::Preserve(version) => ContentState::Preserved(version),
-            ContentAction::Restore(version) => ContentState::Restored(ContentPublication {
-                decision: id,
-                version,
-            }),
-            ContentAction::Resume(version) => ContentState::Resumed(ContentPublication {
-                decision: id,
-                version,
-            }),
-            ContentAction::Discard => ContentState::Discarded,
-        };
+        decision.state = record.committed(id);
         Ok(ContentCommit {
             decision,
             original: record.original,
@@ -276,11 +301,12 @@ impl ContentIndex {
 
     /// Commit together with the Cell gate, Holding disposition or removal,
     /// return position where applicable, and the original request result.
-    pub(super) fn publish_commit(
+    pub(super) fn publish_commit<'turn>(
         &mut self,
+        _turn: FlatTurn<'turn>,
         held: HeldAt,
         holding: &mut ContentHolding,
-        plan: ContentCommit<'_>,
+        plan: ContentCommit<'turn>,
     ) {
         let decision = plan.decision;
         assert_eq!(held, decision.spec.boundary.held);
@@ -288,9 +314,9 @@ impl ContentIndex {
         assert_eq!(holding.prepared, Some(decision.id));
         assert!(
             self.original(decision.id)
-                .is_ok_and(|record| record.evidence() == plan.evidence.original)
+                .is_ok_and(|record| record.evidence(decision.id) == plan.evidence.original)
         );
-        self.change_state(decision.id, decision.state);
+        self.change_state(decision.id, State::Committed);
         holding.prepared = None;
         if let ContentState::Restored(publication) | ContentState::Resumed(publication) =
             decision.state
@@ -301,36 +327,38 @@ impl ContentIndex {
 
     /// A new exception, withdrawal or end of the old round invalidates an
     /// exact prepared decision in the same transaction as the Cell change.
-    pub(in crate::basis::flat) fn plan_cancel(
+    pub(in crate::basis::flat) fn plan_cancel<'turn>(
         &self,
+        turn: FlatTurn<'turn>,
         held: HeldAt,
         holding: &ContentHolding,
         boundary: ContentBoundary,
-    ) -> Result<Option<ContentCancellation>, ContentError> {
+    ) -> Result<Option<ContentCancellation<'turn>>, ContentError> {
         self.check_boundary(held, boundary)?;
         let Some(id) = holding.prepared else {
             return Ok(None);
         };
         let record = self.original(id)?;
-        if record.decision.spec.boundary != boundary
+        if record.spec.boundary != boundary
             || record.original != holding.disposition()
-            || record.decision.state != ContentState::Prepared
+            || record.state != State::Prepared
         {
             return Err(ContentError::Scope);
         }
-        Ok(Some(ContentCancellation(record.decision)))
+        Ok(Some(ContentCancellation(id, boundary, turn)))
     }
 
-    pub(super) fn publish_cancel(
+    pub(super) fn publish_cancel<'turn>(
         &mut self,
+        _turn: FlatTurn<'turn>,
         held: HeldAt,
         holding: &mut ContentHolding,
-        plan: ContentCancellation,
+        plan: ContentCancellation<'turn>,
     ) {
-        let decision = plan.0;
-        assert_eq!(held, decision.spec.boundary.held);
-        assert_eq!(holding.prepared, Some(decision.id));
-        self.change_state(decision.id, ContentState::Cancelled);
+        let ContentCancellation(id, boundary, _) = plan;
+        assert_eq!(held, boundary.held);
+        assert_eq!(holding.prepared, Some(id));
+        self.change_state(id, State::Cancelled);
         holding.prepared = None;
     }
 
@@ -340,9 +368,9 @@ impl ContentIndex {
         phase: Phase,
     ) -> Result<ContentEvidenceBinding, ContentError> {
         let record = self.original(id)?;
-        if record.observed(phase).state != ContentState::Prepared {
+        if record.observed(id, phase).state != ContentState::Prepared {
             return Err(ContentError::Action);
         }
-        Ok(record.evidence())
+        Ok(record.evidence(id))
     }
 }

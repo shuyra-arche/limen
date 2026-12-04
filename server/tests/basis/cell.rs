@@ -149,7 +149,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         .prepare(cell, range, rights, &SECOND, &SOURCE)
         .unwrap();
     assert_ne!(first.id, next.id);
-    assert!(matches!(store.original(first.id), Err(Error::Scope)));
+    assert!(matches!(store.cancel(&first, &FIRST), Err(Error::Scope)));
     store
         .accept(&next, &SECOND, &SOURCE, range, rights, consumer(), false)
         .unwrap();
