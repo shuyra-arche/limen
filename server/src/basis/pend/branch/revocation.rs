@@ -7,6 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+use super::index::EdgeState;
 use super::{Admission, Branch, Error, MAX_DEPTH, PendLocator, Sweep, index};
 
 /// The resource owner's exact generational identity. Its type and original
@@ -142,22 +143,13 @@ impl Registration {
         if record.check_open() != Err(Error::Revoked) {
             return Err(Error::Protection);
         }
-        Ok(record
-            .uses
-            .after(record.use_after)
-            .is_some_and(|edge| edge.ordinal == self.ordinal && edge.value == self.target))
+        Ok(record.uses.state(self.ordinal, self.target) == Some(EdgeState::Registered))
     }
 
     /// Call after the original resource has durably taken over in this Turn.
     pub(crate) fn acknowledge_handoff(self, held: &mut TurnAccess<'_>) {
         let record = self.branch.get(held).expect("held original branch");
-        let original = record
-            .uses
-            .after(record.use_after)
-            .expect("original use edge");
-        assert_eq!(original.ordinal, self.ordinal);
-        assert_eq!(original.value, self.target);
-        record.use_after = self.ordinal;
+        record.uses.hand_off(self.ordinal, self.target);
     }
 }
 
@@ -209,16 +201,19 @@ impl Lane {
     }
 }
 
-/// Scheduling positions are separate from both evidence cursors. Selecting
-/// a Busy candidate gives the other lanes a turn without acknowledging it.
+/// Round-robin hints for each lane. Only the exact edge records handoff.
 pub(super) struct Schedule {
     lane: Lane,
+    child_after: u64,
+    use_after: u64,
     visit_after: u64,
 }
 
 impl Schedule {
     pub(super) const NEW: Self = Self {
         lane: Lane::Child,
+        child_after: 0,
+        use_after: 0,
         visit_after: 0,
     };
 }
@@ -238,23 +233,26 @@ impl Branch {
             self.schedule.lane = lane.next();
             match lane {
                 Lane::Child => {
-                    if let Some(edge) = self.children.after(self.child_after) {
+                    if let Some(edge) = self
+                        .children
+                        .next(&mut self.schedule.child_after, EdgeState::Registered)
+                    {
                         return Candidate::Child(edge);
                     }
                 }
                 Lane::Use => {
-                    if let Some(edge) = self.uses.after(self.use_after) {
+                    if let Some(edge) = self
+                        .uses
+                        .next(&mut self.schedule.use_after, EdgeState::Registered)
+                    {
                         return Candidate::Use(edge);
                     }
                 }
                 Lane::Transferred => {
-                    let after = self.schedule.visit_after;
                     if let Some(edge) = self
                         .children
-                        .after_through(after, self.child_after)
-                        .or_else(|| self.children.after_through(0, after.min(self.child_after)))
+                        .next(&mut self.schedule.visit_after, EdgeState::HandedOff)
                     {
-                        self.schedule.visit_after = edge.ordinal;
                         return Candidate::Transferred(edge);
                     }
                 }
@@ -313,9 +311,7 @@ impl Sweep {
                         Err(Error::Receiver) => return Ok(None),
                         Err(error) => return Err(error),
                     };
-                    if original.child_after < edge.ordinal
-                        || !original.children.contains(edge.ordinal, target)
-                    {
+                    if original.children.state(edge.ordinal, target) != Some(EdgeState::HandedOff) {
                         return Ok(None);
                     }
                 }
@@ -328,13 +324,15 @@ impl Sweep {
                     let super::Ancestry::Derived(original_parent) = &mut record.ancestry else {
                         return Err(Error::Receiver);
                     };
-                    if original_parent.branch != parent || !original_parent.indexed {
+                    if original_parent.branch != parent
+                        || original_parent.ordinal != edge.ordinal
+                        || !original_parent.indexed
+                    {
                         return Err(Error::Receiver);
                     }
                     original_parent.indexed = false;
                     let original = parent.get(held).expect("protected parent edge");
-                    assert!(original.children.contains(edge.ordinal, target));
-                    assert!(original.children.remove(target));
+                    assert!(original.children.remove_exact(edge.ordinal, target));
                 }
                 Ok(Some(candidate))
             })??;
@@ -378,24 +376,24 @@ impl Sweep {
                             Err(Error::Receiver) => return Ok(Discovery::Progress),
                             Err(error) => return Err(error),
                         };
-                        if !parent
-                            .children
-                            .after(parent.child_after)
-                            .is_some_and(|next| {
-                                next.ordinal == edge.ordinal && next.value == edge.value
-                            })
+                        if parent.children.state(edge.ordinal, edge.value)
+                            != Some(EdgeState::Registered)
                         {
                             return Ok(Discovery::Progress);
                         }
                         let child = edge.value.get(held)?;
-                        if !child
-                            .retirement_parent()
-                            .is_some_and(|parent| parent.branch == target && parent.indexed)
-                        {
+                        if !child.retirement_parent().is_some_and(|parent| {
+                            parent.branch == target
+                                && parent.ordinal == edge.ordinal
+                                && parent.indexed
+                        }) {
                             return Err(Error::Receiver);
                         }
                         child.admission = Admission::Shut;
-                        target.get(held)?.child_after = edge.ordinal;
+                        target
+                            .get(held)?
+                            .children
+                            .hand_off(edge.ordinal, edge.value);
                         Ok(Discovery::Progress)
                     })?;
                 }

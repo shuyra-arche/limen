@@ -38,6 +38,7 @@ const CHILDREN: usize = 4;
 #[derive(Clone, Copy)]
 pub(super) struct Parent {
     pub(super) branch: PendLocator,
+    ordinal: u64,
     indexed: bool,
 }
 
@@ -48,7 +49,9 @@ impl Parent {
         target: PendLocator,
     ) -> Result<(), Error> {
         let parent = self.branch.get(held)?;
-        if parent.retained_children == 0 || parent.children.has(target) != self.indexed {
+        if parent.retained_children == 0
+            || parent.children.contains(self.ordinal, target) != self.indexed
+        {
             return Err(Error::Receiver);
         }
         Ok(())
@@ -57,7 +60,7 @@ impl Parent {
     pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
         let parent = self.branch.get(held).expect("checked parent");
         if self.indexed {
-            assert!(parent.children.remove(target));
+            assert!(parent.children.remove_exact(self.ordinal, target));
         }
         parent.retained_children -= 1;
     }
@@ -75,9 +78,7 @@ pub(super) struct Branch {
     pub(super) ancestry: Ancestry,
     retained_children: usize,
     children: Index<PendLocator, CHILDREN>,
-    child_after: u64,
     uses: Index<UseTarget, 4>,
-    use_after: u64,
     schedule: revocation::Schedule,
 }
 
@@ -87,9 +88,7 @@ impl Branch {
         ancestry: Ancestry::Private,
         retained_children: 0,
         children: Index::new(),
-        child_after: 0,
         uses: Index::new(),
-        use_after: 0,
         schedule: revocation::Schedule::NEW,
     };
 
@@ -97,14 +96,9 @@ impl Branch {
         self.admission.check_open()
     }
 
-    pub(super) fn with_parent(parent: Option<PendLocator>) -> Self {
+    pub(super) fn with_parent(parent: Option<Parent>) -> Self {
         Self {
-            ancestry: parent.map_or(Ancestry::Private, |branch| {
-                Ancestry::Derived(Parent {
-                    branch,
-                    indexed: true,
-                })
-            }),
+            ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
             ..Self::OPEN
         }
     }
@@ -248,7 +242,12 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
         return Err(Error::Capacity);
     }
     let index = parent.get(held)?.children.prepare()?;
-    let child = storage.publish_record(held, narrowed, Some(parent))?;
+    let parent_edge = Parent {
+        branch: parent,
+        ordinal: index.ordinal,
+        indexed: true,
+    };
+    let child = storage.publish_record(held, narrowed, Some(parent_edge))?;
     let original = parent.get(held).expect("checked parent");
     original.children.insert(index, child);
     original.retained_children += 1;

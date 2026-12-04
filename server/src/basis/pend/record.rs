@@ -478,7 +478,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: Permit,
-        parent: Option<PendLocator>,
+        parent: Option<branch::Parent>,
     ) -> Result<PendLocator, Error>
     where
         Permit: Send,

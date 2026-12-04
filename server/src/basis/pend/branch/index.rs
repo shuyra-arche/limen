@@ -1,9 +1,16 @@
 //! Fixed branch edges with monotonically ordered identities.
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum EdgeState {
+    Registered,
+    HandedOff,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Edge<T> {
     pub(super) ordinal: u64,
     pub(super) value: T,
+    state: EdgeState,
 }
 
 pub(super) struct Index<T, const N: usize> {
@@ -13,7 +20,7 @@ pub(super) struct Index<T, const N: usize> {
 
 pub(super) struct Position {
     index: usize,
-    ordinal: u64,
+    pub(super) ordinal: u64,
 }
 
 impl<T: Copy + Eq, const N: usize> Index<T, N> {
@@ -60,6 +67,7 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         self.edges[position.index] = Some(Edge {
             ordinal: self.last,
             value,
+            state: EdgeState::Registered,
         });
         self.last
     }
@@ -71,18 +79,23 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
             .any(|edge| edge.ordinal == ordinal && edge.value == value)
     }
 
-    pub(super) fn has(&self, value: T) -> bool {
-        self.edges.iter().flatten().any(|edge| edge.value == value)
+    pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
+        self.edges
+            .iter()
+            .flatten()
+            .find(|edge| edge.ordinal == ordinal && edge.value == value)
+            .map(|edge| edge.state)
     }
 
-    pub(super) fn remove(&mut self, value: T) -> bool {
-        for slot in &mut self.edges {
-            if slot.is_some_and(|edge| edge.value == value) {
-                *slot = None;
-                return true;
-            }
-        }
-        false
+    pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
+        let edge = self
+            .edges
+            .iter_mut()
+            .flatten()
+            .find(|edge| edge.ordinal == ordinal && edge.value == value)
+            .expect("validated original edge under the same Turn");
+        assert!(edge.state == EdgeState::Registered);
+        edge.state = EdgeState::HandedOff;
     }
 
     pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> bool {
@@ -95,17 +108,18 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         false
     }
 
-    /// One complete pass over the prepaid array, including empty entries.
-    pub(super) fn after(&self, after: u64) -> Option<Edge<T>> {
-        self.after_through(after, u64::MAX)
-    }
-
-    pub(super) fn after_through(&self, after: u64, through: u64) -> Option<Edge<T>> {
-        self.edges
+    /// Visit the next matching edge, wrapping after the last ordinal. The
+    /// cursor selects work and advances even when its later handoff is Busy.
+    /// Each lane inspects at most N prepaid positions including vacant ones.
+    pub(super) fn next(&self, cursor: &mut u64, state: EdgeState) -> Option<Edge<T>> {
+        let edge = self
+            .edges
             .iter()
             .flatten()
-            .filter(|edge| edge.ordinal > after && edge.ordinal <= through)
-            .min_by_key(|edge| edge.ordinal)
-            .copied()
+            .filter(|edge| edge.state == state)
+            .min_by_key(|edge| (edge.ordinal <= *cursor, edge.ordinal))
+            .copied()?;
+        *cursor = edge.ordinal;
+        Some(edge)
     }
 }

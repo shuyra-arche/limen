@@ -120,7 +120,9 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         .state()
         .acquire(|slot| {
             let index = &slot.branch.children;
-            let first = index.after(0).unwrap();
+            let first = index
+                .next(&mut 0, super::index::EdgeState::Registered)
+                .unwrap();
             assert_eq!(first.ordinal, 2);
             assert!(index.contains(2, first.value));
             assert!(!index.contains(1, first.value));
@@ -331,7 +333,13 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(false)
     );
 
-    for expected in [registrations[1], registrations[2], replacement] {
+    // The first resource can be Busy while another use on this same parent
+    // commits its handoff. The unaccepted edge stays discoverable.
+    let Discovery::Use(delayed) = resumed.discover(TurnMode::Fast).unwrap() else {
+        panic!("live use missing after concurrent removal");
+    };
+    assert!(delayed == registrations[1]);
+    for expected in [registrations[2], replacement, delayed] {
         let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
             panic!("skipped the original next use");
         };
@@ -343,6 +351,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(candidate.check_handoff(held), Ok(true));
             candidate.acknowledge_handoff(held);
+            assert_eq!(candidate.check_handoff(held), Ok(false));
         })
         .unwrap();
     }
