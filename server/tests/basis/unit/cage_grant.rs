@@ -19,6 +19,8 @@ use limen_server::{
     },
 };
 
+static HOME: CageStorage = CageStorage::new();
+static OBJECT: cage::ObjectSlot<cage::CageOwner> = cage::ObjectSlot::new();
 static SPACE: CageStorage = CageStorage::new();
 static SUPERVISOR: DirectSlot<UnitPermit> = DirectSlot::new();
 static ROOTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
@@ -77,8 +79,9 @@ fn member(current: &mut Current) -> u64 {
 pub(super) fn check() {
     let resident = execution();
     let units = &resident.units;
-    let owner = SPACE.create().unwrap();
-    let space = owner.reference();
+    let home = HOME.create().unwrap();
+    let owner = home.publish_cage(&SPACE, &OBJECT, Fast).unwrap();
+    let space = owner.reference().unwrap();
     let roots = ROOTS
         .each_ref()
         .map(|slot| owner.issue_bind(slot, Fast).unwrap());
@@ -143,11 +146,20 @@ pub(super) fn check() {
     assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));
     assert_eq!(units.reap(creator), Ok(End::Returned { value: 83 }));
     supervisor.release().unwrap();
-    for ((root, _), grant) in roots.into_iter().zip(grants) {
+    for (i, ((root, _), grant)) in roots.into_iter().zip(grants).enumerate() {
         grant.release().unwrap();
         root.release().unwrap();
+        GRANTS[i].reclaim(grant.pend_id(), Fast).unwrap();
+        ROOTS[i].reclaim(root.pend_id(), Fast).unwrap();
     }
     INPUT.acquire(|input| *input = None).unwrap();
-    owner.begin_close().unwrap();
-    super::bound_cage::finish_close(&owner);
+    owner.revoke(Fast).unwrap();
+    assert!(owner.advance(Fast).unwrap());
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let child = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    child.begin_close().unwrap();
+    super::bound_cage::finish_close(&child);
+    home.begin_close().unwrap();
+    super::bound_cage::finish_close(&home);
 }

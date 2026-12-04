@@ -149,7 +149,7 @@ pub(super) fn check(runtime: &'static Resident) {
     revoke.revoke().unwrap();
     assert!(service().recheck);
     both.release().unwrap();
-    GRANT.reclaim(revoke.branch_id(), Slow).unwrap();
+    GRANT.reclaim(revoke.pend_id(), Slow).unwrap();
     vacate(runtime, leave);
     assert_eq!(service().settled, 1);
     finish(runtime, unit, 72);

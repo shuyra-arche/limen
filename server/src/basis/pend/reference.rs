@@ -106,7 +106,14 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         for level in 0..self.0.depth {
             match current.storage.grant_parent(current.generation, level == 0) {
                 Ok(Some(parent)) => current = parent.0,
-                Ok(None) if level + 1 == self.0.depth => return Ok(true),
+                Ok(None) if level + 1 == self.0.depth => {
+                    return match current.storage.origin(current.generation) {
+                        Ok(Some(origin)) => origin.usable(),
+                        Ok(None) => Ok(true),
+                        Err(Error::Receiver) => Ok(false),
+                        Err(error) => Err(error),
+                    };
+                }
                 Ok(None) => return Err(Error::Protection),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),

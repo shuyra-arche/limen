@@ -1,0 +1,214 @@
+//! Stable authorization roots supplied by a publishing Cage object.
+use super::branch::BranchLocator;
+use super::{BranchRevoker, DirectSlot, Error, HoldingAccess, Sweep, SweepProgress};
+use crate::metal::{
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+};
+use core::ptr;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Vacant,
+    Open,
+    Sealed,
+    Revoked,
+}
+
+struct State {
+    generation: Option<Generation>,
+    phase: Phase,
+    roots: [Option<BranchLocator>; 4],
+    retained: usize,
+    next: usize,
+}
+
+pub(in crate::basis) struct OriginSlot(TurnLock<State>);
+
+impl OriginSlot {
+    pub(in crate::basis) const fn new() -> Self {
+        Self(TurnLock::new(State {
+            generation: None,
+            phase: Phase::Vacant,
+            roots: [None; 4],
+            retained: 0,
+            next: 0,
+        }))
+    }
+
+    pub(in crate::basis) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(&self.0);
+    }
+
+    pub(in crate::basis) fn publish(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Origin, Error> {
+        let s = held.access(&self.0).ok_or(Error::Protection)?;
+        if s.phase != Phase::Vacant {
+            return Err(Error::Installed);
+        }
+        let generation = Generation::next(s.generation).ok_or(Error::Exhausted)?;
+        s.generation = Some(generation);
+        s.phase = Phase::Open;
+        Ok(Origin {
+            storage: self,
+            generation,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::basis) struct Origin {
+    storage: &'static OriginSlot,
+    generation: Generation,
+}
+
+impl PartialEq for Origin {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.storage, other.storage) && self.generation == other.generation
+    }
+}
+impl Eq for Origin {}
+
+impl Origin {
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.storage.plan(plan);
+    }
+
+    fn state<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
+        let s = held.access(&self.storage.0).ok_or(Error::Protection)?;
+        if s.generation != Some(self.generation) || s.phase == Phase::Vacant {
+            return Err(Error::Receiver);
+        }
+        Ok(s)
+    }
+
+    pub(super) fn check(self, held: &mut TurnAccess<'_>, distribute: bool) -> Result<(), Error> {
+        match self.state(held)?.phase {
+            Phase::Open => Ok(()),
+            Phase::Sealed if !distribute => Ok(()),
+            Phase::Sealed => Err(Error::DistributionClosed),
+            _ => Err(Error::Revoked),
+        }
+    }
+
+    pub(super) fn usable(self) -> Result<bool, Error> {
+        Ok(self.storage.0.acquire(|s| {
+            s.generation == Some(self.generation) && matches!(s.phase, Phase::Open | Phase::Sealed)
+        })?)
+    }
+
+    pub(in crate::basis) fn issue<P: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static DirectSlot<P>,
+        permit: P,
+    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
+        self.check(held, true)?;
+        let state = self.state(held)?;
+        let position = state
+            .roots
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
+        let result = receiver.publish(held, permit)?;
+        let root = result.0.0.pend.branch();
+        root.get(held).expect("published root").origin = Some(self);
+        let state = self.state(held).expect("protected Origin");
+        state.roots[position] = Some(root);
+        state.retained = retained;
+        Ok(result)
+    }
+
+    pub(in crate::basis) fn seal(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let s = self.state(held)?;
+        if s.phase == Phase::Open {
+            s.phase = Phase::Sealed;
+        }
+        Ok(())
+    }
+
+    pub(in crate::basis) fn revoke(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.state(held)?.phase = Phase::Revoked;
+        Ok(())
+    }
+
+    pub(in crate::basis) fn drained(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        let s = self.state(held)?;
+        Ok(s.phase == Phase::Revoked && s.roots.iter().all(Option::is_none))
+    }
+
+    pub(in crate::basis) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if !self.drained(held)? || self.state(held)?.retained != 0 {
+            return Err(Error::References);
+        }
+        self.state(held)?.phase = Phase::Vacant;
+        Ok(())
+    }
+
+    pub(super) fn check_reclaim(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.state(held).map(|_| ())
+    }
+
+    pub(super) fn release_root(self, held: &mut TurnAccess<'_>, root: BranchLocator) {
+        let s = self.state(held).expect("protected Origin");
+        if let Some(entry) = s.roots.iter_mut().find(|e| **e == Some(root)) {
+            *entry = None;
+        }
+        s.retained = s.retained.checked_sub(1).expect("retained root");
+    }
+
+    /// Hand off one root or advance its existing bounded sweep. A stale
+    /// candidate is harmless when another closer or its reclaimer wins.
+    pub(in crate::basis) fn advance(self, mode: TurnMode) -> Result<(), Error> {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        let candidate = plan.acquire(mode, |held| {
+            let s = self.state(held)?;
+            if s.phase != Phase::Revoked {
+                return Err(Error::Protection);
+            }
+            let pos = (0..s.roots.len())
+                .map(|n| (s.next + n) % s.roots.len())
+                .find(|&n| s.roots[n].is_some());
+            Ok(pos.map(|n| {
+                s.next = (n + 1) % s.roots.len();
+                (n, s.roots[n].unwrap())
+            }))
+        })??;
+        let Some((pos, root)) = candidate else {
+            return Ok(());
+        };
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        root.plan(&mut plan);
+        let current = plan.acquire(mode, |held| -> Result<bool, Error> {
+            if self.state(held)?.roots[pos] != Some(root) {
+                return Ok(false);
+            }
+            root.shut(held)?;
+            Ok(true)
+        })??;
+        if current {
+            match Sweep(root).advance(mode) {
+                Ok(SweepProgress::Settled) => {
+                    let mut plan = work.plan();
+                    self.plan(&mut plan);
+                    plan.acquire(mode, |held| {
+                        let s = self.state(held)?;
+                        if s.roots[pos] == Some(root) {
+                            s.roots[pos] = None;
+                        }
+                        Ok::<_, Error>(())
+                    })??;
+                }
+                Ok(_) | Err(Error::Receiver) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}

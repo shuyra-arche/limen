@@ -13,7 +13,7 @@ fn terminal_generation_cannot_reissue_a_reclaimed_record() {
     };
     let (first, _) = issue().unwrap();
     first.release().unwrap();
-    original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
+    original.reclaim(first.pend_id(), TurnMode::Slow).unwrap();
     original
         .state
         .acquire(|slot| slot.generation = Some(Generation::LAST))

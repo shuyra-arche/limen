@@ -64,7 +64,7 @@ pub(super) fn check() {
     // Change the Pend generation at exactly the old GrantIndex's address.
     // Its collection must ignore the new, fully live branch.
     old.release().unwrap();
-    RECYCLED.reclaim(old.branch_id(), Slow).unwrap();
+    RECYCLED.reclaim(old.pend_id(), Slow).unwrap();
     let (child, _) = tick
         .derive_permit(root, &RECYCLED, SignRights::RAISE, Slow)
         .unwrap();
@@ -92,7 +92,7 @@ pub(super) fn check() {
     next.release().unwrap();
     assert_eq!(tick.collect_grants(id, usize::MAX), Ok(2));
     tick.retire_tick(id).unwrap();
-    RECYCLED.reclaim(child.branch_id(), Slow).unwrap();
-    NEXT.reclaim(next.branch_id(), Slow).unwrap();
-    ROOT.reclaim(root.branch_id(), Slow).unwrap();
+    RECYCLED.reclaim(child.pend_id(), Slow).unwrap();
+    NEXT.reclaim(next.pend_id(), Slow).unwrap();
+    ROOT.reclaim(root.pend_id(), Slow).unwrap();
 }

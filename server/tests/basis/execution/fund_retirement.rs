@@ -111,7 +111,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
             .unwrap();
         assert_eq!(stop(fund, proof(first), submit), Err(Error::Denied));
         submit.release().unwrap();
-        NO_STOP.reclaim(branch.branch_id(), Slow).unwrap();
+        NO_STOP.reclaim(branch.pend_id(), Slow).unwrap();
     }
     while clock.sample().unwrap().count() <= shuts {
         spin_loop();
@@ -151,14 +151,14 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
-    CONTROL[index].reclaim(role.branch_id(), Slow).unwrap();
+    CONTROL[index].reclaim(role.pend_id(), Slow).unwrap();
     if let Some((other, other_control, role)) = contender {
         let next = denied.unwrap().0;
         assert_eq!(stop(fund, proof(next), other_control), Ok(Stop::Selected));
         handoff::finish_end(units, room, other).unwrap();
         other_control.release().unwrap();
         assert_eq!(units.reap(other), Ok(End::Cancelled));
-        CONTROL[2].reclaim(role.branch_id(), Slow).unwrap();
+        CONTROL[2].reclaim(role.pend_id(), Slow).unwrap();
     }
     assert_eq!(
         room.closed_funded_period(dispatchers, fund, period)
@@ -210,7 +210,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: RETURNED }));
-    CONTROL[index].reclaim(role.branch_id(), Slow).unwrap();
+    CONTROL[index].reclaim(role.pend_id(), Slow).unwrap();
     // This short entry returned while its original stop comparison was still
     // armed. The owner must settle that effect before releasing the timer.
     drain(local, fund);

@@ -59,8 +59,8 @@ pub(super) fn check() {
     ));
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
     child.release().unwrap();
-    CHILD.reclaim(derived.branch_id(), Slow).unwrap();
-    ROOT.reclaim(original.branch_id(), Slow).unwrap();
+    CHILD.reclaim(derived.pend_id(), Slow).unwrap();
+    ROOT.reclaim(original.pend_id(), Slow).unwrap();
 
     // Control grants can still exist when their target is reaped and reused.
     let next = dormant();
@@ -85,7 +85,7 @@ pub(super) fn check() {
         Err(PermitError::Unit(Error::Gone))
     ));
     control.release().unwrap();
-    CONTROL.reclaim(control_root.branch_id(), Slow).unwrap();
+    CONTROL.reclaim(control_root.pend_id(), Slow).unwrap();
     end(replacement);
     assert_eq!(units.reap(replacement), Ok(End::Cancelled));
 }

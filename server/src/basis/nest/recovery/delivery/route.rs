@@ -71,7 +71,7 @@ impl Nest {
             .state
             .acquire(|s| s.address.spans.authorization(span))??
             .ok_or(Error::State)?;
-        if reservation.branch_id() != reserve.branch_id() {
+        if reservation.pend_id() != reserve.pend_id() {
             return Err(Error::Scope);
         }
         reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -116,8 +116,7 @@ impl Nest {
                 if record.grant != prior.grant || record.span != span {
                     return Err(Error::Gone);
                 }
-                if prior.grant.branch_id() == push.branch_id() && core::ptr::eq(prior.queue, queue)
-                {
+                if prior.grant.pend_id() == push.pend_id() && core::ptr::eq(prior.queue, queue) {
                     return Ok(());
                 }
             }

@@ -94,7 +94,7 @@ pub(crate) struct PreparedUse {
 }
 
 impl PreparedUse {
-    pub(crate) fn branch_id(&self) -> super::BranchId {
+    pub(crate) fn pend_id(&self) -> super::PendId {
         self.branch.id()
     }
 
@@ -110,7 +110,7 @@ impl PreparedUse {
 }
 
 impl Registration {
-    pub(crate) fn branch_id(self) -> super::BranchId {
+    pub(crate) fn pend_id(self) -> super::PendId {
         self.branch.id()
     }
 

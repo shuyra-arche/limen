@@ -36,7 +36,7 @@ use crate::basis::{
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
     flat::{MaintenanceRequest, MaintenanceRequestId},
-    pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
+    pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
 };
 
 const PAGE: u64 = 4096;
@@ -1098,7 +1098,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         // HOLD must protect the original Cell, construction and request
         // alongside a full ancestry in an independent holding position.
         let mut initial_hold = left_hold;
-        for _ in 0..HOLDING_TURNS - 2 {
+        for _ in 1..MAX_DEPTH {
             initial_hold = derive_flat_grant(initial_hold).0;
         }
         let initial_hold = move_flat_grant(initial_hold);
@@ -1663,7 +1663,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             // The full ancestry and a separate holding position must fit
             // alongside the Flat, Cell, physical grant and access receiver.
-            for _ in 0..HOLDING_TURNS - 2 {
+            for _ in 1..MAX_DEPTH {
                 select = derive_flat_grant(select).0;
             }
             let select = move_flat_grant(select);
@@ -3070,10 +3070,10 @@ fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient()
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * (1 + MAX_DEPTH) }, true>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * (1 + MAX_DEPTH) }, true>)
         .join()
         .unwrap();
 }
@@ -3191,7 +3191,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     let (target_control, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
     let deepen = |mut control| {
         if DEEP {
-            for _ in 0..HOLDING_TURNS - 2 {
+            for _ in 1..MAX_DEPTH {
                 control = derive_flat_grant(control).0;
             }
             control = move_flat_grant(control);
@@ -3270,7 +3270,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     let mut history = None;
-    let required = if DEEP { 7 + 2 * HOLDING_TURNS } else { 9 };
+    let required = if DEEP { 7 + 2 * (1 + MAX_DEPTH) } else { 9 };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),

@@ -61,8 +61,8 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
 
     tick.collect_grants(id, 2).unwrap();
     tick.retire_tick(id).unwrap();
-    child.reclaim(child_revoker.branch_id(), Slow).unwrap();
-    root.reclaim(revoker.branch_id(), Slow).unwrap();
+    child.reclaim(child_revoker.pend_id(), Slow).unwrap();
+    root.reclaim(revoker.pend_id(), Slow).unwrap();
 
     owner.begin_close().unwrap();
     for _ in 0..16 {

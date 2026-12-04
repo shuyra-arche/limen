@@ -97,7 +97,7 @@ pub fn check(mut boot: Boot<'_>) {
     for (index, grant) in grants.into_iter().enumerate() {
         let (holding, revoker) = grant.unwrap();
         holding.release().unwrap();
-        DIRECT[index].reclaim(revoker.branch_id(), Slow).unwrap();
+        DIRECT[index].reclaim(revoker.pend_id(), Slow).unwrap();
     }
     assert_eq!(units.reap(replacement), Ok(End::Cancelled));
 }
@@ -132,7 +132,7 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     ));
     let (released, branch) = children[1].take().unwrap();
     released.release().unwrap();
-    DIRECT[2].reclaim(branch.branch_id(), Slow).unwrap();
+    DIRECT[2].reclaim(branch.pend_id(), Slow).unwrap();
     units.collect_inspect(unit).unwrap();
     children[1] = Some(
         units
@@ -152,12 +152,12 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     for (index, child) in children.into_iter().enumerate().rev() {
         let (holding, branch) = child.unwrap();
         holding.release().unwrap();
-        DIRECT[index + 1].reclaim(branch.branch_id(), Slow).unwrap();
+        DIRECT[index + 1].reclaim(branch.pend_id(), Slow).unwrap();
     }
     root.release().unwrap();
-    DIRECT[0].reclaim(revoker.branch_id(), Slow).unwrap();
+    DIRECT[0].reclaim(revoker.pend_id(), Slow).unwrap();
     control.release().unwrap();
-    DIRECT[7].reclaim(control_branch.branch_id(), Slow).unwrap();
+    DIRECT[7].reclaim(control_branch.pend_id(), Slow).unwrap();
 }
 
 fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) {

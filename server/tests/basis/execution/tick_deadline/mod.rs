@@ -315,6 +315,6 @@ fn stop_pure(runtime: &'static Resident) {
         execution::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Cancelled));
         grant.release().unwrap();
-        STOP.reclaim(role.branch_id(), Slow).unwrap();
+        STOP.reclaim(role.pend_id(), Slow).unwrap();
     }
 }

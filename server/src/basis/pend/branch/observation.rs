@@ -32,15 +32,19 @@ impl BranchRevoker {
         if core::ptr::addr_eq(self.target.0.storage, receiver) {
             return Err(Error::Receiver);
         }
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
         let mut plan = workspace.plan();
         self.authority.plan_chain(&mut plan)?;
         self.target.plan(&mut plan);
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            self.authority.check_chain(held)?;
+            let origin = self.authority.check_ancestry(held, true)?;
             self.target.get(held)?;
-            receiver.publish(held, ShutPermit(ShutBranch(self.target)))
+            let permit = ShutPermit(ShutBranch(self.target));
+            match origin {
+                Some(origin) => origin.issue(held, receiver, permit),
+                None => receiver.publish(held, permit),
+            }
         })?
     }
 }

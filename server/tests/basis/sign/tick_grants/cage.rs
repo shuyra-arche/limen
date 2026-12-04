@@ -76,12 +76,12 @@ pub(super) fn check() {
     tick.collect_grants(id, 2).unwrap();
     tick.retire_tick(id).unwrap();
     child.release().unwrap();
-    CHILD.reclaim(role.branch_id(), Slow).unwrap();
-    ROOT.reclaim(root.branch_id(), Slow).unwrap();
+    CHILD.reclaim(role.pend_id(), Slow).unwrap();
+    ROOT.reclaim(root.pend_id(), Slow).unwrap();
     other_source.release().unwrap();
     other.collect_grants(other_id, 1).unwrap();
     other.retire_tick(other_id).unwrap();
-    OTHER_ROOT.reclaim(other_root.branch_id(), Slow).unwrap();
+    OTHER_ROOT.reclaim(other_root.pend_id(), Slow).unwrap();
 
     owner.begin_close().unwrap();
     for _ in 0..16 {

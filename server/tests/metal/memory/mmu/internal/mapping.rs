@@ -1077,12 +1077,12 @@ unsafe fn check_translations(
     );
     parent_holding.release().unwrap();
     assert_eq!(
-        MAPPING_ROOT.reclaim(parent_holding.branch_id(), Fast),
+        MAPPING_ROOT.reclaim(parent_holding.pend_id(), Fast),
         Err(pend::Error::References)
     );
     assert_eq!(MAPPING_CHILD.advance_child_reclamation(Fast), Ok(true));
     MAPPING_ROOT
-        .reclaim(parent_holding.branch_id(), Fast)
+        .reclaim(parent_holding.pend_id(), Fast)
         .unwrap();
     let next_span = owner.reserve_span(virtual_range.into()).unwrap();
     assert_ne!(next_span, span);
@@ -1742,7 +1742,7 @@ unsafe fn check_maintenance(
     space.receipts().forget(nest_receive).unwrap();
     space.receipts().forget(next_receive).unwrap();
     MAINTENANCE_NEST
-        .reclaim(nest_revoker.branch_id(), Fast)
+        .reclaim(nest_revoker.pend_id(), Fast)
         .unwrap();
     let source = (CageSource::from_owner(&space), handle);
     assert_eq!(
@@ -1984,7 +1984,7 @@ fn release_maintenance_chain(
     let positions = [root, &path[0], &path[1], &path[2]];
     for (position, holding) in positions.into_iter().zip(chain).rev() {
         holding.release().unwrap();
-        position.reclaim(holding.branch_id(), Fast).unwrap();
+        position.reclaim(holding.pend_id(), Fast).unwrap();
     }
 }
 

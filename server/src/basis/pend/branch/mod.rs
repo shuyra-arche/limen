@@ -62,6 +62,7 @@ impl Parent {
 }
 
 pub(super) struct Branch {
+    pub(super) origin: Option<super::Origin>,
     admission: Admission,
     parent: Option<Parent>,
     retained_children: usize,
@@ -74,6 +75,7 @@ pub(super) struct Branch {
 
 impl Branch {
     pub(super) const OPEN: Self = Self {
+        origin: None,
         admission: Admission::Open,
         parent: None,
         retained_children: 0,
@@ -130,17 +132,13 @@ impl Branch {
     }
 }
 
-/// Identity of a branch within its supplied resident record.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BranchId(pub(super) PendId);
-
 /// The record's branch projected from the same generation-checked anchor.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct BranchLocator(pub(super) PendLocator);
 
 impl BranchLocator {
-    pub(super) fn id(self) -> BranchId {
-        BranchId(self.0.id())
+    pub(super) fn id(self) -> PendId {
+        self.0.id()
     }
 
     fn depth(self) -> u8 {
@@ -166,20 +164,41 @@ impl BranchLocator {
                 .ok_or(Error::Receiver)?;
         }
         current.plan(plan);
+        if let Some(origin) = current.0.storage.origin(current.0.generation)? {
+            origin.plan(plan);
+        }
         Ok(())
     }
 
     pub(super) fn check_chain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.check_ancestry(held, false).map(|_| ())
+    }
+
+    pub(super) fn shut(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.get(held)?.admission = Admission::Shut;
+        Ok(())
+    }
+
+    pub(super) fn check_ancestry(
+        self,
+        held: &mut TurnAccess<'_>,
+        distribute: bool,
+    ) -> Result<Option<super::Origin>, Error> {
+        let mut origin = None;
         let mut current = Some(self);
         for _ in 0..self.depth() {
             let branch = current.ok_or(Error::Receiver)?.get(held)?;
             branch.check_open()?;
+            origin = branch.origin;
             current = branch.parent();
         }
         if current.is_some() {
             return Err(Error::Receiver);
         }
-        Ok(())
+        if let Some(root) = origin {
+            root.check(held, distribute)?;
+        }
+        Ok(origin)
     }
 }
 
@@ -220,7 +239,7 @@ pub struct BranchRevoker {
 pub struct Sweep(pub(super) BranchLocator);
 
 impl Sweep {
-    pub fn branch_id(&self) -> BranchId {
+    pub fn pend_id(&self) -> PendId {
         self.0.id()
     }
 }
@@ -233,7 +252,7 @@ impl BranchRevoker {
         }
     }
 
-    pub fn branch_id(&self) -> BranchId {
+    pub fn pend_id(&self) -> PendId {
         self.target.id()
     }
 
@@ -241,7 +260,7 @@ impl BranchRevoker {
         if self.target.0.storage.is_shut(self.target.0.generation)? {
             return Ok(Sweep(self.target));
         }
-        let mut work = TurnWorkspace::<{ MAX_DEPTH + 1 }>::new();
+        let mut work = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
         let mut plan = work.plan();
         self.target.plan(&mut plan);
         self.authority.plan_chain(&mut plan)?;

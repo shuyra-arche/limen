@@ -86,7 +86,7 @@ pub(super) fn check(
         handoff::finish_end(units, room, unit).unwrap();
         control.release().unwrap();
         assert_eq!(units.reap(unit), Ok(End::Cancelled));
-        CONTROL.reclaim(role.branch_id(), Slow).unwrap();
+        CONTROL.reclaim(role.pend_id(), Slow).unwrap();
     }
 
     // The same registered entry may also yield outside the appointed span.
@@ -109,5 +109,5 @@ pub(super) fn check(
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 9 }));
-    CONTROL.reclaim(role.branch_id(), Slow).unwrap();
+    CONTROL.reclaim(role.pend_id(), Slow).unwrap();
 }

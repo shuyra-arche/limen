@@ -321,7 +321,7 @@ pub(super) fn check(runtime: &'static Resident) {
     // supply. Select the first winner while the original Unit is leaving.
     let owner = QUEUE.create(limits).unwrap();
     pull.release().unwrap();
-    GRANTS[2].reclaim(revoke.branch_id(), Slow).unwrap();
+    GRANTS[2].reclaim(revoke.pend_id(), Slow).unwrap();
     let (pull, _) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
     let (send, _) = owner.issue(Rights::DELETE, &EVENT_SEND, Slow).unwrap();
     let queue = owner.id();

@@ -12,13 +12,12 @@ use super::{branch::MAX_DEPTH, record::DirectSlot};
 
 use super::{
     Error,
-    branch::BranchId,
     record::{PendId, PendLocator},
     reference::{HoldingLocator, StorageBorrow},
 };
 
 /// A separate holding position and all records in its ancestry.
-pub(crate) const HOLDING_TURNS: usize = 1 + MAX_DEPTH;
+pub(crate) const HOLDING_TURNS: usize = 2 + MAX_DEPTH;
 
 /// Exactly one contribution to the original Pend's holding count. Moving it
 /// between positions preserves that contribution. Only Pend may create it
@@ -295,10 +294,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend_id()
     }
 
-    pub fn branch_id(self) -> BranchId {
-        self.0.pend.branch().id()
-    }
-
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.0.plan(plan)
     }
@@ -313,7 +308,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     }
 
     pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.resolve(held)?;
+        self.0.check_holding(held)?;
+        self.0.pend.branch().check_ancestry(held, true)?;
+        self.0.pend.ledger::<Permit>(held)?.resolve()?;
         let slot = self.0.slot;
         slot.storage.check_distribution(held, slot.epoch)
     }

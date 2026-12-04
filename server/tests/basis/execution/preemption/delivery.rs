@@ -152,6 +152,6 @@ pub(super) fn close() {
     );
     queue.push.release().unwrap();
     queue.pull.release().unwrap();
-    PUSH.reclaim(queue.push.branch_id(), Slow).unwrap();
-    PULL.reclaim(queue.pull.branch_id(), Slow).unwrap();
+    PUSH.reclaim(queue.push.pend_id(), Slow).unwrap();
+    PULL.reclaim(queue.pull.pend_id(), Slow).unwrap();
 }

@@ -1633,10 +1633,10 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         ))),
     );
     let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
-    let child_id = child_revocation.revoke().unwrap().branch_id();
+    let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
     let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
-    assert_eq!(sweep.branch_id(), child_id);
+    assert_eq!(sweep.pend_id(), child_id);
     assert_eq!(
         owner.nest().advance_revoke(owner.id(), &sweep, Fast),
         Ok(nest::RevocationProgress::Pending),
@@ -1693,12 +1693,12 @@ fn check_pooled_pend(
             assert!(borrow.observe().unwrap().revoked);
             holding.release().unwrap();
             assert_eq!(
-                pooled.reclaim(sweep.branch_id(), Fast),
+                pooled.reclaim(sweep.pend_id(), Fast),
                 Err(pend::Error::References)
             );
         })
         .unwrap();
-    pooled.reclaim(sweep.branch_id(), Fast).unwrap();
+    pooled.reclaim(sweep.pend_id(), Fast).unwrap();
     let (next, _) = owner
         .reserve_issuer()
         .issue_reserve(pooled, window.into(), Fast)
@@ -1706,7 +1706,7 @@ fn check_pooled_pend(
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
-    pooled.reclaim(next.branch_id(), Fast).unwrap();
+    pooled.reclaim(next.pend_id(), Fast).unwrap();
 }
 
 #[inline(never)]
@@ -1809,7 +1809,7 @@ fn check_cage_pooled_record(
     }
     parent.release().unwrap();
     assert_eq!(
-        parent_slot.reclaim(parent.branch_id(), Fast),
+        parent_slot.reclaim(parent.pend_id(), Fast),
         Err(pend::Error::References)
     );
 
@@ -1829,7 +1829,7 @@ fn check_cage_pooled_record(
     assert_eq!(recover(), Ok(1));
     assert_eq!(recover(), Ok(0));
     assert_eq!(pool.capacity().unwrap().free + 1, slots);
-    parent_slot.reclaim(parent.branch_id(), Fast).unwrap();
+    parent_slot.reclaim(parent.pend_id(), Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, slots);
     observer.forget(receive).unwrap();
     cage.begin_close().unwrap();

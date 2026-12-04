@@ -31,6 +31,8 @@ pub use supply::Segment;
 mod binding;
 mod construction;
 mod handle;
+mod object;
+pub use object::{ObjectSlot, Published, ReturnedObject};
 mod permit;
 mod receive;
 mod retirement;
@@ -124,6 +126,8 @@ struct State {
     supplied: Option<Occupied<'static, 'static, Segment>>,
     preparing: Option<Reservation<'static, 'static, Segment>>,
     closing_at: usize,
+    objects: [Option<object::Entry>; object::OBJECTS],
+    next_object: usize,
 }
 
 impl State {
@@ -135,6 +139,8 @@ impl State {
         supplied: None,
         preparing: None,
         closing_at: 0,
+        objects: [None; object::OBJECTS],
+        next_object: 0,
     };
 
     fn check_open(&self) -> Result<(), Error> {

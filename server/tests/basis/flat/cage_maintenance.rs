@@ -67,9 +67,9 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     cage.release(handle, mode).unwrap();
     held.release().unwrap();
     release.release().unwrap();
-    child.reclaim(child_revoker.branch_id(), mode).unwrap();
-    root.reclaim(revoker.branch_id(), mode).unwrap();
-    wrong.reclaim(release_revoker.branch_id(), mode).unwrap();
+    child.reclaim(child_revoker.pend_id(), mode).unwrap();
+    root.reclaim(revoker.pend_id(), mode).unwrap();
+    wrong.reclaim(release_revoker.pend_id(), mode).unwrap();
 
     flat.begin_delete(delete, mode).unwrap();
     assert_eq!(flat.advance_retirement(delete, mode), Ok(None));

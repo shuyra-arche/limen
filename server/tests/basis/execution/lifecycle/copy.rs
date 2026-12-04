@@ -252,7 +252,7 @@ pub(super) unsafe fn check(
             let original = receipt.finish(Fast).unwrap();
             receipt.acknowledge().unwrap();
             authority_queue.release().unwrap();
-            ROOT.reclaim(authority_queue.branch_id(), Fast).unwrap();
+            ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
             write("PASS copy lifecycle and physical return\n");
             return original;
         }

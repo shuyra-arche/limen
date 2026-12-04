@@ -16,7 +16,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Branch, BranchId, BranchLocator},
+    branch::{Branch, BranchLocator},
     holding::{HoldingPosition, PositionAccess},
     reference::RecordObservation,
 };
@@ -166,6 +166,8 @@ pub(super) trait PendStorage: Any + Sync {
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error>;
 
+    fn origin(&self, generation: Generation) -> Result<Option<super::Origin>, Error>;
+
     fn grant_parent(
         &self,
         generation: Generation,
@@ -210,6 +212,13 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         self.state.acquire(|slot| {
             slot.pend(generation)?;
             Ok(slot.branch.parent())
+        })?
+    }
+
+    fn origin(&self, generation: Generation) -> Result<Option<super::Origin>, Error> {
+        self.state.acquire(|slot| {
+            slot.pend(generation)?;
+            Ok(slot.branch.origin)
         })?
     }
 
@@ -353,7 +362,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
                 if matches!(self.ledger, Ledger::Pooled { .. }) {
                     return Err(Error::Installed);
                 }
-                if self.branch.parent().is_some() {
+                if self.branch.parent().is_some() || self.branch.origin.is_some() {
                     return Err(Error::References);
                 }
             }
@@ -510,14 +519,14 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// Reclaim the supplied record. A co-located receiver can be serving a
     /// different branch. An exhausted leaf may still need to detach its edge
     /// when ordinary retirement beats the parent's revocation sweep.
-    pub fn reclaim(&'static self, original: BranchId, mode: TurnMode) -> Result<(), Error>
+    pub fn reclaim(&'static self, original: PendId, mode: TurnMode) -> Result<(), Error>
     where
         Permit: Send,
     {
-        if original.0.position != ptr::from_ref(self).addr() {
+        if original.position != ptr::from_ref(self).addr() {
             return Err(Error::Receiver);
         }
-        let generation = original.0.generation;
+        let generation = original.generation;
         let parent = self.state.acquire(|state| {
             state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
             Ok::<_, Error>(state.branch.parent())
@@ -529,22 +538,22 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     pub(in crate::basis) fn reclaim_resident_root(
         &'static self,
         held: &mut TurnAccess<'_>,
-        original: BranchId,
+        original: PendId,
     ) -> Result<(), Error>
     where
         Permit: Send,
     {
-        if self.pool.is_some() || original.0.position != ptr::from_ref(self).addr() {
+        if self.pool.is_some() || original.position != ptr::from_ref(self).addr() {
             return Err(Error::Receiver);
         }
-        self.reclaim_locked(held, original.0.generation, None)
+        self.reclaim_locked(held, original.generation, None)
     }
 
     /// Recover one child record after its revocation edge has detached.
     ///
     /// The supplier retains this anchor in its own inventory. The current
     /// generation and immutable parent in the anchor identify the obligation
-    /// without a caller's BranchId or Sweep. Slots without a detached child
+    /// without a caller's PendId or Sweep. Slots without a detached child
     /// return false. A successful return of true reclaims the selected
     /// generation, including its ledger in the original Pool if supplied
     /// there. Live holdings, borrows, descendants, or a busy Turn leave
@@ -581,6 +590,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
+        if let Some(origin) = self.origin(generation)? {
+            origin.plan(&mut plan);
+        }
         if let Some(pool) = self.pool {
             let _ = pool.plan(&mut plan);
         }
@@ -610,7 +622,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             depth: state.branch.depth(),
         }
         .branch();
+        let origin = state.branch.origin;
         let parent = state.branch.retirement_parent();
+        if let Some(origin) = origin {
+            origin.check_reclaim(held)?;
+        }
         if let Some(parent) = parent {
             parent.check_reclaim(held, target)?;
         }
@@ -632,6 +648,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         if let Some(parent) = parent {
             parent.finish_reclaim(held, target);
+        }
+        if let Some(origin) = origin {
+            origin.release_root(held, target);
         }
         let state = held.access(&self.state).expect("original protected record");
         state.branch = Branch::OPEN;

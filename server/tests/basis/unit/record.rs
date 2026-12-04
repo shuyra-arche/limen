@@ -92,7 +92,7 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     assert_eq!(pool.reap(id), Err(Error::Inspected));
     grant.release().unwrap();
     assert_eq!(pool.reap(id), Ok(End::Returned { value: 5 }));
-    root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
+    root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     })
     .unwrap();
     assert_eq!(pool.reap(id), Ok(End::Cancelled));
-    root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
+    root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
 }
 
 /// Actual logical identities for Room tests; no native execution material or receipt.

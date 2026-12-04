@@ -65,10 +65,18 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, _) = peer.issue_bind(root, Slow).unwrap();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let published = home
+        .publish_cage(
+            Box::leak(Box::new(CageStorage::new())),
+            Box::leak(Box::new(super::ObjectSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    let (grant, _) = published.issue_bind(root, Slow).unwrap();
     let receive = owner.reserve().unwrap();
     let local = owner.delivery(receive).unwrap();
-    let mut work = TurnWorkspace::<2>::new();
+    let mut work = TurnWorkspace::<3>::new();
     let mut plan = work.plan();
     grant.plan(&mut plan).unwrap();
     local.plan(&mut plan);
@@ -92,15 +100,16 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let reserved = peer.reserve().unwrap();
     let target = peer.delivery(reserved).unwrap();
     let child = Box::leak(Box::new(RecordSlot::new()));
-    let mut work = TurnWorkspace::<4>::new();
+    let mut work = TurnWorkspace::<5>::new();
     let mut plan = work.plan();
     source.plan(&mut plan).unwrap();
     target.plan(&mut plan);
     child.plan_publication(&mut plan);
     owner.begin_close().unwrap();
+    let subject = published.reference().unwrap();
     plan.acquire(Slow, |held| {
         let permit = source.resolve(held).unwrap();
-        assert!(permit.reference() == peer.reference());
+        assert!(permit.reference() == subject);
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
             assert_eq!(
                 target.deliver(held, source, mode),
@@ -128,4 +137,84 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
             assert_eq!(borrow.observe().unwrap().holdings, 1)
         })
         .unwrap();
+}
+
+#[test]
+fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_reclaim() {
+    use crate::basis::pend::{self, DeliveryMode, DirectSlot};
+    use crate::metal::sync::treaty::TurnWorkspace;
+
+    let storage = Box::leak(Box::new(CageStorage::new()));
+    let slot = Box::leak(Box::new(super::ObjectSlot::new()));
+    let home = storage.create().unwrap();
+    let child_storage = Box::leak(Box::new(CageStorage::new()));
+    let published = home.publish_cage(child_storage, slot, Slow).unwrap();
+    let subject = published.reference().unwrap();
+    let root_slot = Box::leak(Box::new(DirectSlot::new()));
+    let leaf_slot = Box::leak(Box::new(DirectSlot::new()));
+    let (root, _) = published.issue_bind(root_slot, Slow).unwrap();
+    let (leaf, _) = subject.derive_bind(root, leaf_slot, Slow).unwrap();
+    let unused = Box::leak(Box::new(DirectSlot::new()));
+    let receiver = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let receive = receiver.reserve().unwrap();
+    let target = receiver.delivery(receive).unwrap();
+
+    let mut work = TurnWorkspace::<6>::new();
+    let mut plan = work.plan();
+    leaf.plan(&mut plan).unwrap();
+    target.plan(&mut plan);
+    home.begin_close().unwrap();
+    plan.acquire(Slow, |held| {
+        assert!(leaf.resolve(held).unwrap().reference() == subject);
+        for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
+            assert_eq!(
+                target.deliver(held, leaf, mode),
+                Err(Error::Pend(pend::Error::DistributionClosed))
+            );
+        }
+    })
+    .unwrap();
+    assert!(matches!(
+        subject.derive_bind(leaf, unused, Slow),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
+    assert!(matches!(
+        published.issue_bind(unused, Slow),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
+    assert_eq!(receiver.receipts().result(receive), Ok(None));
+
+    let close = storage.resume_close().unwrap().unwrap();
+    for _ in 0..64 {
+        if close.advance_close(Slow).unwrap() == CloseProgress::Retired {
+            break;
+        }
+    }
+    let replacement = storage.create().unwrap();
+    let returned = slot.returned().unwrap().unwrap();
+    let child = returned.take().unwrap();
+    assert!(child.reference() == subject);
+    assert!(returned.take().is_err());
+    assert_eq!(
+        returned.retire(Slow),
+        Err(Error::Pend(pend::Error::References))
+    );
+    let mut plan = work.plan();
+    leaf.plan(&mut plan).unwrap();
+    plan.acquire(Slow, |held| {
+        assert!(matches!(leaf.resolve(held), Err(pend::Error::Revoked)))
+    })
+    .unwrap();
+    leaf.release().unwrap();
+    leaf_slot.reclaim(leaf.pend_id(), Slow).unwrap();
+    root.release().unwrap();
+    root_slot.reclaim(root.pend_id(), Slow).unwrap();
+    returned.retire(Slow).unwrap();
+    let fresh = replacement
+        .publish_cage(Box::leak(Box::new(CageStorage::new())), slot, Slow)
+        .unwrap();
+    assert!(returned.take().is_err());
+    assert!(returned.retire(Slow).is_err());
+    assert!(published.revoke(Slow).is_err());
+    assert!(fresh.issue_bind(unused, Slow).is_ok());
 }

@@ -135,18 +135,18 @@ fn inherited_close(runtime: &'static Resident, subject: UnitId) {
     target.release().unwrap();
     finish_sweep(&sweep);
     assert_eq!(
-        TARGET.reclaim(target.branch_id(), Slow),
+        TARGET.reclaim(target.pend_id(), Slow),
         Err(pend::Error::References)
     );
 
     // Finish the source duty while the waiter still owes its actual Vacate.
     assert_eq!(service(runtime, &SINGLE), AWAIT_LEAVE);
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
     let (replacement, replacement_revoker) = runtime
         .units
         .issue_permit(subject, UnitRights::STOP, &TARGET, Slow)
         .unwrap();
-    assert_ne!(replacement.branch_id(), target.branch_id());
+    assert_ne!(replacement.pend_id(), target.pend_id());
     let (fresh, _) = replacement_revoker
         .issue_shut_observer(&REPLACEMENT, Slow)
         .unwrap();
@@ -169,9 +169,9 @@ fn inherited_close(runtime: &'static Resident, subject: UnitId) {
     original.release().unwrap();
     fresh.release().unwrap();
     replacement.release().unwrap();
-    TARGET.reclaim(replacement.branch_id(), Slow).unwrap();
+    TARGET.reclaim(replacement.pend_id(), Slow).unwrap();
     parent.release().unwrap();
-    PARENT.reclaim(parent.branch_id(), Slow).unwrap();
+    PARENT.reclaim(parent.pend_id(), Slow).unwrap();
 }
 
 fn observer_revocation(runtime: &'static Resident, subject: UnitId) {
@@ -199,14 +199,14 @@ fn observer_revocation(runtime: &'static Resident, subject: UnitId) {
     watch.release().unwrap();
     root.release().unwrap();
     finish_sweep(&observer_sweep);
-    CHILD.reclaim(watch.branch_id(), Slow).unwrap();
-    ROOT.reclaim(root.branch_id(), Slow).unwrap();
+    CHILD.reclaim(watch.pend_id(), Slow).unwrap();
+    ROOT.reclaim(root.pend_id(), Slow).unwrap();
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &SINGLE), SETTLED);
     finish(runtime, listener, 41);
     target.release().unwrap();
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
 }
 
 fn losing_branch(runtime: &'static Resident, subject: UnitId) {
@@ -228,11 +228,11 @@ fn losing_branch(runtime: &'static Resident, subject: UnitId) {
     finish_sweep(&sweep);
     target.release().unwrap();
     assert_eq!(
-        TARGET.reclaim(target.branch_id(), Slow),
+        TARGET.reclaim(target.pend_id(), Slow),
         Err(pend::Error::References)
     );
     assert_eq!(service(runtime, &MIXED), AWAIT_LEAVE);
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &MIXED), SETTLED);

@@ -96,7 +96,7 @@ pub(super) fn check<T>(
         }
         source.release().unwrap();
         assert_eq!(
-            ROOT.reclaim(role.branch_id(), Slow),
+            ROOT.reclaim(role.pend_id(), Slow),
             Err(pend::Error::References)
         );
         // Plain service cannot take over the finite clock's registration.
@@ -125,7 +125,7 @@ pub(super) fn check<T>(
             }
             assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
         }
-        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+        ROOT.reclaim(role.pend_id(), Slow).unwrap();
         tick().collect_grants(id, 1).unwrap();
         tick().retire_tick(id).unwrap();
         if case == Case::Withdraw {

@@ -72,7 +72,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
                     revoked: true
                 })
             );
-            let branch = first.branch_id();
+            let branch = first.pend_id();
             assert_eq!(
                 std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
                     .join()
@@ -82,7 +82,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             moved
         })
         .unwrap();
-    let branch = first.branch_id();
+    let branch = first.pend_id();
     let other = std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow));
     let local = original.reclaim(branch, TurnMode::Slow);
     let remote = other.join().unwrap();
@@ -113,7 +113,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
-    removed.reclaim(held.branch_id(), TurnMode::Slow).unwrap();
+    removed.reclaim(held.pend_id(), TurnMode::Slow).unwrap();
 
     let (next, _) = change(parent, extra, |held| extra.derive(held, parent, 1)).unwrap();
     storage
@@ -143,12 +143,12 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     );
     for (slot, holding) in children.into_iter().skip(1) {
         holding.release().unwrap();
-        slot.reclaim(holding.branch_id(), TurnMode::Slow).unwrap();
+        slot.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
     }
     next.release().unwrap();
-    extra.reclaim(next.branch_id(), TurnMode::Slow).unwrap();
+    extra.reclaim(next.pend_id(), TurnMode::Slow).unwrap();
     parent.release().unwrap();
-    storage.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    storage.reclaim(parent.pend_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
 }
 
@@ -241,7 +241,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
     ));
     holding.release().unwrap();
     assert_eq!(
-        original.reclaim(holding.branch_id(), TurnMode::Fast),
+        original.reclaim(holding.pend_id(), TurnMode::Fast),
         Err(Error::References)
     );
     change(holding, original, |held| {
@@ -255,12 +255,10 @@ fn same_target_uses_unregister_only_the_original_registration() {
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Settled)
     ));
-    original
-        .reclaim(holding.branch_id(), TurnMode::Fast)
-        .unwrap();
+    original.reclaim(holding.pend_id(), TurnMode::Fast).unwrap();
 
     let (next, _) = issue(original).unwrap();
-    assert_ne!(next.branch_id(), holding.branch_id());
+    assert_ne!(next.pend_id(), holding.pend_id());
     change(next, original, |held| {
         let current = next.register_use(held, target)?;
         assert_eq!(first.unregister(held), Err(Error::Receiver));
@@ -269,7 +267,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
     })
     .unwrap();
     next.release().unwrap();
-    original.reclaim(next.branch_id(), TurnMode::Fast).unwrap();
+    original.reclaim(next.pend_id(), TurnMode::Fast).unwrap();
 }
 
 #[test]
@@ -354,7 +352,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     ));
     holding.release().unwrap();
     assert_eq!(
-        original.reclaim(holding.branch_id(), TurnMode::Slow),
+        original.reclaim(holding.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
     change(holding, original, |held| {
@@ -364,9 +362,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(())
     })
     .unwrap();
-    original
-        .reclaim(holding.branch_id(), TurnMode::Slow)
-        .unwrap();
+    original.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
     let (new_holding, new_revoker) = issue(original).unwrap();
     new_revoker.revoke().unwrap();
     assert!(matches!(
@@ -383,7 +379,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     ));
     new_holding.release().unwrap();
     original
-        .reclaim(new_holding.branch_id(), TurnMode::Slow)
+        .reclaim(new_holding.pend_id(), TurnMode::Slow)
         .unwrap();
 }
 
@@ -416,12 +412,10 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     );
     for (receiver, holding) in path.into_iter().rev() {
         holding.release().unwrap();
-        receiver
-            .reclaim(holding.branch_id(), TurnMode::Slow)
-            .unwrap();
+        receiver.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
     }
     parent.release().unwrap();
-    root.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    root.reclaim(parent.pend_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
 }
 
@@ -455,7 +449,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
                 Err(Error::Revoked)
             );
             child.release().unwrap();
-            receiver.reclaim(child.branch_id(), TurnMode::Slow).unwrap();
+            receiver.reclaim(child.pend_id(), TurnMode::Slow).unwrap();
         }
         Err(Error::Revoked) => {
             let (unrelated, _) = issue(receiver).unwrap();
@@ -464,9 +458,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
         Err(other) => panic!("unexpected derive verdict: {other:?}"),
     }
     parent.release().unwrap();
-    original
-        .reclaim(parent.branch_id(), TurnMode::Slow)
-        .unwrap();
+    original.reclaim(parent.pend_id(), TurnMode::Slow).unwrap();
 }
 
 #[test]
@@ -556,18 +548,18 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 })
             );
             assert_eq!(
-                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                child_slot.reclaim(child.pend_id(), TurnMode::Fast),
                 Err(Error::Installed)
             );
             assert_eq!(
-                original.reclaim(parent.branch_id(), TurnMode::Fast),
+                original.reclaim(parent.pend_id(), TurnMode::Fast),
                 Err(Error::References)
             );
             child_slot
                 .state()
                 .acquire(|slot| {
                     let original_parent = slot.branch.parent.unwrap();
-                    assert_eq!(original_parent.branch.id(), parent.branch_id());
+                    assert_eq!(original_parent.branch.id(), parent.pend_id());
                     assert!(!original_parent.indexed);
                 })
                 .unwrap();
@@ -583,14 +575,12 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         Ok(true)
     );
     let (replacement, _) = issue(child_slot).unwrap();
-    assert_ne!(replacement.branch_id(), child.branch_id());
+    assert_ne!(replacement.pend_id(), child.pend_id());
     assert_eq!(
         child_slot.advance_child_reclamation(TurnMode::Fast),
         Ok(false)
     );
     assert_eq!(child.release(), Err(Error::Receiver));
     replacement.release().unwrap();
-    original
-        .reclaim(parent.branch_id(), TurnMode::Slow)
-        .unwrap();
+    original.reclaim(parent.pend_id(), TurnMode::Slow).unwrap();
 }

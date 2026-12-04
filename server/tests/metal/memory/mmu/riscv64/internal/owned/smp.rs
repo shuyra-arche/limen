@@ -864,10 +864,10 @@ pub(super) fn check_unit_commit(
     }
     for (slot, holding) in PATH.iter().zip(chain).rev() {
         holding.release().unwrap();
-        slot.reclaim(holding.branch_id(), Fast).unwrap();
+        slot.reclaim(holding.pend_id(), Fast).unwrap();
     }
     root.release().unwrap();
-    ROOT.reclaim(root.branch_id(), Fast).unwrap();
+    ROOT.reclaim(root.pend_id(), Fast).unwrap();
     source.begin_close().unwrap();
     target.begin_close().unwrap();
     retire(&SOURCE, 8);

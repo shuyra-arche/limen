@@ -196,11 +196,11 @@ pub(super) fn check<T>(
     execution::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(
-        INSPECT.reclaim(inspect.branch_id(), Slow),
+        INSPECT.reclaim(inspect.pend_id(), Slow),
         Err(pend::Error::References)
     );
     assert_eq!(service(timer), DeadlineProgress::Recheck);
-    INSPECT.reclaim(inspect.branch_id(), Slow).unwrap();
+    INSPECT.reclaim(inspect.pend_id(), Slow).unwrap();
     watch.release().unwrap();
     execution::finish_end(units, room, subject).unwrap();
     assert_eq!(units.reap(subject), Ok(End::Cancelled));

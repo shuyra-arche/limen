@@ -47,7 +47,7 @@ fn listen(current: &mut Current) -> u64 {
 
 fn retained(role: &BranchRevoker) {
     assert_eq!(
-        LISTEN.reclaim(role.branch_id(), Slow),
+        LISTEN.reclaim(role.pend_id(), Slow),
         Err(pend::Error::References)
     );
 }
@@ -114,7 +114,7 @@ fn run(
     retained(&role);
     assert_eq!(service(runtime, &SET), 1);
     assert_eq!(service(runtime, &SET), 0);
-    LISTEN.reclaim(role.branch_id(), Slow).unwrap();
+    LISTEN.reclaim(role.pend_id(), Slow).unwrap();
     if stop {
         execution::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Cancelled));
@@ -126,7 +126,7 @@ fn run(
         finish(runtime, unit, expected);
     }
     controller.release().unwrap();
-    STOP.reclaim(control_role.branch_id(), Slow).unwrap();
+    STOP.reclaim(control_role.pend_id(), Slow).unwrap();
 }
 
 pub(super) fn check(runtime: &'static Resident) {
@@ -145,5 +145,5 @@ pub(super) fn check(runtime: &'static Resident) {
     producer.release().unwrap();
     tick().collect_grants(id, 2).unwrap();
     tick().retire_tick(id).unwrap();
-    ROOT.reclaim(original.branch_id(), Slow).unwrap();
+    ROOT.reclaim(original.pend_id(), Slow).unwrap();
 }

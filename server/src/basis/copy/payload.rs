@@ -9,7 +9,7 @@ use crate::{
             FlatPermit, FlatRetirement, FlatSlot, Phase,
             snapshot::{Placement, Snapshot},
         },
-        pend::{self, BranchId, RecordSlot, initial::Handle},
+        pend::{self, PendId, RecordSlot, initial::Handle},
     },
     metal::{
         memory::allocator::treaty::{MappedStorage, Retired},
@@ -57,8 +57,8 @@ enum State {
 
 #[derive(Clone, Copy)]
 struct PublishedGrants {
-    select: Option<BranchId>,
-    read: Option<BranchId>,
+    select: Option<PendId>,
+    read: Option<PendId>,
 }
 
 impl PayloadSlot {
@@ -363,8 +363,8 @@ impl PayloadRef {
             self,
             snapshot,
             PublishedGrants {
-                select: Some(select.branch_id()),
-                read: Some(read.branch_id()),
+                select: Some(select.pend_id()),
+                read: Some(read.pend_id()),
             },
         );
         Ok(())

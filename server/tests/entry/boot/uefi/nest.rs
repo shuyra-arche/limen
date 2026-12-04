@@ -28,7 +28,7 @@ use limen_server::{
             self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
             SpanStorage,
         },
-        pend::{self, BranchId, DirectSlot},
+        pend::{self, PendId, DirectSlot},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -120,7 +120,7 @@ struct CloseProbe {
     pending: LocalReceive,
     handles: [LocalHandle; 3],
     peer_receive: LocalReceive,
-    branch: BranchId,
+    branch: PendId,
 }
 
 fn close_probe() -> &'static CloseProbe {
@@ -333,8 +333,8 @@ fn check_open_receipt_retirement(
     assert_eq!(owner.cancel(receiving), Ok(Cancel::Cancelled));
     owner.forget(receiving).unwrap();
     child.release().unwrap();
-    OPEN_RECEIPT_CHILD.reclaim(child.branch_id(), Fast).unwrap();
-    assert_eq!(sweep.branch_id(), holding.branch_id());
+    OPEN_RECEIPT_CHILD.reclaim(child.pend_id(), Fast).unwrap();
+    assert_eq!(sweep.pend_id(), holding.pend_id());
 
     assert_eq!(cage.counts(), Ok((0, 0)));
     assert_eq!(cage.advance_receive_retirement(), Ok(false));
@@ -342,7 +342,7 @@ fn check_open_receipt_retirement(
     source.release(kept_handle, Fast).unwrap();
     holding.release().unwrap();
     OPEN_RECEIPT_ROOT
-        .reclaim(holding.branch_id(), Fast)
+        .reclaim(holding.pend_id(), Fast)
         .unwrap();
     space.begin_close().unwrap();
     for _ in 0..8 {
@@ -427,7 +427,7 @@ fn check_receipt_retirement(execution: &'static Resident, owner: &Custody<'_, '_
             execution.units.reap(observer),
             Ok(End::Returned { value: 18 })
         );
-        (space.receipts(), kept, kept_handle, revoker.branch_id())
+        (space.receipts(), kept, kept_handle, revoker.pend_id())
     };
 
     // Recover from the resident space. The worker has no Unit-owned token.
@@ -876,7 +876,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
             pending,
             handles,
             peer_receive,
-            branch: revoker.branch_id(),
+            branch: revoker.pend_id(),
         })
     };
     handoff::submit(&execution.units, &execution.room, probe).unwrap();

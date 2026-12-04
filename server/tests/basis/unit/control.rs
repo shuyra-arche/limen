@@ -135,8 +135,8 @@ pub(super) fn check() {
     observer.0.release(observer.1, Slow).unwrap();
     assert!(handoff::inspect_with_permit(units, observer, Slow).is_err());
     root.release().unwrap();
-    VIEW.reclaim(view_role.branch_id(), Slow).unwrap();
-    ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    VIEW.reclaim(view_role.pend_id(), Slow).unwrap();
+    ROOT.reclaim(role.pend_id(), Slow).unwrap();
 
     // Stop may select an already parked stack only with the original wait
     // owner. Its dispatcher receipt is still required to release the Room.
@@ -167,7 +167,7 @@ pub(super) fn check() {
     handoff::finish_end(units, room, unit).unwrap();
     root.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
-    ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    ROOT.reclaim(role.pend_id(), Slow).unwrap();
     check_withdrawn();
 }
 
@@ -215,6 +215,6 @@ fn check_withdrawn() {
         };
         controller.release().unwrap();
         assert_eq!(units.reap(unit), Ok(end));
-        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+        ROOT.reclaim(role.pend_id(), Slow).unwrap();
     }
 }

@@ -250,7 +250,7 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    INSPECT.reclaim(revoke.branch_id(), Fast).unwrap();
+    INSPECT.reclaim(revoke.pend_id(), Fast).unwrap();
 
     arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
     let decision = nest.cancel_recovery(retry, Fast).unwrap();
