@@ -76,7 +76,7 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     state.commit_leave(occupancy).unwrap();
     assert_eq!(state.commit_leave(occupancy), Err(Error::Gone));
     assert_eq!(state.ready_started(unit, admission), Ok(true));
-    assert_eq!(state.check_ready_after(occupancy), Ok(()));
+    assert!(state.check_ready_after(occupancy).is_ok());
     assert_eq!(state.withdraw_unstarted(unit, admission), Err(Error::Busy));
     assert_eq!(state.begin_detach(original), Ok(None));
     assert_eq!(state.check_detach(original, peer), Err(Error::Gone));

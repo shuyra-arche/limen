@@ -86,6 +86,10 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         .unwrap();
     let first = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
     assert_eq!(state.check_funded(fund, first), Ok(()));
+    assert_eq!(
+        state.retiring_stack(processor, fund, first),
+        Err(Error::Busy)
+    );
     state.begin_fund_detach(fund).unwrap();
     state.begin_fund_detach(fund).unwrap();
     assert_eq!(state.check_fund_detach(processor, fund), Err(Error::Busy));
@@ -108,7 +112,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
                 minimum: millis(4),
                 maximum: millis(3)
             },
-            Departure::Resumable,
+            Departure::Unused,
             Some(LeaveDestination::Ready),
         ),
         Err(Error::Timing)
@@ -135,7 +139,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
             first,
             slot,
             unused,
-            Departure::Resumable,
+            Departure::Unused,
             Some(LeaveDestination::Release)
         ),
         Err(Error::State)
@@ -146,13 +150,17 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
             first,
             slot,
             unused,
-            Departure::Resumable,
+            Departure::Unused,
             Some(LeaveDestination::Ready),
         )
         .unwrap();
     assert_eq!(settled.free, millis(100));
     assert_eq!(settled.spent, Duration::ZERO);
     assert_eq!(state.funded_departure(fund, first), Err(Error::Gone));
+    assert_eq!(
+        state.retiring_stack(processor, fund, first),
+        Ok(FundedStack::Unentered)
+    );
 
     let (candidate, _) = state
         .funded_candidate(processor, fund, ceiling)
@@ -174,12 +182,56 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         maximum: millis(12),
     };
     let settled = state
-        .commit_funded(next, slot, evidence, Departure::Returned, None)
+        .commit_funded(next, slot, evidence, Departure::Deadline, None)
         .unwrap();
     assert_eq!(settled.free, millis(88));
     assert_eq!(settled.spent, millis(12));
     assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert_eq!(
+        state.retiring_stack(processor, fund, next),
+        Err(Error::Busy)
+    );
     state.settle_timeout(next, tock).unwrap();
+    assert_eq!(
+        state.retiring_stack(processor, fund, first),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        state.retiring_stack(processor, fund, next),
+        Ok(FundedStack::Deadline)
+    );
+    // An unused machine entry leaves the previous cooperative or IRQ stack
+    // intact. Only the new, settled occupancy identifies its successor Ready.
+    for (departure, stack) in [
+        (Departure::Unused, FundedStack::Deadline),
+        (Departure::Interrupted, FundedStack::Interrupted),
+        (Departure::Unused, FundedStack::Interrupted),
+    ] {
+        let (candidate, _) = state
+            .funded_candidate(processor, fund, ceiling)
+            .unwrap()
+            .unwrap();
+        let original = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+        let slot = state.funded_departure(fund, original).unwrap();
+        assert_eq!(
+            state.retiring_stack(processor, fund, original),
+            Err(Error::Busy)
+        );
+        state
+            .commit_funded(
+                original,
+                slot,
+                unused,
+                departure,
+                Some(LeaveDestination::Ready),
+            )
+            .unwrap();
+        assert_eq!(state.retiring_stack(processor, fund, original), Ok(stack));
+        assert_eq!(
+            state.retiring_stack(ProcessorId::new(0), fund, original),
+            Err(Error::Gone)
+        );
+    }
     let closed = state.advance_period(processor, fund, key).unwrap();
     assert_eq!(closed.spent, millis(12));
     assert_eq!(state.closed_period(processor, fund, key), Ok(closed));

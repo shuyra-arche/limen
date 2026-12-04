@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{self, DeliveryMode, HoldingAccess},
-        room::{AdmissionId, LeaveDestination, Occupancy, Room},
+        room::{AdmissionId, FundId, FundedStack, LeaveDestination, Occupancy, Room},
         sign::Sign,
         unit::{End, Lifecycle, MemberPage, Queue, UnitId, UnitPermit, UnitRights},
     },
@@ -275,6 +275,101 @@ pub unsafe fn stop_preempted_with_permit<'a>(
                 }
                 room.cancel_ready(unit).expect("validated successor Ready");
             }
+            units
+                .begin_end(unit, End::Cancelled)
+                .expect("validated live Unit");
+            Ok(Stop::Selected)
+        },
+    )
+}
+
+/// Permission from the native stack owner to retire one exact funded continuation.
+/// The STOP holding and the settled Room and dispatcher are checked separately.
+pub struct FundedStackRelease {
+    original: Occupancy,
+    stack: FundedStack,
+}
+
+impl FundedStackRelease {
+    /// A returned unused charge can leave a new stack wholly unentered.
+    pub fn unentered(original: Occupancy) -> Self {
+        Self {
+            original,
+            stack: FundedStack::Unentered,
+        }
+    }
+
+    /// # Safety
+    /// If this dispatch left an interrupted stack, its owner must prove that
+    /// all suspended borrows, destructors, extension and native effects can be
+    /// released or have independent owners. An approved IRQ span permits resume only.
+    pub unsafe fn interrupted(original: Occupancy) -> Self {
+        Self {
+            original,
+            stack: FundedStack::Interrupted,
+        }
+    }
+
+    /// # Safety
+    /// If this dispatch left a cooperative deadline continuation, its owner
+    /// must prove that discarding its pending result (including Capacity) and
+    /// the caller's frames requires no further cleanup or use of their storage.
+    pub unsafe fn deadline(original: Occupancy) -> Self {
+        Self {
+            original,
+            stack: FundedStack::Deadline,
+        }
+    }
+}
+
+/// Cancel a settled Ready of a closing Fund on its original dispatcher.
+/// An armed deadline must first be serviced by its Sign. No new charge is
+/// needed. The ordinary Ending and reap path retains custody of the stack.
+pub fn stop_funded_ready_with_permit<'a>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    release: FundedStackRelease,
+    source: impl Into<HoldingSource<'a, UnitPermit>>,
+    mode: TurnMode,
+) -> Result<Stop, Error> {
+    super::check_dispatchers(room, dispatchers)?;
+    let (processor, local) = dispatchers.resident_dispatcher()?;
+    let original = release.original;
+    if original.processor() != processor.get() {
+        return Err(Error::Gone);
+    }
+    with_permit(
+        units,
+        Some(room),
+        source,
+        UnitRights::STOP,
+        mode,
+        |unit, held| {
+            if unit != original.unit() {
+                return Err(Error::Gone);
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("Unit and Room");
+            let (binding, context) = units.live(unit)?;
+            if binding.queue != Queue::Funded(fund) || binding.affinity != Some(processor) {
+                return Err(Error::Gone);
+            }
+            let stack = room.retiring_stack(processor, fund, original)?;
+            if stack != release.stack
+                || local.running().is_some()
+                || local.stopped().is_some()
+                || !local.accounting().idle()
+            {
+                return Err(Error::Busy);
+            }
+            // The successor Ready under this Turn excludes all machine writes.
+            if unsafe { context.suspended() } != (stack == FundedStack::Interrupted) {
+                return Err(Error::State);
+            }
+            room.cancel_ready(unit).expect("validated successor Ready");
             units
                 .begin_end(unit, End::Cancelled)
                 .expect("validated live Unit");

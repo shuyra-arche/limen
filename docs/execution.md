@@ -624,6 +624,12 @@ deadline on the qualified masked tail.
 
 `begin_fund_detach` closes new Unit admissions for this exact participation.
 Already admitted Units can use only the remaining original windows and quota.
+If a Unit is Ready after the last quota expires, `stop_funded_ready_with_permit`
+can retire the immediate Ready successor on the original dispatcher. It checks
+the closing Fund, original occupancy, STOP holding and the kind of stack left
+by settlement. An interrupted stack and a cooperative deadline reply each
+require an explicit release proof. The original Sign must settle an armed
+wait first. Cancellation consumes no additional budget.
 After all Unit admissions, Charges, Meter and native return receipts,
 Sign registrations and comparator effects have settled, `detach_fund`
 closes the remaining account and returns the comparator, period records

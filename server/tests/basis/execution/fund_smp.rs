@@ -51,6 +51,9 @@ use limen_server::{
     },
 };
 
+#[path = "fund_smp/retire.rs"]
+mod retire;
+
 const CEILING: Duration = Duration::from_millis(1_200);
 const STOP: StopBounds = StopBounds {
     elapsed: Duration::from_millis(500),
@@ -241,7 +244,7 @@ fn schedule_major(complete: &'static fn() -> !) -> ! {
     await_flag(LOCALS[0].counter(), &LOCALS[1].done);
     await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
     write(
-        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=2 deferred-waits=2 capacity-replies=2 retired-funds=2 low-supply-rejections=2\n",
+        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=3 capacity-replies=2 retired-funds=6 low-supply-rejections=2 terminal-stacks=3 renewed-units=2\n",
     );
     complete()
 }
@@ -594,6 +597,32 @@ fn schedule(index: usize) {
         assert_eq!(retained, closed);
     }
     assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
+    let (successor, shuts) = reattach(index, detached);
+    assert_ne!(successor, fund);
+    assert!(matches!(
+        handoff::begin_fund_detach(&execution.room, fund),
+        Err(FundError::Execution(Error::Gone))
+    ));
+    let (spent, original) = retire::check(index, fund, successor, shuts);
+    let retired =
+        handoff::detach_fund(&execution.room, &execution.dispatchers, successor, sign).unwrap();
+    assert_eq!(retired.periods[0].settlement().unwrap().spent, spent);
+    let (renewed, _) = reattach(index, retired);
+    assert_ne!(renewed, successor);
+    retire::reuse(index, successor, renewed, original);
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    assert!(matches!(
+        handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
+        Err(FundError::Execution(Error::Gone))
+    ));
+    local.done.store(1, Release);
+}
+
+fn reattach(index: usize, detached: handoff::DetachedFund) -> (FundId, u64) {
+    let execution = execution();
+    let local = &LOCALS[index];
+    let clock = local.counter().clock();
+    let sign = local.sign();
     // Reuse these exact supplies for an independent participation. Returning
     // the historical accounts gave their owner permission to clear them.
     detached.periods.fill_with(|| PeriodRecord::EMPTY);
@@ -612,35 +641,17 @@ fn schedule(index: usize) {
     }
     .unwrap();
     let config = FundConfig {
-        opens: clock.deadline(now + frequency.get() / 10),
-        shuts: clock.deadline(now + 8 * frequency.get()),
-        quota: quota(index),
+        opens: clock.deadline(now),
+        shuts: clock.deadline(now + 3 * frequency.get()),
+        quota: if index == 0 { CEILING } else { CEILING * 2 },
         ceiling: CEILING,
         stop: STOP,
     };
     let prepared =
         unsafe { PreparedFund::new(detached.comparator, timing, config, sign, detached.periods) }
             .unwrap();
-    let successor =
-        handoff::attach_fund(&execution.room, &execution.dispatchers, prepared).unwrap();
-    assert_ne!(successor, fund);
-    assert!(matches!(
-        handoff::begin_fund_detach(&execution.room, fund),
-        Err(FundError::Execution(Error::Gone))
-    ));
-    handoff::begin_fund_detach(&execution.room, successor).unwrap();
-    let unused =
-        handoff::detach_fund(&execution.room, &execution.dispatchers, successor, sign).unwrap();
-    assert_eq!(
-        unused.periods[0].settlement().unwrap().spent,
-        Duration::ZERO
-    );
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
-    assert!(matches!(
-        handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
-        Err(FundError::Execution(Error::Gone))
-    ));
-    local.done.store(1, Release);
+    let fund = handoff::attach_fund(&execution.room, &execution.dispatchers, prepared).unwrap();
+    (fund, now + 3 * frequency.get())
 }
 
 fn settle(

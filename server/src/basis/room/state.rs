@@ -107,6 +107,7 @@ pub(super) struct UnitEntry {
     pub(super) processors: Processors,
     pub(super) queue: Queue,
     pub(super) placement: Placement,
+    pub(super) funded_stack: super::FundedStack,
     pub(super) withdrawing: bool,
 }
 
@@ -284,6 +285,7 @@ impl RoomState {
             queue,
             placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
             withdrawing: false,
+            funded_stack: super::FundedStack::Unentered,
         });
         self.enqueue(slot);
         Ok(admission)
@@ -388,12 +390,12 @@ impl RoomState {
 
     /// A saved native frame can qualify Stop only while the exact next Ready
     /// still follows the dispatch which captured it.
-    pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<(), Error> {
+    pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<usize, Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
         if original.id.0.checked_add(1) != Some(self.ready_id(slot)?.0) {
             return Err(Error::Gone);
         }
-        Ok(())
+        Ok(slot)
     }
 
     pub(super) fn withdraw_unstarted(

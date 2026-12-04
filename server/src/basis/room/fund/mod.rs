@@ -26,9 +26,19 @@ pub(crate) struct Fund {
     accepting_units: bool,
 }
 
+/// Stack retained by the last settled funded departure of this admission.
+/// A reservation returned unused leaves the previous stack unchanged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FundedStack {
+    Unentered,
+    Interrupted,
+    Deadline,
+}
+
 #[derive(Clone, Copy)]
 enum Departure {
-    Resumable,
+    Interrupted,
+    Unused,
     Returned,
     Deadline,
 }
@@ -91,6 +101,23 @@ impl RoomState {
             .expect("funded participation")
             .accepting_units = false;
         Ok(())
+    }
+
+    pub(crate) fn retiring_stack(
+        &self,
+        processor: ProcessorId,
+        id: FundId,
+        original: Occupancy,
+    ) -> Result<FundedStack, Error> {
+        let fund = self.fund(processor, id)?;
+        if original.participation != id.participant || original.processor != processor {
+            return Err(Error::Gone);
+        }
+        if fund.accepting_units || fund.periods.has_charge() {
+            return Err(Error::Busy);
+        }
+        let slot = self.check_ready_after(original)?;
+        Ok(self.units[slot].as_ref().expect("exact Ready").funded_stack)
     }
 
     pub(crate) fn check_fund_detach(
@@ -232,7 +259,7 @@ impl RoomState {
         let index = occupancy.participation;
         let settlement = self.periods(index).settlement(occupancy, evidence)?;
         match (departure, destination) {
-            (Departure::Resumable, Some(LeaveDestination::Ready)) => {
+            (Departure::Interrupted | Departure::Unused, Some(LeaveDestination::Ready)) => {
                 self.request_leave(occupancy, LeaveDestination::Ready)?;
             }
             (Departure::Returned, Some(LeaveDestination::Release)) => {
@@ -244,7 +271,7 @@ impl RoomState {
             ) => {
                 self.request_leave(occupancy, destination)?;
             }
-            (Departure::Returned, None) => {
+            (Departure::Deadline, None) => {
                 let entry = self.units[slot].as_ref().expect("occupied Unit");
                 if !matches!(
                     entry.placement,
@@ -261,6 +288,14 @@ impl RoomState {
         self.commit_leave(occupancy)
             .expect("exact funded departure");
         self.periods_mut(index).settle(settlement);
+        if let Some(entry) = &mut self.units[slot] {
+            match departure {
+                Departure::Interrupted => entry.funded_stack = FundedStack::Interrupted,
+                Departure::Deadline => entry.funded_stack = FundedStack::Deadline,
+                Departure::Unused => {}
+                Departure::Returned => unreachable!("returned funded admission released"),
+            }
+        }
         Ok(settlement)
     }
 

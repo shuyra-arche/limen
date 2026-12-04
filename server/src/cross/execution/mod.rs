@@ -15,8 +15,9 @@ mod termination;
 mod wait;
 pub use admission::{submit, withdraw_ready};
 pub use control::{
-    Inspection, ObservedEnd, Stop, inspect_members_with_permit, inspect_with_permit,
-    share_permit_to_cage, stop_deadline_with_permit, stop_preempted_with_permit, stop_with_permit,
+    FundedStackRelease, Inspection, ObservedEnd, Stop, inspect_members_with_permit,
+    inspect_with_permit, share_permit_to_cage, stop_deadline_with_permit,
+    stop_funded_ready_with_permit, stop_preempted_with_permit, stop_with_permit,
     submit_with_permit, transfer_permit_to_cage,
 };
 pub use creation::immediate::{
