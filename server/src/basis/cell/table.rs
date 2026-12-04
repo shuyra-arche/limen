@@ -4,7 +4,8 @@ use core::mem::MaybeUninit;
 
 use super::{
     AccessId, AccessPhase, AccessRecord, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn,
-    Error, Rights, Role, TableMaterial, TableOwner, TableRecord, TableSlot, full_range,
+    CellRef, Error, Rights, Role, SlotBody, TableMaterial, TableOwner, TableRecord, TableSlot,
+    full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -20,6 +21,58 @@ use crate::{
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+
+impl CellSlot {
+    pub(super) fn preflight_table(&'static self, held: &mut TurnAccess<'_>) -> Result<CellId, Error> {
+        let state = held.access(&self.0).ok_or(Error::Scope)?;
+        if state.is_live() {
+            return Err(Error::Occupied);
+        }
+        let SlotBody::Table(slot) = &state.body else {
+            return Err(Error::Scope);
+        };
+        if slot.access.is_some() {
+            return Err(Error::Scope);
+        }
+        self.publication_id(state)
+    }
+
+    fn publish_table(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        owner: TableOwner,
+        material: &mut Option<MappedStorage<'static>>,
+    ) -> Result<(Cell, CellPermit), Error> {
+        let id = self.preflight_table(held)?;
+        let material = material.take().expect("original issued table material");
+        let allocation = material.id();
+        let physical = material.physical();
+        let (issued, mapping) = material.into_parts();
+        let state = held.access(&self.0).expect("preflighted table Cell");
+        let table = state.table_mut().expect("preflighted table slot");
+        assert!(table.record.is_none() && table.access.is_none());
+        table.record = Some(TableRecord {
+            allocation: issued,
+            storage: TableMaterial::Exclusive(mapping),
+            owner,
+        });
+        state.generation = Some(id.generation);
+        Ok((
+            Cell(CellRef {
+                slot: self,
+                id,
+                allocation,
+                physical,
+            }),
+            CellPermit {
+                cell: id,
+                role: Role::Table(owner),
+                range: full_range(physical),
+                rights: Rights::READ_WRITE,
+            },
+        ))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaterialError {
@@ -223,7 +276,7 @@ pub fn publish<F: TableFormat>(
         }
         let id = store.check_publication(held)?;
         let (cell, permit) = slot
-            .publish(held, owner(id), &mut original)
+            .publish_table(held, owner(id), &mut original)
             .map_err(|error| TableError::Material(error.into()))?;
         store.publish_preparation(
             held,

@@ -136,7 +136,7 @@ impl Flat {
                     current.reference().physical(),
                 );
                 let state = self.locked(held).expect("preflighted original Flat");
-                let published = state.holdings.publish(placement, cell, Some(ticket));
+                let published = state.publish_candidate(placement, cell, ticket);
                 assert_eq!(published, at);
                 ticket.start_independent(
                     held,
@@ -232,13 +232,13 @@ impl Flat {
                 let state = self.locked(held)?;
                 let binding = state
                     .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                    .evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -301,7 +301,7 @@ impl Flat {
                 if !matches!(
                     role,
                     RecoveryRole::CurrentRelease | RecoveryRole::SettlementRelease
-                ) || (state.instance.phase() == Phase::Shutting
+                ) || (state.phase() == Phase::Shutting
                     && role != RecoveryRole::SettlementRelease)
                 {
                     return Err(Error::Scope);
@@ -312,13 +312,13 @@ impl Flat {
                 let state = self.locked(held)?;
                 let binding = state
                     .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                    .evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -381,7 +381,7 @@ impl Flat {
                 let state = self.locked(held)?;
                 let binding = state
                     .content_index()?
-                    .evidence(decision, state.instance.phase())?;
+                    .evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -390,7 +390,7 @@ impl Flat {
                 }
                 let commit = content.plan_commit(
                     holding,
-                    state.instance.phase(),
+                    state.phase(),
                     phase,
                     boundary,
                     decision,
@@ -412,8 +412,7 @@ impl Flat {
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted original content");
                 content.publish_commit(holding, commit);
-                let disposition = state.remove(boundary.held);
-                state.instance = crate::basis::flat::Instance::Shutting(extent.end());
+                let disposition = state.settle_retirement_holding(boundary.held, extent);
                 returning.receive(held, disposition);
                 Ok(())
             },

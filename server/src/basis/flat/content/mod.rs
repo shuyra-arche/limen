@@ -32,7 +32,7 @@ pub use source::{RecoveryWindow, ResidentPage};
 
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
 pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};
-pub(super) use recoverable::{DELETE_POSITION, Disposition};
+pub(super) use recoverable::{DELETE_POSITION, RecoveryContract};
 pub use recoverable::{
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,

@@ -24,7 +24,7 @@ pub(in crate::basis) mod snapshot;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 pub(crate) use content::BoundSource;
-use content::Disposition;
+use content::RecoveryContract;
 pub use content::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
     ContentDecision, ContentDecisionId, ContentDisposition, ContentError, ContentEvidence,
@@ -121,17 +121,15 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Instance {
-    Vacant,
+enum Lifecycle {
     Open,
     Shutting(PageOffset),
     Retired,
 }
 
-impl Instance {
+impl Lifecycle {
     fn phase(self) -> Phase {
         match self {
-            Self::Vacant => Phase::Vacant,
             Self::Open => Phase::Open,
             Self::Shutting(_) => Phase::Shutting,
             Self::Retired => Phase::Retired,
@@ -139,10 +137,19 @@ impl Instance {
     }
 }
 
-struct State {
+enum Contract {
+    Ordinary,
+    Recoverable(RecoveryContract),
+}
+
+struct Instance {
     id: FlatId,
-    instance: Instance,
-    disposition: Disposition,
+    lifecycle: Lifecycle,
+    contract: Contract,
+}
+
+struct State {
+    instance: Option<Instance>,
     holdings: HoldingIndex,
 }
 
@@ -163,22 +170,36 @@ pub struct Flat {
 }
 
 impl State {
+    fn instance(&self) -> Result<&Instance, Error> {
+        self.instance.as_ref().ok_or(Error::Gone)
+    }
+
+    fn instance_mut(&mut self) -> Result<&mut Instance, Error> {
+        self.instance.as_mut().ok_or(Error::Gone)
+    }
+
+    fn phase(&self) -> Phase {
+        self.instance
+            .as_ref()
+            .map_or(Phase::Vacant, |instance| instance.lifecycle.phase())
+    }
+
     fn check_ordinary(&self) -> Result<(), Error> {
-        if !matches!(self.disposition, Disposition::Ordinary) {
+        if !matches!(self.instance()?.contract, Contract::Ordinary) {
             return Err(Error::Scope);
         }
         Ok(())
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if self.instance == Instance::Vacant || self.id != id {
+        if self.instance()?.id != id {
             return Err(Error::Gone);
         }
         Ok(())
     }
 
     fn check_open(&self) -> Result<(), Error> {
-        if self.instance != Instance::Open {
+        if self.phase() != Phase::Open {
             return Err(Error::Shut);
         }
         Ok(())
@@ -195,7 +216,7 @@ impl State {
     }
 
     fn check_holding_scope(&self, expected: HeldAt) -> Result<(), Error> {
-        if !expected.in_scope(self.id) {
+        if !expected.in_scope(self.instance()?.id) {
             return Err(Error::Scope);
         }
         Ok(())
@@ -212,7 +233,18 @@ impl State {
     }
 
     fn publish(&mut self, insertion: HoldingInsertion, cell: Cell) -> HeldAt {
+        self.check_ordinary().expect("preflighted ordinary Flat");
         self.holdings.publish(insertion, cell, None)
+    }
+
+    fn publish_candidate(
+        &mut self,
+        insertion: HoldingInsertion,
+        cell: Cell,
+        request: MaintenanceRequestId,
+    ) -> HeldAt {
+        self.recovery_contract().expect("preflighted Recoverable Flat");
+        self.holdings.publish(insertion, cell, Some(request))
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
@@ -236,9 +268,7 @@ impl FlatSlot {
         Ok(Self {
             identity,
             state: TurnLock::new(State {
-                id,
-                instance: Instance::Vacant,
-                disposition: Disposition::Ordinary,
+                instance: None,
                 holdings,
             }),
         })
@@ -263,7 +293,7 @@ impl FlatSlot {
             retirement.preflight_publication(held)?;
             let state = held.access(&self.state).expect("original Flat slot");
             let id = self.next_identity(state)?;
-            self.install(state, id, Disposition::Ordinary);
+            self.install(state, id, Contract::Ordinary);
             let flat = Flat {
                 id,
                 pages,
@@ -276,27 +306,30 @@ impl FlatSlot {
     }
 
     fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
-        if state.instance.phase() == Phase::Vacant {
-            return Ok(state.id);
-        }
-        if state.instance.phase() != Phase::Retired {
-            return Err(Error::Conflict);
-        }
-        let generation = Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
+        let generation = match &state.instance {
+            None => Generation::FIRST,
+            Some(instance) if instance.lifecycle == Lifecycle::Retired => {
+                Generation::next(Some(instance.id.generation)).ok_or(Error::Exhausted)?
+            }
+            Some(_) => return Err(Error::Conflict),
+        };
         Ok(FlatId {
             slot: self.identity,
             generation,
         })
     }
 
-    fn install(&self, state: &mut State, id: FlatId, disposition: Disposition) {
+    fn install(&self, state: &mut State, id: FlatId, contract: Contract) {
+        assert_eq!(self.next_identity(state), Ok(id));
         assert!(state.holdings.is_empty());
-        if state.instance.phase() == Phase::Retired {
+        if state.instance.is_some() {
             state.holdings.recycle(id);
         }
-        state.id = id;
-        state.instance = Instance::Open;
-        state.disposition = disposition;
+        state.instance = Some(Instance {
+            id,
+            lifecycle: Lifecycle::Open,
+            contract,
+        });
     }
 }
 
@@ -314,7 +347,7 @@ impl Flat {
     pub fn phase(&self) -> Result<Phase, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.instance.phase())
+            Ok(state.phase())
         })?
     }
 }
