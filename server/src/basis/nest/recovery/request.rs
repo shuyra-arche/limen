@@ -52,6 +52,7 @@ pub(crate) struct Request {
     pub(crate) delivered: bool,
     pub(crate) decision: RecoveryDecision,
     pub(crate) grant: Option<Registration>,
+    observers: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -81,10 +82,18 @@ impl<const N: usize> Default for RecoveryRequests<N> {
 
 impl super::super::State {
     pub(crate) fn request(&mut self, attempt: RecoveryAttempt) -> Result<&mut Request, Error> {
+        let request = self.original_request(attempt.request)?;
+        if request.attempt != attempt {
+            return Err(Error::Gone);
+        }
+        Ok(request)
+    }
+
+    fn original_request(&mut self, id: RecoveryRequestId) -> Result<&mut Request, Error> {
         self.requests
-            .get_mut(attempt.request.0.slot().index())
+            .get_mut(id.0.slot().index())
             .and_then(|s| s.current.as_mut())
-            .filter(|r| r.attempt == attempt)
+            .filter(|r| r.attempt.request == id)
             .ok_or(Error::Gone)
     }
     pub(super) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
@@ -236,6 +245,43 @@ impl Nest {
             .acquire(|state| Ok(state.request(attempt)?.decision))?
     }
 
+    pub(crate) fn observe_recovery(
+        &self,
+        held: &mut TurnAccess<'_>,
+        attempt: RecoveryAttempt,
+    ) -> Result<(ContextId, RecoveryDecision), Error> {
+        let state = held.access(&self.state).expect("original Nest");
+        let request = state.request(attempt)?;
+        Ok((request.terms.context, request.decision))
+    }
+
+    pub(crate) fn retain_recovery_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        attempt: RecoveryAttempt,
+    ) -> Result<(), Error> {
+        let state = held.access(&self.state).expect("original Nest");
+        let request = state.request(attempt)?;
+        request.observers = request.observers.checked_add(1).ok_or(Error::Capacity)?;
+        Ok(())
+    }
+
+    pub(crate) fn release_recovery_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        attempt: RecoveryAttempt,
+    ) {
+        // Retry replaces an attempt without recycling its request position.
+        let state = held.access(&self.state).expect("original Nest");
+        let request = state
+            .original_request(attempt.request)
+            .expect("retained recovery request");
+        request.observers = request
+            .observers
+            .checked_sub(1)
+            .expect("original observation");
+    }
+
     /// An independent handler may replace only an undecided attempt.
     pub fn retry_recovery(
         &self,
@@ -329,6 +375,9 @@ impl Nest {
             if original == RecoveryDecision::Waiting || r.decision != original || r.grant != grant {
                 return Err(Error::State);
             }
+            if r.observers != 0 {
+                return Err(Error::Busy);
+            }
             if let Some(g) = grant {
                 g.unregister(held).map_err(Error::Pend)?;
             }
@@ -406,6 +455,7 @@ impl<'nest> RequestAdmission<'nest> {
             decision: RecoveryDecision::Waiting,
             grant: Some(grant),
             delivered: false,
+            observers: 0,
         });
         Ok(attempt)
     }

@@ -405,6 +405,9 @@ pub(crate) unsafe fn check(
     owner: &mut Custody<'_, '_>,
     nest: &'static limen_server::basis::nest::Nest,
     pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
+        limen_server::basis::nest::ContextPermit,
+    >,
     #[cfg(target_arch = "riscv64")] peer: (
         limen_server::basis::nest::ContextId,
         pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
@@ -847,6 +850,7 @@ pub(crate) unsafe fn check(
                     nest,
                     owner,
                     pager,
+                    observer,
                     peer,
                     reserve,
                     &window,

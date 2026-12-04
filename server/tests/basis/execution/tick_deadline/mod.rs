@@ -6,19 +6,23 @@ use limen_server::{
     basis::{
         pend::DirectSlot,
         room::Occupancy,
-        sign::{Sign, Tick, TickOutcome},
+        sign::{Sign, Tick, WaitOutcome},
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress},
+    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{chrono::treaty::Clock, interrupt::treaty::Reminder, sync::treaty::TurnMode::Slow},
 };
 
 pub(super) mod copy;
 mod grants;
+pub(super) mod multiple;
 
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
-static TICK: Tick<1, Occupancy> = Tick::new();
-static OTHER: Tick<1, Occupancy> = Tick::new();
+type SingleWait = WaitSet<1, 1>;
+static SET: SingleWait = WaitSet::new();
+static OTHER_SET: SingleWait = WaitSet::new();
+static TICK: Tick<1> = Tick::new();
+static OTHER: Tick<1> = Tick::new();
 
 fn contender(current: &mut Current) -> u64 {
     let (clock, sign) = super::tick_sources();
@@ -29,7 +33,8 @@ fn contender(current: &mut Current) -> u64 {
         .unwrap();
     let original = current.occupancy().unwrap();
     assert_eq!(
-        unsafe { current.wait_tick_until(&OTHER, sign, later) },
+        unsafe { current.wait_any_until(&OTHER_SET, &[WaitSource::Tick(&OTHER)], sign, later) }
+            .map(|result| result.outcome),
         Err(execution::Error::Busy)
     );
     assert_eq!(current.occupancy(), Ok(original));
@@ -42,16 +47,14 @@ fn listener(current: &mut Current) -> u64 {
     let reached = clock.deadline(clock.sample().unwrap().count());
     // The fixture keeps the exact source, clock, comparator and dispatcher
     // service resident throughout each actual departure and re-submission.
+    let wait = |set, tick, deadline| {
+        unsafe { current.wait_any_until(set, &[WaitSource::Tick(tick)], sign, deadline) }
+            .map(|result| result.outcome)
+    };
     TICK.raise().unwrap();
-    assert_eq!(
-        unsafe { current.wait_tick_until(&TICK, sign, reached) },
-        Ok(TickOutcome::Event)
-    );
+    assert_eq!(wait(&SET, &TICK, reached), Ok(WaitOutcome::Event));
     assert_eq!(TICK.lower(), Ok(true));
-    assert_eq!(
-        unsafe { current.wait_tick_until(&TICK, sign, reached) },
-        Ok(TickOutcome::TimedOut)
-    );
+    assert_eq!(wait(&SET, &TICK, reached), Ok(WaitOutcome::TimedOut));
     assert_eq!(current.occupancy(), Ok(original));
 
     let far = clock
@@ -59,15 +62,9 @@ fn listener(current: &mut Current) -> u64 {
         .unwrap()
         .after(Duration::from_secs(60))
         .unwrap();
-    assert_eq!(
-        unsafe { current.wait_tick_until(&TICK, sign, far) },
-        Ok(TickOutcome::Event)
-    );
+    assert_eq!(wait(&SET, &TICK, far), Ok(WaitOutcome::Event));
     assert_eq!(TICK.lower(), Ok(true));
-    assert_eq!(
-        unsafe { current.wait_tick_until(&TICK, sign, far) },
-        Ok(TickOutcome::Cancelled)
-    );
+    assert_eq!(wait(&SET, &TICK, far), Ok(WaitOutcome::Cancelled));
     assert_ne!(
         current.occupancy().unwrap().admission(),
         original.admission()
@@ -76,8 +73,8 @@ fn listener(current: &mut Current) -> u64 {
     let start = clock.sample().unwrap();
     let delay = Duration::from_millis(300);
     assert_eq!(
-        unsafe { current.wait_tick_until(&OTHER, sign, start.after(delay).unwrap()) },
-        Ok(TickOutcome::TimedOut)
+        wait(&OTHER_SET, &OTHER, start.after(delay).unwrap()),
+        Ok(WaitOutcome::TimedOut)
     );
     assert!(clock.sample().unwrap().elapsed_since(start).unwrap() >= delay);
     73
@@ -85,17 +82,17 @@ fn listener(current: &mut Current) -> u64 {
 
 pub(super) fn service<T: Reminder>(
     runtime: &Resident,
-    tick: &Tick<1, Occupancy>,
+    set: &SingleWait,
     sign: &'static LocalSign,
     timer: &mut T,
 ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
     // The native fixture retains the exclusive comparator and the exact route.
     unsafe {
-        execution::service_tick_deadlines(
+        execution::service_wait_deadlines(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
-            tick,
+            set,
             sign,
             timer,
             NonZeroUsize::MIN,
@@ -108,9 +105,10 @@ pub(super) fn check<T>(
     clock: &Clock,
     pure: (fn(&mut Current) -> u64, u64),
     timer: &mut T,
-    mut service: impl FnMut(&mut T, &Tick<1, Occupancy>) -> DeadlineProgress,
+    mut service: impl FnMut(&mut T, &SingleWait) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
-    service_copy: impl FnMut(&mut T, limen_server::basis::copy::QueueId) -> DeadlineProgress,
+    service_copy: impl FnMut(&mut T) -> DeadlineProgress,
+    service_multiple: impl FnMut(&mut T) -> DeadlineProgress,
 ) {
     let units = &runtime.units;
     let room = &runtime.room;
@@ -123,13 +121,20 @@ pub(super) fn check<T>(
     assert_eq!(event.unit(), unit);
     assert_eq!(event.admission(), admission);
     let plain_service =
-        || execution::service_tick(units, room, dispatchers, &TICK, NonZeroUsize::MIN).unwrap();
-    assert!(!plain_service().recheck);
+        || execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN).unwrap();
+    // The original clock owns the finite wait, even while its source is quiet.
+    assert_eq!(
+        plain_service(),
+        execution::WaitProgress {
+            settled: 0,
+            recheck: true
+        }
+    );
     TICK.raise().unwrap();
     let pending = plain_service();
     assert_eq!(pending.settled, 0);
     assert!(pending.recheck);
-    assert_eq!(service(timer, &TICK), DeadlineProgress::Recheck);
+    assert_eq!(service(timer, &SET), DeadlineProgress::Recheck);
     vacate(event);
 
     // The deadline has been removed, but A still needs its original service
@@ -142,10 +147,10 @@ pub(super) fn check<T>(
     execution::finish_end(units, room, competing).unwrap();
     assert_eq!(units.reap(competing), Ok(End::Returned { value: 72 }));
 
-    let mut progress = |timer: &mut T, tick: &Tick<1, Occupancy>| {
+    let mut progress = |timer: &mut T, set: &SingleWait| {
         let start = clock.sample().unwrap();
         loop {
-            let result = service(timer, tick);
+            let result = service(timer, set);
             if result != DeadlineProgress::Recheck {
                 return result;
             }
@@ -154,12 +159,12 @@ pub(super) fn check<T>(
     };
     // These far deadlines never reach the comparator. Either surviving heap
     // registration would arm it even after the winning outcome was delivered.
-    assert_eq!(progress(timer, &TICK), DeadlineProgress::Idle);
+    assert_eq!(progress(timer, &SET), DeadlineProgress::Idle);
     let cancelled = enter().unwrap();
     assert_eq!(cancelled.admission(), admission);
-    execution::withdraw_tick(units, room, &TICK, unit, admission).unwrap();
+    execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
     vacate(cancelled);
-    assert_eq!(progress(timer, &TICK), DeadlineProgress::Idle);
+    assert_eq!(progress(timer, &SET), DeadlineProgress::Idle);
     assert_eq!(enter(), None);
     let replacement = execution::submit(units, room, unit).unwrap();
     let timeout = enter().unwrap();
@@ -177,11 +182,11 @@ pub(super) fn check<T>(
     vacate(plain_wait);
     assert_eq!(enter(), None);
 
-    assert_eq!(progress(timer, &OTHER), DeadlineProgress::Armed);
+    assert_eq!(progress(timer, &OTHER_SET), DeadlineProgress::Armed);
     let start = clock.sample().unwrap();
     loop {
         receive(timer);
-        match progress(timer, &OTHER) {
+        match progress(timer, &OTHER_SET) {
             DeadlineProgress::Idle => break,
             DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => {}
             DeadlineProgress::Recheck => unreachable!(),
@@ -205,7 +210,8 @@ pub(super) fn check<T>(
     assert_eq!(enter(), None);
     stop_pure(runtime);
     grants::check(runtime, timer, service, &mut receive);
-    copy::check(runtime, clock, pure, timer, service_copy, receive);
+    copy::check(runtime, clock, pure, timer, service_copy, &mut receive);
+    multiple::check(runtime, clock, timer, service_multiple, receive);
 }
 
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();

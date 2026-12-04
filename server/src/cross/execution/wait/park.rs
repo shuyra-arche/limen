@@ -2,9 +2,8 @@
 
 use crate::{
     basis::{
-        pend::Registration,
         room::{self, Occupancy, Room},
-        sign::{ObservationId, WaitOutcome},
+        sign::{TockId, WaitResult},
         unit::{Lifecycle, Queue},
     },
     metal::{
@@ -13,7 +12,7 @@ use crate::{
     },
 };
 
-use super::{Current, Error, UnitPool};
+use super::super::{Current, Error, UnitPool};
 
 pub(super) fn check_arm(
     held: &mut TurnAccess<'_>,
@@ -36,17 +35,15 @@ pub(super) fn check_arm(
     Ok(continuation)
 }
 
-/// Timed registrations have already been unlinked by the caller. The
-/// original machine departure, branch release and ready insertion still
-/// share this final protected transition.
+/// Deliver the winning result after its sources have retired and Room has
+/// accepted the original machine departure.
 pub(super) fn deliver_result(
     held: &mut TurnAccess<'_>,
     units: &UnitPool,
     room: &Room,
-    wait: ObservationId,
+    wait: TockId,
     original: Occupancy,
-    outcome: WaitOutcome,
-    grant: Option<Registration>,
+    outcome: WaitResult,
 ) -> Result<bool, Error> {
     let pool = held.access(&units.state).expect("Unit");
     let unit = original.unit();
@@ -64,11 +61,6 @@ pub(super) fn deliver_result(
         .settle_observation(original, wait)
     {
         Ok(()) => {
-            if let Some(grant) = grant {
-                grant
-                    .unregister(held)
-                    .expect("original retained observation branch");
-            }
             if live {
                 held.access(&units.state)
                     .expect("Unit")

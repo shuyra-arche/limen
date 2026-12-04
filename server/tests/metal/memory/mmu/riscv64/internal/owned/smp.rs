@@ -46,6 +46,7 @@ use limen_server::{
 };
 use limen_treaty::model::InternalRange;
 
+use super::mapping::flat_recoverable::ram_pager::waits;
 use super::{
     PendPool,
     pool_material::{PAGE, group_extent_at, install_at},
@@ -62,6 +63,7 @@ static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
+static mut CLIENT_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static mut PAGER_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
@@ -213,6 +215,10 @@ pub(super) fn check_fault(context: ContextId, permit: ContextGrant) {
 pub(super) fn fault_work(step: super::fault_delivery::Step) {
     issue(Work::FaultWork(step));
     await_flag(&DONE, "peer advanced captured fault");
+}
+pub(super) fn wait_work(step: waits::Step) {
+    issue(Work::Wait(step));
+    await_flag(&DONE, "peer advanced the shared Tock");
 }
 pub(super) fn run_pager(abandon: bool) {
     issue(Work::RamPager(abandon));
@@ -451,6 +457,7 @@ enum Work {
     DistinctClose,
     Projection,
     FaultWork(super::fault_delivery::Step),
+    Wait(waits::Step),
     Fault(ContextId, ContextGrant),
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
@@ -521,9 +528,13 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
 
-    // The original client occupies the first slot throughout recovery. The
-    // second pays for the Pager's nested Flat/Cell maintenance operations.
+    // The first slot also joins the translated Projection admission in Debug.
+    // The second pays for the Pager's nested Flat/Cell maintenance operations.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
+    stacks
+        .supply(0, unsafe { &mut *(&raw mut CLIENT_STACK) })
+        .ok()
+        .unwrap();
     stacks
         .supply(1, unsafe { &mut *(&raw mut PAGER_STACK) })
         .ok()
@@ -587,6 +598,7 @@ fn dispatch(_: &'static ()) -> ! {
             Work::FaultWork(step) => {
                 super::fault_delivery::on_peer(execution, resident_context(), step)
             }
+            Work::Wait(step) => waits::on_peer(execution, resident_context(), step),
             Work::RamPager(abandon) => {
                 super::mapping::flat_recoverable::ram_pager::schedule(execution, abandon)
             }

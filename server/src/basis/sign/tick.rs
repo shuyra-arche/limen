@@ -1,12 +1,27 @@
-//! Resident Tick notifications and their single-source Tocks.
+//! Resident Tick notifications and their source registrations.
 
 use core::{num::NonZeroU64, ptr};
 
-#[cfg(test)]
-use super::{ObservationDeadline as TickDeadline, SignId};
-use super::{ObservationId as TickWaitId, SourceId, TickError, TickOutcome, Tocks};
-use crate::basis::pend::Registration;
-use crate::metal::sync::treaty::TurnLock;
+use super::WaitOutcome;
+#[cfg(any(limen_target, test))]
+use super::registration::{Registrations, SourceId};
+use crate::metal::sync::treaty::{TurnAcquireError, TurnLock};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TickError {
+    Acquire(TurnAcquireError),
+    Shutting,
+    Capacity,
+    Denied,
+    Gone,
+    State,
+}
+
+impl From<TurnAcquireError> for TickError {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
 
 /// One exact incarnation of a resident Tick. A locator grants no operation rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,26 +31,27 @@ pub struct TickId {
 }
 
 impl TickId {
+    #[cfg(any(limen_target, test))]
+    pub(crate) fn source_id(self) -> SourceId {
+        SourceId {
+            address: self.owner,
+            generation: self.generation,
+        }
+    }
+
     pub(crate) fn generation(self) -> NonZeroU64 {
         self.generation
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TickArm {
-    Immediate(TickOutcome),
-    Armed(TickWaitId),
-}
-
 /// A coalescing notification. `new` supplies a trusted Kernel source.
 /// `with_grants` supplies reusable storage for Pend-authorized Ticks.
-/// A direct wait borrows a resident Tick. Its Tocks, observation capacity and
-/// settlement candidates stay available after the waiting Unit leaves the CPU.
-pub struct Tick<const CAPACITY: usize, Target> {
-    pub(crate) state: TurnLock<Observations<Target, CAPACITY>>,
+/// A direct wait borrows a resident Tick. Its local registrations remain live until the waiting Tock settles.
+pub struct Tick<const CAPACITY: usize> {
+    pub(crate) state: TurnLock<Observations<CAPACITY>>,
 }
 
-impl<const CAPACITY: usize, Target: Copy + Eq> Tick<CAPACITY, Target> {
+impl<const CAPACITY: usize> Tick<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             state: TurnLock::new(Observations::new()),
@@ -68,7 +84,7 @@ impl<const CAPACITY: usize, Target: Copy + Eq> Tick<CAPACITY, Target> {
     }
 }
 
-impl<const CAPACITY: usize, Target: Copy + Eq> Default for Tick<CAPACITY, Target> {
+impl<const CAPACITY: usize> Default for Tick<CAPACITY> {
     fn default() -> Self {
         Self::new()
     }
@@ -82,11 +98,11 @@ pub(super) enum Level {
 }
 
 impl Level {
-    fn outcome(self) -> Option<TickOutcome> {
+    fn outcome(self) -> Option<WaitOutcome> {
         match self {
             Self::Quiet => None,
-            Self::Raised => Some(TickOutcome::Event),
-            Self::Shutting => Some(TickOutcome::SourceShut),
+            Self::Raised => Some(WaitOutcome::Event),
+            Self::Shutting => Some(WaitOutcome::SourceShut),
         }
     }
 }
@@ -121,17 +137,19 @@ impl Source {
     }
 }
 
-/// Tick's level and the exact local Tocks share the original Turn.
-pub(crate) struct Observations<Target, const CAPACITY: usize> {
+/// Tick's level and its source registrations share the original Turn.
+pub(crate) struct Observations<const CAPACITY: usize> {
     pub(super) source: Source,
-    pub(crate) tocks: Tocks<Target, CAPACITY>,
+    #[cfg(any(limen_target, test))]
+    pub(crate) links: Registrations<CAPACITY>,
 }
 
-impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
+impl<const CAPACITY: usize> Observations<CAPACITY> {
     pub(super) const fn new() -> Self {
         Self {
             source: Source::Trusted(Level::Quiet),
-            tocks: Tocks::new(),
+            #[cfg(any(limen_target, test))]
+            links: Registrations::new(),
         }
     }
 
@@ -179,47 +197,18 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     pub(super) fn has_waits(&self) -> bool {
-        self.tocks.has_waits()
-    }
-
-    pub(crate) fn immediate(&self) -> Result<Option<TickOutcome>, TickError> {
-        Ok(self.source.level()?.outcome())
-    }
-
-    pub(crate) fn arm(&mut self, target: Target) -> Result<TickArm, TickError> {
-        if let Some(outcome) = self.immediate()? {
-            return Ok(TickArm::Immediate(outcome));
+        #[cfg(any(limen_target, test))]
+        {
+            self.links.has_waits()
         }
-        let source = SourceId::Tick(self.identity());
-        Ok(TickArm::Armed(self.tocks.arm(source, target)?))
+        #[cfg(not(any(limen_target, test)))]
+        {
+            false
+        }
     }
 
-    pub(crate) fn needs_service(&self) -> bool {
-        self.tocks
-            .needs_service(matches!(self.immediate(), Ok(Some(_))))
-    }
-
-    pub(crate) fn candidate(&mut self) -> Option<(TickWaitId, Target, Option<Registration>)> {
-        self.tocks
-            .candidate(matches!(self.immediate(), Ok(Some(_))))
-    }
-
-    pub(crate) fn resolve_level(
-        &mut self,
-        id: TickWaitId,
-        target: Target,
-    ) -> Result<Option<TickOutcome>, TickError> {
-        let ready = self.immediate()?;
-        self.tocks.resolve_source(id, target, ready)
-    }
-
-    #[cfg(test)]
-    fn probe(&mut self) -> Option<(TickWaitId, Target, TickOutcome)> {
-        let (id, target, grant) = self.candidate()?;
-        assert!(grant.is_none());
-        self.resolve_level(id, target)
-            .ok()?
-            .map(|outcome| (id, target, outcome))
+    pub(crate) fn immediate(&self) -> Result<Option<WaitOutcome>, TickError> {
+        Ok(self.source.level()?.outcome())
     }
 }
 

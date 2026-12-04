@@ -11,7 +11,7 @@ use core::{
 
 use crate::{
     basis::{
-        sign::{ObservationId, TockId, UnitWaitId},
+        sign::{DeadlineId, TockId},
         unit::{Queue, UnitId},
     },
     metal::processor::treaty::ProcessorId,
@@ -37,9 +37,8 @@ impl Processors {
 #[derive(Clone, Copy)]
 pub(crate) enum LeaveDestination {
     Ready,
-    Wait(TockId),
-    Observe(ObservationId),
-    Unit(UnitWaitId),
+    Wait(DeadlineId),
+    Observe(TockId),
     Release,
 }
 
@@ -530,8 +529,8 @@ impl RoomState {
                 // Exhaustion still permits a terminal leave from this occupancy.
                 occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?,
             )),
-            LeaveDestination::Wait(tock) => LeaveRequest::Wait {
-                park: Park::Deadline(tock),
+            LeaveDestination::Wait(registration) => LeaveRequest::Wait {
+                park: Park::Deadline(registration),
                 next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
             },
             LeaveDestination::Observe(wait) => {
@@ -540,15 +539,6 @@ impl RoomState {
                 }
                 LeaveRequest::Wait {
                     park: Park::Observed(wait),
-                    next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
-                }
-            }
-            LeaveDestination::Unit(wait) => {
-                if entry.queue != Queue::Ordinary {
-                    return Err(Error::Unsupported);
-                }
-                LeaveRequest::Wait {
-                    park: Park::Unit(wait),
                     next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
                 }
             }

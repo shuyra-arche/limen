@@ -33,11 +33,11 @@ impl<'a, Permit: Copy> From<(CageSource<'a>, LocalHandle)> for HoldingSource<'a,
 }
 
 impl<'a, Permit: Copy> HoldingSource<'a, Permit> {
-    pub(crate) fn discover(self) -> Result<Admission<Permit>, SourceError> {
-        let (holding, source) = match self.0 {
-            Origin::Direct(holding) => (holding, None),
+    pub(crate) fn discover(&self) -> Result<Admission<Permit>, SourceError> {
+        let (holding, source) = match &self.0 {
+            Origin::Direct(holding) => (*holding, None),
             Origin::Cage(cage, handle) => {
-                let (holding, source) = cage.discover_holding(handle)?;
+                let (holding, source) = cage.discover_holding(*handle)?;
                 (holding, Some(source))
             }
         };
@@ -51,6 +51,13 @@ pub(crate) struct Admission<Permit: 'static> {
 }
 
 impl<Permit: Copy> Admission<Permit> {
+    #[cfg(limen_target)]
+    /// Locate the candidate resource for planning. Final admission uses
+    /// `holding` to revalidate the original bound Cage under the same Turn.
+    pub(super) fn candidate(&self) -> HoldingAccess<Permit> {
+        self.holding
+    }
+
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), SourceError> {
         if let Some(source) = &self.source {
             source.plan(plan);

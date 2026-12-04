@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         room::{self, LeaveDestination, Occupancy, Room, RoomState},
-        sign::{Deadlines, ObservationDeadline, ObservationId, Sign, TockId},
+        sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
         unit::Queue,
     },
     metal::{
@@ -15,7 +15,7 @@ use crate::{
 };
 use core::num::NonZeroUsize;
 
-use super::{Current, Error, dispatch::dispatcher};
+use super::super::{Current, Error, dispatch::dispatcher};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
@@ -63,7 +63,7 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     program_deadlines(sign, timer, next, due)
 }
 
-pub(super) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
+pub(in crate::cross::execution) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     timer: &mut T,
     next: Option<u64>,
@@ -91,7 +91,7 @@ pub(super) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
     })
 }
 
-pub(super) fn settle_deadlines<const N: usize>(
+pub(in crate::cross::execution) fn settle_deadlines<const N: usize>(
     room: &Room,
     sign: &Sign<'_, N, Occupancy>,
     budget: usize,
@@ -106,18 +106,17 @@ pub(super) fn settle_deadlines<const N: usize>(
         let lower = sign.clock.sample().ok_or(Error::Timing)?.count();
         deadlines.discover_due(lower, budget);
         for _ in 0..budget {
-            let Some((tock, occupancy, _)) = deadlines.due() else {
+            let Some((registration, occupancy, _)) = deadlines.due() else {
                 break;
             };
-            settle_pure(room, deadlines, occupancy, tock)?;
+            settle_pure(room, deadlines, occupancy, registration)?;
         }
         Ok((deadlines.earliest(), deadlines.due().is_some()))
     })
 }
 
-/// Visit both ordinary deadlines and registrations of the one source
-/// currently bound to this local comparator. The caller protects that
-/// source's own Tocks for the whole pass.
+/// Visit pure deadlines and finite Tocks of the wait set bound to this local
+/// comparator. The caller protects the wait set throughout the pass.
 pub(super) fn settle_observed_deadlines<const N: usize>(
     held: &mut TurnAccess<'_>,
     room: &Room,
@@ -125,7 +124,7 @@ pub(super) fn settle_observed_deadlines<const N: usize>(
     budget: usize,
     mut expire: impl FnMut(
         &mut TurnAccess<'_>,
-        ObservationId,
+        TockId,
         Occupancy,
         ObservationDeadline,
         u64,
@@ -173,18 +172,18 @@ pub(super) fn settle_observed_deadlines<const N: usize>(
     Ok(())
 }
 
-pub(super) fn settle_pure<const N: usize>(
+fn settle_pure<const N: usize>(
     room: &mut RoomState,
     deadlines: &mut Deadlines<Occupancy, N>,
     occupancy: Occupancy,
-    tock: TockId,
+    registration: DeadlineId,
 ) -> Result<(), Error> {
-    match room.settle_timeout(occupancy, tock) {
+    match room.settle_timeout(occupancy, registration) {
         Ok(()) => deadlines
-            .retire_due(tock, occupancy)
+            .retire_due(registration, occupancy)
             .expect("observed exact Due"),
         Err(room::Error::Busy) => deadlines
-            .rotate_due(tock, occupancy)
+            .rotate_due(registration, occupancy)
             .expect("observed exact Due"),
         Err(error) => return Err(error.into()),
     }
@@ -208,7 +207,7 @@ fn with_room_sign<const N: usize, R>(
     })?
 }
 
-pub(super) fn wait_until<const N: usize>(
+pub(in crate::cross::execution) fn wait_until<const N: usize>(
     current: &Current,
     sign: &Sign<'_, N, Occupancy>,
     deadline: Deadline<'_>,
@@ -270,11 +269,13 @@ pub(super) fn wait_until<const N: usize>(
         if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
             return Ok(None);
         }
-        let tock = deadlines
+        let registration = deadlines
             .arm(occupancy, count)
             .map_err(|_| Error::Capacity)?;
-        if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(tock)) {
-            deadlines.unarm(tock, occupancy).expect("just armed Tock");
+        if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(registration)) {
+            deadlines
+                .unarm(registration, occupancy)
+                .expect("just armed Tock");
             return Err(error.into());
         }
         Ok(Some(context))
