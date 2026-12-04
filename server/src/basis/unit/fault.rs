@@ -5,7 +5,7 @@ use crate::{
         nest::{ContextPermit, FaultNotice, RecoveryAttempt},
         pend::HoldingAccess,
         room::Occupancy,
-        sign::{SignId, TockId},
+        sign::{DeadlineId, SignId},
     },
     metal::{processor::treaty::PageFaultReport, sync::treaty::TurnLock},
 };
@@ -25,7 +25,7 @@ pub(crate) struct FaultContinuation {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct FaultWait {
     pub notice: FaultNotice,
-    pub tock: TockId,
+    pub registration: DeadlineId,
     pub report: PageFaultReport,
 }
 

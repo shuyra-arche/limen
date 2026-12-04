@@ -2,11 +2,11 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
-        copy::{CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
+        copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
         pend::{DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
@@ -19,12 +19,12 @@ use limen_server::{
 
 use super::{dispatch, empty, finish, park, vacate};
 
-static SET: WaitSet<1, 3, 1, 1, 1> = WaitSet::new();
-static QUIET: Tick<1, Occupancy> = Tick::new();
-static OTHER: Tick<1, Occupancy> = Tick::new();
-static SHUT: Tick<1, Occupancy> = Tick::new();
+static SET: WaitSet<1, 3> = WaitSet::new();
+static QUIET: Tick<1> = Tick::new();
+static OTHER: Tick<1> = Tick::new();
+static SHUT: Tick<2> = Tick::new();
 static QUEUE: Queue<1> = Queue::new();
-static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
+static WAITS: CopyWaits<1> = CopyWaits::new();
 static GRANTS: [DirectSlot<Permit>; 4] = [const { DirectSlot::new() }; 4];
 
 #[derive(Clone, Copy)]
@@ -39,13 +39,42 @@ fn input() -> Input {
     INPUT.acquire(|input| input.unwrap()).unwrap()
 }
 
-fn copy(input: Input) -> WaitSource<'static, 1, 1, 1> {
+fn copy(input: Input) -> WaitSource<'static> {
     WaitSource::Copy {
         queue: &QUEUE,
         id: input.queue,
         waits: &WAITS,
         permit: input.pull.into(),
     }
+}
+
+fn mixed_queue_capacities(current: &Current, ready: Input) {
+    static PEER: Queue<2> = Queue::new();
+    static PEER_WAITS: CopyWaits<2> = CopyWaits::new();
+    static PEER_GRANT: DirectSlot<Permit> = DirectSlot::new();
+
+    let owner = PEER
+        .create(Limits {
+            message_bytes: 1,
+            queued_bytes: 2,
+        })
+        .unwrap();
+    let id = owner.id();
+    let (permit, _) = owner
+        .issue(Rights::PULL.union(Rights::DELETE), &PEER_GRANT, Slow)
+        .unwrap();
+    let quiet = WaitSource::Copy {
+        queue: &PEER,
+        id,
+        waits: &PEER_WAITS,
+        permit: permit.into(),
+    };
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[quiet, copy(ready)]) },
+        result(WaitOutcome::Event, Some(1))
+    );
+    PEER.delete(id, permit, Slow).unwrap();
+    assert_eq!(PEER.advance_close(id, Slow), Ok(CloseProgress::Retired));
 }
 
 fn result(outcome: WaitOutcome, source: Option<u8>) -> Result<WaitResult, Error> {
@@ -55,6 +84,7 @@ fn result(outcome: WaitOutcome, source: Option<u8>) -> Result<WaitResult, Error>
 fn immediate(current: &mut Current) -> u64 {
     let input = input();
     let original = current.occupancy().unwrap();
+    mixed_queue_capacities(current, input);
     assert_eq!(
         unsafe {
             current.wait_any(
@@ -95,8 +125,14 @@ fn immediate(current: &mut Current) -> u64 {
     40
 }
 
+static BLOCKED: WaitSet<1, 1> = WaitSet::new();
+
 fn blocked(current: &mut Current) -> u64 {
-    assert_eq!(unsafe { current.wait_tick(&OTHER) }, Ok(WaitOutcome::Event));
+    assert_eq!(
+        unsafe { current.wait_any(&BLOCKED, &[WaitSource::Tick(&OTHER)]) }
+            .map(|result| result.outcome),
+        Ok(WaitOutcome::Event)
+    );
     41
 }
 
@@ -146,8 +182,8 @@ fn stopped(current: &mut Current) -> u64 {
     panic!("stopped wait resumed");
 }
 
-static WIDE: WaitSet<1, 32, 1, 1, 1> = WaitSet::new();
-static TICKS: [Tick<1, Occupancy>; 32] = [const { Tick::new() }; 32];
+static WIDE: WaitSet<1, 32> = WaitSet::new();
+static TICKS: [Tick<1>; 32] = [const { Tick::new() }; 32];
 
 fn wide(current: &mut Current) -> u64 {
     let sources: [_; 32] = core::array::from_fn(|index| WaitSource::Tick(&TICKS[index]));
@@ -158,7 +194,7 @@ fn wide(current: &mut Current) -> u64 {
     46
 }
 
-static CONCURRENT: WaitSet<2, 2, 1, 1, 1> = WaitSet::new();
+static CONCURRENT: WaitSet<2, 2> = WaitSet::new();
 
 fn pair(current: &Current, start: usize, expected: u8) -> u64 {
     let sources = [
@@ -234,7 +270,7 @@ pub(super) fn check(runtime: &'static Resident) {
     execution::submit(units, room, unit).unwrap();
     finish(runtime, unit, 42);
     OTHER.raise().unwrap();
-    assert_eq!(super::service(runtime, &OTHER), 1);
+    assert_eq!(super::service(runtime, &BLOCKED), 1);
     finish(runtime, held, 41);
 
     let owner = QUEUE.create(limits).unwrap();

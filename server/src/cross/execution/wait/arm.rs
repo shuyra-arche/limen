@@ -4,7 +4,7 @@ use crate::{
     basis::{
         pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
-        sign::{Member, ObservationDeadline, ObservationId, Sign, WaitOutcome, WaitResult},
+        sign::{Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -12,10 +12,9 @@ use crate::{
     },
 };
 
-use super::super::{Current, observed::check_arm};
-use super::{
-    Error, Link, SOURCES, Scratch, WaitSet, WaitSource, service::check_index, source::Pending,
-};
+use super::super::Current;
+use super::park::check_arm;
+use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, service::check_index};
 
 impl Current {
     /// Wait on 1 to 32 distinct sources using the given resident Tock supply.
@@ -27,19 +26,12 @@ impl Current {
     /// periodic service independent of the waiting Unit. Exclude native stop
     /// and fault windows during Arm and the cooperative switch. Live values
     /// of a migratable Unit must permit resumption on a compatible Executor.
-    pub unsafe fn wait_any<
-        'a,
-        const C: usize,
-        const M: usize,
-        const T: usize,
-        const Q: usize,
-        const W: usize,
-    >(
+    pub unsafe fn wait_any<'a, const C: usize, const M: usize>(
         &self,
-        set: &'static WaitSet<C, M, T, Q, W>,
-        sources: &[WaitSource<'a, T, Q, W>],
+        set: &'static WaitSet<C, M>,
+        sources: &[WaitSource<'a>],
     ) -> Result<WaitResult, Error> {
-        wait::<C, M, T, Q, W, 0>(self, set, sources, None)
+        wait::<C, M, 0>(self, set, sources, None)
     }
 
     /// Add an absolute deadline in the original local clock to a direct wait.
@@ -47,18 +39,10 @@ impl Current {
     /// # Safety
     /// Uphold the service and switch contract of `wait_any`. Keep the original
     /// Sign and dedicated comparator serviceable through settlement.
-    pub unsafe fn wait_any_until<
-        'a,
-        const C: usize,
-        const M: usize,
-        const T: usize,
-        const Q: usize,
-        const W: usize,
-        const D: usize,
-    >(
+    pub unsafe fn wait_any_until<'a, const C: usize, const M: usize, const D: usize>(
         &self,
-        set: &'static WaitSet<C, M, T, Q, W>,
-        sources: &[WaitSource<'a, T, Q, W>],
+        set: &'static WaitSet<C, M>,
+        sources: &[WaitSource<'a>],
         sign: &'static Sign<'static, D, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<WaitResult, Error> {
@@ -67,18 +51,10 @@ impl Current {
 }
 
 #[inline(never)]
-fn wait<
-    'a,
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn wait<'a, const C: usize, const M: usize, const D: usize>(
     current: &Current,
-    set: &'static WaitSet<C, M, T, Q, W>,
-    sources: &[WaitSource<'a, T, Q, W>],
+    set: &'static WaitSet<C, M>,
+    sources: &[WaitSource<'a>],
     deadline: Option<(&'static Sign<'static, D, Occupancy>, Deadline<'_>)>,
 ) -> Result<WaitResult, Error> {
     current.check_wait_context()?;
@@ -102,21 +78,26 @@ fn wait<
     }
     let mut preparation = set.preparation.reserve()?;
     let Scratch {
-        pending,
+        candidates,
         len,
         workspace,
     } = preparation.storage();
     for source in sources {
-        let source = source.discover(current.units)?;
-        if pending[..*len]
+        let (earlier, vacant) = candidates.split_at_mut(*len);
+        source.discover(current.units, &mut vacant[0].pending)?;
+        *len += 1;
+        let candidate = vacant[0]
+            .pending
+            .as_ref()
+            .expect("discovered source")
+            .source();
+        if earlier
             .iter()
-            .flatten()
-            .any(|original| source.source.same(original.source))
+            .filter_map(|entry| entry.pending.as_ref())
+            .any(|original| candidate.same(&original.source()))
         {
             return Err(Error::State);
         }
-        pending[*len] = Some(source);
-        *len += 1;
     }
     let mut plan = workspace.plan();
     set.plan(
@@ -125,8 +106,12 @@ fn wait<
         current.room,
         finite.map(|(sign, _)| sign),
     );
-    for source in pending[..*len].iter().flatten() {
+    for candidate in &mut candidates[..*len] {
+        let source = candidate.pending.as_ref().expect("discovered source");
         source.plan(&mut plan)?;
+        source
+            .source()
+            .probe(&mut plan, &mut candidate.projection)?;
     }
 
     let arm = plan.acquire(TurnMode::Slow, |held| {
@@ -136,9 +121,9 @@ fn wait<
         let continuation = check_arm(held, current, original, finite.is_some())?;
         let mut shut = None;
         let mut event = None;
-        for (index, source) in pending[..*len].iter().flatten().enumerate() {
-            source.admit(held)?;
-            match source.source.condition(held)? {
+        for (index, candidate) in candidates[..*len].iter().enumerate() {
+            let source = candidate.pending.as_ref().expect("discovered source");
+            match source.condition(held, candidate.projection.as_ref())? {
                 Some(WaitOutcome::SourceShut) => {
                     shut.get_or_insert((index, WaitOutcome::SourceShut));
                 }
@@ -164,7 +149,14 @@ fn wait<
                 return Err(Error::Capacity);
             }
         }
-        let wait = arm_wait(held, set, current.room, original, &pending[..*len], finite)?;
+        let wait = arm_wait(
+            held,
+            set,
+            current.room,
+            original,
+            &mut candidates[..*len],
+            finite,
+        )?;
         Ok(Ok((wait, continuation)))
     })??;
     drop(preparation);
@@ -179,21 +171,14 @@ fn wait<
     }
 }
 
-fn arm_wait<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn arm_wait<const C: usize, const M: usize, const D: usize>(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     room: &Room,
     original: Occupancy,
-    pending: &[Option<Pending<T, Q, W>>],
+    candidates: &mut [Candidate],
     finite: Option<(&Sign<'_, D, Occupancy>, u64)>,
-) -> Result<ObservationId, Error> {
+) -> Result<TockId, Error> {
     let state = held.access(&set.state).expect("Tock owner");
     let wait = state.tocks.arm(set.identity(), original)?;
     let tock_use = state.tocks.use_target(wait);
@@ -201,52 +186,19 @@ fn arm_wait<
     assert_eq!(roster.len, 0);
     roster.cursor = 0;
 
-    let prepare = (|| {
-        for (index, source) in pending.iter().flatten().enumerate() {
-            let member = Member {
-                wait,
-                index: index as u8,
-            };
-            let local = source.source.reserve(held, member)?;
-            let roster = &mut held.access(&set.state).expect("Tock owner").routes[wait.slot()];
-            roster.links[index] = Some(Link {
-                source: source.source,
-                local,
-            });
-            roster.len += 1;
-            let grant = source.admit(held)?;
-            let _ = source.source.prepare(held, local, grant, tock_use)?;
-        }
+    let prepare = reserve_members(held, wait, candidates, tock_use).and_then(|()| {
         held.access(&room.state)
             .expect("Room")
             .request_leave(original, LeaveDestination::Observe(wait))?;
-        Ok::<_, Error>(())
-    })();
+        Ok(())
+    });
 
     if let Err(error) = prepare {
-        let len = held.access(&set.state).expect("Tock owner").routes[wait.slot()].len;
-        for index in 0..len {
-            let link = held.access(&set.state).expect("Tock owner").routes[wait.slot()].links
-                [index]
-                .take()
-                .expect("private source registration");
-            link.source.unreserve(
-                held,
-                link.local,
-                Member {
-                    wait,
-                    index: index as u8,
-                },
-                false,
-            );
-        }
-        let state = held.access(&set.state).expect("Tock owner");
-        state.routes[wait.slot()].len = 0;
-        state.tocks.unarm(wait, original).expect("private Tock");
+        rollback_members(held, set, wait, original, candidates);
         return Err(error);
     }
 
-    publish_members(held, set, pending, wait, tock_use);
+    publish_members(held, set, wait, candidates);
     if let Some((sign, count)) = finite {
         let (state, deadlines) = held
             .access_pair(&set.state, &sign.deadlines)
@@ -268,48 +220,83 @@ fn arm_wait<
             .expect("original clock");
     }
     let state = held.access(&set.state).expect("Tock owner");
+    state.routes[wait.slot()].len = candidates.len();
     state
         .tocks
-        .bind_members(wait, original, pending.len() as u8, finite.is_some());
+        .bind_members(wait, original, candidates.len() as u8, finite.is_some());
     state.scope = Some(original.unit().scope());
     Ok(wait)
 }
 
-// Keep publication's temporary grants and receipts off the reserving path
-// while it checks an exact source's original authority chain.
-fn publish_members<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+fn reserve_members(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
-    pending: &[Option<Pending<T, Q, W>>],
-    wait: ObservationId,
+    wait: TockId,
+    candidates: &mut [Candidate],
     tock_use: UseTarget,
-) {
-    // Each permit identifies one source and duplicate conditions were rejected.
-    // The full Turn still protects every distinct preflighted grant position.
-    for (index, source) in pending.iter().flatten().enumerate() {
-        let link = held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index]
-            .expect("preflighted source registration");
-        let grant = source.admit(held).expect("preflighted grant");
-        let grant = link
-            .source
-            .prepare(held, link.local, grant, tock_use)
-            .expect("preflighted use");
-        let local = link.source.publish(
+) -> Result<(), Error> {
+    for index in 0..candidates.len() {
+        let (earlier, rest) = candidates.split_at_mut(index);
+        let candidate = &mut rest[0];
+        let source = candidate.pending.as_ref().expect("discovered source");
+        let member = Member {
+            wait,
+            index: index as u8,
+        };
+        candidate.prepared = Some(source.source().reserve(held, member)?);
+        source.prepare_use(
             held,
-            link.local,
-            Member {
-                wait,
-                index: index as u8,
-            },
-            grant,
-        );
-        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] =
-            Some(Link { local, ..link });
+            candidate.prepared.as_ref().expect("prepared source"),
+            tock_use,
+            earlier.iter().filter_map(|entry| entry.grant.as_ref()),
+            &mut candidate.grant,
+        )?;
     }
+    Ok(())
+}
+
+// Commit each original source registration in reservation order within
+// its branch. Only accepted registrations enter the resident roster.
+fn publish_members<const C: usize, const M: usize>(
+    held: &mut TurnAccess<'_>,
+    set: &WaitSet<C, M>,
+    wait: TockId,
+    candidates: &mut [Candidate],
+) {
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        let link = candidate
+            .prepared
+            .take()
+            .expect("preflighted source registration")
+            .publish(
+                held,
+                Member {
+                    wait,
+                    index: index as u8,
+                },
+                candidate.grant.take(),
+            );
+        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] = Some(link);
+    }
+}
+
+fn rollback_members<const C: usize, const M: usize>(
+    held: &mut TurnAccess<'_>,
+    set: &WaitSet<C, M>,
+    wait: TockId,
+    original: Occupancy,
+    candidates: &mut [Candidate],
+) {
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        if let Some(prepared) = candidate.prepared.take() {
+            prepared.rollback(
+                held,
+                Member {
+                    wait,
+                    index: index as u8,
+                },
+            );
+        }
+    }
+    let state = held.access(&set.state).expect("Tock owner");
+    state.tocks.unarm(wait, original).expect("private Tock");
 }

@@ -1,5 +1,8 @@
 //! Exact live projection admission and complete bounded Context discovery.
 use super::*;
+
+pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * MAX_DEPTH;
+
 impl NestLocator {
     pub(crate) fn require_context(
         self,
@@ -26,7 +29,7 @@ impl NestLocator {
         let completion = self.state().acquire(|state| {
             Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
         })??;
-        let mut workspace = TurnWorkspace::<{ 7 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -60,7 +63,7 @@ impl NestLocator {
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 6 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -76,7 +79,9 @@ impl NestLocator {
     ) -> Result<ProjectionAdmission, Error> {
         let (slot, grants, recovery, revision, access, phase, qualification, target) =
             self.state().acquire(|state| {
-                let projection = state.refresh_view(id)?.projection;
+                let view = state.original_view(id)?;
+                let placement = view.placement;
+                let projection = view.projection;
                 let qualification = projection.qualification;
                 let slot = projection.current.access.slot();
                 let revision = projection.current.revision;
@@ -94,7 +99,6 @@ impl NestLocator {
                 } else {
                     state.projection_grants(id)?
                 };
-                let placement = state.refresh_view(id)?.placement;
                 let recovery = match placement {
                     super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
                         Some(self.slot)
@@ -146,6 +150,32 @@ impl ProjectionAdmission {
         self.qualification
     }
 
+    /// An Active revision has passed its provider's synchronization boundary.
+    /// The original gates and declared revision still apply at observation.
+    pub(crate) fn accessible(
+        &self,
+        binding: NestLocator,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        revision: u64,
+    ) -> Result<bool, Error> {
+        self.join(binding, held, self.qualification, |view, _, open| {
+            if !open {
+                return Err(Error::Shut);
+            }
+            let projection = view.projection;
+            let current = projection.current.revision == revision;
+            let pending = projection
+                .target()
+                .is_some_and(|target| target.revision == revision);
+            match projection.phase() {
+                ProjectionPhase::Active if current => Ok(true),
+                ProjectionPhase::Installing if current => Ok(false),
+                ProjectionPhase::Protecting if current || pending => Ok(false),
+                _ => Err(Error::Shut),
+            }
+        })
+    }
+
     pub(crate) fn plan(
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
@@ -188,6 +218,21 @@ impl ProjectionAdmission {
         qualification: &'static Qualification,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        self.join(binding, held, qualification, |mut view, cell, open| {
+            if !open {
+                view.remove();
+            }
+            operation(view, cell)
+        })
+    }
+
+    fn join<R>(
+        &self,
+        binding: NestLocator,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        qualification: &'static Qualification,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let Self {
             id,
             slot,
@@ -228,7 +273,7 @@ impl ProjectionAdmission {
         let context_open = state.context_phase(id.context())? == Phase::Open;
         let current_grants = state.projection_grants(id)?;
         let current_custody = state.custody_position(id.context())?;
-        let mut mapping = state.refresh_view(id)?;
+        let mapping = state.original_view(id)?;
         if current_custody != Some(mapping.projection.effect_position().custody)
             || mapping.projection.effect_position().projection != id
             || !ptr::eq(mapping.projection.qualification, self.qualification)
@@ -257,21 +302,19 @@ impl ProjectionAdmission {
         {
             return Err(Error::Scope);
         }
-        if !scope_open
-            || !context_open
-            || !grant_open
-            || !nest_open
-            || !placement_open
-            || !mapping
+        let open = scope_open
+            && context_open
+            && grant_open
+            && nest_open
+            && placement_open
+            && mapping.mapping_open()
+            && mapping
                 .projection
                 .current
                 .access
                 .admission_open(&cell)
-                .map_err(Error::Cell)?
-        {
-            mapping.remove();
-        }
-        operation(mapping, &mut cell)
+                .map_err(Error::Cell)?;
+        operation(mapping, &mut cell, open)
     }
 }
 

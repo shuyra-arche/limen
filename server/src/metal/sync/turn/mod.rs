@@ -32,8 +32,8 @@ impl<T> TurnLock<T> {
 }
 
 /// Caller-owned storage for the unique physical locks of one acquisition.
-pub struct TurnWorkspace<'object, const N: usize> {
-    pub(super) queues: [Option<&'object Queue>; N],
+pub struct TurnWorkspace<'object, const N: usize, const ROWS: usize = 1> {
+    pub(super) queues: [[Option<&'object Queue>; N]; ROWS],
 }
 
 /// A plan borrows the actual lock instances until the attempt is settled.

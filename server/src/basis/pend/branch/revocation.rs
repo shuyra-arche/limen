@@ -96,6 +96,11 @@ pub(crate) struct PreparedUse {
 }
 
 impl PreparedUse {
+    #[cfg(limen_target)]
+    pub(crate) fn branch_id(&self) -> super::BranchId {
+        self.branch.id()
+    }
+
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Registration {
         let record = self.branch.get(held).expect("preflighted branch");
         let ordinal = record.uses.insert(self.position, self.target);
@@ -191,7 +196,16 @@ impl BranchLocator {
         held: &mut TurnAccess<'_>,
         target: UseTarget,
     ) -> Result<PreparedUse, Error> {
-        let position = self.get(held)?.uses.prepare()?;
+        self.prepare_use_after(held, target, 0)
+    }
+
+    pub(in crate::basis::pend) fn prepare_use_after(
+        self,
+        held: &mut TurnAccess<'_>,
+        target: UseTarget,
+        earlier: usize,
+    ) -> Result<PreparedUse, Error> {
+        let position = self.get(held)?.uses.prepare_after(earlier)?;
         Ok(PreparedUse {
             branch: self,
             position,

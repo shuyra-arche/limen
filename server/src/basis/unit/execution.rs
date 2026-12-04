@@ -1,7 +1,7 @@
 //! Native Unit material and its exact continuation settlement.
 
 use crate::{
-    basis::sign::{ObservationId, TickOutcome, WaitResult},
+    basis::sign::{TockId, WaitResult},
     metal::processor::treaty::Continuation,
 };
 
@@ -20,7 +20,7 @@ pub struct Resident {
 
 enum Resume {
     Stack,
-    Observed(ObservationId, WaitResult),
+    Observed(TockId, WaitResult),
 }
 
 /// Concrete native storage: its record owns a real continuation lease.
@@ -131,29 +131,16 @@ impl<Binding: 'static> Units<Binding> {
 
     /// The settlement owner checked the live destination and its empty result
     /// slot under this same Turn before committing the Room transition.
-    pub(crate) fn set_observed_result(
-        &mut self,
-        id: UnitId,
-        wait: ObservationId,
-        outcome: WaitResult,
-    ) {
+    pub(crate) fn set_observed_result(&mut self, id: UnitId, wait: TockId, outcome: WaitResult) {
         let resume = self.resume(id).expect("validated live continuation");
         assert!(!matches!(resume, Some(Resume::Observed(..))));
         *resume = Some(Resume::Observed(wait, outcome));
     }
 
-    pub(crate) fn take_observed_result(
-        &mut self,
-        id: UnitId,
-        wait: ObservationId,
-    ) -> Result<TickOutcome, Error> {
-        Ok(self.take_wait_result(id, wait)?.outcome)
-    }
-
     pub(crate) fn take_wait_result(
         &mut self,
         id: UnitId,
-        wait: ObservationId,
+        wait: TockId,
     ) -> Result<WaitResult, Error> {
         let resume = self.resume(id)?;
         match *resume {
