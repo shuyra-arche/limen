@@ -131,16 +131,9 @@ fn progress<const C: usize, const M: usize, const D: usize>(
     for _ in 0..budget.min(C.saturating_mul(M.max(1))) {
         let candidate = set.state.acquire(|state| {
             state.check_scope(units.scope)?;
-            let Some((wait, original)) = state.tocks.active() else {
+            let Some((wait, original)) = state.tocks.active(sign.map(Sign::identity)) else {
                 return Ok(None);
             };
-            if state
-                .tocks
-                .service_clock(wait, original)?
-                .is_some_and(|clock| sign.is_none_or(|sign| sign.identity() != clock))
-            {
-                return Ok(None);
-            }
             let roster = &mut state.routes[wait.slot()];
             let index = roster.cursor;
             roster.cursor = (index + 1) % roster.len;

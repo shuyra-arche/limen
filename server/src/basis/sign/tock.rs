@@ -115,7 +115,8 @@ pub(crate) struct Tocks<Target, const CAPACITY: usize> {
     pub(super) records: [Record<Target>; CAPACITY],
     unused: usize,
     free: Option<usize>,
-    cursor: usize,
+    plain_cursor: usize,
+    clock_cursor: usize,
     armed: usize,
     resolved: usize,
     // All finite waits remain reachable from their original service cursor.
@@ -134,7 +135,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             }; CAPACITY],
             unused: 0,
             free: None,
-            cursor: 0,
+            plain_cursor: 0,
+            clock_cursor: 0,
             armed: 0,
             resolved: 0,
             clock: None,
@@ -253,14 +255,24 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     #[cfg(any(limen_target, test))]
-    pub(crate) fn active(&mut self) -> Option<(TockId, Target)> {
+    pub(crate) fn active(&mut self, clock: Option<SignId>) -> Option<(TockId, Target)> {
         if self.armed + self.resolved == 0 {
             return None;
         }
-        let slot = self.visit();
+        // The plain dispatcher can service untimed waits while the bound clock
+        // visits every slot independently, even with alternating one-slot budgets.
+        let cursor = match clock {
+            Some(sign) if self.clock().is_some_and(|owner| owner != sign) => return None,
+            Some(_) => &mut self.clock_cursor,
+            None => &mut self.plain_cursor,
+        };
+        let slot = *cursor;
+        *cursor = if slot + 1 == self.unused { 0 } else { slot + 1 };
         match self.records[slot].slot {
-            Slot::Armed(original) | Slot::Resolved(original, _) => {
-                Some((self.id(slot), original.target))
+            Slot::Armed(wait) | Slot::Resolved(wait, _)
+                if clock.is_some() || wait.timing == Timing::Untimed =>
+            {
+                Some((self.id(slot), wait.target))
             }
             _ => None,
         }
@@ -444,12 +456,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         if !self.has_waits() {
             self.owner = None;
         }
-    }
-
-    fn visit(&mut self) -> usize {
-        let slot = self.cursor;
-        self.cursor = if slot + 1 == self.unused { 0 } else { slot + 1 };
-        slot
     }
 
     /// Finish only after the original target can receive the exact winner.

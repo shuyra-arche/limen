@@ -50,9 +50,36 @@ fn cursor_visits_other_waiters_while_one_decision_awaits_delivery() {
     let first = decisions.arm(WaitSetId(1), 5).unwrap();
     let second = decisions.arm(WaitSetId(1), 6).unwrap();
     decisions.cancel(first, 5).unwrap();
-    assert_eq!(decisions.active(), Some((first, 5)));
-    assert_eq!(decisions.active(), Some((second, 6)));
-    assert_eq!(decisions.active(), Some((first, 5)));
+    assert_eq!(decisions.active(None), Some((first, 5)));
+    assert_eq!(decisions.active(None), Some((second, 6)));
+    assert_eq!(decisions.active(None), Some((first, 5)));
+}
+
+#[test]
+fn plain_service_cannot_skip_the_clock_dispatchers_next_wait() {
+    let mut decisions = Tocks::<_, 2>::new();
+    let mut deadlines = Deadlines::<_, 1>::new();
+    let first = decisions.arm(WaitSetId(1), 5).unwrap();
+    let second = decisions.arm(WaitSetId(1), 6).unwrap();
+    let clock = SignId(1);
+    decisions
+        .bind_deadline(
+            first,
+            5,
+            ObservationDeadline {
+                sign: clock,
+                registration: deadlines.arm(first, 40).unwrap(),
+                count: 40,
+            },
+        )
+        .unwrap();
+    assert_eq!(decisions.active(None), None);
+    assert_eq!(decisions.active(Some(SignId(2))), None);
+    assert_eq!(decisions.active(Some(clock)), Some((first, 5)));
+    assert_eq!(decisions.active(None), Some((second, 6)));
+    assert_eq!(decisions.active(Some(clock)), Some((second, 6)));
+    assert_eq!(decisions.active(None), None);
+    assert_eq!(decisions.active(Some(clock)), Some((first, 5)));
 }
 
 #[test]
