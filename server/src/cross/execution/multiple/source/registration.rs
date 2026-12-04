@@ -46,11 +46,8 @@ pub(in crate::cross::execution::multiple) enum Prepared<
 /// An accepted source registration. Each variant carries only the identity
 /// required by that source's own settlement; no private reservation remains.
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::multiple) enum Link<
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-> {
+pub(in crate::cross::execution::multiple) enum Link<const T: usize, const Q: usize, const W: usize>
+{
     Tick {
         tick: &'static Tick<T, Occupancy>,
         local: ObservationId,
@@ -138,21 +135,16 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
 }
 
 impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
-    pub(super) fn use_target(
-        &self,
-        held: &mut TurnAccess<'_>,
-        tock_use: UseTarget,
-    ) -> UseTarget {
+    pub(super) fn use_target(&self, held: &mut TurnAccess<'_>, tock_use: UseTarget) -> UseTarget {
         match self {
             Self::Tick { tick, local } => held
                 .access(&tick.state)
                 .expect("Tick")
                 .tocks
                 .use_target(*local),
-            Self::Copy { waits, local, .. } => held
-                .access(&waits.tocks)
-                .expect("Copy")
-                .use_target(*local),
+            Self::Copy { waits, local, .. } => {
+                held.access(&waits.tocks).expect("Copy").use_target(*local)
+            }
             Self::Unit { .. } | Self::Pend(_) | Self::Memory(_) => tock_use,
         }
     }
@@ -196,14 +188,16 @@ impl<const T: usize, const Q: usize, const W: usize> Prepared<T, Q, W> {
                 }
             }
             Self::Unit { units, unit, slot } => {
-                held.access(&units.state).expect("Unit").install_observation(
-                    unit,
-                    slot,
-                    Observation {
-                        member,
-                        grant: grant.expect("original INSPECT use"),
-                    },
-                );
+                held.access(&units.state)
+                    .expect("Unit")
+                    .install_observation(
+                        unit,
+                        slot,
+                        Observation {
+                            member,
+                            grant: grant.expect("original INSPECT use"),
+                        },
+                    );
                 Link::Unit { units, unit, slot }
             }
             Self::Pend(branch) => Link::Pend {
@@ -273,10 +267,7 @@ impl<const T: usize, const Q: usize, const W: usize> Link<T, Q, W> {
             (Self::Tick { local: a, .. }, Self::Tick { local: b, .. })
             | (Self::Copy { local: a, .. }, Self::Copy { local: b, .. }) => a == b,
             (Self::Unit { slot: a, .. }, Self::Unit { slot: b, .. }) => a == b,
-            (
-                Self::Pend { observation: a, .. },
-                Self::Pend { observation: b, .. },
-            ) => a == b,
+            (Self::Pend { observation: a, .. }, Self::Pend { observation: b, .. }) => a == b,
             (Self::Memory { grant: a, .. }, Self::Memory { grant: b, .. }) => a == b,
             _ => false,
         }

@@ -108,7 +108,11 @@ fn wait<
         let (earlier, vacant) = candidates.split_at_mut(*len);
         source.discover(current.units, &mut vacant[0].pending)?;
         *len += 1;
-        let candidate = &vacant[0].pending.as_ref().expect("discovered source").source;
+        let candidate = &vacant[0]
+            .pending
+            .as_ref()
+            .expect("discovered source")
+            .source;
         if earlier
             .iter()
             .filter_map(|entry| entry.pending.as_ref())
@@ -304,8 +308,7 @@ fn publish_members<
                 },
                 candidate.grant.take(),
             );
-        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] =
-            Some(link);
+        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] = Some(link);
     }
 }
 

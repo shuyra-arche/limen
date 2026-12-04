@@ -12,9 +12,7 @@ use crate::{
             ContextOperation, ContextPermit, Nest, ProjectionId, RecoveryAttempt,
             mapping::projection::ProjectionAdmission,
         },
-        pend::{
-            self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget,
-        },
+        pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
         room::Occupancy,
         sign::{SignPermit, SignRights, Tick, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit, UnitRights},
