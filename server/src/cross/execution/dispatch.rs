@@ -302,7 +302,6 @@ pub fn vacate(
             .stopped()
             .filter(|receipt| receipt.occupancy() == occupancy)
             .ok_or(Error::Busy)?;
-        #[cfg(target_arch = "riscv64")]
         if receipt.page_fault().is_some() {
             return Err(Error::Busy);
         }
@@ -314,6 +313,3 @@ pub fn vacate(
         Ok(())
     })?
 }
-
-#[cfg(target_arch = "riscv64")]
-pub use super::fault::end_page_fault;

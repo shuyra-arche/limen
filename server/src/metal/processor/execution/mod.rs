@@ -1,16 +1,31 @@
 //! Actual control-flow transfer and machine execution descriptions.
 
-#[cfg(limen_target)]
-mod accounting;
+pub(super) mod accounting;
 #[cfg(limen_target)]
 pub(super) mod continuation;
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "only a native dispatcher produces Leave receipts for settlement"
+    )
+)]
+pub(super) mod departure;
 #[cfg(limen_target)]
 pub(super) mod dispatcher;
-#[cfg(limen_target)]
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "segment claims and entry require a native execution provider"
+    )
+)]
 pub(super) mod extension;
 #[cfg(limen_target)]
 pub(super) mod runtime;
 pub(crate) mod terminal;
+#[cfg(not(limen_target))]
+pub(super) mod unavailable;
 
 #[cfg(any(test, all(limen_target, target_arch = "aarch64")))]
 pub(in crate::metal) mod aarch64;

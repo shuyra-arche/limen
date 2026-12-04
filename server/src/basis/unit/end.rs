@@ -3,11 +3,8 @@ use limen_treaty::model::InternalAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
-    #[cfg(all(target_arch = "riscv64", limen_target))]
     Faulted(ExecutionFault),
-    Returned {
-        value: u64,
-    },
+    Returned { value: u64 },
     Cancelled,
 }
 
@@ -40,7 +37,6 @@ pub enum FaultReason {
     HandlerGone,
 }
 
-#[cfg(all(target_arch = "riscv64", limen_target))]
 impl ExecutionFault {
     /// The captured instruction and fault address belong to supervisor Work.
     /// They remain available to its trusted dispatcher in the machine report.

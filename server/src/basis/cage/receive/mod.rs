@@ -1,6 +1,5 @@
 //! Receipt identities, audiences and protected delivery.
 
-#[cfg(limen_target)]
 use super::{CageBindingRef, TurnAccess};
 use super::{CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State};
 
@@ -11,12 +10,9 @@ use crate::basis::copy::Bytes;
 pub use copy::CopyDelivery;
 pub use copy::CopyReceive;
 use copy::CopyTarget;
-#[cfg(limen_target)]
 use copy::PayloadPositions;
-#[cfg(limen_target)]
 pub use copy::PayloadResult;
 
-#[cfg(limen_target)]
 pub(crate) use delivery::{Delivery, InitialDelivery};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +54,6 @@ pub(super) enum Reservation {
     Grant(LocalHandle),
     Initial(InitialHandles),
     Bytes(CopyTarget),
-    #[cfg(limen_target)]
     Payload(PayloadPositions),
 }
 
@@ -68,7 +63,6 @@ impl Reservation {
             Self::Grant(_) => Shape::Grant,
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes(target) => Shape::Bytes(target),
-            #[cfg(limen_target)]
             Self::Payload(group) => Shape::Payload(group.target),
         }
     }
@@ -78,7 +72,6 @@ impl Reservation {
             Self::Grant(handle) => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
             Self::Bytes(_) => &[],
-            #[cfg(limen_target)]
             Self::Payload(group) => &group.handles,
         }
     }
@@ -87,13 +80,11 @@ impl Reservation {
 #[derive(Clone, Copy)]
 pub(super) enum Received {
     Grant(LocalHandle),
-    #[cfg(limen_target)]
     Initial(InitialHandles),
     Bytes {
         target: CopyTarget,
         bytes: Bytes,
     },
-    #[cfg(limen_target)]
     Payload {
         target: CopyTarget,
         result: PayloadResult,
@@ -104,10 +95,8 @@ impl Received {
     fn shape(self) -> Shape {
         match self {
             Self::Grant(_) => Shape::Grant,
-            #[cfg(limen_target)]
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes { target, .. } => Shape::Bytes(target),
-            #[cfg(limen_target)]
             Self::Payload { target, .. } => Shape::Payload(target),
         }
     }
@@ -118,7 +107,6 @@ enum Shape {
     Grant,
     Initial(usize),
     Bytes(CopyTarget),
-    #[cfg(limen_target)]
     Payload(CopyTarget),
 }
 
@@ -144,7 +132,6 @@ impl ReceiveState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Audience {
     Owner,
-    #[cfg(limen_target)]
     Binding(CageBindingRef),
 }
 
@@ -202,7 +189,6 @@ impl State {
         }
         // Make one abandoned obligation progress even when no separate
         // worker is running. The original receive table is the work index.
-        #[cfg(limen_target)]
         self.retire_abandoned_receive();
         let (slot, generation) = self
             .receive_positions()
@@ -235,7 +221,6 @@ impl State {
                     Reservation::Initial(InitialHandles { handles, count })
                 }
                 Shape::Bytes(target) => Reservation::Bytes(target),
-                #[cfg(limen_target)]
                 Shape::Payload(target) => Reservation::Payload(PayloadPositions {
                     target,
                     handles: [next()?, next()?],
@@ -349,7 +334,6 @@ impl State {
     /// The internal Unit audience has one exact binding and no reissue or
     /// delegation path. Its returned binding generation remains retired
     /// after reuse. Owner-held receipts have no automatic expiry proof.
-    #[cfg(limen_target)]
     pub(super) fn retire_abandoned_receive(&mut self) -> bool {
         let retired = self
             .resident
@@ -384,10 +368,8 @@ impl State {
     fn delivery_destination(&mut self, receive: LocalReceive) -> Result<Reservation, Error> {
         self.check_open()?;
         let receipt = self.receipt(receive)?;
-        #[cfg(limen_target)]
         let audience = receipt.audience;
         let handle = receipt.state.destination()?;
-        #[cfg(limen_target)]
         if matches!(audience, Audience::Binding(binding) if !self.has_binding(binding)) {
             return Err(Error::StaleBinding);
         }
@@ -409,7 +391,6 @@ impl CageRef {
     /// Advance at most one receive obligation whose exact internal binding
     /// permanently returned, while the Cage is open or shutting.
     /// An already published holding remains installed.
-    #[cfg(limen_target)]
     pub fn advance_receive_retirement(self) -> Result<bool, Error> {
         self.storage.state.acquire(|state| {
             self.check(state)?;
@@ -417,7 +398,6 @@ impl CageRef {
         })?
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn reserve_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -427,7 +407,6 @@ impl CageRef {
         state.reserve(self.id(), Audience::Binding(binding), Shape::Grant)
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn result_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -441,7 +420,6 @@ impl CageRef {
             .result(receive, Audience::Binding(binding))
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn cancel_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -455,7 +433,6 @@ impl CageRef {
             .cancel(receive, Audience::Binding(binding))
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn forget_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -519,7 +496,6 @@ impl CageReceipts {
                 Audience::Owner,
                 Shape::Initial(receive.count),
             )? {
-                #[cfg(limen_target)]
                 Some(Received::Initial(result)) => Ok(Some(result)),
                 None => Ok(None),
                 Some(_) => unreachable!("checked receive shape"),

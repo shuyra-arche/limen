@@ -11,7 +11,6 @@ use crate::{
     metal::{chrono::treaty::DurationBounds, processor::treaty::ProcessorId},
 };
 
-#[cfg(limen_target)]
 mod execution;
 mod period;
 mod schedule;

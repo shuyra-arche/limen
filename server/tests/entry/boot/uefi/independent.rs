@@ -310,7 +310,12 @@ pub(super) fn run(cpu: usize) {
     #[cfg(target_arch = "x86_64")]
     let slot = {
         let old = firmware(control);
-        unsafe { ContextSlot::with_firmware_branch(control, old, 0, effects) }
+        let native = unsafe {
+            limen_server::metal::memory::mmu::internal::usage::Control::with_firmware_branch(
+                control, old, 0,
+            )
+        };
+        ContextSlot::from_control(native, effects)
     };
     #[cfg(target_arch = "aarch64")]
     let slot = ContextSlot::new(control, effects);

@@ -23,7 +23,6 @@ enum TargetIdentity {
         slot: IdentitySlot,
         generation: Generation,
     },
-    #[cfg(limen_target)]
     SourceObservation {
         slot_address: usize,
         source_generation: core::num::NonZeroU64,
@@ -47,7 +46,6 @@ impl UseTarget {
         })
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn source_observation(
         slot_address: usize,
         source_generation: core::num::NonZeroU64,
@@ -96,7 +94,6 @@ pub(crate) struct PreparedUse {
 }
 
 impl PreparedUse {
-    #[cfg(limen_target)]
     pub(crate) fn branch_id(&self) -> super::BranchId {
         self.branch.id()
     }
@@ -113,7 +110,6 @@ impl PreparedUse {
 }
 
 impl Registration {
-    #[cfg(limen_target)]
     pub(crate) fn branch_id(self) -> super::BranchId {
         self.branch.id()
     }
@@ -126,7 +122,6 @@ impl Registration {
         self.branch.plan(plan);
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.branch.plan_chain(plan)
     }
@@ -298,7 +293,6 @@ impl Branch {
 }
 
 /// Progress of the branch's own revocation sweep.
-#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SweepProgress {
     Pending,
@@ -306,7 +300,6 @@ pub enum SweepProgress {
     Settled,
 }
 
-#[cfg(limen_target)]
 impl Sweep {
     /// Advance a bounded branch step. Accepted resource uses remain the
     /// responsibility of their registered owners.

@@ -12,9 +12,7 @@ use crate::{
         unit::{ExecutionMemory, KernelProfile, Origin, Queue, UnitId},
     },
     cross::{
-        execution::{
-            Current, Entry, Error, KernelBinding, UnitPool, current::start, with_unit_room,
-        },
+        execution::{Current, Entry, Error, KernelBinding, UnitPool, with_unit_room},
         mapping::internal::{Binding, ContextSlot, Custody},
     },
     metal::{
@@ -162,7 +160,7 @@ impl Current {
             let id = units.vacant()?;
             let binding = ordinary_binding(entry, Some(processor));
             units
-                .publish(id, binding, origin, start)
+                .publish(id, binding, origin)
                 .map_err(|(_, error)| error)?;
             Ok(id)
         })
@@ -389,7 +387,6 @@ fn create_unit(
 
 pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
     KernelBinding {
-        #[cfg(target_arch = "riscv64")]
         fault: None,
         entry,
         stoppable: false,
@@ -516,7 +513,7 @@ fn commit_binding(
     // target still rejects construction when that independent supply is full.
     let cage = space.map(|target| target.prepare_now(held)).transpose()?;
     let pool = held.access(&units.state).expect("Unit owner");
-    let reservation = match pool.check_origin(origin).and_then(|()| pool.reserve(start)) {
+    let reservation = match pool.check_origin(origin).and_then(|()| pool.reserve()) {
         Ok(reservation) => reservation,
         Err(error) => {
             if let Some(cage) = cage {

@@ -29,7 +29,7 @@ impl<const W: usize> CopyWaits<W> {
     pub(crate) fn identity(&self, queue: QueueId) -> SourceId {
         SourceId {
             address: queue.position,
-            generation: queue.generation.widen(),
+            generation: queue.generation.into(),
         }
     }
 

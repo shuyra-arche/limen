@@ -3,12 +3,12 @@
 mod capture;
 mod installation;
 pub(crate) use capture::{Capture, Handler};
-pub use capture::{Entry, Interrupt};
+pub use capture::{Entry, Interrupt, PageFault};
 pub use installation::{InstallError, RuntimeTrap};
 
-pub(in crate::metal::processor) use super::backend::runtime::request_return;
 #[cfg(target_arch = "riscv64")]
-pub use super::backend::runtime::{PageFault, PageFaultReport, Sources};
+pub use super::backend::runtime::Sources;
+pub(in crate::metal::processor) use super::backend::runtime::request_return;
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
 

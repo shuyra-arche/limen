@@ -9,7 +9,6 @@ pub(in crate::metal::memory::mmu) struct Branch<M: TableMaterial, F: TableFormat
     pub(in crate::metal::memory::mmu) index: usize,
     pub(in crate::metal::memory::mmu) child: &'static TableStore<M, F>,
     pub(in crate::metal::memory::mmu) id: TableId,
-    #[cfg(limen_target)]
     pub(in crate::metal::memory::mmu) detached: bool,
 }
 
@@ -25,7 +24,6 @@ impl<M: TableMaterial, F: TableFormat> TableBranch<M, F> {
 }
 
 impl<M: TableMaterial, F: TableFormat> State<M, F> {
-    #[cfg(limen_target)]
     pub(in crate::metal::memory::mmu) fn first_branch(&self) -> Option<Branch<M, F>> {
         self.branches.as_deref()?.iter().find_map(|slot| slot.0)
     }
@@ -71,7 +69,6 @@ impl<M: TableMaterial, F: TableFormat> State<M, F> {
         if actual.id != expected.id || !core::ptr::eq(actual.child, expected.child) {
             return Err(TableError::Scope);
         }
-        #[cfg(limen_target)]
         if actual.detached != expected.detached {
             return Err(TableError::Scope);
         }
@@ -146,7 +143,6 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             index,
             child,
             id: child_id,
-            #[cfg(limen_target)]
             detached: false,
         };
         self.with_branch(id, branch, mode, |held, parent_slot, child_slot| {

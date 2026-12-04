@@ -1,13 +1,11 @@
 //! Aligned 64-bit little-endian descriptors in the admitted 4 KiB formats.
 
 use core::mem::{MaybeUninit, size_of};
-#[cfg(limen_target)]
 use core::{mem::align_of, ptr::NonNull};
 
 pub(crate) const TABLE_ENTRIES: usize = 512;
 pub(crate) const PAGE_SHIFT: u32 = 12;
 pub(crate) const PAGE_BYTES: u64 = 1 << PAGE_SHIFT;
-#[cfg(limen_target)]
 pub(crate) const LEVEL_BITS: u32 = TABLE_ENTRIES.ilog2();
 
 pub(crate) type Descriptor = [MaybeUninit<u8>; size_of::<u64>()];
@@ -29,11 +27,9 @@ pub(crate) fn encode(entry: &mut Descriptor, value: u64) {
 
 /// An aligned native descriptor in the original retained table. This
 /// observation carries no right to edit or retire the table.
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(crate) struct LiveEntry(NonNull<u64>);
 
-#[cfg(limen_target)]
 impl LiveEntry {
     pub(crate) fn locate(bytes: NonNull<[MaybeUninit<u8>]>, index: usize) -> Option<Self> {
         if bytes.len() != PAGE_BYTES as usize || index >= TABLE_ENTRIES {

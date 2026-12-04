@@ -31,7 +31,6 @@ pub struct Occupancy {
 }
 
 impl Occupancy {
-    #[cfg(limen_target)]
     pub(crate) fn has_successor(self) -> bool {
         self.id.0.get() < u64::MAX
     }

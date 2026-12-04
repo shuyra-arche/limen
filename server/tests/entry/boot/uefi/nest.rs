@@ -497,13 +497,22 @@ fn never(_: &mut Current) -> u64 {
     panic!("cancelled dormant Unit ran");
 }
 
+/// A single, restartable supervisor load through the installed test mapping.
+#[unsafe(naked)]
+unsafe extern "win64" fn load_witness(_alias: usize) -> u64 {
+    core::arch::naked_asm!("mov rax, [rcx]", "ret")
+}
+
 fn continuation(current: &mut Current) -> u64 {
     let nest = execution().units.nest(current.id()).unwrap().unwrap();
     check_refs(nest, Phase::Shutting, 1);
     let alias = ALIAS.load(Ordering::Relaxed);
-    let witness: u64;
-    unsafe { asm!("mov {}, [{}]", out(reg) witness, in(reg) alias, options(nostack, readonly)) };
-    assert_eq!(witness, WITNESS.0[0]);
+    let pc = (load_witness as *const ()).addr();
+    assert_eq!(
+        unsafe { current.allow_page_fault_in(pc..pc + 1) },
+        Err(Error::Unsupported)
+    );
+    assert_eq!(unsafe { load_witness(alias) }, WITNESS.0[0]);
     let local = core::hint::black_box(42u64);
     let before = ptr::from_ref(&local).addr();
     current.yield_now().unwrap();
@@ -1092,6 +1101,7 @@ fn exercise_members(initial: &Initial) {
         || handoff::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
     assert_eq!(withdraw(), Err(Error::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
+    assert_eq!(execution.dispatchers.pending_page_fault(yielded), Ok(None));
     handoff::vacate(
         &execution.units,
         &execution.room,

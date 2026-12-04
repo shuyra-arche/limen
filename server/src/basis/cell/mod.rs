@@ -186,7 +186,6 @@ impl CellSlot {
         plan.insert(&self.0).expect("Cell storage");
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn locked<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> CellTurn<'a> {
         CellTurn {
             slot: self,
@@ -410,35 +409,28 @@ impl Cell {
 }
 
 pub(super) mod construction;
-#[cfg(limen_target)]
 pub(in crate::basis) use construction::InitializedCell;
 pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;
-#[cfg(limen_target)]
 pub use access::PhysicalGrant;
 pub use access::{AccessCursor, AccessDiscovery};
 pub use disposition::CellReturn;
-#[cfg(limen_target)]
 pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
 pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
 mod access;
 pub use access::AccessConsumer;
-#[cfg(limen_target)]
 pub(crate) use access::Audience;
 use access::Preparation;
-#[cfg(limen_target)]
 pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;
 pub use origin::CellOrigin;
 use origin::Construction;
-#[cfg(limen_target)]
 pub mod direct;
-#[cfg(limen_target)]
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 
 #[cfg(test)]

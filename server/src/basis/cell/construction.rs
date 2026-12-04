@@ -23,7 +23,6 @@ impl InitializedCell {
         Self(material, InitialAccess::ReadWrite)
     }
 
-    #[cfg(limen_target)]
     pub(in crate::basis) fn copied(
         mut material: MappedStorage<'static>,
         bytes: &[u8],
@@ -214,7 +213,6 @@ impl<'held> PreparedInitialCell<'held> {
         original.id()
     }
 
-    #[cfg(limen_target)]
     pub(in crate::basis) fn publish_snapshot(
         self,
         held: &mut TurnAccess<'held>,

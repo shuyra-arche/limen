@@ -1,9 +1,6 @@
 //! Logical publication and terminal decisions, independent of machine material.
 
-use super::End;
-#[cfg(any(limen_target, test))]
-use super::Error;
-#[cfg(any(limen_target, test))]
+use super::{End, Error};
 use crate::metal::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,7 +10,6 @@ pub enum Lifecycle {
     Ended(End),
 }
 
-#[cfg(any(limen_target, test))]
 pub(super) enum State<Binding> {
     Vacant(Option<Slot>),
     Reserved,
@@ -23,7 +19,6 @@ pub(super) enum State<Binding> {
     Ended(End),
 }
 
-#[cfg(any(limen_target, test))]
 impl<Binding> State<Binding> {
     pub(super) fn lifecycle(&self) -> Result<Lifecycle, Error> {
         match self {

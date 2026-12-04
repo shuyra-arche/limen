@@ -1,6 +1,6 @@
 //! One original prepared and measured occupancy, retaining its timing qualification.
 
-use super::{DurationBounds, LocalTiming, Sample};
+use super::{LocalTiming, MeterReceipt, Sample, receipt::Evidence};
 
 #[must_use]
 pub(crate) struct PreparedMeter<'clock, Occupancy> {
@@ -12,18 +12,6 @@ pub(crate) struct PreparedMeter<'clock, Occupancy> {
 pub(crate) struct Meter<'clock, Occupancy> {
     prepared: PreparedMeter<'clock, Occupancy>,
     start: Sample<'clock>,
-}
-
-#[must_use]
-pub(crate) struct MeterReceipt<Occupancy> {
-    occupancy: Occupancy,
-    evidence: Evidence,
-}
-
-enum Evidence {
-    Unused,
-    Measured(DurationBounds),
-    Uncertain,
 }
 
 impl<'clock, Occupancy: Copy> PreparedMeter<'clock, Occupancy> {
@@ -73,29 +61,6 @@ impl<'clock, Occupancy: Copy> Meter<'clock, Occupancy> {
         MeterReceipt {
             occupancy: self.prepared.occupancy,
             evidence,
-        }
-    }
-}
-
-impl<Occupancy: Copy> MeterReceipt<Occupancy> {
-    pub(crate) fn is_unused(&self) -> bool {
-        matches!(self.evidence, Evidence::Unused)
-    }
-
-    pub(crate) fn occupancy(&self) -> Occupancy {
-        self.occupancy
-    }
-
-    /// Observation may be repeated for settlement retries, without copying
-    /// or consuming the original retained receipt.
-    pub(crate) fn evidence(&self) -> Option<DurationBounds> {
-        match self.evidence {
-            Evidence::Unused => Some(DurationBounds {
-                minimum: core::time::Duration::ZERO,
-                maximum: core::time::Duration::ZERO,
-            }),
-            Evidence::Measured(bounds) => Some(bounds),
-            Evidence::Uncertain => None,
         }
     }
 }

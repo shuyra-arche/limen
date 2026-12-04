@@ -1,7 +1,7 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
 mod fault;
-pub use fault::PageFaultCause;
+pub use fault::{PageFaultCause, PageFaultReport, page_fault_supported};
 
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;
@@ -11,7 +11,6 @@ pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
-#[cfg(limen_target)]
 pub mod extension;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;
@@ -20,15 +19,23 @@ pub(in crate::metal::processor) mod protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod execution;
-#[cfg(limen_target)]
-pub(crate) use execution::DispatchIdentity;
-#[cfg(limen_target)]
-pub(crate) use execution::{
-    Continuation, Dispatcher, LeaveReceipt, LocalExecution, MeterExit, TimerRecovery,
-    cooperative_ready, cooperative_ready_in, current, stop_ready,
+pub(crate) use super::execution::accounting::MeterExit;
+pub use super::execution::departure::DispatchSet;
+pub(crate) use super::execution::departure::{DispatchIdentity, LeaveReceipt, TimerRecovery};
+#[cfg(not(limen_target))]
+pub use super::execution::unavailable::Interrupt;
+#[cfg(not(limen_target))]
+pub(crate) use super::execution::unavailable::{
+    Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
+    stop_ready,
 };
 #[cfg(limen_target)]
-pub use execution::{DispatchSet, Dispatchers, Preemption, RuntimeEntry};
+pub(crate) use execution::{
+    Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
+    stop_ready,
+};
+#[cfg(limen_target)]
+pub use execution::{Dispatchers, Preemption, RuntimeEntry};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DispatchError {
@@ -60,6 +67,11 @@ pub(crate) fn try_current_processor() -> Option<ProcessorId> {
     Some(executor_local::ordinary_local()?.identity())
 }
 
+#[cfg(not(limen_target))]
+pub(crate) fn try_current_processor() -> Option<ProcessorId> {
+    None
+}
+
 /// Protect a window of execution on the current verified CPU.
 #[cfg(any(limen_target, test))]
 pub(in crate::metal) fn protect() -> Option<Protection> {
@@ -73,24 +85,21 @@ pub(in crate::metal) fn protect() -> Option<Protection> {
 }
 
 /// Observe whether the current ordinary CPU has no outstanding protection.
-#[cfg(any(limen_target, test))]
 pub(crate) fn can_switch() -> bool {
     protect().is_some_and(|protection| protection.is_outer())
 }
 
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::Sources;
 #[cfg(limen_target)]
 pub(crate) use super::execution::runtime::{Capture, Handler};
 #[cfg(limen_target)]
-pub use super::execution::runtime::{Entry, InstallError, Interrupt, RuntimeTrap};
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-pub use super::execution::runtime::{PageFault, PageFaultReport, Sources};
+pub use super::execution::runtime::{Entry, InstallError, Interrupt, PageFault, RuntimeTrap};
 
 #[cfg(limen_target)]
 pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;
 
-pub use super::execution::terminal::Console;
-#[cfg(limen_target)]
-pub use super::execution::terminal::Terminal;
+pub use super::execution::terminal::{Console, Terminal};
 #[cfg(limen_target)]
 pub use super::executor::startup::minor::{Minor, StartError, Startup};
 

@@ -6,10 +6,7 @@ use super::super::counter::rate::{
     Rounding::{Ceil, Floor},
     duration, ticks,
 };
-#[cfg(any(limen_target, test))]
-use super::Deadline;
-#[cfg(any(limen_target, test))]
-use super::{Clock, Sample};
+use super::{Clock, Deadline, Sample};
 
 /// Bounds supplied by the trusted owner of the local timing profile.
 #[derive(Clone)]
@@ -44,6 +41,7 @@ pub struct DurationBounds {
 }
 
 impl TimingBounds {
+    #[cfg(any(limen_target, test))]
     fn valid(&self, nominal: NonZeroU64) -> bool {
         self.minimum_hertz <= nominal
             && nominal <= self.maximum_hertz
@@ -76,7 +74,6 @@ impl TimingBounds {
                 .is_some_and(|count| *count.start() >= opens && *count.end() < shuts)
     }
 
-    #[cfg(any(limen_target, test))]
     fn reached(&self, count: u64, deadline: u64) -> bool {
         self.valid.contains(&deadline)
             && self
@@ -123,7 +120,6 @@ impl TimingBounds {
             .is_some_and(|latest_entry| latest_entry < target)
     }
 
-    #[cfg(any(limen_target, test))]
     fn covers_start(
         &self,
         count: u64,
@@ -157,14 +153,12 @@ impl TimingBounds {
 }
 
 /// A local timing profile for the existing original Clock.
-#[cfg(any(limen_target, test))]
 #[must_use]
 pub struct LocalTiming<'clock> {
     clock: &'clock Clock,
     bounds: TimingBounds,
 }
 
-#[cfg(any(limen_target, test))]
 impl<'clock> LocalTiming<'clock> {
     /// Keep the exact clock and its immutable measurement bounds through a
     /// Meter's lifetime without retaining the dispatcher's attachment slot.
@@ -176,7 +170,6 @@ impl<'clock> LocalTiming<'clock> {
     }
 }
 
-#[cfg(limen_target)]
 impl<'clock> LocalTiming<'clock> {
     /// Admit a platform-supplied timing profile on this Clock's processor.
     ///
@@ -187,6 +180,7 @@ impl<'clock> LocalTiming<'clock> {
     /// nominal frequency in the native description alone does not prove
     /// these bounds. The original validity interval must not repeat after
     /// reset or wrap while this binding is in use.
+    #[cfg(limen_target)]
     pub unsafe fn admit(clock: &'clock Clock, bounds: TimingBounds) -> Option<Self> {
         unsafe { Self::admit_observed(clock, bounds, clock.sample()?) }
     }
@@ -196,7 +190,9 @@ impl<'clock> LocalTiming<'clock> {
         let sample = self.clock.sample()?;
         self.accepts(sample).then_some(sample)
     }
+}
 
+impl<'clock> LocalTiming<'clock> {
     pub fn in_window(
         &self,
         observed: Sample<'_>,
@@ -269,10 +265,7 @@ impl<'clock> LocalTiming<'clock> {
         self.bounds
             .covers_start(count, opens, planned, confirmed, start)
     }
-}
 
-#[cfg(any(limen_target, test))]
-impl<'clock> LocalTiming<'clock> {
     pub fn clock(&self) -> &'clock Clock {
         self.clock
     }
@@ -293,6 +286,7 @@ impl<'clock> LocalTiming<'clock> {
     ///
     /// # Safety
     /// The caller establishes the actual source's timing profile, as in admit.
+    #[cfg(any(limen_target, test))]
     pub(super) unsafe fn admit_observed(
         clock: &'clock Clock,
         bounds: TimingBounds,

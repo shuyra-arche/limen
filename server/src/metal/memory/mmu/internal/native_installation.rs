@@ -16,17 +16,19 @@ use limen_treaty::model::{InternalAddress, PhysicalAddress};
 pub(super) unsafe trait NativeInstallation {
     type Controls: Copy + Eq + core::fmt::Debug;
     type Profile: Copy + Eq + core::fmt::Debug;
+    #[cfg(limen_target)]
     type Preparation;
 
     fn check(processor: usize) -> Result<(), SwitchError>;
     fn profile(&self) -> Self::Profile;
     /// # Safety
     /// The caller has established the real native access and processor scope.
-    unsafe fn observe() -> Self::Controls;
+    unsafe fn observe() -> Result<Self::Controls, SwitchError>;
 
     fn physical_root(&self, controls: Self::Controls) -> Option<PhysicalAddress>;
     fn supports(&self, previous: Self::Controls, requested: Self::Controls) -> bool;
     /// Qualify a supplied native input without changing the original machine.
+    #[cfg(limen_target)]
     fn prepare(&self, previous: Self::Controls, input: Self::Preparation)
     -> Option<Self::Controls>;
     /// Qualify an owned table in the actual native format and retained scope.
@@ -44,15 +46,15 @@ pub(super) unsafe trait NativeInstallation {
 
     /// # Safety
     /// The original local owner has initialized the private table.
-    unsafe fn order_table();
+    unsafe fn order_table(&self);
     /// # Safety
     /// The caller retains the actual edited tree under its admitted context.
-    unsafe fn synchronize_tree();
+    unsafe fn synchronize_tree(&self);
     /// # Safety
     /// The caller retains the actual edited leaf and its admitted context.
-    unsafe fn synchronize_leaf(address: InternalAddress);
+    unsafe fn synchronize_leaf(&self, address: InternalAddress);
     /// # Safety
     /// The requester holds the local instruction scope and the image producer
     /// has published the underlying Normal RAM to the point of unification.
-    unsafe fn synchronize_instructions();
+    unsafe fn synchronize_instructions(&self);
 }

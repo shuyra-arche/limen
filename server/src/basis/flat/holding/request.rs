@@ -300,7 +300,6 @@ impl HoldingRequestId {
         })
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let slot = held
             .access(&self.request.0)
@@ -308,7 +307,6 @@ impl HoldingRequestId {
         self.receipt_at(slot).map(|receipt| receipt.is_some())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let slot = held
             .access(&self.request.0)
@@ -318,7 +316,6 @@ impl HoldingRequestId {
         Ok(())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
         let slot = held
             .access(&self.request.0)

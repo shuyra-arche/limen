@@ -142,9 +142,7 @@ impl CellOrigin {
         let id = access.id;
         *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
             slot,
-            #[cfg(limen_target)]
             source: self,
-            #[cfg(limen_target)]
             audience: request.audience,
             access,
         });
@@ -226,7 +224,6 @@ impl Default for CellOrigin {
     }
 }
 
-#[cfg(limen_target)]
 impl super::CellPermit {
     pub(in crate::basis) fn snapshot_window(mut self, range: ByteRange) -> Result<Self, Error> {
         if self.role != Role::Ordinary
@@ -251,7 +248,6 @@ impl super::CellPermit {
     }
 }
 
-#[cfg(limen_target)]
 impl CellOrigin {
     pub(in crate::basis) fn read_snapshot(
         &'static self,

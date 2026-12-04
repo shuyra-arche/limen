@@ -11,13 +11,6 @@ use super::treaty::counter::Register;
 
 pub(super) mod rate;
 
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(
-        dead_code,
-        reason = "only native or controlled observations admit a counter"
-    )
-)]
 pub(super) struct Counter {
     processor: ProcessorId,
     frequency: NonZeroU64,
@@ -38,13 +31,6 @@ enum Read {
     },
 }
 
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(
-        dead_code,
-        reason = "only native or controlled observations admit and read a counter"
-    )
-)]
 impl Counter {
     /// Bind the actual native register operation after its source admission.
     /// The source description need not be retained by the read operation.

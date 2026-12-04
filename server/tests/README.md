@@ -5,8 +5,9 @@ native harness. Owner-local assertions live under `tests/entry`, `tests/basis`
 and `tests/metal`. Private unit tests are declared by the production owner;
 public Metal Host contracts are discovered automatically through the standard
 `server/tests/metal/main.rs` integration root of `limen-server`. The Rust
-library crate uses the default Cargo-derived name `limen_server`. Other Host
-integration suites may have their own native roots when required. No artificial
+library crate uses the default Cargo-derived name `limen_server`. The public
+Basis suite in `server/tests/basis/main.rs` links the ordinary library and checks
+the processor protection required to observe a fault slot. No artificial
 Host Bench root is needed: the existing measurements use verification images,
 and ordinary Cargo test and bench discovery remains enabled.
 

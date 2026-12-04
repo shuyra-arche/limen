@@ -6,10 +6,7 @@ use crate::{
     metal::processor::treaty::{self, extension::Supply},
 };
 
-use super::{
-    Current, Entry, Error, KernelBinding, UnitPool, creation::immediate::publish_unit_with_space,
-    with_unit_room,
-};
+use super::{Entry, Error, KernelBinding, UnitPool, creation::immediate::publish_unit_with_space};
 
 /// Construct an ordinary Unit with one exclusive native
 /// component supply. The supply is returned on failure or settled End.
@@ -36,7 +33,6 @@ pub unsafe fn create_segment(
     publish_unit_with_space(
         units,
         KernelBinding {
-            #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
             stoppable: false,
@@ -52,7 +48,8 @@ pub unsafe fn create_segment(
     )
 }
 
-impl Current {
+#[cfg(limen_target)]
+impl super::Current {
     /// Execute the native segment supplied at this Unit's creation. The
     /// resident material remains owned by its exact Unit across Yield.
     ///
@@ -75,7 +72,7 @@ impl Current {
         {
             return Err(Error::Protection);
         }
-        let supply = with_unit_room(self.units, self.room, |units, room| {
+        let supply = super::with_unit_room(self.units, self.room, |units, room| {
             let (binding, _) = units.live(self.unit)?;
             match self.funded.map(|entry| entry.id) {
                 None => room.check_unfunded(occupancy)?,

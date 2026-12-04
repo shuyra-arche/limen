@@ -6,7 +6,7 @@ use crate::{
 };
 
 use super::{
-    Error, Origin, State, UnitId,
+    End, Error, KernelBinding, Origin, State, UnitId,
     record::{Pool, Record, Records, Reservation},
     stack::{StackLease, StackPool, Stacks},
 };
@@ -30,19 +30,24 @@ pub(crate) type Units<Binding> = Records<Binding, Resident, StackPool>;
 pub(crate) type UnitReservation = Reservation<Resident>;
 
 impl<Binding: 'static> Units<Binding> {
+    #[cfg_attr(
+        not(limen_target),
+        expect(
+            dead_code,
+            reason = "the kernel major establishes the resident stack and record supplies"
+        )
+    )]
     pub(crate) fn new<const N: usize>(
         stacks: &'static mut Stacks<N>,
         records: &'static mut [UnitRecord<Binding>],
+        start: extern "C" fn(*const ()) -> !,
     ) -> Self {
-        Self::initialize(StackPool::new(stacks), records)
+        Self::initialize(StackPool::new(stacks, start), records)
     }
 
-    pub(crate) fn reserve(
-        &mut self,
-        start: extern "C" fn(*const ()) -> !,
-    ) -> Result<UnitReservation, Error> {
+    pub(crate) fn reserve(&mut self) -> Result<UnitReservation, Error> {
         self.reserve_with(|supply| {
-            let stack = supply.claim(start).ok_or(Error::Capacity)?;
+            let stack = supply.claim().ok_or(Error::Capacity)?;
             Ok(Resident {
                 stack,
                 resume: None,
@@ -62,12 +67,11 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
         binding: Binding,
         origin: Origin,
-        start: extern "C" fn(*const ()) -> !,
     ) -> Result<(), (Binding, Error)> {
         if let Err(error) = self.check_origin(origin) {
             return Err((binding, error));
         }
-        let reservation = match self.reserve(start) {
+        let reservation = match self.reserve() {
             Ok(reservation) => reservation,
             Err(error) => return Err((binding, error)),
         };
@@ -76,20 +80,6 @@ impl<Binding: 'static> Units<Binding> {
         Ok(())
     }
 
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) fn ending_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
-        match &mut self.record(id)?.state {
-            State::Ending { binding, .. } => Ok(&mut binding.binding),
-            _ => Err(Error::NotEnding),
-        }
-    }
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) fn live_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
-        match &mut self.record(id)?.state {
-            State::Live(bound) => Ok(&mut bound.binding),
-            _ => Err(Error::NotLive),
-        }
-    }
     /// One preallocated reply word accompanies this Unit's exclusive stack.
     /// Only its own funded departure writes it, before that Unit can resume.
     pub(crate) fn funded_wait_reply(
@@ -174,5 +164,22 @@ impl<Binding: 'static> Units<Binding> {
         self.finish_with(id, |supply, material| unsafe {
             supply.release(material.stack);
         })
+    }
+}
+
+impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
+    /// A cancellation selected while this trusted cooperative entry still
+    /// owns its stack. Only its contracted cutpoint can make the real leave.
+    pub(crate) fn stopping_stack(
+        &mut self,
+        unit: UnitId,
+    ) -> Result<Option<&'static Continuation>, Error> {
+        match &self.record(unit)?.state {
+            State::Ending {
+                end: End::Cancelled,
+                binding,
+            } if binding.binding.stoppable => Ok(Some(binding.material.stack.context())),
+            _ => Ok(None),
+        }
     }
 }

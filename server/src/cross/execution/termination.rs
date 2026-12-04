@@ -10,7 +10,11 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{Error, UnitPool, establishment::settlement_nodes, with_unit_room};
+use super::{Error, UnitPool, with_unit_room};
+
+pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
+    2 + has_nest as usize + has_cage as usize
+}
 
 /// Select cancellation for a dormant Unit with an abandonable continuation.
 /// A retained continuation requires its own authorized Stop.
@@ -65,7 +69,6 @@ pub unsafe fn stop_ready_fixed(
 
 pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    #[cfg(target_arch = "riscv64")]
     super::fault::settle_ending(units, room, unit)?;
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {

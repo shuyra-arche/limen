@@ -13,21 +13,17 @@ use crate::metal::{
 
 use super::pend::{self, HoldingPosition};
 use binding::BindingPosition;
-#[cfg(limen_target)]
 pub(crate) use binding::CageBinding;
 pub(crate) use binding::CageBindingRef;
 pub use construction::CageTarget;
-#[cfg(limen_target)]
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
 pub use receive::CopyDelivery;
 pub use receive::CopyReceive;
-#[cfg(limen_target)]
 pub use receive::PayloadResult;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
-#[cfg(limen_target)]
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
@@ -90,7 +86,6 @@ const SUPPLIED_BINDINGS: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Vacant,
-    #[cfg(limen_target)]
     Preparing,
     Open,
     Shutting,
@@ -147,7 +142,6 @@ impl State {
             Phase::Open => Ok(()),
             Phase::Shutting => Err(Error::Shutting),
             Phase::Vacant => Err(Error::Gone),
-            #[cfg(limen_target)]
             Phase::Preparing => Err(Error::Gone),
         }
     }
@@ -283,7 +277,6 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
-    #[cfg(limen_target)]
     pub(crate) fn duplicate(&self) -> Self {
         Self(self.0)
     }

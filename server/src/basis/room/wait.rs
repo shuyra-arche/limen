@@ -84,7 +84,6 @@ impl RoomState {
     }
 
     /// Only Vacate publishes Waiting for this exact admission and machine leave.
-    #[cfg(limen_target)]
     pub(crate) fn observation_departed(&self, original: Occupancy, wait: TockId) -> bool {
         self.admission_slot(original.unit(), original.admission())
             .ok()
@@ -147,12 +146,10 @@ impl RoomState {
         Ok(())
     }
 
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
         self.ready_successor(original).is_some()
     }
 
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
     fn ready_successor(&self, original: Occupancy) -> Option<(usize, super::OccupancyId)> {
         let slot = self
             .admission_slot(original.unit, original.admission)
@@ -166,7 +163,6 @@ impl RoomState {
 
     /// A previously woken fault lost its eligibility before the next entry.
     /// Its same prepaid admission can return to Waiting with a fresh Tock.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(crate) fn rearm_after(
         &mut self,
         original: Occupancy,

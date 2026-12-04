@@ -31,6 +31,19 @@ if git grep --cached -nE \
     printf '%s\n' 'Basis must not depend on Cross or Entry.' >&2
     status=1
 fi
+# Register access and ISA selection belong to Metal, including fault capture.
+if git grep --cached -nE \
+    '\btarget_arch[[:space:]]*=|\b(aarch64|riscv64|x86_64)[[:space:]]*::|::[[:space:]]*(aarch64|riscv64|x86_64)\b' \
+    -- 'server/src/basis/*.rs' 'server/src/cross/*.rs' 'server/src/entry/hook/*.rs'; then
+    printf '%s\n' 'Basis, Cross and Entry hooks must use the Metal contract for ISA-specific behavior.' >&2
+    status=1
+fi
+if git grep --cached -nE \
+    'cfg[[:space:]]*\([[:space:]]*any[[:space:]]*\([[:space:]]*(limen_target[[:space:]]*,[[:space:]]*test|test[[:space:]]*,[[:space:]]*limen_target)\b' \
+    -- 'server/src/basis/*.rs' 'server/src/cross/*.rs'; then
+    printf '%s\n' 'Shared Basis and Cross behavior must also compile in the ordinary Host library.' >&2
+    status=1
+fi
 if git grep --cached -nE \
     '(::internal::|^[[:space:]]*internal::|\b(InternalFormat|LocalRoot|LocalTableError|SwitchError|CLAIM_WORDS|TABLE_ENTRIES|PAGE_BYTES|LiveEntry)\b|\bdescriptor::)' \
     -- 'server/src/metal/memory/mmu/table/*.rs' 'server/src/metal/memory/mmu/treaty/format.rs'; then

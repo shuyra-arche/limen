@@ -1,6 +1,6 @@
 //! Initial Unit rights delivered together to their exact, reserved Cage slots.
 
-use super::{KernelPool, UnitId, UnitPermit, UnitRights};
+use super::{Pool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
         cage::{self, CageOwner, INITIAL_LIMIT, InitialDelivery, InitialReceive},
@@ -271,10 +271,10 @@ impl UnitIssues {
 
     /// Reserve no resource: validate the exact vacant or prepared candidate's
     /// independent inspection quota before any founding receipt is published.
-    pub(crate) fn check_capacity<B: 'static>(
+    pub(crate) fn check_capacity<B: 'static, M: 'static, S>(
         &self,
         held: &mut TurnAccess<'_>,
-        pool: &KernelPool<B>,
+        pool: &Pool<B, M, S>,
         candidate: UnitId,
     ) -> Result<(), super::Error> {
         let required = self
@@ -288,10 +288,10 @@ impl UnitIssues {
             .check_initial_inspect(candidate, required)
     }
 
-    pub(crate) fn publish<B: 'static>(
+    pub(crate) fn publish<B: 'static, M: 'static, S>(
         &self,
         held: &mut TurnAccess<'_>,
-        pool: &KernelPool<B>,
+        pool: &Pool<B, M, S>,
         unit: UnitId,
     ) {
         for grant in self.grants.iter().flatten() {

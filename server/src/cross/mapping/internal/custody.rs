@@ -38,7 +38,6 @@ impl<'c, 's> Custody<'c, 's> {
     pub fn execution_binding(&self) -> Binding {
         Binding::new(self.binding(), self.payload.source)
     }
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn with_fault_usage<R>(
         &self,
         query: impl FnOnce(crate::basis::nest::ContextRef, &Usage<'_, '_, CellPage>) -> R,

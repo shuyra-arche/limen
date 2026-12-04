@@ -1,6 +1,5 @@
 //! Install a grant or the complete founding group under the original Turn.
 
-#[cfg(limen_target)]
 use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, Installation},
@@ -10,7 +9,6 @@ use crate::{
 use super::{
     CageOwner, CageRef, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
 };
-#[cfg(limen_target)]
 use super::{InitialHandles, InitialReceive, State};
 
 impl CageOwner {
@@ -32,7 +30,6 @@ impl CageOwner {
         })?
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn initial_delivery(
         &self,
         receive: InitialReceive,
@@ -98,7 +95,6 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn derive<Permit: Copy + Send>(
         self,
         held: &mut TurnAccess<'_>,
@@ -121,7 +117,6 @@ impl Delivery {
 
 /// A position in the exact group appointed for founding grants. The
 /// constructor preflights every position and owns the joint commit.
-#[cfg(limen_target)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct InitialDelivery {
     reference: CageRef,
@@ -129,7 +124,6 @@ pub(crate) struct InitialDelivery {
     index: usize,
 }
 
-#[cfg(limen_target)]
 impl InitialDelivery {
     pub(crate) fn receive(self) -> InitialReceive {
         self.receive

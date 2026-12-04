@@ -600,7 +600,8 @@ impl ContextSlot {
         Self::from_control(NativeControl::new(control), effects)
     }
 
-    fn from_control<const E: usize>(
+    /// Retain an admitted MMU control with its provider-specific preparation.
+    pub fn from_control<const E: usize>(
         control: NativeControl<CellPage>,
         effects: &'static mut Effects<E>,
     ) -> Self {
@@ -611,28 +612,6 @@ impl ContextSlot {
                 work: Work::with_effects(effects),
             }),
         }
-    }
-
-    /// Keep one supervisor firmware subtree resident during this CPU's use
-    /// of an independent owned tree. The target acquires and removes the
-    /// loan locally while its successor is inactive.
-    ///
-    /// # Safety
-    /// The pointer names the identity-mapped original CR3 page. Its
-    /// selected subtree and effective attributes preserve code, stacks,
-    /// exception entries and all working data through every installation.
-    /// The platform keeps it stable until the last withdrawal on this slot.
-    #[cfg(target_arch = "x86_64")]
-    pub unsafe fn with_firmware_branch<const E: usize>(
-        control: Control,
-        original: core::ptr::NonNull<u64>,
-        index: usize,
-        effects: &'static mut Effects<E>,
-    ) -> Self {
-        Self::from_control(
-            unsafe { NativeControl::with_firmware_branch(control, original, index) },
-            effects,
-        )
     }
 
     /// Receive an offered frozen tree into the resident slot. No native write
@@ -845,11 +824,10 @@ impl ContextSlot {
     }
 }
 
-#[cfg(feature = "verification")]
+#[cfg(all(feature = "verification", limen_target))]
 #[path = "../../../../tests/basis/nest/installation.rs"]
 pub(crate) mod verification;
 
-#[cfg(target_arch = "riscv64")]
 impl ContextSlot {
     pub(crate) fn with_fault_usage(
         &self,

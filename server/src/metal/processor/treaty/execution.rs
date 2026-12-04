@@ -6,15 +6,10 @@ use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
 pub(crate) use crate::metal::processor::execution::{
     continuation::Continuation,
-    dispatcher::{
-        DispatchIdentity, Dispatcher, LeaveReceipt, LocalExecution, MeterExit, TimerRecovery,
-        cooperative_ready, cooperative_ready_in,
-    },
+    dispatcher::{Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in},
 };
 
-pub use crate::metal::processor::execution::dispatcher::{
-    DispatchSet, Dispatchers, Preemption, RuntimeEntry,
-};
+pub use crate::metal::processor::execution::dispatcher::{Dispatchers, Preemption, RuntimeEntry};
 
 use super::{Interrupt, ProcessorId};
 

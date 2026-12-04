@@ -10,10 +10,11 @@ enum Position<M: TableMaterial> {
     Bound(Usage<'static, 'static, M>),
 }
 
-pub(crate) struct Control<M: TableMaterial> {
+/// The original processor-local MMU control retained across tree handoffs.
+pub struct Control<M: TableMaterial> {
     // Taken only while transferring the two original linear owners by value.
     position: Option<Position<M>>,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     firmware: Option<(core::ptr::NonNull<u64>, usize)>,
 }
 
@@ -21,15 +22,20 @@ impl<M: TableMaterial> Control<M> {
     pub(crate) fn new(control: &'static mut LocalContext<'static>) -> Self {
         Self {
             position: Some(Position::Unbound(control, None)),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(limen_target, target_arch = "x86_64"))]
             firmware: None,
         }
     }
 
-    /// The caller retains this live original CR3 mapping and its supervisor
-    /// subtree for every use of the control, including unconfirmed switches.
-    #[cfg(target_arch = "x86_64")]
-    pub(crate) unsafe fn with_firmware_branch(
+    /// Retain a supervisor firmware subtree across installations of an owned tree.
+    ///
+    /// # Safety
+    /// The page is the identity-mapped original CR3 page. The selected subtree
+    /// and its effective attributes keep code, stacks, exception handlers and
+    /// working data accessible through every switch. The platform keeps them
+    /// stable until the final withdrawal, including any unconfirmed switch.
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    pub unsafe fn with_firmware_branch(
         control: &'static mut LocalContext<'static>,
         page: core::ptr::NonNull<u64>,
         index: usize,
@@ -88,7 +94,7 @@ impl<M: TableMaterial> Control<M> {
                 self.position = Some(Position::Binding(control, tree));
             }
             Position::Bound(root) => match root.stage {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(limen_target, target_arch = "x86_64"))]
                 Stage::AwaitingPredecessor => {
                     root.stage = if open {
                         Stage::BorrowingPredecessor
@@ -131,7 +137,7 @@ impl<M: TableMaterial> Control<M> {
                     unreachable!("claimed processor tree")
                 };
                 self.position = Some(match unsafe { tree.bind_control(control, mode) } {
-                    #[cfg(target_arch = "x86_64")]
+                    #[cfg(all(limen_target, target_arch = "x86_64"))]
                     Ok(mut root) if self.firmware.is_some() => {
                         root.stage = Stage::AwaitingPredecessor;
                         Position::Bound(root)
@@ -144,7 +150,7 @@ impl<M: TableMaterial> Control<M> {
                 });
             }
             Position::Bound(root) => match root.stage {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(limen_target, target_arch = "x86_64"))]
                 Stage::BorrowingPredecessor => {
                     let (page, index) = self.firmware.expect("original firmware branch");
                     unsafe { root.borrow_predecessor(page, index, mode) }?;
@@ -155,7 +161,7 @@ impl<M: TableMaterial> Control<M> {
                 Stage::Installed => (),
                 Stage::Restoring => unsafe { root.restore() }?,
                 Stage::Prepared | Stage::Restored => {
-                    #[cfg(target_arch = "x86_64")]
+                    #[cfg(all(limen_target, target_arch = "x86_64"))]
                     if self.firmware.is_some() {
                         root.release_predecessor(mode)?;
                     }

@@ -2,19 +2,15 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageOwner, CageRef, LocalHandle},
+        cage::{self, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
         pend::{self, HoldingAccess},
+        unit,
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-#[cfg(limen_target)]
 use super::execution::{Current, UnitPool};
-#[cfg(limen_target)]
-use crate::basis::{
-    cage::{CageBinding, Cancel, LocalReceive},
-    unit::{self, UnitId},
-};
+use crate::basis::{cage::CageBinding, unit::UnitId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
@@ -22,7 +18,6 @@ pub enum SourceError {
     Acquire(TurnAcquireError),
     Cage(cage::Error),
     Pend(pend::Error),
-    #[cfg(limen_target)]
     Unit(unit::Error),
 }
 
@@ -44,7 +39,6 @@ impl From<pend::Error> for SourceError {
     }
 }
 
-#[cfg(limen_target)]
 impl From<unit::Error> for SourceError {
     fn from(error: unit::Error) -> Self {
         Self::Unit(error)
@@ -59,7 +53,6 @@ pub struct CageSource<'current>(Origin<'current>);
 #[derive(Clone, Copy)]
 enum Origin<'current> {
     Owner(&'current CageOwner),
-    #[cfg(limen_target)]
     Bound {
         current: &'current Current,
         reference: CageRef,
@@ -67,7 +60,6 @@ enum Origin<'current> {
 }
 
 impl<'owner> CageSource<'owner> {
-    #[cfg(limen_target)]
     pub(super) fn from_current(current: &'owner Current, reference: CageRef) -> Self {
         Self(Origin::Bound { current, reference })
     }
@@ -81,23 +73,20 @@ impl CageSource<'_> {
     fn reference(self) -> CageRef {
         match self.0 {
             Origin::Owner(owner) => owner.reference(),
-            #[cfg(limen_target)]
             Origin::Bound { reference, .. } => reference,
         }
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference().plan(plan);
-        #[cfg(limen_target)]
         if let Origin::Bound { current, .. } = self.0 {
             let _ = plan.insert(&current.source_unit().0.state);
         }
     }
 
-    fn origin(self, _held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, SourceError> {
+    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, SourceError> {
         match self.0 {
             Origin::Owner(_) => Ok(None),
-            #[cfg(limen_target)]
             Origin::Bound { current, reference } => {
                 // The original dispatcher issues Leave only after this stack gives
                 // up its occupancy. Reacquire that machine evidence before checking
@@ -106,7 +95,7 @@ impl CageSource<'_> {
                     return Err(SourceError::Protection);
                 }
                 let (units, unit) = current.source_unit();
-                let space = live_binding(_held, units, unit)?;
+                let space = live_binding(held, units, unit)?;
                 if space.reference() != reference {
                     return Err(cage::Error::StaleBinding.into());
                 }
@@ -125,7 +114,6 @@ impl CageSource<'_> {
         plan.acquire(TurnMode::Fast, |held| {
             let origin = self.origin(held)?;
             let holding = self.reference().holding(held, handle, origin)?;
-            #[cfg(limen_target)]
             let unit = if let Origin::Bound { current, .. } = self.0 {
                 let (units, unit) = current.source_unit();
                 Some(BoundUnit {
@@ -141,7 +129,6 @@ impl CageSource<'_> {
                 CapturedCageSource {
                     reference: self.reference(),
                     handle,
-                    #[cfg(limen_target)]
                     unit,
                 },
             ))
@@ -163,7 +150,6 @@ impl CageSource<'_> {
 
     /// Reserve for this exact Unit binding alone. A copied receive token
     /// confers no observation authority on another binding or the owner.
-    #[cfg(limen_target)]
     pub fn reserve_receive(self) -> Result<LocalReceive, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -174,7 +160,6 @@ impl CageSource<'_> {
         })?
     }
 
-    #[cfg(limen_target)]
     pub fn receive_result(self, receive: LocalReceive) -> Result<Option<LocalHandle>, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -185,7 +170,6 @@ impl CageSource<'_> {
         })?
     }
 
-    #[cfg(limen_target)]
     pub fn cancel_receive(self, receive: LocalReceive) -> Result<Cancel, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -196,7 +180,6 @@ impl CageSource<'_> {
         })?
     }
 
-    #[cfg(limen_target)]
     pub fn forget_receive(self, receive: LocalReceive) -> Result<(), SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -208,7 +191,6 @@ impl CageSource<'_> {
     }
 }
 
-#[cfg(limen_target)]
 fn live_binding<'a>(
     held: &'a mut TurnAccess<'_>,
     units: &'static UnitPool,
@@ -222,7 +204,6 @@ fn live_binding<'a>(
         .ok_or(SourceError::Cage(cage::Error::StaleBinding))
 }
 
-#[cfg(limen_target)]
 struct BoundUnit {
     units: &'static UnitPool,
     unit: UnitId,
@@ -234,14 +215,12 @@ struct BoundUnit {
 pub(crate) struct CapturedCageSource {
     reference: CageRef,
     handle: LocalHandle,
-    #[cfg(limen_target)]
     unit: Option<BoundUnit>,
 }
 
 impl CapturedCageSource {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
-        #[cfg(limen_target)]
         if let Some(unit) = &self.unit {
             let _ = plan.insert(&unit.units.state);
         }
@@ -252,7 +231,6 @@ impl CapturedCageSource {
         held: &mut TurnAccess<'_>,
         original: HoldingAccess<Permit>,
     ) -> Result<(), SourceError> {
-        #[cfg(limen_target)]
         let origin = if let Some(unit) = &self.unit {
             let binding = live_binding(held, unit.units, unit.unit)?.proof();
             if binding != unit.binding {
@@ -262,8 +240,6 @@ impl CapturedCageSource {
         } else {
             None
         };
-        #[cfg(not(limen_target))]
-        let origin = None;
         if self.reference.holding(held, self.handle, origin)? != original {
             return Err(cage::Error::StaleHandle.into());
         }

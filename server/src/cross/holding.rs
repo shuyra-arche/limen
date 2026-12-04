@@ -51,7 +51,6 @@ pub(crate) struct Admission<Permit: 'static> {
 }
 
 impl<Permit: Copy> Admission<Permit> {
-    #[cfg(limen_target)]
     /// Locate the candidate resource for planning. Final admission uses
     /// `holding` to revalidate the original bound Cage under the same Turn.
     pub(super) fn candidate(&self) -> HoldingAccess<Permit> {

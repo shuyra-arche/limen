@@ -44,7 +44,6 @@ pub enum MaintenancePhase {
 
 /// The original Cell's physical maintenance round and visibility boundary.
 /// The boundary is initial quiescence or quiescence after one exact access.
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub struct MaintenanceObservation {
     slot: &'static CellSlot,
@@ -52,17 +51,14 @@ pub struct MaintenanceObservation {
     after: Option<AccessId>,
 }
 
-#[cfg(limen_target)]
 impl PartialEq for MaintenanceObservation {
     fn eq(&self, other: &Self) -> bool {
         self.round == other.round && self.after == other.after
     }
 }
 
-#[cfg(limen_target)]
 impl Eq for MaintenanceObservation {}
 
-#[cfg(limen_target)]
 impl MaintenanceObservation {
     pub(crate) fn plan(self, plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>) {
         self.slot.plan(plan);
@@ -262,7 +258,6 @@ impl CellRef {
         self.slot.maintained(held, id)
     }
 
-    #[cfg(limen_target)]
     pub(in crate::basis) fn quiescence_observation(
         self,
         held: &mut TurnAccess<'_>,

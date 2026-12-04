@@ -189,3 +189,101 @@ pub(crate) fn room_units<const N: usize>() -> (Pool<(), (), ()>, [UnitId; N]) {
     });
     (Pool::new(units, KernelProfile::Direct), ids)
 }
+
+#[test]
+fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
+    use crate::basis::unit::{ExecutionCause, ExecutionFault, FaultReason};
+
+    let (mut units, _) = records::<1>();
+    let preparation = reserve(&mut units).unwrap();
+    let unit = units.commit_reserved(preparation, 9, Origin::default());
+    let fault = ExecutionFault::kernel_page(FaultReason::NoRecoveryPath);
+    assert_eq!(fault.instruction, None);
+    assert_eq!(fault.cause, ExecutionCause::Page);
+    assert_eq!(units.ending_binding_mut(unit), Err(Error::NotEnding));
+    *units.live_binding_mut(unit).unwrap() = 12;
+    units.begin_end(unit, End::Faulted(fault)).unwrap();
+    assert_eq!(units.live_binding_mut(unit), Err(Error::NotLive));
+    assert_eq!(units.ending_binding_mut(unit).map(|b| *b), Ok(12));
+    assert_eq!(units.begin_end(unit, End::Cancelled), Err(Error::NotLive));
+    assert_eq!(
+        units.finish_with(unit, |supply, material| *supply = Some(material)),
+        Ok(Some(12))
+    );
+    assert_eq!(units.ending_binding_mut(unit), Err(Error::NotEnding));
+    assert_eq!(units.reap(unit), Ok(End::Faulted(fault)));
+}
+
+#[test]
+fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
+    use crate::{
+        basis::{
+            pend::{self, DirectSlot},
+            unit::{ExecutionFault, FaultReason, UnitRights},
+        },
+        cross::{
+            cage::SourceError,
+            execution::{self, Inspection, ObservedEnd, inspect_with_permit},
+        },
+        metal::sync::treaty::TurnMode::Slow,
+    };
+
+    let (mut records, _) = records::<1>();
+    let reservation = reserve(&mut records).unwrap();
+    let unit = records.commit_reserved(reservation, 9, Origin::default());
+    let units = Pool::new(records, KernelProfile::Direct);
+    let (inspect, revoker) = units
+        .issue_permit(
+            unit,
+            UnitRights::INSPECT,
+            Box::leak(Box::new(DirectSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    let (stop, _) = units
+        .issue_permit(
+            unit,
+            UnitRights::STOP,
+            Box::leak(Box::new(DirectSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    assert_eq!(
+        inspect_with_permit(&units, stop, Slow),
+        Err(execution::Error::Denied)
+    );
+    assert_eq!(
+        inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Live)
+    );
+    let fault = ExecutionFault::kernel_page(FaultReason::TimedOut);
+    units
+        .state
+        .acquire(|records| records.begin_end(unit, End::Faulted(fault)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ending)
+    );
+    units
+        .state
+        .acquire(|records| {
+            records.finish_with(unit, |supply, material| {
+                assert!(supply.replace(material).is_none())
+            })
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Faulted(fault)))
+    );
+    revoker.revoke().unwrap();
+    assert_eq!(
+        inspect_with_permit(&units, inspect, Slow),
+        Err(execution::Error::Source(SourceError::Pend(
+            pend::Error::Revoked
+        )))
+    );
+}

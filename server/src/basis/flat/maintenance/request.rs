@@ -372,20 +372,17 @@ impl MaintenanceRequestId {
         })?
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let request = self.original(held).map_err(|_| Error::Gone)?;
         Ok(matches!(request.phase, Phase::Done(_)))
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let request = self.original(held).map_err(|_| Error::Gone)?;
         request.observers = request.observers.checked_add(1).ok_or(Error::Capacity)?;
         Ok(())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
         let request = held
             .access(&self.request.0)

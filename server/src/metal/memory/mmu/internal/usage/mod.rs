@@ -19,7 +19,7 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 mod control;
 mod edit;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 mod firmware_branch;
 mod path;
 mod peer;
@@ -27,7 +27,7 @@ mod prune;
 mod retained;
 mod supply;
 
-pub(crate) use control::Control;
+pub use control::Control;
 pub use edit::{Translation, TranslationPhase};
 pub use peer::{Peer, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
@@ -36,9 +36,9 @@ type Exposure = table::Exposure<Option<BorrowedBranch>>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     AwaitingPredecessor,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     BorrowingPredecessor,
     Prepared,
     Installing,
@@ -96,7 +96,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// until the successor has been withdrawn and the borrow detached.
     /// No software edits those descriptors; native A/D updates are allowed.
     /// Other original roots and CPUs retain their own independent obligations.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     pub unsafe fn prepare_shared(
         table: &'static TableStore<M>,
         id: TableId,

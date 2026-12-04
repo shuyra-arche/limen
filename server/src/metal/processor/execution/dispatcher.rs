@@ -8,7 +8,6 @@ use core::{
 };
 
 use crate::metal::{
-    chrono::treaty::Sample,
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
@@ -21,11 +20,11 @@ use crate::metal::{
     },
 };
 
-pub(crate) use super::accounting::MeterExit;
 use super::{
     accounting::Accounting,
     backend::{continuation::Saved, cooperative},
     continuation::Continuation,
+    departure::{Departure, DispatchSet, LeaveReceipt, TimerRecovery},
 };
 
 /// Result of offering an accepted native reminder to ordinary execution.
@@ -43,26 +42,6 @@ pub enum Preemption<'frame> {
 /// Resident storage for the machine records, supplied by the trusted image.
 pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
     records: [Dispatcher<Occupancy>; CAPACITY],
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct DispatchIdentity(usize);
-
-impl DispatchIdentity {
-    pub(crate) fn of<Occupancy>(records: &[Dispatcher<Occupancy>]) -> Self {
-        Self(records.as_ptr().addr())
-    }
-}
-
-/// The original machine records, bound once from resident storage.
-pub struct DispatchSet<Occupancy: 'static> {
-    pub(crate) records: &'static [Dispatcher<Occupancy>],
-}
-
-impl<Occupancy: 'static> DispatchSet<Occupancy> {
-    pub(crate) fn identity(&self) -> DispatchIdentity {
-        DispatchIdentity::of(self.records)
-    }
 }
 
 impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
@@ -131,16 +110,6 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
-    pub(crate) fn current_dispatcher(
-        &self,
-    ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), DispatchError> {
-        let dispatcher = self.resident_dispatcher()?;
-        if !cooperative_ready() {
-            return Err(DispatchError::Unsupported);
-        }
-        Ok(dispatcher)
-    }
-
     /// Check the actual resident stack before looking for a Nest-bound Unit.
     /// Its native execution profile is qualified against the selected Unit.
     pub(crate) fn resident_dispatcher(
@@ -228,7 +197,6 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
 
     /// Park the faulting instruction only inside the original Unit's
     /// explicitly recoverable span. The report becomes visible on Leave.
-    #[cfg(target_arch = "riscv64")]
     pub fn retain_page_fault(
         &self,
         fault: crate::metal::processor::treaty::PageFault<'_>,
@@ -255,19 +223,6 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .stop
             .set(Stop::Returning(Departure::PageFault(report)));
         Ok(occupancy)
-    }
-
-    /// Read the original synchronous failure only after actual machine departure.
-    #[cfg(target_arch = "riscv64")]
-    pub fn pending_page_fault(
-        &self,
-        occupancy: Occupancy,
-    ) -> Result<Option<crate::metal::processor::treaty::PageFaultReport>, DispatchError> {
-        let (_, local) = self.resident_dispatcher()?;
-        Ok(local
-            .stopped()
-            .filter(|r| r.occupancy() == occupancy)
-            .and_then(|r| r.page_fault()))
     }
 
     /// Consume an actual RV64 software interrupt to leave the exact running
@@ -360,22 +315,6 @@ pub(crate) fn cooperative_ready_in(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct LeaveReceipt<Occupancy> {
-    occupancy: Occupancy,
-    departure: Departure,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Departure {
-    #[cfg(target_arch = "riscv64")]
-    PageFault(crate::metal::processor::treaty::PageFaultReport),
-    Cooperative,
-    Discarded,
-    Suspended,
-    Unused,
-}
-
-#[derive(Clone, Copy)]
 enum State<Occupancy> {
     Idle,
     Running(Occupancy),
@@ -390,13 +329,6 @@ const DISPATCH_BYTES: usize = 64 * 1024;
 #[cfg(not(target_arch = "riscv64"))]
 const DISPATCH_BYTES: usize = 32 * 1024;
 
-/// Which timer request may select a full-frame return for this occupancy.
-#[derive(Clone, Copy)]
-pub(crate) enum TimerRecovery {
-    Targeted(&'static Continuation),
-    SchedulingTick(&'static Continuation),
-}
-
 impl TimerRecovery {
     fn continuation(self) -> &'static Continuation {
         match self {
@@ -408,7 +340,6 @@ impl TimerRecovery {
 #[derive(Clone, Copy)]
 enum Stop {
     Closed,
-    #[cfg(target_arch = "riscv64")]
     FaultWindow {
         start: usize,
         end: usize,
@@ -486,77 +417,9 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
     unsafe { Saved::start_stack(records[slot].stack.top(), entry, argument) }
 }
 
-impl<Occupancy> LeaveReceipt<Occupancy> {
-    pub(crate) fn occupancy(self) -> Occupancy {
-        self.occupancy
-    }
-
-    pub(crate) fn discarded(self) -> bool {
-        self.departure == Departure::Discarded
-    }
-
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) fn page_fault(self) -> Option<crate::metal::processor::treaty::PageFaultReport> {
-        match self.departure {
-            Departure::PageFault(report) => Some(report),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn suspended(self) -> bool {
-        self.departure == Departure::Suspended
-    }
-
-    pub(crate) fn unused(self) -> bool {
-        self.departure == Departure::Unused
-    }
-}
-
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) fn accounting(&self) -> &Accounting<Occupancy> {
         &self.record.accounting
-    }
-
-    /// Delivery stays masked from the start decision to native entry or cancellation.
-    pub(crate) unsafe fn start_meter(
-        &self,
-        occupancy: Occupancy,
-        context: &'static Continuation,
-        sample: Option<Sample<'static>>,
-    ) -> bool {
-        match self.accounting().start(occupancy, context, sample) {
-            Ok(()) => true,
-            Err(prepared) => {
-                unsafe { self.cancel_unstarted(occupancy) };
-                self.accounting().cancel(prepared);
-                false
-            }
-        }
-    }
-
-    pub(crate) fn record_metered_exit(
-        &self,
-        occupancy: Occupancy,
-        result: MeterExit,
-    ) -> Option<&'static Continuation> {
-        if self.running() != Some(occupancy) {
-            return None;
-        }
-        self.accounting().record_return(occupancy, result)
-    }
-
-    pub(crate) fn close_meter(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
-        assert!(
-            self.stopped()
-                .is_some_and(|leave| leave.occupancy() == occupancy)
-        );
-        self.accounting().close(occupancy, sample);
-    }
-
-    /// The same Turn has settled the original Room charge and departure.
-    pub(crate) fn settle_meter(&self, receipt: LeaveReceipt<Occupancy>) {
-        self.accounting().acknowledge(receipt.occupancy());
-        self.settle(receipt);
     }
 
     pub(crate) fn on_stack(&self, range: core::ops::Range<usize>) -> bool {
@@ -675,7 +538,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 
     /// Qualify the retained integer frame at its exact faulting PC under the
     /// original installed translation controls on this dispatcher.
-    #[cfg(target_arch = "riscv64")]
     pub(crate) unsafe fn permits_fault_resume(
         &self,
         continuation: &Continuation,
@@ -688,8 +550,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         };
         self.on_dispatcher_stack()
             && cooperative_ready_in(Some(native))
-            && crate::metal::memory::mmu::internal::riscv64::context::Context::current()
-                .is_some_and(|root| root.bits() == report.satp)
+            && report.matches_context(native)
             && local::ordinary_local()
                 .is_some_and(|p| p.identity() == report.processor && p.runtime().is_some())
             && matches!(self.record.state.get(), State::Idle)
@@ -702,7 +563,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 
     /// The Room and original recovery owners have admitted this saved frame
     /// and the dispatcher exclusively owns its new occupancy.
-    #[cfg(target_arch = "riscv64")]
     pub(crate) unsafe fn resume_page_fault(
         &self,
         occupancy: Occupancy,
@@ -772,17 +632,13 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
-    pub(crate) fn arm_meter(&self, occupancy: Occupancy) {
-        self.record.accounting.arm(occupancy);
-    }
-
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn allow_page_fault_in(
         &self,
         span: Range<usize>,
         continuation: &'static Continuation,
     ) -> bool {
-        if span.is_empty()
+        if !crate::metal::processor::treaty::page_fault_supported()
+            || span.is_empty()
             || !matches!(self.record.stop.get(), Stop::Closed)
             || local::ordinary_local().and_then(|e| e.runtime()).is_none()
         {

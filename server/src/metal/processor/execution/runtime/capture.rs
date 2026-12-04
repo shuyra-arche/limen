@@ -2,7 +2,10 @@
 
 use core::marker::PhantomData;
 
-use crate::metal::processor::treaty::ProcessorId;
+use crate::metal::processor::{
+    execution::{backend::continuation::Frame, continuation::Continuation, runtime::Return},
+    treaty::{PageFaultReport, ProcessorId, execution::NativeFrame},
+};
 
 use super::super::backend::runtime::Native;
 
@@ -33,11 +36,44 @@ impl<'frame> Interrupt<'frame> {
     }
 }
 
+/// A native synchronous fault borrowing its original frame and return slot.
+#[must_use]
+pub struct PageFault<'frame> {
+    pub(in crate::metal::processor::execution) report: PageFaultReport,
+    pub(in crate::metal::processor::execution) frame: &'frame mut Frame,
+    pub(in crate::metal::processor::execution) returning: &'frame mut Option<Return>,
+    pub(in crate::metal::processor::execution) local: PhantomData<*mut ()>,
+}
+
+impl PageFault<'_> {
+    pub fn report(&self) -> PageFaultReport {
+        self.report
+    }
+
+    pub(in crate::metal::processor::execution) fn retain(
+        self,
+        span: core::ops::Range<usize>,
+        dispatcher: &'static Continuation,
+        continuation: &'static Continuation,
+    ) -> bool {
+        if !self.frame.valid_for(&span) || self.returning.is_some() {
+            return false;
+        }
+        *self.returning = Some(Return::new(dispatcher, Some(continuation)));
+        true
+    }
+}
+
 /// A captured native event borrowing this layer of the admitted local entry.
 pub(crate) enum Capture<'frame> {
     Interrupt(Interrupt<'frame>),
-    #[cfg(target_arch = "riscv64")]
-    PageFault(super::PageFault<'frame>),
+    PageFault(PageFault<'frame>),
+}
+
+impl<'frame> From<PageFault<'frame>> for Capture<'frame> {
+    fn from(fault: PageFault<'frame>) -> Self {
+        Self::PageFault(fault)
+    }
 }
 
 pub(crate) trait Handler: Sync {

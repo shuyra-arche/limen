@@ -1,14 +1,12 @@
 //! Kernel placement policy and the bindings retained through execution.
 
-#[cfg(target_arch = "riscv64")]
-use super::fault;
-use super::{End, Error, KernelPool, Queue, State, UnitId, Units};
+use super::{Error, Pool, Queue, UnitId, fault};
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
     },
-    metal::processor::treaty::{Continuation, ProcessorId, extension::Lease},
+    metal::processor::treaty::{ProcessorId, extension::Lease},
 };
 
 /// One admitted execution environment. Direct execution relies on the trusted
@@ -47,7 +45,6 @@ impl<Native: Copy> ExecutionMemory<Native> {
 
 /// Trusted entry and actual execution binding retained by one Unit.
 pub struct KernelBinding<Entry, Native> {
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
@@ -59,7 +56,9 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) extension: Option<Lease>,
 }
 
-impl<Entry: 'static, Native: 'static> KernelPool<KernelBinding<Entry, Native>> {
+impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
+    Pool<KernelBinding<Entry, Native>, Material, Supply>
+{
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
         Ok(self.context(unit)?.map(ContextId::nest))
@@ -81,22 +80,5 @@ impl<Entry: 'static, Native: 'static> KernelPool<KernelBinding<Entry, Native>> {
                 .binding(unit)?
                 .and_then(|binding| binding.cage.as_ref().map(CageBinding::reference)))
         })?
-    }
-}
-
-impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
-    /// A cancellation selected while this trusted cooperative entry still
-    /// owns its stack. Only its contracted cutpoint can make the real leave.
-    pub(crate) fn stopping_stack(
-        &mut self,
-        unit: UnitId,
-    ) -> Result<Option<&'static Continuation>, Error> {
-        match &self.record(unit)?.state {
-            State::Ending {
-                end: End::Cancelled,
-                binding,
-            } if binding.binding.stoppable => Ok(Some(binding.material.stack.context())),
-            _ => Ok(None),
-        }
     }
 }

@@ -1,21 +1,27 @@
 //! Joint Unit, Room and Sign waits against the actual local clock.
 
+use crate::metal::processor::treaty::DispatchSet;
 use crate::{
-    basis::{
-        room::{self, LeaveDestination, Occupancy, Room, RoomState},
-        sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
-        unit::Queue,
-    },
+    basis::{room::LeaveDestination, unit::Queue},
     metal::{
         chrono::treaty::Deadline,
+        processor::treaty::{self, MeterExit, ProcessorId},
+    },
+};
+use crate::{
+    basis::{
+        room::{self, Occupancy, Room, RoomState},
+        sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
+    },
+    metal::{
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
-        processor::treaty::{self, DispatchSet, MeterExit, ProcessorId},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 use core::num::NonZeroUsize;
 
-use super::super::{Current, Error, dispatch::dispatcher};
+use super::super::Current;
+use super::super::Error;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
@@ -53,7 +59,10 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     timer: &mut T,
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
-    let (processor, _) = dispatcher(room, dispatchers).map_err(DeadlineError::Execution)?;
+    super::super::check_dispatchers(room, dispatchers).map_err(DeadlineError::Execution)?;
+    let processor = dispatchers
+        .current_processor()
+        .map_err(|error| DeadlineError::Execution(error.into()))?;
     if processor.get() != sign.clock.processor() {
         return Err(DeadlineError::Execution(Error::Timing));
     }

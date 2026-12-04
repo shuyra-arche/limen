@@ -264,7 +264,6 @@ impl<const N: usize> Tick<N> {
     /// The dispatcher's periodic service checks for withdrawal even if a
     /// final Release or Revoke arrived without a wakeup. A collector started
     /// on a retired generation has no work on its replacement.
-    #[cfg(limen_target)]
     pub(crate) fn service_grants(&self, budget: usize) -> Result<(), GrantError> {
         let published = self.state.acquire(|state| {
             let grants = state.grants().ok()?;

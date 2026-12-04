@@ -7,7 +7,6 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-#[cfg(any(limen_target, test))]
 use super::branch::{Registration, UseTarget};
 use super::{branch::MAX_DEPTH, record::DirectSlot};
 
@@ -373,7 +372,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 }
 
 impl<Permit: Copy> HoldingAccess<Permit> {
-    #[cfg(limen_target)]
     pub(crate) fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,
@@ -383,7 +381,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.branch().prepare_use(held, target)
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn prepare_use_after(
         self,
         held: &mut TurnAccess<'_>,
@@ -397,7 +394,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
             .prepare_use_after(held, target, earlier)
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn register_use(
         self,
         held: &mut TurnAccess<'_>,

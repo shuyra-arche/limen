@@ -86,7 +86,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.owner.is_none_or(|(original, _)| original == owner)
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn mixed(&self) -> bool {
         self.owner.is_some()
     }

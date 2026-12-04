@@ -387,7 +387,6 @@ struct ReceiverState<Source, Permit> {
     record: ReceiveRecord<Source, Permit>,
     root: LeafSlot<Permit>,
     // Optional independent exit retained by this exact founding role.
-    #[cfg(limen_target)]
     continuous: Option<super::UseTarget>,
 }
 
@@ -402,7 +401,6 @@ impl<Source, Permit> FirstReceiver<Source, Permit> {
             generation: None,
             record: ReceiveRecord::Vacant,
             root: LeafSlot::EMPTY,
-            #[cfg(limen_target)]
             continuous: None,
         }))
     }
@@ -614,7 +612,6 @@ impl<Source: Copy + Eq, Permit: Copy + Eq> Receiver<Source, Permit> {
             self.check(id, state)?;
             match state.record {
                 ReceiveRecord::Published { root, .. } => {
-                    #[cfg(limen_target)]
                     if state.continuous.is_some() {
                         return Err(Error::References);
                     }
@@ -779,7 +776,6 @@ impl<Source: Copy + Eq, Permit: Copy> Holding<Source, Permit> {
 
     /// The enclosing joint operation must first validate the live permit to
     /// install a use. Retirement can reach this original position after revoke.
-    #[cfg(limen_target)]
     pub(in crate::basis) fn continuous<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
@@ -806,7 +802,6 @@ impl<Source: Copy + Eq, Permit: Copy> Holding<Source, Permit> {
     ) -> Result<(), Error> {
         let state = held.access(&self.position.0).ok_or(Error::Protection)?;
         let (_, root) = self.original(state)?;
-        #[cfg(limen_target)]
         if state.continuous.is_some() {
             return Err(Error::References);
         }

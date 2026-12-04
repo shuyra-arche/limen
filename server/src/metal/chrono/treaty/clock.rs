@@ -2,9 +2,9 @@
 
 use core::time::Duration;
 
-use crate::metal::processor::treaty::ProcessorId;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::{Interrupt, try_current_processor};
+use crate::metal::processor::treaty::Interrupt;
+use crate::metal::processor::treaty::{ProcessorId, try_current_processor};
 
 use super::super::counter::{
     Counter,
@@ -70,11 +70,6 @@ impl Clock {
         })
     }
 
-    /// Read a local count with the original counter and its admitted rate.
-    pub fn sample(&self) -> Option<Sample<'_>> {
-        Sample::reported(&self.counter, try_current_processor()?)
-    }
-
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
     pub(in crate::metal) fn sample_on_interrupt(
@@ -85,8 +80,12 @@ impl Clock {
     }
 }
 
-#[cfg(any(limen_target, test))]
 impl Clock {
+    /// Read a local count with the original counter and its admitted rate.
+    pub fn sample(&self) -> Option<Sample<'_>> {
+        Sample::reported(&self.counter, try_current_processor()?)
+    }
+
     /// Request an absolute native comparison in this admitted clock domain.
     /// This raw target is not an observation, an expiry or a stop receipt.
     /// The original Timer still validates the target and its live obligations.
@@ -109,13 +108,6 @@ pub struct Sample<'clock> {
 }
 
 impl<'clock> Sample<'clock> {
-    #[cfg_attr(
-        not(any(limen_target, test)),
-        expect(
-            dead_code,
-            reason = "only a native or controlled source provides a count"
-        )
-    )]
     fn reported(counter: &'clock Counter, current: ProcessorId) -> Option<Self> {
         Some(Self {
             counter,
@@ -128,7 +120,6 @@ impl<'clock> Sample<'clock> {
         self.count
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn count_for(self, clock: &Clock) -> Option<u64> {
         core::ptr::eq(self.counter, &clock.counter).then_some(self.count)
     }
@@ -155,13 +146,6 @@ impl<'clock> Sample<'clock> {
 }
 
 /// An exact comparison target for its original counter.
-#[cfg_attr(
-    not(any(test, limen_target)),
-    expect(
-        dead_code,
-        reason = "only an available native comparator or its controlled observation inspects the target"
-    )
-)]
 #[derive(Clone, Copy)]
 pub struct Deadline<'clock> {
     counter: &'clock Counter,
@@ -174,13 +158,6 @@ impl<'clock> Deadline<'clock> {
     }
 
     /// Recover a comparison only within its original counter.
-    #[cfg_attr(
-        not(any(test, limen_target)),
-        expect(
-            dead_code,
-            reason = "only an available native comparator or its controlled observation inspects the target"
-        )
-    )]
     pub(super) fn count_for(self, counter: &Counter) -> Option<u64> {
         core::ptr::eq(self.counter, counter).then_some(self.count)
     }

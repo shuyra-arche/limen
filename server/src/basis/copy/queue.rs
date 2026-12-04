@@ -39,7 +39,6 @@ pub enum QueueStatus {
 #[derive(Clone, Copy)]
 pub(crate) enum Message {
     Inline(Bytes),
-    #[cfg(limen_target)]
     Payload(super::PayloadRef),
 }
 
@@ -47,7 +46,6 @@ impl Message {
     pub(crate) fn length(self) -> usize {
         match self {
             Self::Inline(bytes) => bytes.as_slice().len(),
-            #[cfg(limen_target)]
             Self::Payload(payload) => payload.length(),
         }
     }
@@ -81,7 +79,6 @@ enum Phase {
     Exhausted,
 }
 
-#[cfg(limen_target)]
 pub(super) struct Observers {
     pub(super) owner: usize,
     pub(super) retained: core::num::NonZeroUsize,
@@ -94,7 +91,6 @@ pub(super) struct State<const N: usize, D> {
     len: usize,
     bytes: usize,
     scan: usize,
-    #[cfg(limen_target)]
     pub(super) observers: Option<Observers>,
 }
 
@@ -125,7 +121,6 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             len: 0,
             bytes: 0,
             scan: 0,
-            #[cfg(limen_target)]
             observers: None,
         }))
     }
@@ -443,10 +438,7 @@ impl<const N: usize, D: Copy> State<N, D> {
     }
 
     pub(super) fn has_observations(&self) -> bool {
-        #[cfg(limen_target)]
-        return self.observers.is_some();
-        #[cfg(not(limen_target))]
-        false
+        self.observers.is_some()
     }
 
     pub(super) fn retire(&mut self) {

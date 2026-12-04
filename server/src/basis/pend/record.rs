@@ -517,7 +517,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     }
 
     /// Settle a prepaid resident root under its enclosing object's Turn.
-    #[cfg(limen_target)]
     pub(in crate::basis) fn reclaim_resident_root(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -631,7 +630,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     }
 }
 
-#[cfg(limen_target)]
 impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
     /// The founding issuer's optional receipt lives under its original record Turn.
     pub(in crate::basis) fn issuer<'a>(

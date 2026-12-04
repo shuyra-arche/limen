@@ -20,7 +20,6 @@ pub enum ProjectionProgress {
 
 /// The pending protection owns its material until commit or final withdrawal.
 /// Changing phase alone must not discard this obligation.
-#[cfg(any(limen_target, test))]
 pub(super) enum ProjectionStage<Target> {
     Installing,
     Active,
@@ -28,7 +27,6 @@ pub(super) enum ProjectionStage<Target> {
     Removing(Option<Target>),
 }
 
-#[cfg(any(limen_target, test))]
 impl<Target> ProjectionStage<Target> {
     pub(super) fn phase(&self) -> ProjectionPhase {
         match self {
@@ -82,14 +80,12 @@ impl<Target> ProjectionStage<Target> {
 
 /// K counts views outside Removing; R counts every unsettled view.
 /// Explicit closure is independent: a closed Mapping may still have K > 0.
-#[cfg(any(limen_target, test))]
 pub(super) struct MappingViews {
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
 }
 
-#[cfg(any(limen_target, test))]
 impl MappingViews {
     pub(super) const fn new() -> Self {
         Self {

@@ -60,10 +60,10 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         self.description.maximum()
     }
 
-    unsafe fn observe() -> Context {
+    unsafe fn observe() -> Result<Context, SwitchError> {
         // Preserve actual readback, including unsupported values. Even an
         // unexpected read leaves the original pending operation intact.
-        Context(read())
+        Ok(Context(read()))
     }
 
     fn physical_root(&self, context: Context) -> Option<PhysicalAddress> {
@@ -95,11 +95,11 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         self.prepare(previous, Context::paged(format, root)?)
     }
 
-    unsafe fn order_table() {
+    unsafe fn order_table(&self) {
         unsafe { asm!("fence rw, w", options(nostack)) };
     }
 
-    unsafe fn synchronize_tree() {
+    unsafe fn synchronize_tree(&self) {
         unsafe {
             asm!(
                 "fence rw, rw",
@@ -110,11 +110,11 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         }
     }
 
-    unsafe fn synchronize_instructions() {
+    unsafe fn synchronize_instructions(&self) {
         unsafe { asm!("fence.i", options(nostack)) };
     }
 
-    unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
+    unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
         unsafe {
             asm!("fence rw, rw", "sfence.vma {address}, x0", "fence rw, rw",
                 address = in(reg) address.get(), options(nostack));

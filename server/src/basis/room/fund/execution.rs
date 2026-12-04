@@ -1,46 +1,9 @@
-//! Original native Fund receipt qualification and protected settlement.
+//! Qualify and settle the original Fund's machine receipts.
 
-use crate::metal::{
-    chrono::treaty::MeterReceipt,
-    processor::treaty::{DispatchSet, LeaveReceipt},
-};
+use crate::metal::{chrono::treaty::MeterReceipt, processor::treaty::LeaveReceipt};
 
-use super::{ChargeSettlement, Departure, FundId, PeriodKey, PeriodSettlement, RoomState};
-use crate::basis::room::{Error, LeaveDestination, Occupancy, ParticipationId, Room};
-
-impl Room {
-    pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
-        FundId {
-            room: self.unit_scope,
-            participant,
-        }
-    }
-
-    /// Observe the current window of the original idle funded participant.
-    pub fn funded_period(
-        &self,
-        dispatchers: &DispatchSet<Occupancy>,
-        fund: FundId,
-    ) -> Result<PeriodKey, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
-        self.state
-            .acquire(|state| state.funded_period(processor, fund))
-            .map_err(Error::Acquire)?
-    }
-
-    /// Read the immutable settlement of a closed original window.
-    pub fn closed_funded_period(
-        &self,
-        dispatchers: &DispatchSet<Occupancy>,
-        fund: FundId,
-        key: PeriodKey,
-    ) -> Result<PeriodSettlement, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
-        self.state
-            .acquire(|state| state.closed_period(processor, fund, key))
-            .map_err(Error::Acquire)?
-    }
-}
+use super::{ChargeSettlement, Departure, FundId, RoomState};
+use crate::basis::room::{Error, LeaveDestination, Occupancy};
 
 impl RoomState {
     /// A new destination is supplied for a stop or terminal return.

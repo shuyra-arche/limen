@@ -1,11 +1,4 @@
 //! Discover and recheck the original logical fault and its selected route.
-// These logical contracts stay compiled with their full representation even
-// where the selected execution provider has no native fault capture. Keep the
-// internal boundary private instead of manufacturing a public producer.
-#![allow(
-    dead_code,
-    reason = "shared logical fault contract; native capture is provider-specific"
-)]
 use super::*;
 use crate::{
     basis::nest::{ContextRef, Qualification},

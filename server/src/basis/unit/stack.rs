@@ -21,6 +21,7 @@ pub(super) struct Storage {
 unsafe impl Sync for Storage {}
 
 impl Storage {
+    #[cfg(limen_target)]
     const fn new() -> Self {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
@@ -49,6 +50,7 @@ pub struct Stacks<const N: usize = 2> {
     next: [Option<usize>; N],
 }
 
+#[cfg(limen_target)]
 impl<const N: usize> Stacks<N> {
     /// Pay for a larger resident stack at a specific Unit pool position before
     /// establishment. Its exclusive storage then follows the ordinary stack
@@ -76,6 +78,7 @@ impl<const N: usize> Stacks<N> {
     }
 }
 
+#[cfg(limen_target)]
 impl<const N: usize> Default for Stacks<N> {
     fn default() -> Self {
         Self::new()
@@ -87,6 +90,7 @@ pub struct StackPool {
     supply: &'static [Storage],
     next: &'static mut [Option<usize>],
     free: Option<usize>,
+    start: extern "C" fn(*const ()) -> !,
 }
 
 pub(super) struct StackLease {
@@ -109,7 +113,10 @@ impl StackLease {
 }
 
 impl StackPool {
-    pub(super) fn new<const N: usize>(stacks: &'static mut Stacks<N>) -> Self {
+    pub(super) fn new<const N: usize>(
+        stacks: &'static mut Stacks<N>,
+        start: extern "C" fn(*const ()) -> !,
+    ) -> Self {
         let mut free = None;
         for (index, next) in stacks.next.iter_mut().enumerate().rev() {
             *next = free;
@@ -119,14 +126,19 @@ impl StackPool {
             supply: &stacks.storage,
             next: &mut stacks.next,
             free,
+            start,
         }
     }
 
-    pub(super) fn claim(&mut self, start: extern "C" fn(*const ()) -> !) -> Option<StackLease> {
+    pub(super) fn claim(&mut self) -> Option<StackLease> {
         let index = self.free?;
         let storage = &self.supply[index];
         // An available slot has no other continuation owner or machine user.
-        unsafe { storage.context().prepare(storage.stack_range().end, start) };
+        unsafe {
+            storage
+                .context()
+                .prepare(storage.stack_range().end, self.start)
+        };
         self.free = self.next[index].take();
         Some(StackLease { index, storage })
     }
