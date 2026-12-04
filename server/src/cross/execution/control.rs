@@ -5,7 +5,7 @@ use crate::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{self, DeliveryMode, HoldingAccess},
         room::{AdmissionId, Occupancy, Room},
-        sign::{Sign, Tick},
+        sign::Sign,
         unit::{End, Lifecycle, MemberPage, UnitId, UnitPermit, UnitRights},
     },
     cross::{
@@ -206,42 +206,6 @@ pub fn stop_with_permit<'a>(
             Ok(Stop::Selected)
         },
     )
-}
-
-/// Stop a qualified Kernel continuation parked on this exact Tick. The Tock
-/// retains its first result and all of its finite-deadline cleanup obligations.
-pub fn stop_tick_with_permit<'a, const N: usize>(
-    units: &UnitPool,
-    room: &Room,
-    source: impl Into<HoldingSource<'a, UnitPermit>>,
-    tick: &Tick<N, Occupancy>,
-    mode: TurnMode,
-) -> Result<Stop, Error> {
-    room.check_scope(units.scope)?;
-    let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-    let mut plan = work.plan();
-    plan.insert(&units.state).expect("Unit");
-    plan.insert(&room.state).expect("Room");
-    plan.insert(&tick.state).expect("original Tick");
-    source.plan(&mut plan)?;
-    plan.acquire(mode, |held| {
-        let (unit, _) = authorize(&source, held, UnitRights::STOP)?;
-        let state = held.access(&units.state).expect("Unit");
-        if let Some(prior) = prior_stop(state.lifecycle(unit)?) {
-            return Ok(prior);
-        }
-        if !state.live(unit)?.0.stoppable {
-            return Err(Error::Unsupported);
-        }
-        let admission = held
-            .access(&room.state)
-            .expect("Room")
-            .admission(unit)
-            .ok_or(Error::Gone)?;
-        super::tick::stop_wait_held(units, room, tick, unit, admission, held)?;
-        Ok(Stop::Selected)
-    })?
 }
 
 /// Cancel a direct pure deadline and select Stop in the same transition.

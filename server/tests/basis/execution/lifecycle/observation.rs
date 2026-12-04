@@ -5,7 +5,6 @@ use core::num::NonZeroUsize;
 use limen_server::{
     basis::{
         pend::{DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
@@ -17,7 +16,7 @@ use limen_server::{
     metal::sync::treaty::{TurnLock, TurnMode::Fast},
 };
 
-type Completion = WaitSet<1, 1, 0, 0, 0>;
+type Completion = WaitSet<1, 1>;
 static SOURCE: Completion = WaitSet::new();
 static PEER: Completion = WaitSet::new();
 static INPUT: TurnLock<Option<(UnitId, HoldingAccess<UnitPermit>)>> = TurnLock::new(None);
@@ -39,7 +38,7 @@ fn supply_source(unit: UnitId, permit: HoldingAccess<UnitPermit>) {
     INPUT.acquire(|slot| *slot = Some((unit, permit))).unwrap();
 }
 
-fn unit_source<const T: usize>() -> WaitSource<'static, T, 0, 0> {
+fn unit_source() -> WaitSource<'static> {
     let (unit, permit) = INPUT.acquire(|slot| slot.unwrap()).unwrap();
     WaitSource::Unit {
         unit,
@@ -305,8 +304,8 @@ pub(super) fn check() {
     losing_completion();
 }
 
-static MIXED: WaitSet<1, 2, 1, 0, 0> = WaitSet::new();
-static TICK: Tick<1, Occupancy> = Tick::new();
+static MIXED: WaitSet<1, 2> = WaitSet::new();
+static TICK: Tick<1> = Tick::new();
 
 fn wait_for_tick(current: &mut Current) -> u64 {
     assert_eq!(

@@ -1,4 +1,4 @@
-use super::{Deadlines, Failure, Slot, TockId};
+use super::{DeadlineId, Deadlines, Failure, Slot};
 use core::num::NonZeroU64;
 
 #[test]
@@ -66,7 +66,7 @@ fn an_exhausted_generation_cannot_be_reissued() {
     let original = deadlines.arm(1, 20).unwrap();
     assert_eq!(
         original,
-        TockId {
+        DeadlineId {
             slot: 0,
             generation: NonZeroU64::MAX,
         }
