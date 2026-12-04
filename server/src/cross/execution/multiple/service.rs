@@ -24,7 +24,7 @@ use super::super::{
     observed::deliver_result,
     wait::{program_deadlines, settle_observed_deadlines},
 };
-use super::{Error, Link, Source, UnitPool, WaitSet};
+use super::{Error, Link, UnitPool, WaitSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitProgress {
@@ -200,7 +200,7 @@ fn service_source<
         set.state
             .acquire(|state| state.tocks.includes(member, original) == Ok(true))
     };
-    let grant = match link.source.locate(link.local, member) {
+    let grant = match link.locate(member) {
         Ok(grant) => grant,
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
@@ -208,7 +208,7 @@ fn service_source<
     let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + MAX_DEPTH }>::new();
     let mut plan = workspace.plan();
     plan.insert(&set.state).expect("Tock owner");
-    link.source.plan(&mut plan);
+    link.plan(&mut plan);
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
@@ -220,7 +220,7 @@ fn service_source<
     }
     let mut probe = None;
     if !decided {
-        match link.source.probe(&mut plan, &mut probe) {
+        match link.probe(&mut plan, &mut probe) {
             Ok(()) => {}
             Err(Error::Busy) => return Ok(false),
             Err(_) if !still_linked()? => return Ok(false),
@@ -233,19 +233,11 @@ fn service_source<
             return Ok(false);
         }
         let decided = tocks.decision(member.wait, original)?.is_some();
-        link.source.check_link(held, link.local, member, grant)?;
+        link.check(held, member, grant)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
-                Ok(_) => match link.source.condition(held, probe.as_ref()) {
-                    Err(Error::Gone) if matches!(link.source, Source::Memory(_)) => {
-                        Some(WaitOutcome::SourceShut)
-                    }
-                    Err(Error::Busy) if matches!(link.source, Source::Memory(_)) => {
-                        return Ok(false);
-                    }
-                    outcome => outcome?,
-                },
+                Ok(_) => link.condition(held, probe.as_ref())?,
                 Err(pend::Error::Revoked) => Some(WaitOutcome::Cancelled),
                 Err(error) => return Err(error.into()),
             };
@@ -257,11 +249,11 @@ fn service_source<
                 .tocks
                 .select_member(member, original, outcome)?;
         }
-        link.source.retire(held, link.local, member, grant);
+        link.retire(held, member, grant);
         let state = held.access(&set.state).expect("Tock owner");
         state.tocks.release_member(member, original);
         let route = &mut state.routes[member.wait.slot()].links[usize::from(member.index)];
-        assert!(route.take().is_some_and(|route| route.local == link.local));
+        assert!(route.take().is_some_and(|route| route.same(&link)));
         Ok(true)
     })?
 }

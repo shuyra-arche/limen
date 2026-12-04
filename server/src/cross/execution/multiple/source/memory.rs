@@ -141,6 +141,20 @@ impl Source {
         Ok(ready.then_some(WaitOutcome::Event))
     }
 
+    /// Interpret disappearance or a transient native gate after acceptance.
+    /// Admission itself still rejects a stale or busy source.
+    pub(super) fn poll(
+        &self,
+        held: &mut TurnAccess<'_>,
+        probe: Option<&ProjectionAdmission>,
+    ) -> Result<Option<WaitOutcome>, Error> {
+        match self.condition(held, probe) {
+            Err(Error::Gone) => Ok(Some(WaitOutcome::SourceShut)),
+            Err(Error::Busy) => Ok(None),
+            outcome => outcome,
+        }
+    }
+
     pub(super) fn retain(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         match self {
             Self::Recovery { nest, attempt } => {

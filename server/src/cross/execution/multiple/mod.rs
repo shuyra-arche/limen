@@ -1,7 +1,6 @@
 //! Direct multi-source waits with one Sign decision and one native departure.
 
 mod arm;
-mod memory;
 mod service;
 mod source;
 
@@ -30,7 +29,7 @@ pub use service::{
     withdraw_wait,
 };
 pub use source::WaitSource;
-use source::{Local, Pending, Source};
+use source::{Link, Pending, Prepared};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
 const ARM_TURNS: usize = 4 + SOURCES * (PROJECTION_TURNS + CAGE_HOLDING_TURNS);
@@ -41,11 +40,27 @@ struct Preparation<const M: usize, const T: usize, const Q: usize, const W: usiz
 }
 
 struct Scratch<const M: usize, const T: usize, const Q: usize, const W: usize> {
-    pending: [Option<Pending<T, Q, W>>; M],
-    uses: [Option<PreparedUse>; M],
-    projections: [Option<ProjectionAdmission>; M],
+    candidates: [Candidate<T, Q, W>; M],
     workspace: TurnWorkspace<'static, ARM_TURNS>,
     len: usize,
+}
+
+struct Candidate<const T: usize, const Q: usize, const W: usize> {
+    pending: Option<Pending<T, Q, W>>,
+    projection: Option<ProjectionAdmission>,
+    prepared: Option<Prepared<T, Q, W>>,
+    grant: Option<PreparedUse>,
+}
+
+impl<const T: usize, const Q: usize, const W: usize> Candidate<T, Q, W> {
+    const fn new() -> Self {
+        Self {
+            pending: None,
+            projection: None,
+            prepared: None,
+            grant: None,
+        }
+    }
 }
 
 struct Arm<'a, const M: usize, const T: usize, const Q: usize, const W: usize> {
@@ -64,9 +79,7 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Preparation
         Self {
             busy: AtomicBool::new(false),
             storage: UnsafeCell::new(Scratch {
-                pending: [const { None }; M],
-                uses: [const { None }; M],
-                projections: [None; M],
+                candidates: [const { Candidate::new() }; M],
                 workspace: TurnWorkspace::new(),
                 len: 0,
             }),
@@ -91,24 +104,15 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Arm<'_, M, 
 impl<const M: usize, const T: usize, const Q: usize, const W: usize> Drop for Arm<'_, M, T, Q, W> {
     fn drop(&mut self) {
         let storage = self.storage();
-        for pending in &mut storage.pending[..storage.len] {
-            *pending = None;
-        }
-        for prepared in &mut storage.uses[..storage.len] {
-            *prepared = None;
-        }
-        for projection in &mut storage.projections[..storage.len] {
-            *projection = None;
+        for candidate in &mut storage.candidates[..storage.len] {
+            assert!(candidate.prepared.is_none(), "settled preparation");
+            candidate.pending = None;
+            candidate.projection = None;
+            candidate.grant = None;
         }
         storage.len = 0;
         self.preparation.busy.store(false, Ordering::Release);
     }
-}
-
-#[derive(Clone, Copy)]
-struct Link<const T: usize, const Q: usize, const W: usize> {
-    source: Source<T, Q, W>,
-    local: Local,
 }
 
 // Discovery only. The Tock owns outstanding bits and the decision, and the

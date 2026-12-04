@@ -1,4 +1,7 @@
-//! Exact source conditions and registrations for a multi-source Tock.
+//! Source identities, conditions and admission for a resident Tock.
+
+mod memory;
+mod registration;
 
 use crate::{
     basis::{
@@ -10,25 +13,19 @@ use crate::{
             mapping::projection::ProjectionAdmission,
         },
         pend::{
-            self, HoldingAccess, PreparedUse, Registration, ShutBranch, ShutObservation,
-            ShutPermit, UseTarget,
+            self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget,
         },
         room::Occupancy,
-        sign::{
-            Member, ObservationId, ObservationOwner, SignPermit, SignRights, Tick, Tocks,
-            WaitOutcome,
-        },
-        unit::{Lifecycle, Observation, UnitId, UnitPermit, UnitRights},
+        sign::{SignPermit, SignRights, Tick, WaitOutcome},
+        unit::{Lifecycle, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::Admission},
-    metal::{
-        identity::treaty::Slot,
-        sync::treaty::{TurnAccess, TurnPlan},
-    },
+    metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::super::control::authorize;
-use super::{Error, UnitPool, memory};
+use super::{Error, UnitPool};
+pub(super) use registration::{Link, Prepared};
 
 /// One condition in a direct wait. Shut conditions take priority on Arm.
 /// Input order breaks ties within the same immediate outcome.
@@ -130,44 +127,6 @@ impl CopyInterest {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Local {
-    Source(ObservationId),
-    Unit(Slot),
-    Pend(Option<ShutObservation>),
-    Memory(Option<Registration>),
-}
-
-impl Local {
-    fn source(self) -> ObservationId {
-        let Self::Source(id) = self else {
-            unreachable!("Tick or Copy registration")
-        };
-        id
-    }
-
-    fn unit(self) -> Slot {
-        let Self::Unit(slot) = self else {
-            unreachable!("Unit registration")
-        };
-        slot
-    }
-
-    fn pend(self) -> ShutObservation {
-        let Self::Pend(Some(observation)) = self else {
-            unreachable!("published Pend registration");
-        };
-        observation
-    }
-
-    fn memory(self) -> Option<Registration> {
-        let Self::Memory(grant) = self else {
-            unreachable!("memory observation");
-        };
-        grant
-    }
-}
-
 enum Granted {
     Trusted,
     Listen(HoldingAccess<SignPermit>),
@@ -178,11 +137,11 @@ enum Granted {
 }
 
 impl Granted {
-    fn prepare(
+    fn prepare<'a>(
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-        earlier: &[Option<PreparedUse>],
+        earlier: impl Iterator<Item = &'a PreparedUse>,
         destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
         let prepare = match self {
@@ -197,17 +156,15 @@ impl Granted {
     }
 }
 
-fn prepare_grant<Permit: Copy>(
+fn prepare_grant<'a, Permit: Copy>(
     holding: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
     target: UseTarget,
-    earlier: &[Option<PreparedUse>],
+    earlier: impl Iterator<Item = &'a PreparedUse>,
     destination: &mut Option<PreparedUse>,
 ) -> Result<(), pend::Error> {
     let branch = holding.branch_id();
     let count = earlier
-        .iter()
-        .flatten()
         .filter(|use_record| use_record.branch_id() == branch)
         .count();
     *destination = Some(holding.prepare_use_after(held, target, count)?);
@@ -328,16 +285,16 @@ impl<const T: usize, const Q: usize, const W: usize> Pending<T, Q, W> {
         self.source.condition(held, probe)
     }
 
-    pub(super) fn prepare_use(
+    pub(super) fn prepare_use<'a>(
         &self,
         held: &mut TurnAccess<'_>,
-        local: Local,
+        prepared: &Prepared<T, Q, W>,
         tock_use: UseTarget,
-        earlier: &[Option<PreparedUse>],
+        earlier: impl Iterator<Item = &'a PreparedUse>,
         destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
         let grant = self.admit(held)?;
-        let target = self.source.use_target(held, local, tock_use);
+        let target = prepared.use_target(held, tock_use);
         grant.prepare(held, target, earlier, destination)
     }
 
@@ -471,237 +428,5 @@ impl<const T: usize, const Q: usize, const W: usize> Source<T, Q, W> {
             },
             Self::Memory(source) => source.condition(held, probe)?,
         })
-    }
-
-    pub(super) fn reserve(
-        &self,
-        held: &mut TurnAccess<'_>,
-        member: Member,
-    ) -> Result<Local, Error> {
-        Ok(match self {
-            Self::Tick(tick) => {
-                let state = held.access(&tick.state).expect("Tick");
-                let id = ObservationOwner::Tick(state.identity());
-                Local::Source(state.tocks.link(id, member)?)
-            }
-            Self::Copy {
-                queue, id, waits, ..
-            } => {
-                queue.check_observation(held, *id, waits.owner())?;
-                let local = held
-                    .access(&waits.tocks)
-                    .expect("Copy observation owner")
-                    .link(waits.identity(*id), member)?;
-                queue.retain_observation(held, *id, waits.owner());
-                Local::Source(local)
-            }
-            // The pool lock protects this vacant position until Arm commits.
-            // Duplicate source conditions have already been rejected.
-            Self::Unit { units, unit } => Local::Unit(
-                held.access(&units.state)
-                    .expect("Unit")
-                    .prepare_observation(*unit)?,
-            ),
-            Self::Pend(branch) => {
-                match branch.check_registration(held) {
-                    Ok(()) => {}
-                    Err(pend::Error::References) => return Err(Error::Capacity),
-                    Err(error) => return Err(error.into()),
-                }
-                Local::Pend(None)
-            }
-            Self::Memory(source) => {
-                source.retain(held)?;
-                Local::Memory(None)
-            }
-        })
-    }
-
-    fn use_target(&self, held: &mut TurnAccess<'_>, id: Local, tock_use: UseTarget) -> UseTarget {
-        match self {
-            Self::Tick(tick) => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .use_target(id.source()),
-            Self::Copy { waits, .. } => held
-                .access(&waits.tocks)
-                .expect("Copy")
-                .use_target(id.source()),
-            // The resident Tock owns these members and their exact ordinals.
-            Self::Unit { .. } | Self::Pend(_) | Self::Memory(_) => tock_use,
-        }
-    }
-
-    pub(super) fn publish(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: Local,
-        member: Member,
-        grant: Option<PreparedUse>,
-    ) -> Local {
-        let grant = grant.map(|grant| grant.publish(held));
-        match self {
-            Self::Tick(tick) => publish(
-                &mut held.access(&tick.state).expect("Tick").tocks,
-                id.source(),
-                member,
-                grant,
-            ),
-            Self::Copy { waits, .. } => publish(
-                held.access(&waits.tocks).expect("Copy"),
-                id.source(),
-                member,
-                grant,
-            ),
-            Self::Unit { units, unit } => held
-                .access(&units.state)
-                .expect("Unit")
-                .install_observation(
-                    *unit,
-                    id.unit(),
-                    Observation {
-                        member,
-                        grant: grant.expect("original INSPECT use"),
-                    },
-                ),
-            Self::Pend(branch) => {
-                return Local::Pend(Some(
-                    branch.register(held, grant.expect("original Shut observation use")),
-                ));
-            }
-            Self::Memory(_) => return Local::Memory(grant),
-        }
-        id
-    }
-
-    pub(super) fn locate(&self, id: Local, member: Member) -> Result<Option<Registration>, Error> {
-        Ok(match self {
-            Self::Tick(tick) => tick
-                .state
-                .acquire(|state| state.tocks.linked_grant(id.source(), member))??,
-            Self::Copy { waits, .. } => waits
-                .tocks
-                .acquire(|state| state.linked_grant(id.source(), member))??,
-            Self::Unit { units, unit } => Some(
-                units
-                    .state
-                    .acquire(|pool| pool.unit_observation(*unit, id.unit(), member))??
-                    .grant,
-            ),
-            Self::Pend(_) => Some(id.pend().grant()),
-            Self::Memory(_) => id.memory(),
-        })
-    }
-
-    pub(super) fn check_link(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: Local,
-        member: Member,
-        grant: Option<Registration>,
-    ) -> Result<(), Error> {
-        let exact = match self {
-            Self::Tick(tick) => held
-                .access(&tick.state)
-                .expect("Tick")
-                .tocks
-                .linked_grant(id.source(), member)?,
-            Self::Copy { waits, .. } => held
-                .access(&waits.tocks)
-                .expect("Copy")
-                .linked_grant(id.source(), member)?,
-            Self::Unit { units, unit } => Some(
-                held.access(&units.state)
-                    .expect("Unit")
-                    .unit_observation(*unit, id.unit(), member)?
-                    .grant,
-            ),
-            Self::Pend(branch) => {
-                let observation = id.pend();
-                observation.check(held, *branch)?;
-                Some(observation.grant())
-            }
-            Self::Memory(_) => id.memory(),
-        };
-        if exact != grant {
-            return Err(Error::Gone);
-        }
-        Ok(())
-    }
-
-    pub(super) fn retire(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: Local,
-        member: Member,
-        grant: Option<Registration>,
-    ) {
-        if let Self::Pend(_) = self {
-            id.pend().retire(held).expect("original Shut observation");
-            return;
-        }
-        if let Some(grant) = grant {
-            grant.unregister(held).expect("original linked branch");
-        }
-        match self {
-            Self::Unit { units, unit } => {
-                held.access(&units.state).expect("Unit").remove_observation(
-                    *unit,
-                    id.unit(),
-                    Observation {
-                        member,
-                        grant: grant.expect("original INSPECT use"),
-                    },
-                )
-            }
-            Self::Tick(_) | Self::Copy { .. } | Self::Memory(_) => {
-                self.unreserve(held, id, member, true)
-            }
-            Self::Pend(_) => unreachable!("settled Pend observation"),
-        }
-    }
-
-    pub(super) fn unreserve(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: Local,
-        member: Member,
-        published: bool,
-    ) {
-        match self {
-            Self::Tick(tick) => {
-                held.access(&tick.state)
-                    .expect("Tick")
-                    .tocks
-                    .unlink(id.source(), member, published)
-            }
-            Self::Copy {
-                queue,
-                id: queue_id,
-                waits,
-                ..
-            } => {
-                held.access(&waits.tocks)
-                    .expect("Copy")
-                    .unlink(id.source(), member, published);
-                queue.release_observation(held, *queue_id, waits.owner());
-            }
-            Self::Unit { .. } | Self::Pend(_) => {
-                assert!(!published, "release the exact observation")
-            }
-            Self::Memory(source) => source.release(held),
-        }
-    }
-}
-
-fn publish<const N: usize>(
-    local: &mut Tocks<Occupancy, N>,
-    id: ObservationId,
-    member: Member,
-    grant: Option<Registration>,
-) {
-    if let Some(grant) = grant {
-        local.bind_link(id, member, grant);
     }
 }
