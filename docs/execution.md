@@ -152,6 +152,18 @@ on its own stack. The dispatcher observes its stopped occupancy with
 `DispatchSet::request_stop`. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
 
+`enter_recoverable` admits a fixed-local Unit only when its caller can
+prove that every instruction in the supplied native span is safe to suspend.
+The original timer receiver can then return the exact asynchronous frame to
+the dispatcher and retain it as the Unit's continuation. After the matching
+Leave is settled, Room makes that Unit Ready; the next compatible Ready Unit
+can run before the suspended frame is admitted again with the same span.
+This is controlled local preemption, not a general time slice for arbitrary
+Rust code: the caller owns timer coverage and reception, and the span must not
+cross live guards, synchronization participation, borrowed machine controls
+or unfinished cleanup. `yield_now` remains the explicit cooperative handoff;
+both paths use the same Room placement and Leave settlement.
+
 The private receipt is replayable evidence: Metal retains the original
 `Stopped` record until settlement succeeds. A failed acquire or stale
 occupancy does not consume that record. The same protected commit updates
