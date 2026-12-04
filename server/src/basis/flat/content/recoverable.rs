@@ -8,6 +8,10 @@ use super::super::{
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
+use crate::basis::{
+    cage::{Directory, DirectoryAppointment, ObjectSlot},
+    pend::RootRef,
+};
 
 pub const RECOVERY_ROLE_COUNT: usize = 10;
 pub(in crate::basis::flat) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
@@ -74,7 +78,20 @@ pub type RecoveryConsent = first_issue::Consent<FlatId, RecoveryPermit>;
 pub type RecoveryHolding = first_issue::Holding<FlatId, RecoveryPermit>;
 pub type RecoveryReference = first_issue::Reference<FlatId, RecoveryPermit>;
 
+/// Unique private disposition returned when this sharing cycle ends.
+pub struct RecoverableObject {
+    flat: Flat,
+    delete: super::super::FlatDelete,
+}
+
+impl RecoverableObject {
+    pub fn into_parts(self) -> (Flat, super::super::FlatDelete) {
+        (self.flat, self.delete)
+    }
+}
+
 pub(in crate::basis::flat) struct RecoveryContract {
+    pub(in crate::basis::flat) origin: RootRef,
     pub(in crate::basis::flat) issue: IssueId,
     pub(in crate::basis::flat) content: ContentIndex,
     pub(in crate::basis::flat) retirement: &'static FlatRetirement,
@@ -86,6 +103,8 @@ pub(in crate::basis::flat) struct RecoveryContract {
 /// still-unpublished slot, in which case this offer can never name later
 /// generations automatically.
 pub struct RecoverableConstruction<const CAPACITY: usize> {
+    home: DirectoryAppointment,
+    object: &'static ObjectSlot<RecoverableObject>,
     flat: Flat,
     extent: PageRange,
     allow_discard: bool,
@@ -103,6 +122,8 @@ enum ConstructionState<const CAPACITY: usize> {
 impl FlatSlot {
     pub fn prepare_recoverable<const CAPACITY: usize>(
         &'static self,
+        home: Directory<'_>,
+        object: &'static ObjectSlot<RecoverableObject>,
         pages: PageCount,
         granule: PageSize,
         allow_discard: bool,
@@ -124,6 +145,8 @@ impl FlatSlot {
             Err(error) => return Err((error.into(), storage)),
         };
         Ok(RecoverableConstruction {
+            home: home.appoint(),
+            object,
             flat: Flat {
                 id,
                 pages,
@@ -235,12 +258,14 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
         })?? {
             return Ok(receipts);
         }
-        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 4 }>::new();
+        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 8 }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.flat.slot.state)
             .expect("original Flat slot");
         plan.insert(&self.content)
             .expect("prepared content storage");
+        let home = self.home.directory();
+        self.object.plan_publication(home, &mut plan);
         retirement.plan_recovery(&mut plan);
         issuer.plan(offer, &accepted, &mut plan)?;
         plan.acquire(mode, |held| {
@@ -253,31 +278,55 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                 return Err(Error::Gone);
             }
             retirement.preflight_recovery(held, &accepted[DELETE_POSITION])?;
-            let prepared = issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
-            let receipts = prepared.publish(|held, issue| {
-                let storage = held
-                    .access(&self.content)
-                    .expect("original content storage");
-                let ConstructionState::Private { storage, .. } =
-                    core::mem::replace(storage, ConstructionState::Published(issue))
-                else {
-                    unreachable!("preflighted private content storage")
-                };
-                let content = ContentIndex::new(self.flat.id, storage)
-                    .expect("private preflighted content storage");
-                let state = held.access(&flat_slot.state).expect("original Flat slot");
-                flat_slot.install(
-                    state,
-                    self.flat.id,
-                    Contract::Recoverable(RecoveryContract {
-                        issue,
-                        content,
-                        retirement,
-                        span: None,
-                    }),
-                );
-                retirement.publish_recovery(held, &self.flat, accepted[DELETE_POSITION]);
-            });
+            let issue = offer.id();
+            let (published, (receipts, roots)) =
+                self.object
+                    .publish_group(home, held, RECOVERY_ROLE_COUNT, |held| {
+                        let prepared =
+                            issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
+                        let (receipts, (object, roots)) = prepared.publish(|held, _, roots| {
+                            let delete = retirement.publish_recovery(
+                                held,
+                                &self.flat,
+                                accepted[DELETE_POSITION],
+                            );
+                            let flat = Flat {
+                                id: self.flat.id,
+                                slot: self.flat.slot,
+                                pages: self.flat.pages,
+                                granule: self.flat.granule,
+                            };
+                            (RecoverableObject { flat, delete }, roots)
+                        });
+                        Ok::<_, Error>((object, (receipts, roots)))
+                    })?;
+            let origin = published.origin();
+            for (index, holding) in roots.into_iter().enumerate() {
+                origin.attach_initial(held, holding, index);
+            }
+
+            let storage = held
+                .access(&self.content)
+                .expect("original content storage");
+            let ConstructionState::Private { storage, .. } =
+                core::mem::replace(storage, ConstructionState::Published(issue))
+            else {
+                unreachable!("preflighted private content storage")
+            };
+            let content = ContentIndex::new(self.flat.id, storage)
+                .expect("private preflighted content storage");
+            let state = held.access(&flat_slot.state).expect("original Flat slot");
+            flat_slot.install(
+                state,
+                self.flat.id,
+                Contract::Recoverable(RecoveryContract {
+                    origin,
+                    issue,
+                    content,
+                    retirement,
+                    span: None,
+                }),
+            );
             Ok(receipts)
         })?
     }
@@ -472,7 +521,7 @@ impl Flat {
         range: PageRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat slot");
         authority.plan(&mut plan)?;

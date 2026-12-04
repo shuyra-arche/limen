@@ -200,7 +200,7 @@ impl super::Custody<'_, '_> {
             return Err(Error::Scope);
         }
         let source = window.for_extent(range.length()).map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;

@@ -29,7 +29,9 @@ fn issue_group(
             return Err(Error::Installed);
         }
         let issue = issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
-        Ok(issue.publish(|held, id| *held.access(domain).expect("joint resource Turn") = Some(id)))
+        Ok(issue
+            .publish(|held, id, _| *held.access(domain).expect("joint resource Turn") = Some(id))
+            .0)
     })?
 }
 

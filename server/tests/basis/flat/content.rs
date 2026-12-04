@@ -572,7 +572,8 @@ fn issue(
             issuer
                 .preflight(held, offer, source, [permit], [consent])
                 .unwrap()
-                .publish(commit)
+                .publish(|held, id, _| commit(held, id))
+                .0
         })
         .unwrap();
     receiver.read(receipt).unwrap().unwrap()

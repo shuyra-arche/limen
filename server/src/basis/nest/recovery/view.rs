@@ -25,7 +25,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ 6 + 3 * CHAIN_TURNS }, _>(attempt, mode, |_| (), |_| ())?
+            .with_recovery_ready::<{ 7 + 3 * CHAIN_TURNS }, _>(attempt, mode, |_| (), |_| ())?
             .is_some())
     }
 

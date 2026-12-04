@@ -155,7 +155,7 @@ impl FlatRetirement {
         held: &mut TurnAccess<'_>,
         flat: &Flat,
         delete: RecoveryConsent,
-    ) {
+    ) -> super::FlatDelete {
         let holding = self
             .recoverable
             .installed(held, delete)
@@ -166,6 +166,10 @@ impl FlatRetirement {
             binding: Binding::new(flat),
             authority: DeleteAuthority::Recoverable(holding),
         };
+        FlatDelete {
+            owner: self,
+            flat: flat.id,
+        }
     }
 
     pub(in crate::basis::flat) fn recovery_returns(&self) -> &CellReturn {

@@ -41,8 +41,12 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
     let delete = retirement.claim_recoverable().unwrap();
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
     let slot = flat_slot::<2>();
+    let (home, object) =
+        crate::basis::flat::FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
     let prepared = slot
         .prepare_recoverable(
+            home.directory(),
+            object,
             PageCount::new(2),
             PageSize::new(PAGE).unwrap(),
             false,
@@ -156,7 +160,7 @@ fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
 
 fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
     std::thread::spawn(|| {
-        local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
+        local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
         let initial_budget = allowance.balance().unwrap();
         let (
@@ -493,7 +497,7 @@ fn accepted_delete_preserves_the_original_resident_without_live_release() {
 }
 
 fn restore_and_preserve<const DELETE: bool>() {
-    local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
+    local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
     let (allocator, allowance) = source(&mut None, 8 * PAGE);
     let baseline = allowance.balance().unwrap();
     let (

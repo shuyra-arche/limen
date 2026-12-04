@@ -395,13 +395,14 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
 {
     /// Commit the real owner's preflighted resource under this same Turn.
     /// The callback is the owner's infallible final write operation.
-    pub(in crate::basis) fn publish(
+    pub(in crate::basis) fn publish<R>(
         self,
-        publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId),
-    ) -> [ReceiveId; N] {
+        publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; N]) -> R,
+    ) -> ([ReceiveId; N], R) {
         let held = self.held;
         let receipts = self.accepted.map(|accepted| accepted.id);
-        for (index, accepted) in self.accepted.into_iter().enumerate() {
+        let roots = core::array::from_fn(|index| {
+            let accepted = self.accepted[index];
             let permit = self.permits[index];
             let storage = &accepted.position.0;
             let destination = PositionRef::new(storage, None, 0)
@@ -420,7 +421,8 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
                 source: self.source,
                 root,
             };
-        }
+            root
+        });
         let state = held
             .access(&self.offer.position.0)
             .expect("joint issuer Turn");
@@ -433,8 +435,7 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
             permits: self.permits,
             receipts,
         };
-        publish_resource(held, self.offer.id);
-        receipts
+        (receipts, publish_resource(held, self.offer.id, roots))
     }
 }
 
@@ -491,6 +492,23 @@ impl<Source: Send + 'static, Permit: Copy + Send> FirstReceiver<Source, Permit> 
         f: impl FnOnce(&mut ReceiverState<Source, Permit>) -> R,
     ) -> Result<R, Error> {
         Ok(self.0.state().acquire(|slot| f(&mut slot.placement))?)
+    }
+
+    fn plan_receipt(
+        &'static self,
+        id: ReceiveId,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        plan.insert(self.0.state()).map_err(|_| Error::Protection)?;
+        let origin = self.0.state().acquire(|slot| {
+            (slot.placement.generation == Some(id.generation))
+                .then(|| slot.node().and_then(super::branch::Node::origin))
+                .flatten()
+        })?;
+        if let Some(origin) = origin {
+            origin.plan(plan);
+        }
+        Ok(())
     }
 
     fn with_turn<R>(
@@ -716,7 +734,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send> Receiver<Source, Permit
     }
 
     pub fn acknowledge(&self, id: ReceiveId) -> Result<(), Error> {
-        self.0.with_turn(|held| {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.0.plan_receipt(id, &mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
             let state = self.0.protected(held)?;
             self.check(id, state)?;
             match state.record {
@@ -734,7 +755,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send> Receiver<Source, Permit
                 }
                 _ => Err(Error::Receiver),
             }
-        })
+        })?
     }
 
     fn check(&self, id: ReceiveId, state: &ReceiverState<Source, Permit>) -> Result<(), Error> {
@@ -783,8 +804,7 @@ impl<Source, Permit> Eq for Reference<Source, Permit> {}
 
 impl<Source: Copy + Eq + Send, Permit: Copy + Send> Reference<Source, Permit> {
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(self.position.0.state())
-            .map_err(|_| Error::Protection)
+        self.position.plan_receipt(self.id, plan)
     }
 
     /// Verify liveness against the actual retained source and founding
@@ -851,8 +871,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send> Holding<Source, Permit> {
     }
 
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(self.position.0.state())
-            .map_err(|_| Error::Protection)
+        self.position.plan_receipt(self.id, plan)
     }
 
     /// The actual consuming domain must use its own retained founding

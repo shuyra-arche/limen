@@ -58,7 +58,7 @@ impl Nest {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
-        let mut work = TurnWorkspace::<{ 8 + 2 * HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
+        let mut work = TurnWorkspace::<{ 9 + 2 * HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");

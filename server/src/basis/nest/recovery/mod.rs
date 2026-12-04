@@ -215,7 +215,7 @@ impl ContextRef {
                 .find_map(|(i, r)| r.filter(|r| r.id == id).map(|r| (i, r.source)))
                 .ok_or(Error::Gone)
         })??;
-        let mut space = TurnWorkspace::<4>::new();
+        let mut space = TurnWorkspace::<5>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         original.plan(&mut plan).map_err(Error::Flat)?;

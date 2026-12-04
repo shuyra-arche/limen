@@ -38,7 +38,7 @@ impl Flat {
             source,
             select,
         };
-        let mut workspace = TurnWorkspace::<3>::new();
+        let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         window.plan(&mut plan)?;
         plan.acquire(mode, |held| window.validate(held))??;

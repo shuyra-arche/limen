@@ -31,9 +31,9 @@ pub use content::{
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
     ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor,
     ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
-    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
-    RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
-    RecoveryRole,
+    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,
+    RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
 pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]

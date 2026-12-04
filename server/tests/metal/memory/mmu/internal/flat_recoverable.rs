@@ -553,10 +553,22 @@ pub(crate) unsafe fn check(
     let recovery_pages = PageCount::new(2);
     let page = PageOffset::new(1);
     let source_range = PageOffset::new(0).range(recovery_pages).unwrap();
+    static RECOVERY_HOME: limen_server::basis::cage::CageStorage =
+        limen_server::basis::cage::CageStorage::new();
+    static mut ROOTS: limen_server::basis::cage::ObjectRoots<{ RECOVERY_ROLE_COUNT + 4 }> =
+        limen_server::basis::cage::ObjectRoots::new();
+    static OBJECT: limen_server::basis::cage::ObjectSlot<flat::RecoverableObject> =
+        limen_server::basis::cage::ObjectSlot::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = RECOVERY_HOME.create().unwrap();
     let pending = recovery_slot
-        .prepare_recoverable(recovery_pages, granule, false, unsafe {
-            &mut *(&raw mut CONTENT)
-        })
+        .prepare_recoverable(
+            home.directory(),
+            &OBJECT,
+            recovery_pages,
+            granule,
+            false,
+            unsafe { &mut *(&raw mut CONTENT) },
+        )
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
     let issuer = RECOVERY_ISSUE.claim().unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());

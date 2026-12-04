@@ -45,7 +45,7 @@ impl Flat {
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<7, _>(
             expected,
             mode,
             |plan| {
@@ -87,7 +87,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
+        self.with_holding_plan::<5, _>(
             expected,
             mode,
             |plan| {
@@ -124,7 +124,7 @@ impl Flat {
         let control::ControlObservation::Recovery(successor, original_issue) = original else {
             return Err(Error::Scope);
         };
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<7, _>(
             expected,
             mode,
             |plan| {
@@ -172,7 +172,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
+        self.with_holding_plan::<5, _>(
             expected,
             mode,
             |plan| {
@@ -211,12 +211,12 @@ impl Flat {
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<(MaintenanceRequestId, MaintenanceId), Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<6, _>(
             expected,
             mode,
             |plan| {
                 delete.plan(plan);
-                settlement.plan(plan).expect("prepaid settlement role Turn");
+                settlement.plan(plan)?;
                 request.plan(plan);
                 Ok(())
             },

@@ -3,8 +3,7 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, HeldAt, Holding, MaintenanceReceiver, RecoveryRole, State, TurnMode,
-    TurnWorkspace,
+    Error, Flat, HeldAt, Holding, MaintenanceReceiver, State, TurnMode, TurnWorkspace,
     content::{ContentBoundary, ContentDisposition},
     holding::reference::{HoldingPlan, HoldingRef},
 };
@@ -161,7 +160,7 @@ impl Flat {
         if delete.flat != self.id {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<3>::new();
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         delete.plan(&mut plan);
@@ -189,10 +188,8 @@ impl Flat {
             match authority {
                 DeleteAuthority::Private => self.locked(held)?.check_ordinary()?,
                 DeleteAuthority::Recoverable(holding) => {
-                    let full = PageOffset::new(0)
-                        .range(self.pages)
-                        .expect("nonempty Flat extent");
-                    self.check_recovery_role_locked(held, &holding, RecoveryRole::Delete, full)?;
+                    // The exact retirement owner accepted this exit when its dedicated
+                    // DELETE position consented and received its founding holding.
                     holding.release_and_acknowledge_locked(held)?;
                 }
             }

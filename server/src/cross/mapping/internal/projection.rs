@@ -751,7 +751,7 @@ impl Editor<'_, '_, '_> {
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space =
-            TurnWorkspace::<{ 8 + HOLDING_TURNS + 2 * crate::basis::pend::CHAIN_TURNS }>::new();
+            TurnWorkspace::<{ 10 + HOLDING_TURNS + 2 * crate::basis::pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;

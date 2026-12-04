@@ -1,9 +1,13 @@
 //! Settling an exact Select holding and a closing Flat before address reuse.
 use super::*;
+use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
 use limen_server::basis::nest::{Error as NestError, NestReserve, SpanPhase};
 use limen_server::cross::mapping::internal::Custody;
 
 struct Funding {
+    home: CageStorage,
+    object: MaybeUninit<ObjectSlot<flat::RecoverableObject>>,
+    roots: ObjectRoots<RECOVERY_ROLE_COUNT>,
     issue: RecoveryIssue,
     roles: [RecoveryReceiver; ROLES],
     retire: FlatRetirement,
@@ -14,6 +18,9 @@ struct Funding {
 impl Funding {
     const fn new() -> Self {
         Self {
+            home: CageStorage::new(),
+            object: MaybeUninit::uninit(),
+            roots: ObjectRoots::new(),
             issue: RecoveryIssue::new(),
             roles: [const { RecoveryReceiver::new() }; ROLES],
             retire: FlatRetirement::new(),
@@ -36,8 +43,12 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);
+        let home = fund.home.create().unwrap();
+        let object = fund.object.write(ObjectSlot::with_roots(&mut fund.roots));
         let construct = slot
             .prepare_recoverable(
+                home.directory(),
+                object,
                 pages,
                 PageSize::new(PAGE).unwrap(),
                 false,

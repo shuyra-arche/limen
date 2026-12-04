@@ -132,7 +132,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 8 + CHAIN_TURNS }>(
+            self.map_checked::<{ 9 + CHAIN_TURNS }>(
                 Placement::Reserved(span),
                 address,
                 receiver,

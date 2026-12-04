@@ -135,7 +135,7 @@ impl Flat {
         }
         let mut cleared = Some(InitializedCell::cleared(material));
         let result = (|| -> Result<_, Error> {
-            let mut workspace = TurnWorkspace::<10>::new();
+            let mut workspace = TurnWorkspace::<14>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("original Flat");
             construction.plan_initial_cell(&mut plan, slot, spending)?;
@@ -222,7 +222,7 @@ impl Flat {
     ) -> Result<AccessId, Error> {
         let request = request.into();
         let cell = self.reference(at)?;
-        let mut workspace = TurnWorkspace::<5>::new();
+        let mut workspace = TurnWorkspace::<6>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         select.plan(&mut plan)?;
@@ -263,13 +263,13 @@ impl Flat {
         evidence: &ContentEvidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<7, _>(
             boundary.held,
             mode,
             |plan| {
                 ticket.plan(plan);
                 current.plan(plan)?;
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 Ok(())
             },
             |held, cell| {
@@ -327,14 +327,14 @@ impl Flat {
     ) -> Result<(), Error> {
         let owner = self.recovery_return_owner()?;
         let returning = owner.recovery_returns();
-        self.with_holding_plan::<7, _>(
+        self.with_holding_plan::<10, _>(
             boundary.held,
             mode,
             |plan| {
                 ticket.plan(plan);
                 current.plan(plan)?;
                 release.plan(plan)?;
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 returning.plan(plan);
                 Ok(())
             },
@@ -406,13 +406,13 @@ impl Flat {
     ) -> Result<(), Error> {
         let owner = self.recovery_return_owner()?;
         let returning = owner.recovery_returns();
-        self.with_holding_plan::<6, _>(
+        self.with_holding_plan::<7, _>(
             boundary.held,
             mode,
             |plan| {
                 delete.plan(plan);
                 ticket.plan(plan);
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 returning.plan(plan);
                 Ok(())
             },

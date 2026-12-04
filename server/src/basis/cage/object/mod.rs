@@ -309,7 +309,17 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
     ) -> Result<(Published<T>, R), E> {
-        let index = self.check_publication(destination, held, 0)?;
+        self.publish_group(destination, held, 0, construct)
+    }
+
+    pub(in crate::basis) fn publish_group<R, E: From<Error>>(
+        &'static self,
+        destination: Directory<'_>,
+        held: &mut TurnAccess<'_>,
+        grants: usize,
+        construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
+    ) -> Result<(Published<T>, R), E> {
+        let index = self.check_publication(destination, held, grants)?;
         let home = destination.home;
         let (object, receipt) = construct(held)?;
         let origin = self

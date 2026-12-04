@@ -132,7 +132,7 @@ impl Flat {
         holder: RecoveryHolding,
         mode: TurnMode,
     ) -> Result<MaintenanceControl, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         holder.plan(&mut plan)?;

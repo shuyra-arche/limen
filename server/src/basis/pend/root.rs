@@ -226,17 +226,29 @@ impl RootRef {
         receiver: &'static DirectSlot<P>,
         permit: P,
     ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
+        self.issue_with(held, |held| {
+            let result = receiver.publish(held, permit)?;
+            Ok((result.0, result))
+        })
+    }
+
+    /// Include a domain's preflight and original receipt in a single funded grant.
+    pub(in crate::basis) fn issue_with<P: Copy + Send + 'static, R, E: From<Error>>(
+        self,
+        held: &mut TurnAccess<'_>,
+        install: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, R), E>,
+    ) -> Result<R, E> {
         self.check(held, true)?;
         let state = self.state(held)?;
-        let position = state
+        let index = state
             .roots
             .entries()
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
         let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
-        let result = receiver.publish(held, permit)?;
-        self.attach(held, result.0, position, retained);
+        let (holding, result) = install(held)?;
+        self.attach(held, holding, index, retained);
         Ok(result)
     }
 

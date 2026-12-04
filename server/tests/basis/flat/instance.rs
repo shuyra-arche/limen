@@ -2,6 +2,16 @@ use super::*;
 use std::boxed::Box;
 
 impl FlatSlot {
+    pub(crate) fn recovery_home<const N: usize>() -> (
+        crate::basis::cage::CageOwner,
+        &'static crate::basis::cage::ObjectSlot<crate::basis::flat::RecoverableObject>,
+    ) {
+        use crate::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
+        let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let index = Box::leak(Box::new(ObjectRoots::<N>::new()));
+        (home, Box::leak(Box::new(ObjectSlot::with_roots(index))))
+    }
+
     /// Physical test supply for an ordinary Flat with an independently appointed DELETE position.
     pub(crate) fn publish_test_flat<const ROOTS: usize>(
         &'static self,
@@ -32,8 +42,11 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         let granule = PageSize::new(4096).unwrap();
 
         // A prepared construction is a candidate, not an issued instance.
+        let (home, object) = FlatSlot::recovery_home::<10>();
         let candidate = slot
             .prepare_recoverable(
+                home.directory(),
+                object,
                 pages,
                 granule,
                 false,
