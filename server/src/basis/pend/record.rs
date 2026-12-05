@@ -17,7 +17,7 @@ use super::{
     Error,
     branch::{Ancestry, EdgeMaterial, Node, NodeAccess, ResidentEdges},
     holding::{HoldingOwner, HoldingPosition},
-    reference::RecordObservation,
+    reference::{PendRef, RecordObservation},
 };
 use super::{
     branch::{self, BranchRevoker, Sweep},
@@ -195,7 +195,7 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     }
 
     fn references(&self) -> &AtomicUsize {
-        &self.borrows
+        &self.references
     }
 
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error> {
@@ -402,7 +402,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
 /// typed Pend, including its ancestry, holdings and revocation indices.
 pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
-    borrows: AtomicUsize,
+    references: AtomicUsize,
     pool: Option<&'static Pool<'static, Pend<Permit>>>,
     edges: Option<&'static Pool<'static, EdgeMaterial>>,
 }
@@ -476,7 +476,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     None
                 },
             }),
-            borrows: AtomicUsize::new(0),
+            references: AtomicUsize::new(0),
             pool: None,
             edges,
         }
@@ -501,7 +501,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     None
                 },
             }),
-            borrows: AtomicUsize::new(0),
+            references: AtomicUsize::new(0),
             pool: Some(pool),
             edges,
         }
@@ -534,12 +534,12 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         held: &mut TurnAccess<'_>,
         permit: Permit,
         parent: Option<branch::Parent>,
-    ) -> Result<PendLocator, Error>
+    ) -> Result<PendRef, Error>
     where
         Permit: Send,
     {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        let generation = slot.next_record(self.borrows.load(Ordering::Acquire))?;
+        let generation = slot.next_record(self.references.load(Ordering::Acquire))?;
         if let Some(pool) = self.pool {
             self.install_pooled(held, pool, &permit, parent)?;
         } else {
@@ -547,11 +547,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         let slot = held.access(&self.state).expect("protected record");
         slot.generation = Some(generation);
-        Ok(PendLocator {
+        Ok(PendRef::published(PendLocator {
             storage: self,
             generation,
             depth: slot.node().expect("published Pend").depth(),
-        })
+        }))
     }
 
     // Separate the by-value Pool initializer and its error value from
@@ -590,7 +590,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         let generation = original.generation;
         let parent = self.state.acquire(|state| {
-            state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
+            state.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
             Ok::<_, Error>(state.pend(generation)?.node.parent())
         })??;
         self.reclaim_generation(generation, parent, mode)
@@ -632,7 +632,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// without a caller's PendId or Sweep. Slots without a detached child
     /// return false. A successful return of true reclaims the selected
     /// generation, including its ledger in the original Pool if supplied
-    /// there. Live holdings, borrows, descendants, or a busy Turn leave
+    /// there. Live holdings, references, descendants, or a busy Turn leave
     /// the obligation in place. A concurrent return of that generation
     /// after selection yields Error::Receiver.
     pub fn advance_child_reclamation(&'static self, mode: TurnMode) -> Result<bool, Error>
@@ -644,7 +644,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 return Ok(None);
             };
             let generation = slot.generation.expect("detached child generation");
-            slot.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
+            slot.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
             Ok::<_, Error>(Some((generation, parent)))
         })??;
         let Some((generation, parent)) = pending else {
@@ -691,7 +691,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Permit: Send,
     {
         let state = held.access(&self.state).ok_or(Error::Protection)?;
-        state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
+        state.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
         let node = &state.pend(generation)?.node;
         if node.parent() != parent {
             return Err(Error::Receiver);
@@ -758,7 +758,7 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
         }
         held.access(&self.state)
             .ok_or(Error::Protection)?
-            .next_record(self.borrows.load(Ordering::Acquire))
+            .next_record(self.references.load(Ordering::Acquire))
     }
 
     pub(in crate::basis) fn issue_root(
@@ -767,8 +767,9 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
         receiver: super::holding::PreparedPosition,
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let root = self.publish_record(held, permit, None)?;
-        let holding = receiver.install(held, super::holding::HeldPend(root));
+        let reference = self.publish_record(held, permit, None)?;
+        let root = reference.locator();
+        let holding = receiver.install(held, HeldPend(reference));
         Ok((holding, BranchRevoker::issued(root)))
     }
 }
@@ -783,8 +784,9 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Permit: Send,
     {
         let receiver = PositionRef::new(self, None, 0).prepare(held)?;
-        let target = self.publish_record(held, permit, None)?;
-        let holding = receiver.install(held, HeldPend(target));
+        let reference = self.publish_record(held, permit, None)?;
+        let target = reference.locator();
+        let holding = receiver.install(held, HeldPend(reference));
         Ok((holding, BranchRevoker::issued(target)))
     }
 

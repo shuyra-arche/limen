@@ -349,7 +349,8 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
         ordinal: index.ordinal,
         indexed: true,
     };
-    let child = storage.publish_record(held, narrowed, Some(parent_edge))?;
+    let reference = storage.publish_record(held, narrowed, Some(parent_edge))?;
+    let child = reference.locator();
     // The child record is published only after checking the actual edge
     // supply. Its typed record pool cannot consume an EdgeMaterial slot.
     let material = pool.map(|pool| {
@@ -361,7 +362,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     original.children().insert(index, child, material);
     original.retained_children += 1;
     Ok((
-        receiver.install(held, HeldPend(child)),
+        receiver.install(held, HeldPend(reference)),
         BranchRevoker {
             target: child,
             authority: parent,

@@ -98,6 +98,58 @@ fn physical_receivers_share_and_move_the_original_ledger() {
 }
 
 #[test]
+fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
+    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+
+    let original = place();
+    let destination = place();
+    let (first, _) = issue(original).unwrap();
+    let mut shares = std::vec::Vec::new();
+    // One base owner, one original holding, and the remaining external
+    // contributions exhaust the actual stable reference admission limit.
+    for _ in 0..REFERENCE_LIMIT - 2 {
+        let receiver = place();
+        shares.push(
+            change(first, receiver, |held| {
+                first.deliver(held, receiver, DeliveryMode::Share)
+            })
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        first.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    assert!(matches!(
+        change(first, destination, |held| {
+            first.deliver(held, destination, DeliveryMode::Share)
+        }),
+        Err(Error::References)
+    ));
+
+    let moved = change(first, destination, |held| {
+        first.deliver(held, destination, DeliveryMode::Transfer)
+    })
+    .unwrap();
+    assert_eq!(moved.pend_id(), first.pend_id());
+    assert_eq!(first.release(), Err(Error::Exhausted));
+    assert_eq!(
+        moved.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    moved.release().unwrap();
+    shares[0]
+        .with_borrow(TurnMode::Slow, |borrow| {
+            assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 2);
+        })
+        .unwrap();
+    for share in shares {
+        share.release().unwrap();
+    }
+    original.reclaim(first.pend_id(), TurnMode::Slow).unwrap();
+}
+
+#[test]
 fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let storage = place();
     let (parent, revoke) = issue(storage).unwrap();

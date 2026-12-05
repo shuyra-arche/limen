@@ -121,8 +121,13 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
     }
 }
 
+/// One actual storage contribution to the exact published Pend. An installed
+/// holding owns one of these; a scoped observation can own another. Neither
+/// a locator nor a receipt contributes to this account.
+pub(super) struct PendRef(PendLocator);
+
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
-pub struct StorageBorrow(PendLocator);
+pub struct StorageBorrow(PendRef);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecordObservation {
@@ -130,41 +135,51 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
-const REFERENCE_LIMIT: usize = 64;
+// The current supplier owns the implicit base retention. Match the stable
+// pool's total reference limit, including that base, before moving the
+// account into the actual stable allocation.
+const REFERENCE_LIMIT: usize = crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT - 1;
 
-impl PendLocator {
-    pub(super) fn check_retain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.get(held)?;
-        if self.storage.references().load(Ordering::Relaxed) == REFERENCE_LIMIT {
+impl PendRef {
+    /// The original supplier has just published a fresh record under its
+    /// Turn. Establish its first storage contribution without a fallible
+    /// retain after publication.
+    pub(super) fn published(original: PendLocator) -> Self {
+        let references = original.storage.references();
+        assert_eq!(references.fetch_add(1, Ordering::Relaxed), 0);
+        Self(original)
+    }
+
+    pub(super) fn locator(&self) -> PendLocator {
+        self.0
+    }
+
+    /// New contributions are admitted under the exact record Turn. Returning
+    /// an existing contribution requires no new capacity or other Turn.
+    pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
+        original.get(held)?;
+        let references = original.storage.references();
+        if references.load(Ordering::Relaxed) >= REFERENCE_LIMIT {
             return Err(Error::References);
         }
-        Ok(())
+        references.fetch_add(1, Ordering::Relaxed);
+        Ok(Self(original))
     }
+}
 
-    /// Requires the same record Turn after a successful retention check.
-    pub(super) fn retain(self) {
-        self.storage.references().fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(super) fn release(self) {
-        self.storage.references().fetch_sub(1, Ordering::Release);
+impl Drop for PendRef {
+    fn drop(&mut self) {
+        self.0.storage.references().fetch_sub(1, Ordering::Release);
     }
 }
 
 impl StorageBorrow {
     pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
-        original.check_retain(held)?;
-        original.retain();
-        Ok(Self(original))
+        Ok(Self(PendRef::retain(original, held)?))
     }
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
-        self.0.storage.observe(self.0.generation)
-    }
-}
-
-impl Drop for StorageBorrow {
-    fn drop(&mut self) {
-        self.0.release();
+        let original = self.0.locator();
+        original.storage.observe(original.generation)
     }
 }

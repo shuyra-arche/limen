@@ -13,7 +13,7 @@ use super::{branch::CHAIN_TURNS, record::DirectSlot};
 use super::{
     Error,
     record::{PendId, PendLocator},
-    reference::{HoldingLocator, StorageBorrow},
+    reference::{HoldingLocator, PendRef, StorageBorrow},
 };
 
 /// A separate holding position and the full authorization path.
@@ -22,7 +22,7 @@ pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 /// Exactly one contribution to the original Pend's holding count. Moving it
 /// between positions preserves that contribution. Only Pend may create it
 /// or end its contribution under the original ledger's Turn.
-pub(in crate::basis) struct HeldPend(pub(super) PendLocator);
+pub(in crate::basis) struct HeldPend(pub(super) PendRef);
 
 pub struct HoldingPosition {
     generation: Option<Generation>,
@@ -108,7 +108,7 @@ impl HoldingPosition {
         Some(ErasedHoldingRef {
             position,
             generation: self.generation?,
-            pend: self.holding()?.0,
+            pend: self.holding()?.0.locator(),
         })
     }
 }
@@ -204,7 +204,7 @@ impl PositionRef {
         if position.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        Ok(position.holding().ok_or(Error::Exhausted)?.0)
+        Ok(position.holding().ok_or(Error::Exhausted)?.0.locator())
     }
 
     pub(super) fn take(self, held: &mut TurnAccess<'_>, generation: Generation) -> HeldPend {
@@ -236,7 +236,7 @@ impl PreparedPosition {
         held: &mut TurnAccess<'_>,
         holding: HeldPend,
     ) -> HoldingAccess<Permit> {
-        let pend = holding.0;
+        let pend = holding.0.locator();
         assert!(pend.has_permit::<Permit>(), "original holding type");
         self.position.storage.accept(
             held,
@@ -370,8 +370,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let holding = match mode {
             DeliveryMode::Transfer => self.0.slot.take(held, self.0.generation),
             DeliveryMode::Share => {
+                let reference = PendRef::retain(pend, held)?;
                 pend.get(held)?.share()?;
-                HeldPend(pend)
+                HeldPend(reference)
             }
         };
         Ok(receiver.install(held, holding))
