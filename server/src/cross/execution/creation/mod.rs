@@ -491,13 +491,18 @@ fn with_creation<R>(
 ) -> Result<R, Error> {
     if let Some(memory) = request.memory {
         with_context(key, request, room, memory, operation)
-    } else if request.issues.is_some()
-        || request.supervisor_permit.is_some()
-        || request.delegated.is_some()
+    } else if request.supervisor_permit.is_some()
+        || request.delegated.is_some_and(|permits| {
+            permits.cage.is_some() || permits.context.is_some()
+        })
     {
         with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             key, request, room, None, operation,
         )
+    } else if request.issues.is_some() {
+        // The actual founding supply creates new records. No existing
+        // authority needs to pin a dynamic lock for this joint publication.
+        with_workspace::<{ 4 + ISSUE_TURNS }, 0, _>(key, request, room, None, operation)
     } else {
         with_workspace::<4, 0, _>(key, request, room, None, operation)
     }
