@@ -359,7 +359,8 @@ impl Sweep {
                         Err(Error::Receiver) => return Ok(None),
                         Err(error) => return Err(error),
                     };
-                    if original.children().state(edge.ordinal, target) != Some(EdgeState::HandedOff) {
+                    if original.children().state(edge.ordinal, target) != Some(EdgeState::HandedOff)
+                    {
                         return Ok(None);
                     }
                 }

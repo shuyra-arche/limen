@@ -1430,6 +1430,10 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     };
     use std::boxed::Box;
 
+    // Cage, Root, parent, child, typed Pend pool and the edge pool.
+    // The default five-node Host fixture cannot admit this operation.
+    crate::metal::processor::executor::local::supply::<6>();
+
     // The largest currently measured authority must be admissible as a
     // complete stable record, rather than a detached permission payload.
     assert!(Geometry::of::<Stable<Pend<CellPermit>>>(PAGE).is_ok());
@@ -1450,13 +1454,9 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         )
     }
     .unwrap();
-    let edge_group = unsafe {
-        edges_pool.install(
-            &mut mapped(&mut edges, &mut edge_page.0),
-            &mut edge_receipt,
-        )
-    }
-    .unwrap();
+    let edge_group =
+        unsafe { edges_pool.install(&mut mapped(&mut edges, &mut edge_page.0), &mut edge_receipt) }
+            .unwrap();
     let record_capacity = records_pool.capacity().unwrap().free;
     let edge_capacity = edges_pool.capacity().unwrap().free;
     assert!(record_capacity > 1 && edge_capacity > 0);
@@ -1486,10 +1486,10 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         records_pool.reserve(&mut claim).unwrap();
         reserved.push(claim.unwrap());
     }
-    assert!(matches!(
-        cage.derive_bind(first, child, Fast),
-        Err(CageError::Pend(pend::Error::Pool(Error::Full)))
-    ));
+    assert_eq!(
+        cage.derive_bind(first, child, Fast).err(),
+        Some(CageError::Pend(pend::Error::Pool(Error::Full)))
+    );
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
     reserved.pop().unwrap().cancel().ok().unwrap();
     let (second, _) = cage.derive_bind(first, child, Fast).unwrap();

@@ -212,9 +212,11 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.node
-            .children
-            .access(self.resident.as_deref_mut().map(|slots| &mut slots.children))
+        self.node.children.access(
+            self.resident
+                .as_deref_mut()
+                .map(|slots| &mut slots.children),
+        )
     }
 
     fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {

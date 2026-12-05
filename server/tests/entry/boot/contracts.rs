@@ -73,24 +73,24 @@ pub fn manufacture_receipt(source: &'static allocator::Allocator, id: allocator:
 }
 
 pub fn pooled_record(pool: &'static Pool<'static, Pend<u8>>) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool)
+    RecordSlot::with_pool(pool, None)
 }
 
 #[cfg(contract = "pend-pool-lifetime")]
 pub fn short_pool(pool: &Pool<'static, Pend<u8>>) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool)
+    RecordSlot::with_pool(pool, None)
 }
 
 #[cfg(contract = "pend-pool-permit")]
 pub fn wrong_pool_type(pool: &'static Pool<'static, Pend<u8>>) -> RecordSlot<u16> {
-    RecordSlot::with_pool(pool)
+    RecordSlot::with_pool(pool, None)
 }
 
 #[cfg(contract = "pend-pool-thread")]
 pub fn non_send_sync_permit(
     pool: &'static Pool<'static, Pend<*const u8>>,
 ) -> RecordSlot<*const u8> {
-    RecordSlot::with_pool(pool)
+    RecordSlot::with_pool(pool, None)
 }
 
 #[cfg(contract = "cage-close-owner")]
