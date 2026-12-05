@@ -29,8 +29,8 @@ use limen_server::{
     metal::{
         memory::{
             allocator::treaty::{
-                AllocationConstruction, AllocationId, Allocator, Allowance, Config, LookupObservation,
-                MappedStorage, RamPurpose, Request, Search,
+                AllocationConstruction, AllocationId, Allocator, Allowance, Config,
+                LookupObservation, MappedStorage, RamPurpose, Request, Search,
                 pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
             },
             mmu::{
@@ -81,7 +81,8 @@ mod mapping;
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
-const EDGE_BASE: u64 = PEND_BASE + 2 * PAGE;
+// Keep the independently mapped device test window at PEND_BASE + 2..4 pages free.
+const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -359,10 +360,9 @@ fn prepare_working_tree(
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
-    tree.identity(
-        extent(PEND_BASE, EDGE_BASE + 2 * PAGE),
-        LeafAccess::ReadWrite,
-    );
+    for base in [PEND_BASE, EDGE_BASE] {
+        tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
+    }
 
     // The original firmware description stays readable through the switch.
     // Its whole pages belong to the retained, independently described RAM.
@@ -1223,8 +1223,9 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
-    let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, edge_pool)) };
+    let pooled_child = unsafe {
+        (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, edge_pool))
+    };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);

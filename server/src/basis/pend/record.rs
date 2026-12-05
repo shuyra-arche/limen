@@ -210,7 +210,9 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
                 owner
                     .plan(plan, |record| (record, &record.node.state))
                     .map_err(|error| match error {
-                        crate::metal::memory::allocator::treaty::pool::Error::Stale => Error::Receiver,
+                        crate::metal::memory::allocator::treaty::pool::Error::Stale => {
+                            Error::Receiver
+                        }
                         other => Error::Pool(other),
                     })
             })?

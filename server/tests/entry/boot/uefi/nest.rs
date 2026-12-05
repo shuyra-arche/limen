@@ -1016,6 +1016,8 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
 
 fn schedule(initial: &'static Initial) -> ! {
     finish_probe(initial);
+    check_original_probe("probe completion");
+    exercise_receipts(initial);
     exercise_members(initial);
     drain_nest(initial);
     (initial.complete)()
@@ -1057,6 +1059,37 @@ fn finish_probe(initial: &Initial) {
     );
 }
 
+#[inline(never)]
+fn check_original_probe(stage: &str) {
+    let original = close_probe().branch;
+    assert_eq!(
+        PROBE_ROOT.reclaim(original, Fast),
+        Err(pend::Error::Installed),
+        "original Pend after {stage}: {original:?}, slot {:#x}",
+        core::ptr::from_ref(&PROBE_ROOT).addr()
+    );
+}
+
+// Keep the receipt checks out of the member/close frame. The native
+// dispatcher is bounded; these phases do not need that frame's temporaries.
+#[inline(never)]
+fn exercise_receipts(initial: &Initial) {
+    let execution = execution();
+    let owner = initial.owner.borrow();
+    let base = owner
+        .nest()
+        .observe_span(initial.span)
+        .unwrap()
+        .range
+        .start()
+        .get();
+    check_receipt_retirement(execution, &owner, base);
+    check_original_probe("receipt retirement");
+    check_open_receipt_retirement(execution, &owner, base);
+    check_original_probe("open receipt retirement");
+}
+
+#[inline(never)]
 fn exercise_members(initial: &Initial) {
     let execution = execution();
     let fixture = close_probe();
@@ -1069,10 +1102,9 @@ fn exercise_members(initial: &Initial) {
         .range
         .start()
         .get();
-    check_receipt_retirement(execution, &owner, base);
-    check_open_receipt_retirement(execution, &owner, base);
     let unit = initial.unit;
     let dormant = staged_member(&owner, initial.processor, unit);
+    check_original_probe("staged membership");
     let members = core::array::from_fn::<_, 3, _>(|i| {
         owner.nest().context_member_at(owner.context(), i).unwrap()
     });
