@@ -530,31 +530,11 @@ impl<const N: usize> Operation<N> {
             side.holding.check_receiver(held, cell, Some(receiver))?;
         }
         let history = array::from_fn(|index| sides[index].history(accesses[index]));
-        let work = mem::replace(self.position(held), Position::Empty);
-        match work {
-            Position::Prepared(work) => {
-                if let Err((error, accesses)) = access::cancel_all(held, cells, work.accesses) {
-                    *self.position(held) = Position::Prepared(Work {
-                        holdings: work.holdings,
-                        accesses,
-                    });
-                    return Err(error.into());
-                }
-            }
-            Position::Accepted(work) => {
-                // The matching resident effect published actual completion;
-                // Cell checks every side before returning any physical mapping.
-                if let Err((error, accesses)) =
-                    unsafe { access::finish_all(held, cells, work.accesses) }
-                {
-                    *self.position(held) = Position::Accepted(Work {
-                        holdings: work.holdings,
-                        accesses,
-                    });
-                    return Err(error.into());
-                }
-            }
-            _ => unreachable!("preflighted active receiver"),
+        if cancel {
+            self.cancel_prepared(held, cells)?;
+        } else {
+            // The matching resident effect published actual completion.
+            unsafe { self.finish_accepted(held, cells) }?;
         }
         for side in sides {
             side.holding.detach_receiver(held, receiver);
@@ -563,6 +543,51 @@ impl<const N: usize> Operation<N> {
             sides: history,
             outcome,
         });
+        Ok(())
+    }
+
+    // Keep the mutually exclusive material moves and their large failure
+    // returns in separate frames. The AArch64 Debug cancellation chain
+    // exceeded its resident dispatcher stack when both were in settle.
+    #[inline(never)]
+    fn cancel_prepared(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellRef; N],
+    ) -> Result<(), Error> {
+        let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
+            unreachable!("preflighted prepared receiver");
+        };
+        if let Err((error, accesses)) = access::cancel_all(held, cells, work.accesses) {
+            *self.position(held) = Position::Prepared(Work {
+                holdings: work.holdings,
+                accesses,
+            });
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// The exact accepted effect published completion in the same Turn.
+    /// Every Holding remains protected until its receiver edge is detached.
+    #[inline(never)]
+    unsafe fn finish_accepted(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellRef; N],
+    ) -> Result<(), Error> {
+        let Position::Accepted(work) = mem::replace(self.position(held), Position::Empty) else {
+            unreachable!("preflighted accepted receiver");
+        };
+        // Cell checks every side before returning any physical mapping.
+        if let Err((error, accesses)) = unsafe { access::finish_all(held, cells, work.accesses) } {
+            *self.position(held) = Position::Accepted(Work {
+                holdings: work.holdings,
+                accesses,
+            });
+            return Err(error.into());
+        }
         Ok(())
     }
 

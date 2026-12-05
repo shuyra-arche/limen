@@ -4,7 +4,9 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
+        cage::{
+            self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+        },
         cell::{
             AccessId, AccessStorage, CellId, CellObject, CellPermit, CellReturn, CellSlot,
             Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
@@ -505,7 +507,8 @@ fn release_holding(
             Fast,
         )
         .unwrap();
-    flat.release(held, returning, release, ticket, Fast).unwrap();
+    flat.release(held, returning, release, ticket, Fast)
+        .unwrap();
     ticket
         .acknowledge(ticket.receipt().unwrap().unwrap())
         .unwrap();
