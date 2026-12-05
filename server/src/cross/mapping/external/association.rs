@@ -447,7 +447,7 @@ impl Custody {
         // The exclusive worker retains this original frozen root while the
         // Nest and the qualification admit its native binding.
         let address = custody.binding_address(mode).map_err(Error::Table)?;
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 6 + 2 * pend::CHAIN_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 6 + 3 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
         views.plan(&mut plan)?;
@@ -583,7 +583,7 @@ impl Custody {
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
-        let mut space = TurnWorkspace::<{ 3 + 3 * pend::CHAIN_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
         source.qualification().plan(&mut plan)?;

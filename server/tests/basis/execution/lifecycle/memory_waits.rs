@@ -22,7 +22,7 @@ use limen_server::{
     },
     cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
-        memory::allocator::treaty::{AllocationConstruction, Allowance},
+        memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
@@ -167,20 +167,15 @@ fn synchronize(
     panic!("the original Cell did not synchronize");
 }
 
+// Keep the complete original Cell publication and rollback frame separate
+// from the dispatcher and maintenance scenarios on the funded runtime stack.
 #[inline(never)]
-pub(super) fn check(
-    runtime: &'static Resident,
+fn publish_cell(
+    cell: &'static CellSlot,
     allowance: &Allowance,
     physical: PhysicalRange,
     home: &CageOwner,
-) {
-    let (slot, cell) = unsafe {
-        (
-            (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
-            (&mut *(&raw mut CELL))
-                .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
-        )
-    };
+) -> (CellId, AllocationId) {
     let (material, spending, spending_revoker) =
         unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &CONSTRUCTION) };
     let allocation = material.id();
@@ -221,6 +216,24 @@ pub(super) fn check(
         .map_err(|(_, error)| error)
         .unwrap();
     returned.retire(Fast).unwrap();
+    (cell, allocation)
+}
+
+#[inline(never)]
+pub(super) fn check(
+    runtime: &'static Resident,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+) {
+    let (slot, cell) = unsafe {
+        (
+            (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
+            (&mut *(&raw mut CELL))
+                .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
+        )
+    };
+    let (cell, allocation) = publish_cell(cell, allowance, physical, home);
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();

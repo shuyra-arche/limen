@@ -468,12 +468,12 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
         for view in self.projections.iter().flatten() {
-            // New Unit/source admission accepts only stable revisions. The
-            // final joint check still rejects any change after discovery.
-            if view.phase != ProjectionPhase::Active {
-                return Err(Error::Busy);
+            // A nonactive snapshot cannot admit a new subject. Do not
+            // budget its pending protection paths as stable views, but leave
+            // the rejection to the protected logical check below.
+            if view.phase == ProjectionPhase::Active {
+                view.plan(plan)?;
             }
-            view.plan(plan)?;
         }
         Ok(())
     }
@@ -595,6 +595,18 @@ impl<const N: usize> ContextViews<N> {
         }
         for view in self.projections.iter().flatten() {
             binding.nest.require_context(held, binding.context())?;
+            if view.phase != ProjectionPhase::Active {
+                // No physical path for this snapshot was planned. Under
+                // the original Nest, distinguish a stable refusal from a
+                // revision which requires rediscovery before admission.
+                let state = held.access(binding.state()).expect("original Nest");
+                let current = state.original_view(view.id)?.projection.phase();
+                return Err(if current == ProjectionPhase::Active {
+                    Error::Busy
+                } else {
+                    Error::Shut
+                });
+            }
             view.with_view(binding.nest, held, self.qualification, |record, _| {
                 if record.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);

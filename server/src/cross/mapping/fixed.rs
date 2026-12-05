@@ -285,7 +285,7 @@ impl Custody<'_, '_> {
         if context != self.context() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let physical = input.physical();
         if address.get() != physical.start().get()
             || !matches!(input.rights(), Rights::READ | Rights::READ_WRITE)
@@ -295,10 +295,10 @@ impl Custody<'_, '_> {
         let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
         let binding = self.locator();
         let qualification = self.payload.source.source.qualification();
-        let mut ws = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(binding.state()).expect("Nest");
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         self.payload.source.source.plan(&mut plan)?;
         management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;

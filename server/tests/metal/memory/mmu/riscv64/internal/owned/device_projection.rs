@@ -8,6 +8,8 @@ use limen_server::metal::{
 };
 #[path = "device_group.rs"]
 mod group;
+#[path = "shared_device.rs"]
+mod shared_device;
 use limen_server::{
     basis::{
         cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellOrigin, Rights},
@@ -183,6 +185,7 @@ pub(super) fn check(
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
+    shared_device::check(owner, &mut native, tree, slot, range, source, admin, pte);
     let (cell, allocation) = unsafe {
         mapping::publish_data(
             tree.allowance,

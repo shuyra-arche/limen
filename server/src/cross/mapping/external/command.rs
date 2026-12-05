@@ -167,7 +167,7 @@ impl Custody {
         {
             return Err(Error::Busy);
         }
-        let mut space = TurnWorkspace::<{ 3 + 3 * pend::CHAIN_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         source.qualification().plan(&mut plan)?;
