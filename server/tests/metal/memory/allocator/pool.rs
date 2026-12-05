@@ -908,10 +908,14 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
     let right = Pool::new(&mut right_directory).unwrap();
     let mut left_receipt = None;
     let mut right_receipt = None;
-    unsafe { left.install(&mut mapped(&mut first, &mut left_page.0), &mut left_receipt) }
-        .unwrap();
-    unsafe { right.install(&mut mapped(&mut second, &mut right_page.0), &mut right_receipt) }
-        .unwrap();
+    unsafe { left.install(&mut mapped(&mut first, &mut left_page.0), &mut left_receipt) }.unwrap();
+    unsafe {
+        right.install(
+            &mut mapped(&mut second, &mut right_page.0),
+            &mut right_receipt,
+        )
+    }
+    .unwrap();
 
     let left_owner = TurnLock::new(None);
     let right_owner = TurnLock::new(None);
@@ -941,7 +945,9 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
     assert_eq!(*retain(|| left.resolve_key(left_key)).get(), 7);
     assert_eq!(*retain(|| right.resolve_key(right_key)).get(), 11);
 
-    let left_detached = left_owner.acquire(|slot| slot.take().unwrap().detach()).unwrap();
+    let left_detached = left_owner
+        .acquire(|slot| slot.take().unwrap().detach())
+        .unwrap();
     let right_detached = right_owner
         .acquire(|slot| slot.take().unwrap().detach())
         .unwrap();
