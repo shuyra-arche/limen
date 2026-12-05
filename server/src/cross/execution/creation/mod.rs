@@ -492,9 +492,9 @@ fn with_creation<R>(
     if let Some(memory) = request.memory {
         with_context(key, request, room, memory, operation)
     } else if request.supervisor_permit.is_some()
-        || request.delegated.is_some_and(|permits| {
-            permits.cage.is_some() || permits.context.is_some()
-        })
+        || request
+            .delegated
+            .is_some_and(|permits| permits.cage.is_some() || permits.context.is_some())
     {
         with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             key, request, room, None, operation,

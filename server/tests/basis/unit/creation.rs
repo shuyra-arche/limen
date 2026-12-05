@@ -20,8 +20,7 @@ use limen_server::{
         },
     },
     metal::{
-        platform::boot::treaty::write, processor::treaty::ProcessorId,
-        sync::treaty::TurnMode::Slow,
+        platform::boot::treaty::write, processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow,
     },
 };
 
@@ -64,6 +63,7 @@ pub(super) fn check(processor: ProcessorId) {
     publish_fresh(&input);
     reject_closed(&input);
     first_issue(&input);
+    write("PASS unit founding group returned to dispatcher\n");
     ended_creator();
 }
 
@@ -256,12 +256,16 @@ fn reject_group(
     input: &CreateInput,
     owner: &CageOwner,
     stop_owner: &CageOwner,
-) -> (UnitReceivers, UnitGrant, UnitReceivers, UnitRevocationReceipt) {
+) -> (
+    UnitReceivers,
+    UnitGrant,
+    UnitReceivers,
+    UnitRevocationReceipt,
+) {
     let supply = super::grant_material::supply();
     let submit = UnitReceivers::reserve(owner, &[UnitRights::SUBMIT, UnitRights::SUBMIT]).unwrap();
     let stop = UnitReceivers::reserve(stop_owner, &[UnitRights::STOP]).unwrap();
-    let (grant, failed_offer) =
-        UnitGrant::revocable(&SUBMIT_REVOCATION, owner, submit, 0).unwrap();
+    let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, owner, submit, 0).unwrap();
     let other = UnitGrant::new(owner, submit, 1).unwrap();
     let stop_grant = UnitGrant::new(stop_owner, stop, 0).unwrap();
     assert!(matches!(
@@ -411,12 +415,7 @@ fn exercise_group(
     let source = limen_server::cross::cage::CageSource::from_owner(owner);
     let stop_source = limen_server::cross::cage::CageSource::from_owner(stop_owner);
     assert_eq!(
-        handoff::submit_with_permit(
-            units,
-            &execution().room,
-            (source, submit_handle),
-            Slow
-        ),
+        handoff::submit_with_permit(units, &execution().room, (source, submit_handle), Slow),
         Err(Error::Source(limen_server::cross::cage::SourceError::Pend(
             limen_server::basis::pend::Error::Revoked
         )))
@@ -429,12 +428,7 @@ fn exercise_group(
     );
     close(owner);
     assert_eq!(
-        handoff::stop_with_permit(
-            units,
-            &execution().room,
-            (stop_source, stop_handle),
-            Slow
-        ),
+        handoff::stop_with_permit(units, &execution().room, (stop_source, stop_handle), Slow),
         Ok(handoff::Stop::Selected)
     );
     handoff::finish_end(units, &execution().room, receipt.unit).unwrap();
@@ -504,6 +498,7 @@ fn reject_short_supply(
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {
+    write("TRACE ended creator entered\n");
     let key = SLOT.key().unwrap();
     let input = direct(ProcessorId::new(current.processor()));
     let permits = creation::CreatePermits {
@@ -515,6 +510,7 @@ fn prepare_and_return(current: &mut handoff::Current) -> u64 {
         unsafe { current.prepare_delegated_child(key, input, permits) },
         Ok(Creation::Prepared(_))
     ));
+    write("PASS ended creator prepared child\n");
     38
 }
 
@@ -522,8 +518,11 @@ fn ended_creator() {
     let resident = execution();
     let units = &resident.units;
     let creator = unsafe { handoff::create(units, prepare_and_return) }.unwrap();
+    write("TRACE ended creator created\n");
     handoff::submit(units, &resident.room, creator).unwrap();
+    write("TRACE ended creator submitted\n");
     let occupancy = dispatch(creator);
+    write("TRACE ended creator left occupancy\n");
     let key = SLOT.key().unwrap();
     let token = key.take_over().unwrap();
     // The returning creator has already crossed BeginEnd. No owner can
@@ -541,4 +540,5 @@ fn ended_creator() {
     key.cancel_pending().unwrap();
     key.acknowledge().unwrap();
     close(&FRESH.create().unwrap());
+    write("PASS ended creator preparation retired\n");
 }
