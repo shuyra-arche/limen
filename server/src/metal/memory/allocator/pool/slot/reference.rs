@@ -143,7 +143,10 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             return Err((value, error));
         }
         // Nothing can consume the checked publication while this Turn holds.
-        let publication = directory.next_publication.take().expect("checked publication");
+        let publication = directory
+            .next_publication
+            .take()
+            .expect("checked publication");
         // The base and the first reference are established together before
         // lookup can begin. No fallible retain is needed after allocation.
         let owner = reservation
