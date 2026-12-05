@@ -48,7 +48,7 @@ use limen_treaty::model::InternalRange;
 
 use super::mapping::flat_recoverable::ram_pager::waits;
 use super::{
-    PendPool,
+    RecordPool,
     pool_material::{PAGE, group_extent_at, install_at},
 };
 
@@ -474,7 +474,7 @@ enum Work {
     ClosedQualification(&'static Nest, ContextId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
-    HoldPendPool(&'static PendPool),
+    HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ProjectionRetirement, ProjectionId),
     Close(CageOwner),
     Supply(&'static CageOwner, &'static CagePool),
@@ -732,7 +732,7 @@ fn hold_pool<T>(pool: &Pool<'_, T>) {
     .unwrap();
 }
 
-pub(super) fn with_pend_pool_held(pool: &'static PendPool, witness: impl FnOnce()) {
+pub(super) fn with_pend_pool_held(pool: &'static RecordPool, witness: impl FnOnce()) {
     issue(Work::HoldPendPool(pool));
     await_flag(&STARTED, "peer holds original Pend Pool");
     witness();
