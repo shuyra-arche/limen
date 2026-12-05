@@ -39,7 +39,7 @@ fn identity_and_locator_retain_their_compact_layout() {
     assert_eq!(size_of::<Option<PendId>>(), size_of::<PendId>());
     assert_eq!(
         size_of::<PendLocator>(),
-        size_of::<(&dyn PendStorage, NonZeroU64)>()
+        size_of::<(&dyn ResidentStorage, NonZeroU64)>()
     );
     assert_eq!(size_of::<Option<PendLocator>>(), size_of::<PendLocator>());
 }

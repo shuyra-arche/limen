@@ -21,7 +21,7 @@ use limen_server::{
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, DirectSlot, EdgeMaterial, Pend, RecordSlot,
+            self, DirectSlot, EdgeMaterial, Pend, PendPool, RecordSlot,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -135,12 +135,13 @@ const SHARE_VIEWS: usize = 3;
 const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
-type PendPool = Pool<'static, Stable<Pend<NestReserve>>>;
+type RecordPool = Pool<'static, Stable<Pend<NestReserve>>>;
 static mut PEND_GROUPS: [GroupSlot<'static, Stable<Pend<NestReserve>>>; 1] = [GroupSlot::EMPTY];
-static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
+static mut PEND_POOL: MaybeUninit<RecordPool> = MaybeUninit::uninit();
 type EdgePool = Pool<'static, EdgeMaterial>;
 static mut EDGE_GROUPS: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
 static mut EDGE_POOL: MaybeUninit<EdgePool> = MaybeUninit::uninit();
+static mut PEND_SUPPLY: MaybeUninit<PendPool<NestReserve>> = MaybeUninit::uninit();
 static mut POOLED_CHILD: MaybeUninit<DirectSlot<NestReserve>> = MaybeUninit::uninit();
 static mut POOLED_RECORDS: MaybeUninit<[RecordSlot<NestReserve>; 2]> = MaybeUninit::uninit();
 static EXTRA_SPACE: CageStorage = CageStorage::new();
@@ -1221,9 +1222,11 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
-    let pooled_child = unsafe {
-        (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, edge_pool))
+    let pend_supply = unsafe {
+        (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool))
     };
+    let pooled_child =
+        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_supply)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
@@ -1409,8 +1412,8 @@ pub fn check(boot: &mut Boot<'_>) {
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
     let pooled_records = unsafe {
         (&mut *(&raw mut POOLED_RECORDS)).write([
-            RecordSlot::with_pool(pend_pool, edge_pool),
-            RecordSlot::with_pool(pend_pool, edge_pool),
+            RecordSlot::with_pool(pend_supply),
+            RecordSlot::with_pool(pend_supply),
         ])
     };
     check_reserve_authority(
@@ -1784,7 +1787,7 @@ fn check_pooled_pend(
 #[inline(never)]
 fn check_cage_pooled_record(
     owner: &Custody<'_, '_>,
-    pool: &'static PendPool,
+    pool: &'static RecordPool,
     group: GroupId,
     parent_slot: &'static DirectSlot<NestReserve>,
     child_slots: &'static [RecordSlot<NestReserve>; 2],

@@ -45,7 +45,10 @@ impl From<nest::Error> for Error {
 
 impl From<pend::Error> for Error {
     fn from(error: pend::Error) -> Self {
-        Self::Pend(error)
+        match error {
+            pend::Error::Acquire(TurnAcquireError::Busy) => Self::Acquire(TurnAcquireError::Busy),
+            other => Self::Pend(other),
+        }
     }
 }
 

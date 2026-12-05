@@ -1,7 +1,7 @@
 #![no_std]
 
 use limen_server::{
-    basis::pend::{self, EdgeMaterial, Pend, RecordSlot, initial::Revoker},
+    basis::pend::{self, EdgeMaterial, Pend, PendPool, RecordSlot, initial::Revoker},
     metal::{
         memory::allocator::treaty::{
             self as allocator, AllocationConstruction, pool::{Pool, Stable},
@@ -74,43 +74,49 @@ pub fn manufacture_receipt(source: &'static allocator::Allocator, id: allocator:
     let _ = allocator::ReturnReceipt { source, id };
 }
 
-pub fn pooled_record(
+pub fn pooled_record(pool: &'static PendPool<u8>) -> RecordSlot<u8> {
+    RecordSlot::with_pool(pool)
+}
+
+pub fn pooled_supply(
     pool: &'static Pool<'static, Stable<Pend<u8>>>,
     edges: &'static Pool<'static, EdgeMaterial>,
-) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool, edges)
+) -> PendPool<u8> {
+    PendPool::new(pool, edges)
+}
+
+#[cfg(contract = "pend-scope-lifetime")]
+pub fn short_scope(pool: &PendPool<u8>) -> RecordSlot<u8> {
+    RecordSlot::with_pool(pool)
 }
 
 #[cfg(contract = "pend-pool-lifetime")]
 pub fn short_pool(
     pool: &Pool<'static, Stable<Pend<u8>>>,
     edges: &'static Pool<'static, EdgeMaterial>,
-) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool, edges)
+) -> PendPool<u8> {
+    PendPool::new(pool, edges)
 }
 
 #[cfg(contract = "pend-edge-lifetime")]
 pub fn short_edges(
     pool: &'static Pool<'static, Stable<Pend<u8>>>,
     edges: &Pool<'static, EdgeMaterial>,
-) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool, edges)
+) -> PendPool<u8> {
+    PendPool::new(pool, edges)
 }
 
 #[cfg(contract = "pend-pool-permit")]
-pub fn wrong_pool_type(
-    pool: &'static Pool<'static, Stable<Pend<u8>>>,
-    edges: &'static Pool<'static, EdgeMaterial>,
-) -> RecordSlot<u16> {
-    RecordSlot::with_pool(pool, edges)
+pub fn wrong_pool_type(pool: &'static PendPool<u8>) -> RecordSlot<u16> {
+    RecordSlot::with_pool(pool)
 }
 
 #[cfg(contract = "pend-pool-thread")]
 pub fn non_send_sync_permit(
     pool: &'static Pool<'static, Stable<Pend<*const u8>>>,
     edges: &'static Pool<'static, EdgeMaterial>,
-) -> RecordSlot<*const u8> {
-    RecordSlot::with_pool(pool, edges)
+) -> PendPool<*const u8> {
+    PendPool::new(pool, edges)
 }
 
 #[cfg(contract = "cage-close-owner")]

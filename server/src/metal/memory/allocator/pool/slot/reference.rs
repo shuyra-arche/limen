@@ -96,6 +96,15 @@ pub struct StableKey<'pool> {
 }
 
 impl StableKey<'_> {
+    pub(crate) fn scope(self) -> usize {
+        self.pool.get()
+    }
+
+    /// Coordinates interpreted only by the original typed Pool.
+    pub(crate) fn coordinates(self) -> (u32, u32) {
+        (self.position.group, self.position.slot)
+    }
+
     /// The non-reusing publication number within this exact Pool.
     pub(crate) fn publication(self) -> core::num::NonZeroU64 {
         core::num::NonZeroU64::new(self.position.publication.0 as u64)
@@ -226,6 +235,32 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             // new contribution has been established.
             unsafe { self.plan_original(original, plan, select) }
         })
+    }
+
+    /// Join a published position through the caller's actual typed Pool.
+    /// The coordinates and publication came from that Pool's issued key;
+    /// they never grant access until directory lookup checks both.
+    pub(crate) fn plan_position<'pool, U: Any + Sync, S>(
+        &'pool self,
+        coordinates: (u32, u32),
+        publication: core::num::NonZeroU64,
+        plan: &mut TurnPlan<'pool, '_>,
+        select: impl for<'a> FnOnce(&'a T) -> (&'a U, &'a TurnLock<S>),
+    ) -> Result<(), Error>
+    where
+        T: Send,
+    {
+        let publication = usize::try_from(publication.get()).map_err(|_| Error::Stale)?;
+        let key = StableKey {
+            pool: NonZeroUsize::new(core::ptr::from_ref(self).addr()).expect("borrowed Pool"),
+            position: PublishedSlot {
+                group: coordinates.0,
+                slot: coordinates.1,
+                publication: Publication(publication),
+            },
+            lifetime: PhantomData,
+        };
+        self.plan_key(key, plan, select)
     }
 
     // SAFETY: the caller keeps the complete original allocation of this

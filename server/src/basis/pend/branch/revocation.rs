@@ -104,14 +104,13 @@ impl PreparedUse {
         group: impl Iterator<Item = &'a Self> + Clone,
     ) -> Result<(), Error> {
         for (index, entry) in group.clone().enumerate() {
-            let Some(pool) = entry.reference.locator().storage.edge_pool() else {
+            let Some(pool) = entry.reference.locator().edge_pool() else {
                 continue;
             };
             let same_pool = |other: &&Self| {
                 other
                     .reference
                     .locator()
-                    .storage
                     .edge_pool()
                     .is_some_and(|other| core::ptr::eq(pool, other))
             };
@@ -126,7 +125,7 @@ impl PreparedUse {
 
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
         let branch = self.reference.locator();
-        let material = branch.storage.edge_pool().map(|pool| {
+        let material = branch.edge_pool().map(|pool| {
             pool.occupy_value_held(held, index::EdgeMaterial::new(&self.position, self.target))
                 .ok()
                 .expect("checked group edge supply in the same Turn")

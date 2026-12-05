@@ -30,7 +30,11 @@ impl BranchRevoker {
         receiver: &'static DirectSlot<ShutPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ShutPermit>, BranchRevoker), Error> {
-        if core::ptr::addr_eq(self.target.storage, receiver) {
+        if self
+            .target
+            .resident_storage()
+            .is_some_and(|storage| core::ptr::addr_eq(storage, receiver))
+        {
             return Err(Error::Receiver);
         }
         let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
@@ -40,6 +44,9 @@ impl BranchRevoker {
         self.target.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
+            if receiver.supplies(held, self.target)? {
+                return Err(Error::Receiver);
+            }
             let (origin, _) = self.authority.check_ancestry(held, true)?;
             self.target.get(held)?;
             let permit = ShutPermit(ShutBranch(self.target));

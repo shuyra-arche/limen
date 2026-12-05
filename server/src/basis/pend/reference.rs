@@ -9,7 +9,7 @@ use super::{
     Error,
     branch::Node,
     holding::PositionRef,
-    record::{PendId, PendLocator},
+    location::{PendId, PendLocator, Probe},
 };
 
 /// An exact observation of a position, its generation and its installed
@@ -105,10 +105,10 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         // the next inspection. No operation is authorized by these samples.
         let mut current = self.0;
         for level in 0..super::branch::MAX_DEPTH {
-            let probe = super::record::Probe::Grant {
+            let probe = Probe::Grant {
                 require_holding: level == 0,
             };
-            match current.storage.ancestry(current.sequence, probe) {
+            match current.ancestry(probe) {
                 Ok(super::branch::AncestryLocator::Derived(parent)) => current = parent,
                 Ok(super::branch::AncestryLocator::Origin(origin)) => {
                     return origin.usable();
@@ -149,7 +149,10 @@ impl PendRef {
     /// Turn. Establish its first storage contribution without a fallible
     /// retain after publication.
     pub(super) fn published_resident(original: PendLocator) -> Self {
-        let references = original.storage.references();
+        let references = original
+            .resident_storage()
+            .expect("resident reference")
+            .references();
         assert_eq!(references.fetch_add(1, Ordering::Relaxed), 0);
         Self::Resident(original)
     }
@@ -164,12 +167,14 @@ impl PendRef {
     /// New contributions are admitted under the exact record Turn. Returning
     /// an existing contribution requires no new capacity or other Turn.
     pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
-        original.get(held)?;
-        original.storage.retain(held, original)
+        original.retain(held)
     }
 
     pub(super) fn retain_resident(original: PendLocator) -> Result<Self, Error> {
-        let references = original.storage.references();
+        let references = original
+            .resident_storage()
+            .expect("resident reference")
+            .references();
         if references.load(Ordering::Relaxed) >= REFERENCE_LIMIT {
             return Err(Error::References);
         }
@@ -182,7 +187,8 @@ impl Drop for PendRef {
     fn drop(&mut self) {
         if let Self::Resident(original) = self {
             original
-                .storage
+                .resident_storage()
+                .expect("resident reference")
                 .references()
                 .fetch_sub(1, Ordering::Release);
         }
@@ -196,7 +202,10 @@ impl StorageBorrow {
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
         match &self.0 {
-            PendRef::Resident(original) => original.storage.observe_resident(original.sequence),
+            PendRef::Resident(original) => original
+                .resident_storage()
+                .expect("resident reference")
+                .observe_resident(original.sequence()),
             PendRef::Pooled(original) => original.get().observe(),
         }
     }

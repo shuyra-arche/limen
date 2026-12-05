@@ -1890,7 +1890,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
         cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         cell::CellPermit,
-        pend::{self, DirectSlot, EdgeMaterial, Pend},
+        pend::{self, DirectSlot, EdgeMaterial, Pend, PendPool},
     };
     use std::boxed::Box;
 
@@ -1932,9 +1932,10 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
         .unwrap();
     let cage = published.reference().unwrap();
-    let root = Box::leak(Box::new(DirectSlot::with_pool(records_pool, edges_pool)));
-    let child = Box::leak(Box::new(DirectSlot::with_pool(records_pool, edges_pool)));
-    let (first, _) = published.issue_bind(root, Fast).unwrap();
+    let supply = &*Box::leak(Box::new(PendPool::new(records_pool, edges_pool)));
+    let root = &*Box::leak(Box::new(DirectSlot::with_pool(supply)));
+    let child = Box::leak(Box::new(DirectSlot::with_pool(supply)));
+    let (first, stale) = published.issue_bind(root, Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
 
@@ -2001,6 +2002,42 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     for reservation in reserved {
         reservation.cancel().ok().unwrap();
     }
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
+
+    let (next, revoker) = published.issue_bind(root, Fast).unwrap();
+    assert_ne!(first.pend_id(), next.pend_id());
+    assert_eq!(stale.revoke().err(), Some(pend::Error::Receiver));
+
+    // The original supplier still owns retirement, but its Turn must no
+    // longer be needed for weak discovery and revocation of this branch.
+    std::thread::scope(|scope| {
+        use std::{sync::mpsc::sync_channel, time::Duration};
+
+        let (entered, ready) = sync_channel(0);
+        let (release, leave) = sync_channel(0);
+        let holder = scope.spawn(move || {
+            let mut work = TurnWorkspace::<1>::new();
+            let mut plan = work.plan();
+            root.plan(&mut plan);
+            plan.acquire(Fast, |_| {
+                entered.send(()).unwrap();
+                leave.recv().unwrap();
+            })
+            .unwrap();
+        });
+        ready.recv().unwrap();
+        let (report, observed) = sync_channel(1);
+        let lookup = scope.spawn(move || {
+            report.send(revoker.revoke()).unwrap();
+        });
+        let result = observed.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        lookup.join().unwrap();
+        assert_eq!(result.unwrap().unwrap().pend_id(), next.pend_id());
+    });
+    next.release().unwrap();
+    root.reclaim(next.pend_id(), Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
     published.revoke(Fast).unwrap();
     assert_eq!(published.advance(Fast), Ok(ObjectProgress::Detached));

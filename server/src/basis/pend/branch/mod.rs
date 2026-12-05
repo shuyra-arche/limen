@@ -23,7 +23,8 @@ use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnW
 
 use super::{
     Error,
-    record::{Admission, PendId, PendLocator},
+    location::{PendId, PendLocator},
+    record::Admission,
 };
 #[cfg(test)]
 use super::{holding::DeliveryMode, record::DirectSlot};
@@ -255,6 +256,10 @@ impl<'a> NodeAccess<'a> {
         Ok(())
     }
 
+    pub(super) fn topology(&self) -> AncestryLocator {
+        self.ancestry.topology()
+    }
+
     pub(super) fn parent(&self) -> Option<PendLocator> {
         self.ancestry.parent()
     }
@@ -312,12 +317,23 @@ impl<P: Copy + Send> HoldingAccess<P> {
         origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
-        assert!(
-            root.storage
-                .origin_held(held, root.sequence)
-                .expect("just published root")
-                == Some(origin)
-        );
+        let original = if let Some(resident) = root.resident_storage() {
+            resident
+                .origin_held(held, root.sequence())
+                .expect("just published resident root")
+        } else {
+            let reference = self
+                .0
+                .slot
+                .reference(held, self.0.generation)
+                .expect("just installed holding");
+            assert!(reference.locator() == root);
+            let PendRef::Pooled(reference) = reference else {
+                unreachable!("original pooled holding")
+            };
+            reference.get().ancestry.origin()
+        };
+        assert!(original == Some(origin));
         root
     }
 }
@@ -336,19 +352,11 @@ impl PendLocator {
         Ok(Sweep(self))
     }
 
-    pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<NodeAccess<'a>, Error> {
-        self.storage.branch(held, self.sequence)
-    }
-
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.plan_edges(plan);
         let mut current = self;
         for _ in 0..MAX_DEPTH {
-            current.plan(plan)?;
-            match current
-                .storage
-                .ancestry(current.sequence, super::record::Probe::Topology)?
-            {
+            match current.plan_ancestry(plan)? {
                 AncestryLocator::Derived(parent) => current = parent,
                 AncestryLocator::Origin(origin) => {
                     origin.plan(plan);
@@ -399,7 +407,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'st
     if depth == MAX_DEPTH {
         return Err(Error::Capacity);
     }
-    let pool = parent.storage.edge_pool();
+    let pool = parent.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
     let same_supply = match (pool, storage.edge_pool()) {
         (None, None) => true,
@@ -472,7 +480,7 @@ impl BranchRevoker {
     }
 
     pub fn revoke(&self) -> Result<Sweep, Error> {
-        if self.target.storage.is_shut(self.target.sequence)? {
+        if self.target.is_shut()? {
             return Ok(Sweep(self.target));
         }
         let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();

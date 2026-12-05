@@ -12,7 +12,7 @@ use super::{branch::CHAIN_TURNS, record::DirectSlot};
 
 use super::{
     Error,
-    record::{PendId, PendLocator},
+    location::{PendId, PendLocator},
     reference::{HoldingLocator, PendRef, StorageBorrow},
 };
 
@@ -200,11 +200,19 @@ impl PositionRef {
         held: &mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<PendLocator, Error> {
+        Ok(self.reference(held, generation)?.locator())
+    }
+
+    pub(super) fn reference<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        generation: Generation,
+    ) -> Result<&'a PendRef, Error> {
         let position = self.storage.inspect(held, self.epoch, self.index)?;
         if position.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        Ok(position.holding().ok_or(Error::Exhausted)?.0.locator())
+        Ok(&position.holding().ok_or(Error::Exhausted)?.0)
     }
 
     pub(super) fn take(self, held: &mut TurnAccess<'_>, generation: Generation) -> HeldPend {

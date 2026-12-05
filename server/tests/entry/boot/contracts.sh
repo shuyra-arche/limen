@@ -17,7 +17,7 @@ compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format js
     "${dependencies[@]}" --out-dir "$scratch" server/tests/entry/boot/contracts.rs)
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move \
-    return-authority return-clone return-construction pend-pool-lifetime pend-edge-lifetime pend-pool-permit \
+    return-authority return-clone return-construction pend-pool-lifetime pend-edge-lifetime pend-pool-permit pend-scope-lifetime \
     pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction \
     dispatcher-construction local-qualification table-material-publication table-native-descriptor \
     table-format-alias table-native-switch cell-root-alias flat-holding-plan history-cursor-construction; do
@@ -30,7 +30,7 @@ for contract in receiver role mapping material grant mapping-move material-move 
         return-authority|cage-close-*|table-native-switch) expected=E0599 ;;
         return-clone|pend-pool-thread) expected=E0277 ;;
         *-construction) expected=E0451 ;;
-        pend-pool-lifetime|pend-edge-lifetime) expected=E0521 ;;
+        pend-pool-lifetime|pend-edge-lifetime|pend-scope-lifetime) expected=E0521 ;;
         pend-pool-permit) expected=E0308 ;;
     esac
     if "${compile[@]}" --cfg "contract=\"$contract\"" 2>"$scratch/errors.jsonl"; then
