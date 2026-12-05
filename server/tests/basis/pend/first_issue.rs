@@ -30,7 +30,9 @@ fn issue_group(
         }
         let issue = issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
         Ok(issue
-            .publish(|held, id, _| *held.access(domain).expect("joint resource Turn") = Some(id))
+            .publish(None, |held, id, _| {
+                *held.access(domain).expect("joint resource Turn") = Some(id)
+            })
             .0)
     })?
 }

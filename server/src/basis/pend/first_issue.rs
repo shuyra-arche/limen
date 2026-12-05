@@ -397,6 +397,7 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
     /// The callback is the owner's infallible final write operation.
     pub(in crate::basis) fn publish<R>(
         self,
+        origin: Option<super::RootRef>,
         publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; N]) -> R,
     ) -> ([ReceiveId; N], R) {
         let held = self.held;
@@ -409,7 +410,7 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
                 .prepare(held)
                 .expect("preflighted consenting position");
             let (root, _) = storage
-                .issue_root(held, destination, permit)
+                .issue_root(held, destination, permit, origin)
                 .expect("prepaid resident founding Pend");
             let state = accepted
                 .position

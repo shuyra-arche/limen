@@ -172,9 +172,10 @@ impl InitialDelivery {
         held: &mut TurnAccess<'_>,
         storage: &'static RecordStorage<Permit, Issuer>,
         permit: Permit,
+        origin: crate::basis::pend::RootRef,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.check(held)?;
-        Ok(storage.issue_root(held, receiver, permit)?)
+        Ok(storage.issue_root(held, receiver, permit, Some(origin))?)
     }
 
     pub(in crate::basis) fn publish_receipt(&self, held: &mut TurnAccess<'_>) {

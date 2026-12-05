@@ -50,15 +50,14 @@ const USES: usize = 4;
 pub(super) struct Parent {
     reference: PendRef,
     ordinal: u64,
-    indexed: bool,
 }
 
 impl Parent {
-    fn locator(&self) -> ParentLocator {
+    fn locator(&self, indexed: bool) -> ParentLocator {
         ParentLocator {
             branch: self.reference.locator(),
             ordinal: self.ordinal,
-            indexed: self.indexed,
+            indexed,
         }
     }
 }
@@ -82,7 +81,7 @@ impl ParentLocator {
             self.branch.check_edge_supply(held, 0)?;
         }
         let mut parent = self.branch.get(held)?;
-        if parent.retained_children == 0
+        if parent.state.retained_children == 0
             || parent.children().contains(self.ordinal, target) != self.indexed
         {
             return Err(Error::Receiver);
@@ -98,7 +97,7 @@ impl ParentLocator {
                 .remove_exact(self.ordinal, target)
                 .expect("checked original child edge")
         });
-        parent.retained_children -= 1;
+        parent.state.retained_children -= 1;
         if let Some(removed) = removed {
             removed.release(held);
         }
@@ -118,10 +117,16 @@ pub(super) enum AncestryLocator {
     Derived(ParentLocator),
 }
 
+/// Immutable ancestry and the state of the original authorization.
 pub(super) struct Node {
+    ancestry: Ancestry,
+    state: State,
+}
+
+struct State {
     holdings: Option<NonZeroUsize>,
     admission: Admission,
-    pub(super) ancestry: Ancestry,
+    parent_indexed: bool,
     // A parent cannot acquire new children after detaching a shut edge.
     // Live plus detached children therefore never exceed CHILDREN.
     retained_children: u8,
@@ -132,34 +137,38 @@ pub(super) struct Node {
 
 impl Node {
     pub(super) fn check_open(&self) -> Result<(), Error> {
-        self.admission.check_open()
+        self.state.admission.check_open()
     }
 
     pub(super) fn holding_count(&self) -> usize {
-        self.holdings.map_or(0, NonZeroUsize::get)
+        self.state.holdings.map_or(0, NonZeroUsize::get)
     }
 
     pub(super) fn share(&mut self) -> Result<(), Error> {
-        let count = self.holdings.ok_or(Error::Exhausted)?;
-        self.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
         Ok(())
     }
 
     pub(super) fn consume(&mut self) -> Result<(), Error> {
-        let count = self.holdings.ok_or(Error::Exhausted)?;
-        self.holdings = NonZeroUsize::new(count.get() - 1);
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = NonZeroUsize::new(count.get() - 1);
         Ok(())
     }
 
-    pub(super) fn with_parent(parent: Option<Parent>) -> Self {
+    pub(super) fn new(ancestry: Ancestry) -> Self {
+        let parent_indexed = matches!(&ancestry, Ancestry::Derived(_));
         Self {
-            holdings: Some(NonZeroUsize::MIN),
-            admission: Admission::Open,
-            ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
-            retained_children: 0,
-            children: Index::new(),
-            uses: Index::new(),
-            schedule: revocation::Schedule::NEW,
+            ancestry,
+            state: State {
+                holdings: Some(NonZeroUsize::MIN),
+                admission: Admission::Open,
+                parent_indexed,
+                retained_children: 0,
+                children: Index::new(),
+                uses: Index::new(),
+                schedule: revocation::Schedule::NEW,
+            },
         }
     }
 
@@ -172,20 +181,20 @@ impl Node {
     }
 
     pub(super) fn can_reclaim(&self) -> bool {
-        self.retained_children == 0 && self.is_settled()
+        self.state.retained_children == 0 && self.is_settled()
     }
 
     pub(super) fn ancestry(&self) -> AncestryLocator {
         match &self.ancestry {
             Ancestry::Private => AncestryLocator::Private,
             Ancestry::Origin(origin) => AncestryLocator::Origin(*origin),
-            Ancestry::Derived(parent) => AncestryLocator::Derived(parent.locator()),
+            Ancestry::Derived(parent) => AncestryLocator::Derived(parent.locator(self.state.parent_indexed)),
         }
     }
 
     pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
         match &self.ancestry {
-            Ancestry::Derived(parent) => Some(parent.locator()),
+            Ancestry::Derived(parent) => Some(parent.locator(self.state.parent_indexed)),
             _ => None,
         }
     }
@@ -197,9 +206,13 @@ impl Node {
         }
     }
 
-    pub(super) fn attach_origin(&mut self, origin: super::RootRef) {
-        assert!(matches!(self.ancestry, Ancestry::Private));
-        self.ancestry = Ancestry::Origin(origin);
+    fn detach_parent(&mut self, parent: PendLocator, ordinal: u64) -> Result<(), Error> {
+        let original = self.retirement_parent().ok_or(Error::Receiver)?;
+        if original.branch != parent || original.ordinal != ordinal || !original.indexed {
+            return Err(Error::Receiver);
+        }
+        self.state.parent_indexed = false;
+        Ok(())
     }
 
     pub(super) fn detached_parent(&self) -> Option<PendLocator> {
@@ -208,10 +221,10 @@ impl Node {
     }
 
     fn is_settled(&self) -> bool {
-        if !self.children.is_empty() {
+        if !self.state.children.is_empty() {
             return false;
         }
-        if !self.uses.is_empty() {
+        if !self.state.uses.is_empty() {
             return false;
         }
         true
@@ -248,7 +261,7 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.node.children.access(
+        self.node.state.children.access(
             self.resident
                 .as_deref_mut()
                 .map(|slots| &mut slots.children),
@@ -256,7 +269,7 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.node
+        self.node.state
             .uses
             .access(self.resident.as_deref_mut().map(|slots| &mut slots.uses))
     }
@@ -277,15 +290,13 @@ impl DerefMut for NodeAccess<'_> {
 }
 
 impl<P: Copy + Send> HoldingAccess<P> {
-    pub(in crate::basis) fn attach_origin(
+    pub(super) fn original_root(
         self,
         held: &mut TurnAccess<'_>,
         origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
-        root.get(held)
-            .expect("just published root")
-            .attach_origin(origin);
+        assert!(root.get(held).expect("just published root").origin() == Some(origin));
         root
     }
 }
@@ -300,7 +311,7 @@ impl PendLocator {
         if branch.origin() != Some(origin) {
             return Err(Error::Receiver);
         }
-        branch.admission = Admission::Shut;
+        branch.state.admission = Admission::Shut;
         Ok(Sweep(self))
     }
 
@@ -383,9 +394,8 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     let parent_edge = Parent {
         reference: PendRef::retain(parent, held)?,
         ordinal: index.ordinal,
-        indexed: true,
     };
-    let reference = storage.publish_record(held, narrowed, Some(parent_edge))?;
+    let reference = storage.publish_record(held, narrowed, Ancestry::Derived(parent_edge))?;
     let child = reference.locator();
     // The child record is published only after checking the actual edge
     // supply. Its typed record pool cannot consume an EdgeMaterial slot.
@@ -396,7 +406,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     });
     let mut original = parent.get(held).expect("checked parent");
     original.children().insert(index, child, material);
-    original.retained_children += 1;
+    original.state.retained_children += 1;
     Ok((
         receiver.install(held, HeldPend(reference)),
         BranchRevoker {
@@ -452,7 +462,7 @@ impl BranchRevoker {
         plan.acquire(TurnMode::Fast, |held| {
             if self.target.get(held)?.check_open().is_ok() {
                 self.authority.check_chain(held)?;
-                self.target.get(held)?.admission = Admission::Shut;
+                self.target.get(held)?.state.admission = Admission::Shut;
             }
             Ok(Sweep(self.target))
         })?

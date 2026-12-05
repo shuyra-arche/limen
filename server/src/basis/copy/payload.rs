@@ -369,12 +369,12 @@ impl PayloadRef {
         let (_, select) = self
             .slot
             .select
-            .issue_root(held, select, logical)
+            .issue_root(held, select, logical, None)
             .expect("prepaid Flat grant");
         let (_, read) = self
             .slot
             .read
-            .issue_root(held, read, physical)
+            .issue_root(held, read, physical, None)
             .expect("prepaid Cell grant");
         Ok(PublishedGrants {
             select: Some(select.pend_id()),

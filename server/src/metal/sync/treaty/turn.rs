@@ -20,10 +20,14 @@ impl<T> TurnLock<T> {
         &self,
         operation: impl for<'held> FnOnce(&'held mut T) -> R,
     ) -> Result<R, TurnAcquireError> {
-        acquire(&[Some(QueueAddress::borrowed(&self.queue))], TurnMode::Fast, || {
-            // The queue is exclusively held until the scoped callback ends.
-            operation(unsafe { &mut *self.value.get() })
-        })
+        acquire(
+            &[Some(QueueAddress::borrowed(&self.queue))],
+            TurnMode::Fast,
+            || {
+                // The queue is exclusively held until the scoped callback ends.
+                operation(unsafe { &mut *self.value.get() })
+            },
+        )
     }
 }
 
@@ -123,7 +127,11 @@ impl<'object> TurnPlan<'object, '_> {
         let queues = &mut self.queues[..self.length];
         if mode == TurnMode::Slow {
             queues.sort_unstable_by_key(|queue| {
-                queue.expect("initialized plan member").pointer.as_ptr().addr()
+                queue
+                    .expect("initialized plan member")
+                    .pointer
+                    .as_ptr()
+                    .addr()
             });
         }
         acquire(queues, mode, || {

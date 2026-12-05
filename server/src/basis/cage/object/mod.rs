@@ -310,7 +310,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, E>,
     ) -> Result<Published<T>, E> {
-        self.publish_with_receipt(destination, held, |held| {
+        self.publish_with_receipt(destination, held, |held, _| {
             construct(held).map(|value| (value, ()))
         })
         .map(|(published, ())| published)
@@ -320,7 +320,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
         &'static self,
         destination: Directory<'_>,
         held: &mut TurnAccess<'_>,
-        construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
+        construct: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<(T, R), E>,
     ) -> Result<(Published<T>, R), E> {
         self.publish_group(destination, held, 0, construct)
     }
@@ -330,15 +330,17 @@ impl<T: Send + 'static> ObjectSlot<T> {
         destination: Directory<'_>,
         held: &mut TurnAccess<'_>,
         grants: usize,
-        construct: impl FnOnce(&mut TurnAccess<'_>) -> Result<(T, R), E>,
+        construct: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<(T, R), E>,
     ) -> Result<(Published<T>, R), E> {
         let index = self.check_publication(destination, held, grants)?;
         let home = destination.home;
-        let (object, receipt) = construct(held)?;
+        let candidate = self.origin.candidate(held)?;
+        let (object, receipt) = construct(held, candidate)?;
         let origin = self
             .origin
             .publish(held, &home.storage.distribution, home.generation)
             .expect("preflighted Root");
+        assert!(origin == candidate);
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
         home.locked(held).expect("protected directory").objects[index] = Some(Entry {
             origin,

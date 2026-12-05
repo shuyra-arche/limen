@@ -281,10 +281,10 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
             let issue = offer.id();
             let (published, (receipts, roots)) =
                 self.object
-                    .publish_group(home, held, RECOVERY_ROLE_COUNT, |held| {
+                    .publish_group(home, held, RECOVERY_ROLE_COUNT, |held, origin| {
                         let prepared =
                             issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
-                        let (receipts, (object, roots)) = prepared.publish(|held, _, roots| {
+                        let (receipts, (object, roots)) = prepared.publish(Some(origin), |held, _, roots| {
                             let delete = retirement.publish_recovery(
                                 held,
                                 &self.flat,

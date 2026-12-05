@@ -170,7 +170,8 @@ impl<'a> NestDestination<'a> {
         held: &mut TurnAccess<'_>,
         id: NestId,
         domain: Option<NestRange>,
-        issue: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
+        issue: impl FnOnce(&mut TurnAccess<'_>, crate::basis::pend::RootRef)
+            -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
     ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
         let close = self.close;
         if held
@@ -183,8 +184,8 @@ impl<'a> NestDestination<'a> {
         let (object, (grant, revoker)) =
             close
                 .object
-                .publish_with_receipt(self.directory, held, |held| {
-                    let first = issue(held)?;
+                .publish_group(self.directory, held, 1, |held, origin| {
+                    let first = issue(held, origin)?;
                     Ok::<_, Error>((NestOwner { nest, id, close }, first))
                 })?;
         object.origin().attach_first(held, grant);
@@ -256,9 +257,9 @@ impl Nest {
                 .expect("original Nest")
                 .next_nest(self)?;
             let (object, management, revoker) =
-                destination.publish_first(self, held, id, Some(domain), |held| {
+                destination.publish_first(self, held, id, Some(domain), |held, origin| {
                     receiver
-                        .publish(held, NestManagement(id))
+                        .publish_origin(held, origin, NestManagement(id))
                         .map_err(Error::Pend)
                 })?;
             Ok(NestPublication {

@@ -95,7 +95,7 @@ impl CellSlot {
         returning: &'static CellReturn,
         control: ControlRef,
     ) -> Result<(Published<CellObject>, (Cell, MaintenanceId)), Error> {
-        object.publish_with_receipt(destination, held, |held| {
+        object.publish_with_receipt(destination, held, |held, _| {
             material
                 .as_ref()
                 .expect("unpublished candidate bytes")

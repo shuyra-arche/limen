@@ -62,8 +62,8 @@ impl<const N: usize> TickSupply<N> {
             }
             let id = state.identity_for(generation);
             let (object, (holding, revoker)) =
-                slot.publish_with_receipt(destination, held, |held| {
-                    let first = receiver.publish(held, SignPermit { tick: id, rights })?;
+                slot.publish_group(destination, held, 1, |held, origin| {
+                    let first = receiver.publish_origin(held, origin, SignPermit { tick: id, rights })?;
                     Ok::<_, GrantError>((TickOwner { source, id }, first))
                 })?;
             object.origin().attach_first(held, holding);

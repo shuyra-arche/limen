@@ -165,7 +165,7 @@ impl Flat {
             let origin = self.locked(held)?.recovery_contract()?.origin;
             origin.issue_with(held, |held| {
                 let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-                let (_, result) = issue_plan.publish(|held, issue, [grant]| {
+                let (_, result) = issue_plan.publish(Some(origin), |held, issue, [grant]| {
                     let state = self.locked(held).expect("preflighted content owner");
                     let (content, holding) = state
                         .content_and_holding_mut(boundary.held)

@@ -139,6 +139,18 @@ impl Root {
         Ok(())
     }
 
+    /// The prospective identity is valid only for construction in this
+    /// same held Turn. A failed constructor leaves the Root unpublished.
+    pub(in crate::basis) fn candidate(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<RootRef, Error> {
+        Ok(RootRef {
+            storage: self,
+            generation: self.next_generation(held)?,
+        })
+    }
+
     pub(in crate::basis) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -227,7 +239,7 @@ impl RootRef {
         permit: P,
     ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
         self.issue_with(held, |held| {
-            let result = receiver.publish(held, permit)?;
+            let result = receiver.publish_origin(held, self, permit)?;
             Ok((result.0, result))
         })
     }
@@ -280,7 +292,7 @@ impl RootRef {
         position: usize,
         retained: usize,
     ) {
-        let root = holding.attach_origin(held, self);
+        let root = holding.original_root(held, self);
         let state = self.state(held).expect("protected Root");
         state.roots.entries()[position] = Some(root);
         state.active += 1;

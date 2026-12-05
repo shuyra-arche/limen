@@ -369,7 +369,7 @@ impl UnitIssues {
             self.home.directory(),
             held,
             self.grants.iter().flatten().count(),
-            |held| {
+            |held, _| {
                 let (unit, receipt) = commit(held)?;
                 Ok::<_, E>((UnitCustody(unit), (unit, receipt)))
             },
@@ -382,7 +382,12 @@ impl UnitIssues {
         for (index, grant) in self.grants.iter().flatten().enumerate() {
             let (holding, revoker) = grant
                 .destination
-                .issue_root(held, &grant.root.0, UnitPermit::new(unit, grant.rights))
+                .issue_root(
+                    held,
+                    &grant.root.0,
+                    UnitPermit::new(unit, grant.rights),
+                    published.origin(),
+                )
                 .expect("preflighted resident Unit grant and receiver");
             published.origin().attach_initial(held, holding, index);
             if let Some(offer) = grant.issuer {

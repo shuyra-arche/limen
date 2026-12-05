@@ -293,7 +293,7 @@ enum Candidate {
 
 impl NodeAccess<'_> {
     fn select(&mut self) -> Candidate {
-        let node = &mut *self.node;
+        let node = &mut self.node.state;
         let (children, uses) = match self.resident.as_deref_mut() {
             Some(slots) => (Some(&mut slots.children), Some(&mut slots.uses)),
             None => (None, None),
@@ -393,16 +393,7 @@ impl Sweep {
                 }
                 let candidate = record.select();
                 if let (Candidate::Settled, Some((parent, edge))) = (&candidate, via) {
-                    let super::Ancestry::Derived(original_parent) = &mut record.ancestry else {
-                        return Err(Error::Receiver);
-                    };
-                    if original_parent.reference.locator() != parent
-                        || original_parent.ordinal != edge.ordinal
-                        || !original_parent.indexed
-                    {
-                        return Err(Error::Receiver);
-                    }
-                    original_parent.indexed = false;
+                    record.detach_parent(parent, edge.ordinal)?;
                     let mut original = parent.get(held).expect("protected parent edge");
                     original
                         .children()
@@ -465,7 +456,7 @@ impl Sweep {
                         }) {
                             return Err(Error::Receiver);
                         }
-                        child.admission = Admission::Shut;
+                        child.state.admission = Admission::Shut;
                         target
                             .get(held)?
                             .children()

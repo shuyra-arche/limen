@@ -167,9 +167,11 @@ impl ContextPublication {
         ),
         Error,
     > {
-        destination.publish_first(nest, held, permit.id.nest(), None, |held| {
+        destination.publish_first(nest, held, permit.id.nest(), None, |held, origin| {
             self.install(held, permit, |held| {
-                self.receiver.publish(held, permit).map_err(Error::Pend)
+                self.receiver
+                    .publish_origin(held, origin, permit)
+                    .map_err(Error::Pend)
             })
         })
     }
