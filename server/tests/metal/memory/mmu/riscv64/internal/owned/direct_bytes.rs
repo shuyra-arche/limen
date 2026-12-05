@@ -3,7 +3,7 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessRequest, AccessStorage, CellPermit, CellReturn, Error, PrivateCell, Rights,
+        AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error, Rights,
         derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
@@ -19,7 +19,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static HOME: CageStorage = CageStorage::new();
-    static OBJECT: ObjectSlot<PrivateCell> = ObjectSlot::new();
+    static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static WRONG_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static OTHER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
@@ -56,9 +56,11 @@ pub(super) fn check(tree: &Tree<'_>) {
     spending.release().unwrap();
     let home = HOME.create().unwrap();
     let object = private
-        .publish_in(home.directory(), &OBJECT, Fast)
+        .publish_in(home.directory(), &OBJECT, &RETURN, Fast)
         .ok()
         .unwrap();
+    assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    assert_eq!(RETURN.observe(), Ok(None));
 
     let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
@@ -224,7 +226,9 @@ pub(super) fn check(tree: &Tree<'_>) {
     let original = returned.take().unwrap();
     assert_eq!(original.id(), cell);
     assert_eq!(RETURN.observe(), Ok(None));
-    original.release(&RETURN, Fast).ok().unwrap();
+    assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    original.release(Fast).ok().unwrap();
+    assert_eq!(RETURN.reservation(), Ok(None));
     assert_eq!(RETURN.observe(), Ok(Some(cell)));
     let mut material = None;
     unsafe { RETURN.retire(cell, &mut material, Fast) }.unwrap();

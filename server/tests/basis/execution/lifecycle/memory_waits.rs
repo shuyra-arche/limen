@@ -6,8 +6,8 @@ use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
-            MaintenanceObservation, MaintenancePhase, PrivateCell,
+            AccessId, AccessStorage, CellId, CellObject, CellOrigin, CellReturn, CellSlot,
+            Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
         },
         flat::{
             self, Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
@@ -40,7 +40,7 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
-static CELL_OBJECT: ObjectSlot<PrivateCell> = ObjectSlot::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
@@ -195,20 +195,26 @@ pub(super) fn check(
     let closed = CLOSED.create().unwrap();
     closed.begin_close().unwrap();
     let (private, error) = private
-        .publish_in(closed.directory(), &CELL_OBJECT, Fast)
+        .publish_in(closed.directory(), &CELL_OBJECT, &RETURN, Fast)
         .err()
         .unwrap();
-    assert_eq!(error, cage::Error::Shutting);
+    assert_eq!(error, CellError::Cage(cage::Error::Shutting));
+    assert_eq!(RETURN.reservation(), Ok(None));
     assert_eq!(private.id(), id);
     let shared = private
-        .publish_in(home.directory(), &CELL_OBJECT, Fast)
+        .publish_in(home.directory(), &CELL_OBJECT, &RETURN, Fast)
         .map_err(|(_, error)| error)
         .unwrap();
     assert!(CELL_OBJECT.returned().unwrap().is_none());
+    assert_eq!(RETURN.reservation(), Ok(Some(id)));
+    assert_eq!(RETURN.observe(), Ok(None));
     shared.revoke(Fast).unwrap();
     assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
-    let private = returned.take().unwrap();
+    let object = returned.take().unwrap();
+    assert_eq!(object.id(), id);
+    let private = object.into_private(Fast).ok().unwrap();
+    assert_eq!(RETURN.reservation(), Ok(None));
     assert_eq!(private.id(), id);
     let cell = private
         .install(&ORIGIN, Fast)

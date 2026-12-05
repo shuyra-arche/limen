@@ -5,7 +5,7 @@ use super::{
     TurnMode, TurnWorkspace,
 };
 use crate::basis::{
-    cage::{self, Directory, ObjectSlot, Published},
+    cage::{Directory, ObjectSlot, Published},
     pend::{BranchRevoker, DirectSlot, HoldingAccess},
 };
 
@@ -133,29 +133,96 @@ impl PrivateCell {
         }
     }
 
+    /// Publish the actual Cell together with an independent return slot.
+    /// Neither the directory nor the return reservation is visible alone.
     pub fn publish_in(
         self,
         destination: Directory<'_>,
-        slot: &'static ObjectSlot<Self>,
+        slot: &'static ObjectSlot<CellObject>,
+        returning: &'static CellReturn,
         mode: TurnMode,
-    ) -> Result<Published<Self>, (Self, cage::Error)> {
+    ) -> Result<Published<CellObject>, (Self, Error)> {
+        let reference = self.cell.reference();
         let mut original = Some(self);
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<6>::new();
         let mut plan = workspace.plan();
         slot.plan_publication(destination, &mut plan);
+        returning.plan(&mut plan);
+        reference.slot().plan(&mut plan);
         let result = plan.acquire(mode, |held| {
-            slot.publish_with(destination, held, |_| {
-                Ok(original.take().expect("private Cell disposition"))
+            slot.publish_with(destination, held, |held| {
+                reference.check_open(held)?;
+                returning.reserve(held, reference.id())?;
+                Ok::<_, Error>(CellObject {
+                    private: original.take().expect("private Cell disposition"),
+                    returning,
+                })
             })
         });
         result
-            .map_err(cage::Error::from)
+            .map_err(Error::from)
             .and_then(core::convert::identity)
             .map_err(|error| (original.expect("unpublished Cell"), error))
     }
 }
 
-impl Published<PrivateCell> {
+/// The actual shared Cell's original custody and prepaid exit. Moving this
+/// value from its Cage to the successor preserves the exact reservation.
+/// It cannot be copied or reconstructed from an object or Cell locator.
+#[must_use]
+pub struct CellObject {
+    private: PrivateCell,
+    returning: &'static CellReturn,
+}
+
+impl CellObject {
+    pub fn id(&self) -> CellId {
+        self.private.id()
+    }
+
+    /// After the original Cage returned this object, recover private
+    /// disposition and end its now unnecessary shared return reservation.
+    pub fn into_private(self, mode: TurnMode) -> Result<PrivateCell, (Self, Error)> {
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut plan = workspace.plan();
+        self.returning.plan(&mut plan);
+        let result = plan.acquire(mode, |held| self.returning.cancel_reserved(held, self.id()));
+        match result.map_err(Error::from).and_then(core::convert::identity) {
+            Ok(()) => Ok(self.private),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    /// The returned object uses its own prepaid slot, even if ordinary
+    /// receiving capacity is exhausted or the original Cage is retired.
+    pub fn release(self, mode: TurnMode) -> Result<(), (Self, Error)> {
+        let reference = self.private.cell.reference();
+        let returning = self.returning;
+        let mut original = Some(self);
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        reference.slot().plan(&mut plan);
+        returning.plan(&mut plan);
+        let result = plan.acquire(mode, |held| {
+            returning.check_reserved(held, reference.id())?;
+            original
+                .as_ref()
+                .expect("original Cell object")
+                .private
+                .cell
+                .shut_disposition(held)?;
+            let original = original.take().expect("preflighted Cell object");
+            returning.receive_reserved(held, original.private.cell);
+            Ok(())
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (original.expect("untransferred Cell object"), error))
+    }
+}
+
+impl Published<CellObject> {
     /// Issue a shared access constraint from the exact resident Cell.
     /// The immutable range and audience are part of the Pend, not a new
     /// copyable grant source. The original Cell remains in this Cage.
@@ -170,7 +237,7 @@ impl Published<PrivateCell> {
         let mut plan = discovery.plan();
         self.plan_custody(&mut plan);
         let cell = plan.acquire(mode, |held| {
-            Ok::<_, Error>(self.resident(held)?.cell.reference())
+            Ok::<_, Error>(self.resident(held)?.private.cell.reference())
         })??;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
@@ -179,7 +246,7 @@ impl Published<PrivateCell> {
         cell.slot().plan(&mut plan);
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let original = self.resident(held)?;
+            let original = &self.resident(held)?.private;
             if original.cell.id() != cell.id()
                 || !original.permit.range.covers(range)
                 || !original.permit.rights.covers(request.rights)

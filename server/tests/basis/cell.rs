@@ -182,3 +182,36 @@ fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     })
     .unwrap();
 }
+
+#[test]
+fn prepaid_return_is_not_an_empty_or_received_position() {
+    let returning = CellReturn::new();
+    let id = instance(Generation::FIRST);
+    let other = instance(Generation::next(Some(id.generation)).unwrap());
+    let mut workspace = TurnWorkspace::<1>::new();
+    let mut plan = workspace.plan();
+    returning.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        assert_eq!(returning.check_empty(held), Ok(()));
+        assert_eq!(returning.reserve(held, id), Ok(()));
+        assert_eq!(returning.observe_locked(held), None);
+        assert_eq!(returning.check_empty(held), Err(Error::Occupied));
+        assert_eq!(returning.reserve(held, other), Err(Error::Occupied));
+        assert_eq!(returning.check_reserved(held, id), Ok(()));
+        assert_eq!(returning.cancel_reserved(held, other), Err(Error::Scope));
+    })
+    .unwrap();
+    assert_eq!(returning.observe(), Ok(None));
+    assert_eq!(returning.reservation(), Ok(Some(id)));
+    let mut plan = workspace.plan();
+    returning.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        assert_eq!(returning.cancel_reserved(held, id), Ok(()));
+        assert_eq!(returning.check_empty(held), Ok(()));
+        assert_eq!(returning.reserve(held, other), Ok(()));
+        assert_eq!(returning.check_reserved(held, id), Err(Error::Scope));
+        assert_eq!(returning.cancel_reserved(held, other), Ok(()));
+    })
+    .unwrap();
+    assert_eq!(returning.reservation(), Ok(None));
+}
