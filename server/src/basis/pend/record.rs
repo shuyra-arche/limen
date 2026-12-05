@@ -15,7 +15,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Ancestry, EdgeMaterial, Node},
+    branch::{Ancestry, EdgeMaterial, Node, NodeAccess, ResidentEdges},
     holding::{HoldingOwner, HoldingPosition},
     reference::RecordObservation,
 };
@@ -46,9 +46,9 @@ pub struct Pend<Permit> {
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    fn new(permit: &Permit, parent: Option<branch::Parent>, supplied_edges: bool) -> Self {
+    fn new(permit: &Permit, parent: Option<branch::Parent>) -> Self {
         Self {
-            node: Node::with_parent(parent, supplied_edges),
+            node: Node::with_parent(parent),
             permit: *permit,
         }
     }
@@ -143,7 +143,7 @@ pub(super) trait PendStorage: Any + Sync {
         &'static self,
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
-    ) -> Result<&'a mut Node, Error>;
+    ) -> Result<NodeAccess<'a>, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error>;
     fn references(&self) -> &AtomicUsize;
@@ -171,9 +171,9 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         &'static self,
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
-    ) -> Result<&'a mut Node, Error> {
+    ) -> Result<NodeAccess<'a>, Error> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        Ok(&mut slot.pend_mut(generation)?.node)
+        slot.node_access(generation)
     }
 
     fn is_shut(&self, generation: Generation) -> Result<bool, Error> {
@@ -332,6 +332,7 @@ pub(super) struct Slot<Permit: 'static, Placement> {
     pub(super) placement: Placement,
     generation: Option<Generation>,
     ledger: Ledger<Permit>,
+    resident_edges: Option<ResidentEdges>,
 }
 
 impl<Permit: Copy, Placement> Slot<Permit, Placement> {
@@ -346,27 +347,28 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         self.ledger.get().ok_or(Error::Receiver)
     }
 
-    fn pend_mut(&mut self, generation: Generation) -> Result<&mut Pend<Permit>, Error> {
+    #[cfg(test)]
+    pub(super) fn current_node_access(&mut self) -> Result<NodeAccess<'_>, Error> {
+        self.node_access(self.generation.ok_or(Error::Receiver)?)
+    }
+
+    pub(super) fn node_access(&mut self, generation: Generation) -> Result<NodeAccess<'_>, Error> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        self.ledger.get_mut().ok_or(Error::Receiver)
+        let node = &mut self.ledger.get_mut().ok_or(Error::Receiver)?.node;
+        Ok(NodeAccess::new(node, self.resident_edges.as_mut()))
     }
 
     // Keep the resident construction's large value temporary out of the
     // pooled publication frame. In particular a Copy delivery must not pay
     // for both mutually exclusive constructions on its dispatcher stack.
     #[inline(never)]
-    fn install_resident(
-        &mut self,
-        permit: &Permit,
-        parent: Option<branch::Parent>,
-        supplied_edges: bool,
-    ) {
+    fn install_resident(&mut self, permit: &Permit, parent: Option<branch::Parent>) {
         let Ledger::Resident(record) = &mut self.ledger else {
             unreachable!("original resident ledger");
         };
-        *record = Some(Pend::new(permit, parent, supplied_edges));
+        *record = Some(Pend::new(permit, parent));
     }
 
     fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
@@ -422,11 +424,14 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Self::resident_with_edges(HoldingPosition::EMPTY, Some(pool))
     }
 
-    pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
+    pub const fn with_pool(
+        pool: &'static Pool<'static, Pend<Permit>>,
+        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+    ) -> Self
     where
         Permit: Send + Sync,
     {
-        Self::pooled(HoldingPosition::EMPTY, pool)
+        Self::pooled(HoldingPosition::EMPTY, pool, edges)
     }
 }
 
@@ -440,11 +445,14 @@ impl<Permit: Copy> RecordSlot<Permit> {
         Self::resident_with_edges((), Some(pool))
     }
 
-    pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
+    pub const fn with_pool(
+        pool: &'static Pool<'static, Pend<Permit>>,
+        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+    ) -> Self
     where
         Permit: Send + Sync,
     {
-        Self::pooled((), pool)
+        Self::pooled((), pool, edges)
     }
 }
 
@@ -462,6 +470,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 placement,
                 generation: None,
                 ledger: Ledger::Resident(None),
+                resident_edges: if edges.is_none() {
+                    Some(ResidentEdges::new())
+                } else {
+                    None
+                },
             }),
             borrows: AtomicUsize::new(0),
             pool: None,
@@ -469,7 +482,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
     }
 
-    const fn pooled(placement: Placement, pool: &'static Pool<'static, Pend<Permit>>) -> Self
+    const fn pooled(
+        placement: Placement,
+        pool: &'static Pool<'static, Pend<Permit>>,
+        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+    ) -> Self
     where
         Permit: Send + Sync,
     {
@@ -478,10 +495,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 placement,
                 generation: None,
                 ledger: Ledger::Pooled(None),
+                resident_edges: if edges.is_none() {
+                    Some(ResidentEdges::new())
+                } else {
+                    None
+                },
             }),
             borrows: AtomicUsize::new(0),
             pool: Some(pool),
-            edges: None,
+            edges,
         }
     }
 
@@ -490,11 +512,8 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         if let Some(pool) = self.pool {
             let _ = pool.plan(plan);
         }
-        // A supplied descendant shares its parent's source. Include the actual
-        // edge pool in the existing joint derivation plan.
-        if let Some(pool) = self.edges {
-            let _ = pool.plan(plan);
-        }
+        // Root publication allocates no edge. Derive includes the actual
+        // parent supply through its source authorization plan.
     }
 
     pub(super) fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>> {
@@ -524,7 +543,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         if let Some(pool) = self.pool {
             self.install_pooled(held, pool, &permit, parent)?;
         } else {
-            slot.install_resident(&permit, parent, self.edges.is_some());
+            slot.install_resident(&permit, parent);
         }
         let slot = held.access(&self.state).expect("protected record");
         slot.generation = Some(generation);
@@ -554,7 +573,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 };
                 record
             },
-            Pend::new(permit, parent, self.edges.is_some()),
+            Pend::new(permit, parent),
         )
         .map_err(|(_, error)| Error::Pool(error))
     }
@@ -644,9 +663,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send,
     {
-        // In this migration the record pool and supplied edge pool are
-        // mutually exclusive. Root or parent occupies one other Turn.
-        let mut work = TurnWorkspace::<3>::new();
+        // Original record, its optional typed pool, and either the Root or
+        // the original parent with its optional edge pool.
+        let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         if let Ancestry::Origin(origin) = self.ancestry(generation, Probe::Topology)? {

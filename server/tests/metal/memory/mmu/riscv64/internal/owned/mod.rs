@@ -1206,7 +1206,7 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     let pend_pool = unsafe { (&mut *(&raw mut PEND_POOL)).write(pend_pool) };
     let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool)) };
+        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, None)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
@@ -1394,8 +1394,8 @@ pub fn check(boot: &mut Boot<'_>) {
     check_pooled_pend(&mut owner, pooled_child, dynamic_address);
     let pooled_records = unsafe {
         (&mut *(&raw mut POOLED_RECORDS)).write([
-            RecordSlot::with_pool(pend_pool),
-            RecordSlot::with_pool(pend_pool),
+            RecordSlot::with_pool(pend_pool, None),
+            RecordSlot::with_pool(pend_pool, None),
         ])
     };
     check_cage_pooled_record(

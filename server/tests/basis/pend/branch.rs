@@ -119,7 +119,8 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     storage
         .state()
         .acquire(|slot| {
-            let index = &slot.node().unwrap().children;
+            let mut node = slot.current_node_access().unwrap();
+            let index = node.children();
             let first = index
                 .next(&mut 0, super::index::EdgeState::Registered)
                 .unwrap();

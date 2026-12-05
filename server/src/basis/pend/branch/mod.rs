@@ -1,6 +1,9 @@
 //! Node admission, immutable ancestry, and indexed revocation work.
 
-use core::num::NonZeroUsize;
+use core::{
+    num::NonZeroUsize,
+    ops::{Deref, DerefMut},
+};
 
 mod index;
 pub use index::EdgeMaterial;
@@ -38,6 +41,7 @@ pub(crate) const MAX_DEPTH: usize = 4;
 pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 2;
 
 const CHILDREN: usize = 4;
+const USES: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(super) struct Parent {
@@ -55,9 +59,9 @@ impl Parent {
         if self.indexed {
             self.branch.check_edge_supply(held, 0)?;
         }
-        let parent = self.branch.get(held)?;
+        let mut parent = self.branch.get(held)?;
         if parent.retained_children == 0
-            || parent.children.contains(self.ordinal, target) != self.indexed
+            || parent.children().contains(self.ordinal, target) != self.indexed
         {
             return Err(Error::Receiver);
         }
@@ -65,10 +69,10 @@ impl Parent {
     }
 
     pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
-        let parent = self.branch.get(held).expect("checked parent");
+        let mut parent = self.branch.get(held).expect("checked parent");
         let removed = self.indexed.then(|| {
             parent
-                .children
+                .children()
                 .remove_exact(self.ordinal, target)
                 .expect("checked original child edge")
         });
@@ -94,7 +98,7 @@ pub(super) struct Node {
     // Live plus detached children therefore never exceed CHILDREN.
     retained_children: u8,
     children: Index<PendLocator, CHILDREN>,
-    uses: Index<UseTarget, 4>,
+    uses: Index<UseTarget, USES>,
     schedule: revocation::Schedule,
 }
 
@@ -119,14 +123,14 @@ impl Node {
         Ok(())
     }
 
-    pub(super) fn with_parent(parent: Option<Parent>, supplied_edges: bool) -> Self {
+    pub(super) fn with_parent(parent: Option<Parent>) -> Self {
         Self {
             holdings: Some(NonZeroUsize::MIN),
             admission: Admission::Open,
             ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
             retained_children: 0,
-            children: Index::new(supplied_edges),
-            uses: Index::new(supplied_edges),
+            children: Index::new(),
+            uses: Index::new(),
             schedule: revocation::Schedule::NEW,
         }
     }
@@ -178,6 +182,62 @@ impl Node {
     }
 }
 
+/// Actual resident edge positions prepaid by a founding supplier. The
+/// compact Node never embeds these arrays, even when resident material is
+/// the chosen supply for a particular record.
+pub(super) struct ResidentEdges {
+    children: index::Slots<PendLocator, CHILDREN>,
+    uses: index::Slots<UseTarget, USES>,
+}
+
+impl ResidentEdges {
+    pub(super) const fn new() -> Self {
+        Self {
+            children: index::Slots::new(),
+            uses: index::Slots::new(),
+        }
+    }
+}
+
+/// The same Node protection covers its logical indices and the original
+/// edge material. The borrow is local to the acquired Turn.
+pub(super) struct NodeAccess<'a> {
+    node: &'a mut Node,
+    resident: Option<&'a mut ResidentEdges>,
+}
+
+impl<'a> NodeAccess<'a> {
+    pub(super) fn new(node: &'a mut Node, resident: Option<&'a mut ResidentEdges>) -> Self {
+        Self { node, resident }
+    }
+
+    fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
+        self.node
+            .children
+            .access(self.resident.as_deref_mut().map(|slots| &mut slots.children))
+    }
+
+    fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
+        self.node
+            .uses
+            .access(self.resident.as_deref_mut().map(|slots| &mut slots.uses))
+    }
+}
+
+impl Deref for NodeAccess<'_> {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        self.node
+    }
+}
+
+impl DerefMut for NodeAccess<'_> {
+    fn deref_mut(&mut self) -> &mut Node {
+        self.node
+    }
+}
+
 impl<P: Copy + Send> HoldingAccess<P> {
     pub(in crate::basis) fn attach_origin(
         self,
@@ -198,7 +258,7 @@ impl PendLocator {
         held: &mut TurnAccess<'_>,
         origin: super::RootRef,
     ) -> Result<Sweep, Error> {
-        let branch = self.get(held)?;
+        let mut branch = self.get(held)?;
         if branch.origin() != Some(origin) {
             return Err(Error::Receiver);
         }
@@ -206,7 +266,7 @@ impl PendLocator {
         Ok(Sweep(self))
     }
 
-    pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Node, Error> {
+    pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<NodeAccess<'a>, Error> {
         self.storage.branch(held, self.generation)
     }
 
@@ -280,7 +340,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     if !same_supply {
         return Err(Error::Protection);
     }
-    let index = parent.get(held)?.children.prepare()?;
+    let index = parent.get(held)?.children().prepare()?;
     parent.check_edge_supply(held, 1)?;
     let parent_edge = Parent {
         branch: parent,
@@ -295,8 +355,8 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
             .ok()
             .expect("checked child supply in the same Turn")
     });
-    let original = parent.get(held).expect("checked parent");
-    original.children.insert(index, child, material);
+    let mut original = parent.get(held).expect("checked parent");
+    original.children().insert(index, child, material);
     original.retained_children += 1;
     Ok((
         receiver.install(held, HeldPend(child)),

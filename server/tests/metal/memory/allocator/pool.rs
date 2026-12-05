@@ -1420,3 +1420,107 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     pool.finish_return(group, Fast).unwrap();
     receipt.unwrap().acknowledge(pool).unwrap();
 }
+
+#[test]
+fn compact_pend_and_relationship_material_have_independent_real_supply() {
+    use crate::basis::{
+        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        cell::CellPermit,
+        pend::{self, DirectSlot, EdgeMaterial, Pend},
+    };
+    use std::boxed::Box;
+
+    // The largest currently measured authority must be admissible as a
+    // complete stable record, rather than a detached permission payload.
+    assert!(Geometry::of::<Stable<Pend<CellPermit>>>(PAGE).is_ok());
+
+    let ([mut records, mut edges], _) = supply();
+    let record_directory = Box::leak(Box::new([GroupSlot::<Pend<CageBind>>::EMPTY]));
+    let edge_directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
+    let record_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let edge_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let records_pool = &*Box::leak(Box::new(Pool::new(record_directory).unwrap()));
+    let edges_pool = &*Box::leak(Box::new(Pool::new(edge_directory).unwrap()));
+    let mut record_receipt = None;
+    let mut edge_receipt = None;
+    let record_group = unsafe {
+        records_pool.install(
+            &mut mapped(&mut records, &mut record_page.0),
+            &mut record_receipt,
+        )
+    }
+    .unwrap();
+    let edge_group = unsafe {
+        edges_pool.install(
+            &mut mapped(&mut edges, &mut edge_page.0),
+            &mut edge_receipt,
+        )
+    }
+    .unwrap();
+    let record_capacity = records_pool.capacity().unwrap().free;
+    let edge_capacity = edges_pool.capacity().unwrap().free;
+    assert!(record_capacity > 1 && edge_capacity > 0);
+
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let object = Box::leak(Box::new(ObjectSlot::new()));
+    let published = home
+        .directory()
+        .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
+        .unwrap();
+    let cage = published.reference().unwrap();
+    let root = Box::leak(Box::new(DirectSlot::with_pool(
+        records_pool,
+        Some(edges_pool),
+    )));
+    let child = Box::leak(Box::new(DirectSlot::with_pool(
+        records_pool,
+        Some(edges_pool),
+    )));
+    let (first, _) = published.issue_bind(root, Fast).unwrap();
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
+    assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
+
+    let mut reserved = Vec::new();
+    for _ in 1..record_capacity {
+        let mut claim = None;
+        records_pool.reserve(&mut claim).unwrap();
+        reserved.push(claim.unwrap());
+    }
+    assert!(matches!(
+        cage.derive_bind(first, child, Fast),
+        Err(CageError::Pend(pend::Error::Pool(Error::Full)))
+    ));
+    assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    let (second, _) = cage.derive_bind(first, child, Fast).unwrap();
+    assert_eq!(records_pool.capacity().unwrap().free, 0);
+    assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity - 1);
+
+    first.release().unwrap();
+    assert_eq!(
+        root.reclaim(first.pend_id(), Fast),
+        Err(pend::Error::References)
+    );
+    second.release().unwrap();
+    child.reclaim(second.pend_id(), Fast).unwrap();
+    assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
+    root.reclaim(first.pend_id(), Fast).unwrap();
+    for reservation in reserved {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
+    published.revoke(Fast).unwrap();
+    assert_eq!(published.advance(Fast), Ok(ObjectProgress::Detached));
+    let returned = object.returned().unwrap().unwrap();
+    returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+
+    records_pool.shut(record_group).unwrap();
+    unsafe { records_pool.begin_return(record_group, Fast) }.unwrap();
+    records_pool.finish_return(record_group, Fast).unwrap();
+    record_receipt.unwrap().acknowledge(records_pool).unwrap();
+    edges_pool.shut(edge_group).unwrap();
+    unsafe { edges_pool.begin_return(edge_group, Fast) }.unwrap();
+    edges_pool.finish_return(edge_group, Fast).unwrap();
+    edge_receipt.unwrap().acknowledge(edges_pool).unwrap();
+}

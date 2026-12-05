@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use super::index::EdgeState;
-use super::{Admission, Error, MAX_DEPTH, Node, PendLocator, Sweep, index};
+use super::{Admission, Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -108,8 +108,8 @@ impl PreparedUse {
                 .ok()
                 .expect("checked group edge supply in the same Turn")
         });
-        let record = self.branch.get(held).expect("preflighted branch");
-        let ordinal = record.uses.insert(self.position, self.target, material);
+        let mut record = self.branch.get(held).expect("preflighted branch");
+        let ordinal = record.uses().insert(self.position, self.target, material);
         Registration {
             branch: self.branch,
             ordinal,
@@ -160,9 +160,9 @@ impl Registration {
 
     pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.branch.check_edge_supply(held, 0)?;
-        let record = self.branch.get(held)?;
+        let mut record = self.branch.get(held)?;
         let removed = record
-            .uses
+            .uses()
             .remove_exact(self.ordinal, self.target)
             .ok_or(Error::Receiver)?;
         removed.release(held);
@@ -174,23 +174,23 @@ impl Registration {
         Ok(self
             .branch
             .get(held)?
-            .uses
+            .uses()
             .contains(self.ordinal, self.target))
     }
 
     /// Check in a joint Turn before asking the exact resource to take over.
     pub(crate) fn check_handoff(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let record = self.branch.get(held)?;
+        let mut record = self.branch.get(held)?;
         if record.check_open() != Err(Error::Revoked) {
             return Err(Error::Protection);
         }
-        Ok(record.uses.state(self.ordinal, self.target) == Some(EdgeState::Registered))
+        Ok(record.uses().state(self.ordinal, self.target) == Some(EdgeState::Registered))
     }
 
     /// Call after the original resource has durably taken over in this Turn.
     pub(crate) fn acknowledge_handoff(self, held: &mut TurnAccess<'_>) {
-        let record = self.branch.get(held).expect("held original branch");
-        record.uses.hand_off(self.ordinal, self.target);
+        let mut record = self.branch.get(held).expect("held original branch");
+        record.uses().hand_off(self.ordinal, self.target);
     }
 }
 
@@ -209,7 +209,7 @@ impl PendLocator {
         target: UseTarget,
         earlier: usize,
     ) -> Result<PreparedUse, Error> {
-        let position = self.get(held)?.uses.prepare_after(earlier)?;
+        let position = self.get(held)?.uses().prepare_after(earlier)?;
         self.check_edge_supply(held, earlier.checked_add(1).ok_or(Error::Capacity)?)?;
         Ok(PreparedUse {
             branch: self,
@@ -268,39 +268,43 @@ enum Candidate {
     Settled,
 }
 
-impl Node {
+impl NodeAccess<'_> {
     fn select(&mut self) -> Candidate {
+        let node = &mut *self.node;
+        let (children, uses) = match self.resident.as_deref_mut() {
+            Some(slots) => (Some(&mut slots.children), Some(&mut slots.uses)),
+            None => (None, None),
+        };
+        let children = node.children.access(children);
+        let uses = node.uses.access(uses);
         for _ in 0..3 {
-            let lane = self.schedule.lane;
-            self.schedule.lane = lane.next();
+            let lane = node.schedule.lane;
+            node.schedule.lane = lane.next();
             match lane {
                 Lane::Child => {
-                    if let Some(edge) = self
-                        .children
-                        .next(&mut self.schedule.child_after, EdgeState::Registered)
+                    if let Some(edge) =
+                        children.next(&mut node.schedule.child_after, EdgeState::Registered)
                     {
                         return Candidate::Child(edge);
                     }
                 }
                 Lane::Use => {
-                    if let Some(edge) = self
-                        .uses
-                        .next(&mut self.schedule.use_after, EdgeState::Registered)
+                    if let Some(edge) =
+                        uses.next(&mut node.schedule.use_after, EdgeState::Registered)
                     {
                         return Candidate::Use(edge);
                     }
                 }
                 Lane::Transferred => {
-                    if let Some(edge) = self
-                        .children
-                        .next(&mut self.schedule.visit_after, EdgeState::HandedOff)
+                    if let Some(edge) =
+                        children.next(&mut node.schedule.visit_after, EdgeState::HandedOff)
                     {
                         return Candidate::Transferred(edge);
                     }
                 }
             }
         }
-        if self.children.is_empty() && self.uses.is_empty() {
+        if node.children.is_empty() && node.uses.is_empty() {
             Candidate::Settled
         } else {
             Candidate::Idle
@@ -350,16 +354,16 @@ impl Sweep {
                 root.get(held)?;
                 if let Some((parent, edge)) = via {
                     parent.check_edge_supply(held, 0)?;
-                    let original = match parent.get(held) {
+                    let mut original = match parent.get(held) {
                         Ok(original) => original,
                         Err(Error::Receiver) => return Ok(None),
                         Err(error) => return Err(error),
                     };
-                    if original.children.state(edge.ordinal, target) != Some(EdgeState::HandedOff) {
+                    if original.children().state(edge.ordinal, target) != Some(EdgeState::HandedOff) {
                         return Ok(None);
                     }
                 }
-                let record = target.get(held)?;
+                let mut record = target.get(held)?;
                 if record.check_open() != Err(Error::Revoked) {
                     return Err(Error::Protection);
                 }
@@ -375,9 +379,9 @@ impl Sweep {
                         return Err(Error::Receiver);
                     }
                     original_parent.indexed = false;
-                    let original = parent.get(held).expect("protected parent edge");
+                    let mut original = parent.get(held).expect("protected parent edge");
                     original
-                        .children
+                        .children()
                         .remove_exact(edge.ordinal, target)
                         .expect("checked original child edge")
                         .release(held);
@@ -419,17 +423,17 @@ impl Sweep {
                     edge.value.plan(&mut plan);
                     return plan.acquire(mode, |held| {
                         root.get(held)?;
-                        let parent = match target.get(held) {
+                        let mut parent = match target.get(held) {
                             Ok(original) => original,
                             Err(Error::Receiver) => return Ok(Discovery::Progress),
                             Err(error) => return Err(error),
                         };
-                        if parent.children.state(edge.ordinal, edge.value)
+                        if parent.children().state(edge.ordinal, edge.value)
                             != Some(EdgeState::Registered)
                         {
                             return Ok(Discovery::Progress);
                         }
-                        let child = edge.value.get(held)?;
+                        let mut child = edge.value.get(held)?;
                         if !child.retirement_parent().is_some_and(|parent| {
                             parent.branch == target
                                 && parent.ordinal == edge.ordinal
@@ -440,7 +444,7 @@ impl Sweep {
                         child.admission = Admission::Shut;
                         target
                             .get(held)?
-                            .children
+                            .children()
                             .hand_off(edge.ordinal, edge.value);
                         Ok(Discovery::Progress)
                     })?;
