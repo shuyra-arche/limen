@@ -322,12 +322,12 @@ impl ByteRequest {
         if let Source::Prepared(source) = physical {
             plan.insert(&source.0).expect("original physical source");
         }
-        let planned = registration.plan_admission(&mut plan).and_then(|()| {
-            match physical {
+        let planned = registration
+            .plan_admission(&mut plan)
+            .and_then(|()| match physical {
                 Source::Prepared(_) => Ok(()),
                 Source::Registered(edge) => edge.plan_admission(&mut plan),
-            }
-        });
+            });
         if let Err(error) = planned {
             return self.0.acquire(|state| match state.request {
                 Request::Done(current, result) if current == id => Ok(result),
@@ -391,7 +391,8 @@ impl ByteRequest {
                 .unregister(held)
                 .expect("validated original registration");
             if let Source::Registered(edge) = physical {
-                edge.unregister(held).expect("validated physical registration");
+                edge.unregister(held)
+                    .expect("validated physical registration");
             }
             Ok(result)
         })?
@@ -405,8 +406,7 @@ impl ByteRequest {
             pend::Discovery::Use(edge) => {
                 let id = self.0.acquire(|state| match &state.request {
                     Request::Pending(p)
-                        if p.registration == edge
-                            || p.physical == Source::Registered(edge) =>
+                        if p.registration == edge || p.physical == Source::Registered(edge) =>
                     {
                         Some(p.access.id())
                     }
