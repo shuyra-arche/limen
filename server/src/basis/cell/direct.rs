@@ -2,7 +2,7 @@
 use super::{
     AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, AccessRequest,
     Admission, ByteRange, CellOrigin, CellPermit, CellSlot, Error, OrdinaryMaterial, PhysicalRange,
-    Rights, TurnLock, TurnMode, TurnWorkspace, pend, ptr,
+    PreparationSource, Rights, TurnLock, TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
     BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget,
@@ -27,9 +27,8 @@ pub enum Outcome {
 #[derive(Clone, Copy)]
 pub struct Permit(usize);
 
-// A separately prepared private access retains its original construction
-// source; an accepted shared access retains its exact Pend registration.
-// The remaining old prepared-access producers migrate as one later slice.
+// Private preparations retain their original construction source.
+// Both shared admission paths retain the same exact physical Pend registration.
 #[derive(Clone, Copy)]
 enum Source {
     Prepared(&'static CellOrigin),
@@ -111,8 +110,8 @@ impl ByteRequest {
     }
 
     /// Accept a separately published physical preparation at its original
-    /// source. The shared prepared-access migration must replace this
-    /// source with its actual registered authorization before final review.
+    /// source. A shared preparation registers the exact physical Pend use
+    /// together with the consumer control before any byte effect.
     pub fn submit_prepared(
         &'static self,
         preparation: &'static AccessPreparation,
@@ -121,7 +120,7 @@ impl ByteRequest {
         op: Operation,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let input = preparation.discover(id)?;
+        let input = preparation.discover_direct(id)?;
         let region = input.region();
         let required = match op {
             Operation::Read => Rights::READ,
@@ -133,9 +132,9 @@ impl ByteRequest {
         {
             return Err(Error::Access);
         }
-        let mut ws = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
-        input.plan(&mut plan);
+        input.plan_direct(&mut plan)?;
         plan.insert(&self.0).expect("byte request");
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -163,12 +162,22 @@ impl ByteRequest {
             }
             let target = Self::target(id);
             let use_edge = authority.prepare_use(held, target.0)?;
+            let physical_use = match input.source() {
+                PreparationSource::Origin(_) => None,
+                PreparationSource::Holding(source) => Some(source.prepare_use(held, target.0)?),
+            };
             let access = input.accept_direct(held, target, self)?;
             let registration = use_edge.publish(held);
+            let physical = match input.source() {
+                PreparationSource::Origin(source) => Source::Prepared(source),
+                PreparationSource::Holding(_) => Source::Registered(
+                    physical_use.expect("preflighted physical use").publish(held),
+                ),
+            };
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                physical: Source::Prepared(input.source()),
+                physical,
                 range: region.bytes,
                 extent: input.physical(),
                 rights: input.rights(),

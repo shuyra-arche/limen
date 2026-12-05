@@ -3,8 +3,10 @@ use std::boxed::Box;
 
 static FIRST: AccessPreparation = AccessPreparation::new();
 static SECOND: AccessPreparation = AccessPreparation::new();
-static SOURCE: CellOrigin = CellOrigin::new();
-static OTHER_SOURCE: CellOrigin = CellOrigin::new();
+static ORIGIN: CellOrigin = CellOrigin::new();
+static OTHER_ORIGIN: CellOrigin = CellOrigin::new();
+const SOURCE: PreparationSource = PreparationSource::Origin(&ORIGIN);
+const OTHER_SOURCE: PreparationSource = PreparationSource::Origin(&OTHER_ORIGIN);
 
 fn consumer() -> AccessConsumer {
     AccessConsumer(pend::UseTarget::new::<CellId>(
@@ -32,7 +34,7 @@ fn prepared_access_is_not_an_accepted_access() {
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let prepared = AccessState::Prepared {
         receiver: &FIRST,
-        source: &SOURCE,
+        source: SOURCE,
     };
     let consumer = consumer();
     let rights = Rights::READ_WRITE;
@@ -41,24 +43,24 @@ fn prepared_access_is_not_an_accepted_access() {
 
     assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
     assert_eq!(
-        record.accept_ordinary(&access, &FIRST, &SOURCE, wrong, rights, consumer),
+        record.accept_ordinary(&access, &FIRST, SOURCE, wrong, rights, consumer),
         Err(Error::Scope)
     );
     assert_eq!(
-        record.accept_ordinary(&access, &FIRST, &SOURCE, range, Rights::READ, consumer),
+        record.accept_ordinary(&access, &FIRST, SOURCE, range, Rights::READ, consumer),
         Err(Error::Scope)
     );
     assert_eq!(
-        record.accept_ordinary(&access, &SECOND, &SOURCE, range, rights, consumer),
+        record.accept_ordinary(&access, &SECOND, SOURCE, range, rights, consumer),
         Err(Error::Scope)
     );
     assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
     assert_eq!(
-        record.accept_ordinary(&access, &FIRST, &OTHER_SOURCE, range, rights, consumer),
+        record.accept_ordinary(&access, &FIRST, OTHER_SOURCE, range, rights, consumer),
         Err(Error::Scope)
     );
     assert_eq!(
-        record.accept_ordinary(&access, &FIRST, &SOURCE, range, rights, consumer),
+        record.accept_ordinary(&access, &FIRST, SOURCE, range, rights, consumer),
         Ok(())
     );
     assert_eq!(record.check_consumer(&access, consumer), Ok(()));
@@ -71,7 +73,7 @@ fn prepared_access_is_not_an_accepted_access() {
     assert_eq!(record.check_consumer(&access, other), Err(Error::Scope));
     assert_eq!(record.check_consumer(&access, consumer), Ok(()));
     assert_eq!(
-        record.accept_ordinary(&access, &FIRST, &SOURCE, range, rights, consumer),
+        record.accept_ordinary(&access, &FIRST, SOURCE, range, rights, consumer),
         Err(Error::Access)
     );
 }
@@ -83,18 +85,18 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let prepared = AccessState::Prepared {
         receiver: &FIRST,
-        source: &SOURCE,
+        source: SOURCE,
     };
     let consumer = consumer();
     let rights = Rights::READ_WRITE;
     let (mut old, original) = AccessRecord::prepare(access_id(first), range, rights, prepared);
-    old.accept_ordinary(&original, &FIRST, &SOURCE, range, rights, consumer)
+    old.accept_ordinary(&original, &FIRST, SOURCE, range, rights, consumer)
         .unwrap();
 
     let (mut record, current) = AccessRecord::prepare(access_id(next), range, rights, prepared);
     assert_ne!(current.id, original.id);
     assert_eq!(
-        record.accept_ordinary(&original, &FIRST, &SOURCE, range, rights, consumer),
+        record.accept_ordinary(&original, &FIRST, SOURCE, range, rights, consumer),
         Err(Error::Scope)
     );
     assert_eq!(
@@ -102,7 +104,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         Err(Error::Access)
     );
     record
-        .accept_ordinary(&current, &FIRST, &SOURCE, range, rights, consumer)
+        .accept_ordinary(&current, &FIRST, SOURCE, range, rights, consumer)
         .unwrap();
     assert_eq!(
         record.check_consumer(&original, consumer),
@@ -117,43 +119,43 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     let cell = instance(Generation::FIRST);
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let rights = Rights::READ;
-    let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    let first = store.prepare(cell, range, rights, &FIRST, SOURCE).unwrap();
     let second = store
-        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .prepare(cell, range, rights, &SECOND, SOURCE)
         .unwrap();
     assert_eq!(
-        store.accept(&first, &FIRST, &SOURCE, range, rights, consumer(), true),
+        store.accept(&first, &FIRST, SOURCE, range, rights, consumer(), true),
         Err(Error::Occupied)
     );
     store.cancel(&second, &SECOND).unwrap();
     assert_eq!(
-        store.accept(&first, &SECOND, &SOURCE, range, rights, consumer(), true),
+        store.accept(&first, &SECOND, SOURCE, range, rights, consumer(), true),
         Err(Error::Scope)
     );
     let next = store
-        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .prepare(cell, range, rights, &SECOND, SOURCE)
         .unwrap();
     store.cancel(&next, &SECOND).unwrap();
     store
-        .accept(&first, &FIRST, &SOURCE, range, rights, consumer(), true)
+        .accept(&first, &FIRST, SOURCE, range, rights, consumer(), true)
         .unwrap();
     assert_eq!(store.cancel(&first, &FIRST), Err(Error::Scope));
     assert_eq!(store.cancel(&second, &SECOND), Err(Error::Scope));
     assert!(matches!(
-        store.prepare(cell, range, rights, &SECOND, &SOURCE),
+        store.prepare(cell, range, rights, &SECOND, SOURCE),
         Err(Error::Occupied)
     ));
     store.settle(first.id);
     assert!(store.is_empty());
     let next = store
-        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .prepare(cell, range, rights, &SECOND, SOURCE)
         .unwrap();
     assert_ne!(first.id, next.id);
     assert!(matches!(store.cancel(&first, &FIRST), Err(Error::Scope)));
     store
-        .accept(&next, &SECOND, &SOURCE, range, rights, consumer(), false)
+        .accept(&next, &SECOND, SOURCE, range, rights, consumer(), false)
         .unwrap();
-    let another = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    let another = store.prepare(cell, range, rights, &FIRST, SOURCE).unwrap();
     store.cancel(&another, &FIRST).unwrap();
     store.settle(next.id);
     assert!(store.is_empty());

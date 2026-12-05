@@ -5,8 +5,8 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::super::{
-    AccessConsumer, AccessId, AccessPreparation, Admission, Audience, CellAccess, CellOrigin,
-    CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
+    AccessConsumer, AccessId, AccessPreparation, AccessRequest, Admission, Audience, CellAccess,
+    CellSlot, Error, OrdinaryMaterial, PreparationSource, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
 
@@ -21,7 +21,7 @@ fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Er
 /// authorizes acceptance after dropping protection.
 pub(crate) struct PreparedAccess {
     receiver: &'static AccessPreparation,
-    source: &'static CellOrigin,
+    source: PreparationSource,
     slot: &'static CellSlot,
     id: AccessId,
     range: ByteRange,
@@ -32,6 +32,18 @@ pub(crate) struct PreparedAccess {
 
 impl AccessPreparation {
     pub(crate) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
+        let input = self.discover_direct(id)?;
+        if matches!(input.source, PreparationSource::Holding(_)) {
+            // Projection consumers do not yet own the shared Pend use edge.
+            return Err(Error::Access);
+        }
+        Ok(input)
+    }
+
+    pub(in crate::basis::cell) fn discover_direct(
+        &'static self,
+        id: AccessId,
+    ) -> Result<PreparedAccess, Error> {
         let (slot, original_source, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
@@ -96,7 +108,7 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
-    pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
+    pub(in crate::basis::cell) fn source(&self) -> PreparationSource {
         self.source
     }
     pub(crate) fn region(&self) -> super::super::CellRegion {
@@ -119,10 +131,20 @@ impl PreparedAccess {
     }
 
     pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.source.0).expect("original Cell holding");
+        // discover() admits only the legacy projection source. The direct
+        // consumer uses the fallible plan with its full holding-path budget.
+        self.plan_direct(plan).expect("original projection source");
+    }
+
+    pub(in crate::basis::cell) fn plan_direct<'a>(
+        &'a self,
+        plan: &mut TurnPlan<'a, '_>,
+    ) -> Result<(), Error> {
+        self.source.plan(plan)?;
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
             .expect("original access receiver");
+        Ok(())
     }
 
     pub(crate) fn check_prepared(
@@ -140,16 +162,16 @@ impl PreparedAccess {
         consumer: Option<(AccessConsumer, bool)>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
-        let source = held.access(&self.source.0).expect("original Cell holding");
-        let original = CellOrigin::original(source, cell_id)?;
-        let permit = original.holding.resolve()?;
-        if !ptr::eq(original.cell.slot(), self.slot)
-            || permit.cell.id() != cell_id
-            || !permit.range.covers(self.range)
-            || !permit.rights.covers(self.rights)
-        {
-            return Err(Error::Scope);
-        }
+        self.source.check(
+            held,
+            cell_id,
+            self.slot,
+            self.range,
+            AccessRequest {
+                rights: self.rights,
+                audience: self.audience,
+            },
+        )?;
         let (receiver, locked) = self.slot.together(held, &self.receiver.0);
         let original = receiver
             .as_ref()
@@ -159,7 +181,10 @@ impl PreparedAccess {
             .audience
             .filter(|allowed| allowed.covers(target))
             .ok_or(Error::Scope)?;
-        if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
+        if !ptr::eq(original.slot, self.slot)
+            || original.source != self.source
+            || original.audience != self.audience
+        {
             return Err(Error::Scope);
         }
         let state = locked.state;
@@ -210,6 +235,9 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
+        if matches!(self.source, PreparationSource::Holding(_)) {
+            return Err(Error::Access);
+        }
         self.accept_for(held, owner, target, false)
     }
 

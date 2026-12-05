@@ -1,9 +1,9 @@
 //! Prepaid access positions owned by one Cell.
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessRecord, AccessState, ByteRange, CellAccess,
-    CellId, CellOrigin, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot,
-    maintenance, ptr,
+    CellId, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot, maintenance, ptr,
 };
+use super::preparation::PreparationSource;
 
 /// Explicitly supplied ordinary Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
@@ -66,7 +66,7 @@ impl OrdinaryAccesses {
         range: ByteRange,
         rights: Rights,
         receiver: &'static AccessPreparation,
-        source: &'static CellOrigin,
+        source: PreparationSource,
     ) -> Result<CellAccess, Error> {
         let Usage::NonExclusive { retained } = &mut self.usage else {
             return Err(Error::Occupied);
@@ -152,10 +152,10 @@ impl OrdinaryAccesses {
         &self,
         id: AccessId,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: PreparationSource,
     ) -> Result<&AccessRecord, Error> {
         let record = self.original(id)?;
-        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && core::ptr::eq(s, source))
+        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
         {
             return Err(Error::Scope);
         }
@@ -166,7 +166,7 @@ impl OrdinaryAccesses {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: PreparationSource,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
@@ -207,7 +207,7 @@ impl OrdinaryAccesses {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: PreparationSource,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,

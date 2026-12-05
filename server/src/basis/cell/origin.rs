@@ -1,8 +1,8 @@
 //! Ordinary allocation disposition and its independently revocable physical grant.
 use super::{
     AccessId, AccessPreparation, AccessRequest, Admission, AllocationId, ByteRange, Cell, CellId,
-    CellPermit, CellRef, CellTurn, Error, LeafAuthorization, OrdinaryMaterial, Preparation,
-    Retired, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+    CellPermit, CellRef, Error, LeafAuthorization, OrdinaryMaterial, PreparationSource, Retired,
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
 };
 
 pub(super) struct Construction {
@@ -110,39 +110,13 @@ impl CellOrigin {
         request: AccessRequest,
         receiver: &'static AccessPreparation,
     ) -> Result<AccessId, Error> {
-        let rights = request.rights;
-        if held.access(&receiver.0).ok_or(Error::Scope)?.is_some() {
-            return Err(Error::Occupied);
-        }
-        let slot = expected.slot();
-        let id = expected.id();
-        let (construction, state) = held.access_pair(&self.0, &slot.0).ok_or(Error::Scope)?;
-        let original = Self::original(construction, id)?;
-        let permit = original.holding.resolve()?;
-        if permit.cell.id() != id || !permit.range.covers(range) || !permit.rights.covers(rights) {
-            return Err(Error::Scope);
-        }
-        let mut locked = CellTurn { slot, state };
-        let state = expected.state(&mut locked)?;
-        let slot_body = state.ordinary_mut().map_err(|_| Error::Access)?;
-        let record = slot_body.record()?;
-        if record.admission != Admission::Open {
-            return Err(Error::Shut);
-        }
-        if !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
-            return Err(Error::Access);
-        }
-        let access = slot_body
-            .accesses
-            .prepare(id, range, rights, receiver, self)?;
-        let id = access.id;
-        *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
-            slot,
-            source: self,
-            audience: request.audience,
-            access,
-        });
-        Ok(id)
+        receiver.prepare_locked(
+            held,
+            expected,
+            range,
+            request,
+            PreparationSource::Origin(self),
+        )
     }
 
     /// Permanently close physical admission independently of the first

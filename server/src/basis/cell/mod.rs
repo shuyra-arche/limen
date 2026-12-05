@@ -252,7 +252,7 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 mod access;
 pub use access::AccessConsumer;
 pub(crate) use access::Audience;
-use access::Preparation;
+use access::PreparationSource;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;

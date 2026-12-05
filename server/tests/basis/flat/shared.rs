@@ -7,15 +7,19 @@ use super::{
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{AccessStorage, CellObject, CellReturn, CellSlot, Error as CellError},
+        cell::{
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
+            CellReturn, CellSlot, Error as CellError, Rights, direct::ByteRequest,
+        },
         flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
+        pend::DirectSlot,
     },
     metal::{
         memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
         processor::executor::local,
     },
 };
-use limen_treaty::model::{PageCount, PageOffset, PageSize};
+use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageSize};
 
 fn placement<const DELETE: bool>() {
     local::supply::<16>();
@@ -65,8 +69,7 @@ fn placement<const DELETE: bool>() {
     let material = material.unwrap();
     let physical = material.physical();
     let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
-    let mapping =
-        unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
+    let mapping = unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
     let material = unsafe { MappedStorage::prepare(material, mapping) }
         .ok()
         .unwrap();
@@ -158,6 +161,19 @@ fn placement<const DELETE: bool>() {
     );
     duplicate.cancel().unwrap();
 
+    // Preparation retains the exact Cell, not a second physical holding.
+    let consumer = Box::leak(Box::new(ByteRequest::new()));
+    let physical_grant = Box::leak(Box::new(DirectSlot::new()));
+    let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
+    let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    let (physical_holding, _) = object
+        .issue_access(physical_grant, byte, access_request, Fast)
+        .unwrap();
+    let preparation = Box::leak(Box::new(AccessPreparation::new()));
+    let access = preparation
+        .prepare(physical_holding, byte, access_request, Fast)
+        .unwrap();
+
     let movement = holding_request()
         .prepare(
             HoldingOperation::Transfer {
@@ -180,7 +196,14 @@ fn placement<const DELETE: bool>() {
         .acknowledge(movement.receipt().unwrap().unwrap())
         .unwrap();
 
+    assert_eq!(preparation.observe(), Ok(Some(access)));
+    physical_holding.release().unwrap();
+    physical_grant
+        .reclaim(physical_holding.pend_id(), Fast)
+        .unwrap();
+
     // The original root and directory may disappear before physical release.
+    // An unaccepted preparation does not retain the original branch.
     object.revoke(Fast).unwrap();
     assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
     let original = position.returned().unwrap().unwrap();
@@ -253,7 +276,17 @@ fn placement<const DELETE: bool>() {
         .unwrap();
 
     let mut retired = None;
-    unsafe { custody.placed_return().unwrap().retire(id, &mut retired, Fast) }.unwrap();
+    let original_return = custody.placed_return().unwrap();
+    assert_eq!(
+        unsafe { original_return.retire(id, &mut retired, Fast) },
+        Err(CellError::Access)
+    );
+    assert!(retired.is_none());
+    let mut cursor = original_return.closed_accesses(id).unwrap();
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(preparation.observe(), Ok(None));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    unsafe { original_return.retire(id, &mut retired, Fast) }.unwrap();
     let receipt = begin_return(retired.unwrap());
     let refunded = receipt.finish(Fast).unwrap();
     assert_eq!(refunded.allocation, allocation);

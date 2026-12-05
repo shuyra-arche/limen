@@ -1,8 +1,8 @@
 //! Exact ordinary, table and maintenance Cell access records.
 use super::super::{
-    AccessPreparation, ByteRange, CellAccess, CellId, CellOrigin, Error, Key, Rights, fmt, pend,
-    ptr,
+    AccessPreparation, ByteRange, CellAccess, CellId, Error, Key, Rights, fmt, pend, ptr,
 };
+use super::preparation::PreparationSource;
 
 /// Identifies one registered use in an exact Cell instance, not a permit
 /// or the identity of the owner that consumes the use.
@@ -35,7 +35,7 @@ pub(in crate::basis::cell) enum AccessPhase {
 pub(in crate::basis::cell) enum AccessState {
     Prepared {
         receiver: &'static AccessPreparation,
-        source: &'static CellOrigin,
+        source: PreparationSource,
     },
     Accepted(AccessConsumer),
 }
@@ -54,7 +54,7 @@ impl fmt::Debug for AccessState {
             Self::Prepared { receiver, source } => formatter
                 .debug_tuple("Prepared")
                 .field(&ptr::from_ref(receiver))
-                .field(&ptr::from_ref(source))
+                .field(&source)
                 .finish(),
             Self::Accepted(consumer) => formatter.debug_tuple("Accepted").field(&consumer).finish(),
         }
@@ -113,7 +113,7 @@ impl AccessRecord {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: PreparationSource,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,
@@ -127,7 +127,7 @@ impl AccessRecord {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: PreparationSource,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
@@ -140,7 +140,7 @@ impl AccessRecord {
             return Err(Error::Access);
         };
         if !ptr::eq(receiver, original_receiver)
-            || !ptr::eq(source, original_source)
+            || source != original_source
             || self.range != range
             || self.rights != rights
         {

@@ -3,8 +3,8 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error, Rights,
-        derive_access,
+        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
+        Error, Rights, derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
 };
@@ -24,6 +24,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     static WRONG_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static OTHER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static DERIVED: DirectSlot<CellPermit> = DirectSlot::new();
+    static PREPARATION: AccessPreparation = AccessPreparation::new();
     static OWNER: ByteRequest = ByteRequest::new();
     static WRONG: ByteRequest = ByteRequest::new();
     static CLOSING: ByteRequest = ByteRequest::new();
@@ -143,14 +144,32 @@ pub(super) fn check(tree: &Tree<'_>) {
     assert_eq!(OWNER.advance(write, Fast), Ok(Outcome::Written));
     OWNER.forget(write).unwrap();
 
-    let read = OWNER
-        .submit(derived, byte, permit, Operation::Read, Fast)
+    let read_request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ);
+    assert_eq!(
+        PREPARATION.prepare(derived, byte, request, Fast),
+        Err(Error::Scope)
+    );
+    let read = PREPARATION
+        .prepare(derived, byte, read_request, Fast)
+        .unwrap();
+    OWNER
+        .submit_prepared(&PREPARATION, read, permit, Operation::Read, Fast)
         .unwrap();
     assert_eq!(OWNER.advance(write, Fast), Err(Error::Scope));
     assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(read).unwrap();
+    let stale = PREPARATION
+        .prepare(derived, byte, read_request, Fast)
+        .unwrap();
     derived.release().unwrap();
     DERIVED.reclaim(derived.pend_id(), Fast).unwrap();
+    assert!(
+        OWNER
+            .submit_prepared(&PREPARATION, stale, permit, Operation::Read, Fast)
+            .is_err()
+    );
+    assert_eq!(PREPARATION.observe(), Ok(Some(stale)));
+    PREPARATION.cancel(stale, Fast).unwrap();
 
     let close_write = CLOSING
         .submit(other, byte, closing, Operation::Write(0xee), Fast)
@@ -178,8 +197,11 @@ pub(super) fn check(tree: &Tree<'_>) {
     OWNER.forget(cancelled).unwrap();
 
     let (next, _) = unsafe { OWNER.issue(&NEXT, Fast) }.unwrap();
-    let accepted = OWNER
-        .submit(physical, byte, next, Operation::Read, Fast)
+    let accepted = PREPARATION
+        .prepare(physical, byte, read_request, Fast)
+        .unwrap();
+    OWNER
+        .submit_prepared(&PREPARATION, accepted, next, Operation::Read, Fast)
         .unwrap();
     next.release().unwrap();
     physical.release().unwrap();
@@ -198,8 +220,11 @@ pub(super) fn check(tree: &Tree<'_>) {
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
-    let pending = OWNER
-        .submit(physical, byte, last, Operation::Write(0x44), Fast)
+    let pending = PREPARATION
+        .prepare(physical, byte, request, Fast)
+        .unwrap();
+    OWNER
+        .submit_prepared(&PREPARATION, pending, last, Operation::Write(0x44), Fast)
         .unwrap();
     object.revoke(Fast).unwrap();
     let mut detached = false;
