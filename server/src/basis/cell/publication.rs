@@ -2,8 +2,7 @@
 use super::{
     AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellRef, CellReturn, CellSlot,
     Construction, ControlRef, Error, Handle, InitializedCell, LeafAuthorization, MaintenanceId,
-    MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
-    maintenance::Maintenance,
+    MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace, maintenance::Maintenance,
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
@@ -82,7 +81,13 @@ impl CellSlot {
             let (mut cell, permit) = material
                 .take()
                 .expect("preflighted candidate bytes")
-                .install(self, held, publication, Some(maintenance), Rights::READ_WRITE);
+                .install(
+                    self,
+                    held,
+                    publication,
+                    Some(maintenance),
+                    Rights::READ_WRITE,
+                );
             cell.prepay_return(held, returning)
                 .expect("preflighted original return");
             Ok((

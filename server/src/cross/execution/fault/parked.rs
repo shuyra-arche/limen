@@ -132,7 +132,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 13 + 3 * pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 13 + 5 * pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -226,7 +226,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 11 + 3 * pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 11 + 5 * pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {

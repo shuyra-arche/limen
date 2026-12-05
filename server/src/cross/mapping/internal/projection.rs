@@ -284,12 +284,7 @@ impl Editor<'_, '_, '_> {
         recoverable: bool,
         mode: TurnMode,
     ) -> Result<MapInput, Error> {
-        let input = if recoverable {
-            receiver.discover(access)
-        } else {
-            receiver.discover_access(access)
-        }
-        .map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
         let range: limen_treaty::model::NestRange =
@@ -343,11 +338,6 @@ impl Editor<'_, '_, '_> {
         plan: &mut TurnPlan<'a, '_>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        // Recovery publication and other source-bound providers still use
-        // their original admission contract until their migration.
-        if source.is_some() && input.access.shared() {
-            return Err(Error::Cell(cell::Error::Access));
-        }
         plan.insert(self.binding.state()).expect("original Nest");
         input.qualification.plan(plan)?;
         input.access.plan_access(plan).map_err(Error::Cell)?;
@@ -762,9 +752,6 @@ impl Editor<'_, '_, '_> {
         let recovery = binding
             .state()
             .acquire(|s| s.placement_source(relation.placement))??;
-        if input.shared() && (publish.is_some() || recovery.is_some()) {
-            return Err(Error::Cell(cell::Error::Access));
-        }
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space = TurnWorkspace::<{ 10 + 2 * HOLDING_TURNS + 2 * CHAIN_TURNS }>::new();
@@ -1040,11 +1027,12 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding.locator();
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 13 + HOLDING_TURNS + 3 * CHAIN_TURNS }>::new();
+        let mut workspace =
+            TurnWorkspace::<{ 13 + 2 * HOLDING_TURNS + 5 * CHAIN_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         admission.plan(&mut plan)?;
         publish.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -1119,7 +1107,7 @@ impl Editor<'_, '_, '_> {
         let (source, extent) = binding
             .state()
             .acquire(|s| s.checked_recovery_extent(original.terms))??;
-        let prepared = receiver.discover(input.access).map_err(Error::Cell)?;
+        let prepared = receiver.discover_access(input.access).map_err(Error::Cell)?;
         let existing = binding
             .state()
             .acquire(|state| state.mapping_at(extent.range.start()))?;
@@ -1159,7 +1147,7 @@ impl Editor<'_, '_, '_> {
             mode,
         )?;
         let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
-            { 8 + 2 * CHAIN_TURNS + HOLDING_TURNS },
+            { 8 + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
         >::new();
         let mut plan = workspace.plan();
         self.stage_map(&candidate, Some(&work), &mut plan, mode)?;

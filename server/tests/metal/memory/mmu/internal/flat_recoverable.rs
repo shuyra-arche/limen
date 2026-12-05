@@ -57,6 +57,8 @@ mod recovery_fill;
 mod recovery_publish;
 #[path = "recovery_source.rs"]
 mod recovery_source;
+#[path = "shared_recovery.rs"]
+mod shared_recovery;
 
 const PAGE: u64 = 4096;
 const ROLES: usize = RECOVERY_ROLE_COUNT - 1;
@@ -98,9 +100,9 @@ static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
 static COPY: MaintenanceCopy = MaintenanceCopy::new();
-static EVIDENCE: [ContentEvidenceIssue; 4] = [const { ContentEvidenceIssue::new() }; 4];
-static PROOFS: [ContentEvidenceReceiver; 4] = [const { ContentEvidenceReceiver::new() }; 4];
-static CONFIRMATIONS: [ContentConfirmation; 4] = [const { ContentConfirmation::new() }; 4];
+static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new() }; 6];
+static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
+static CONFIRMATIONS: [ContentConfirmation; 6] = [const { ContentConfirmation::new() }; 6];
 
 struct Confirmation {
     decision: ContentDecisionId,
@@ -645,6 +647,24 @@ pub(crate) unsafe fn check(
             context: owner.context(),
             qualification: owner.qualification().id(),
         };
+        if cycle == 0 {
+            unsafe {
+                shared_recovery::check(
+                    nest,
+                    owner,
+                    pager,
+                    #[cfg(target_arch = "riscv64")]
+                    peer,
+                    reserve,
+                    &window,
+                    &offer,
+                    release,
+                    settlement_maintain,
+                    address,
+                    load,
+                )
+            };
+        }
         let recovery_fill::Restored {
             allocation,
             cell,

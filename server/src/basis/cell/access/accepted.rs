@@ -32,15 +32,6 @@ pub(crate) struct PreparedAccess {
 }
 
 impl AccessPreparation {
-    pub(crate) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
-        let input = self.discover_access(id)?;
-        if input.shared() {
-            // This consumer has not yet migrated its complete admission plan.
-            return Err(Error::Access);
-        }
-        Ok(input)
-    }
-
     pub(crate) fn discover_access(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
         let (slot, original_source, audience) = self.0.acquire(|state| {
             state
@@ -110,9 +101,6 @@ impl PreparedAccess {
         self.source
     }
 
-    pub(crate) fn shared(&self) -> bool {
-        matches!(self.source, PreparationSource::Holding(_))
-    }
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
@@ -130,12 +118,6 @@ impl PreparedAccess {
 
     pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
-    }
-
-    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        // discover() admits only the legacy source; migrated consumers
-        // plan the complete original holding path with plan_access().
-        self.plan_access(plan).expect("original projection source");
     }
 
     pub(crate) fn plan_access<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {

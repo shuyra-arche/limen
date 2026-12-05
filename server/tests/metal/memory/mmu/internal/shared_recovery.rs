@@ -1,0 +1,396 @@
+//! Real recovery publication, readiness and withdrawal under shared Cell Pend.
+use super::*;
+use limen_server::basis::{
+    cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+    cell::{AccessRequest, CellObject, CellPermit, CellReturn},
+    nest::{self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput},
+};
+
+#[inline(never)]
+pub(super) unsafe fn check(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    pager: pend::HoldingAccess<ContextPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    reserve: pend::HoldingAccess<NestReserve>,
+    window: &flat::RecoveryWindow<'_>,
+    fill: &recovery_fill::Fill<'_>,
+    release: RecoveryHolding,
+    successor: RecoveryHolding,
+    address: u64,
+    load: &impl Fn(u64) -> u64,
+) {
+    static SPEND: InitialSpend = InitialSpend::for_cells();
+    static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+    static RETURN: CellReturn = CellReturn::new();
+    static REQUEST: MaintenanceRequest = MaintenanceRequest::new();
+    static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+    static WIDE: DirectSlot<CellPermit> = DirectSlot::new();
+    static INPUT: AccessPreparation = AccessPreparation::new();
+    static OBSERVE: AccessPreparation = AccessPreparation::new();
+
+    let before = fill.allowance.balance().unwrap();
+    let flat = fill.flat;
+    let (spending, closing, allocation, material) = unsafe {
+        candidate_input(
+            &SPEND,
+            &ALLOCATION,
+            fill.allowance,
+            fill.candidate_ram,
+            fill.mapped,
+        )
+    };
+    let home = HOME.create().unwrap();
+    let (object, (held, round, ticket)) = flat
+        .create_shared_candidate(
+            fill.page,
+            home.directory(),
+            &OBJECT,
+            &RETURN,
+            fill.candidate_cell_slot,
+            spending,
+            material,
+            &fill.candidate_hold,
+            &fill.authority,
+            &fill.current,
+            fill.settlement_release.reference(),
+            &REQUEST,
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let original = flat.inspect(held.start).unwrap().unwrap();
+    assert_eq!(original.held, held);
+    let cell = original.cell;
+    assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    let boundary = ContentBoundary {
+        held,
+        maintenance: round,
+        after: None,
+    };
+    let version = NonZeroU64::new(1).unwrap();
+    let restored = confirm(
+        flat,
+        &fill.authority,
+        ContentSpec {
+            boundary,
+            action: ContentAction::Restore(version),
+        },
+        4,
+    );
+    flat.open_content(
+        boundary,
+        ticket,
+        &fill.current,
+        restored.decision,
+        &restored.evidence,
+        Fast,
+    )
+    .unwrap();
+    maintenance_done(boundary, ticket, MaintenanceResult::Opened);
+    let restored_decision = flat
+        .inspect_content(&fill.authority, restored.decision, Fast)
+        .unwrap();
+    let ContentState::Restored(publication) = restored_decision.state else {
+        panic!("original zero-image Resident");
+    };
+    restored.release();
+
+    let domain = range(address, address + 2 * PAGE);
+    let target = address + PAGE;
+    let bytes = fill.bytes;
+    let qualification = owner.qualification().id();
+    let context = owner.context();
+    let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
+    let (grant, _) = object.issue_access(&GRANT, bytes, read, Fast).unwrap();
+    let prepare = |receiver, holding, request| {
+        flat.select_recoverable_shared(
+            held,
+            publication,
+            &fill.select,
+            holding,
+            bytes,
+            request,
+            receiver,
+            Fast,
+        )
+        .unwrap()
+    };
+
+    // Ordinary source-bound Map also joins the shared physical preparation.
+    let span = owner.reserve_span(domain.into()).unwrap();
+    let access = prepare(&INPUT, grant, read);
+    let inline = unsafe {
+        owner.map_resident(
+            span,
+            InternalAddress::new(target),
+            &INPUT,
+            access,
+            &window.page(held, publication),
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    assert_eq!(load(target + 8), 0);
+    owner.nest().unproject(inline, 1).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+
+    let span = owner
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .unwrap();
+    let terms = RecoveryAddress {
+        context,
+        span,
+        address: InternalAddress::new(target + 8).into(),
+        access: Rights::READ,
+    };
+    let first = nest.request_recovery(terms, pager, Fast).unwrap();
+    let input = RecoveryInput {
+        held,
+        publication,
+        access: prepare(&INPUT, grant, read),
+    };
+    let stale = RecoveryInput {
+        publication: ContentPublication {
+            version: NonZeroU64::new(2).unwrap(),
+            ..publication
+        },
+        ..input
+    };
+    assert!(unsafe { owner.publish_recovery(first, stale, &INPUT, pager, Fast) }.is_err());
+    assert_eq!(nest.recovery_decision(first), Ok(RecoveryDecision::Waiting));
+    assert_eq!(INPUT.observe(), Ok(Some(input.access)));
+    let projection = unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) }.unwrap();
+    assert!(!nest.recovery_ready(first, Fast).unwrap());
+    assert_eq!(
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    assert!(nest.recovery_ready(first, Fast).unwrap());
+    assert_eq!(load(target + 8), 0);
+
+    let second = nest.request_recovery(terms, pager, Fast).unwrap();
+    let observation = RecoveryInput {
+        access: prepare(&OBSERVE, grant, read),
+        ..input
+    };
+    assert_eq!(
+        unsafe { owner.publish_recovery(second, observation, &OBSERVE, pager, Fast) },
+        Ok(projection)
+    );
+    assert_eq!(OBSERVE.observe(), Ok(Some(observation.access)));
+    assert!(nest.recovery_ready(second, Fast).unwrap());
+    OBSERVE.cancel(observation.access, Fast).unwrap();
+
+    #[cfg(target_arch = "riscv64")]
+    {
+        use super::super::super::projections as remote;
+        static PEER_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+        static PEER_ACCESS: AccessPreparation = AccessPreparation::new();
+        let (context, permit) = peer;
+        let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
+        let (peer, revoke) = object.issue_access(&PEER_GRANT, bytes, read, Fast).unwrap();
+        let attempt = nest
+            .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+            .unwrap();
+        let offered = RecoveryInput {
+            access: prepare(&PEER_ACCESS, peer, read),
+            ..input
+        };
+        let view = remote::publish(context, attempt, offered, &PEER_ACCESS, permit).unwrap();
+        assert_eq!(view.mapping(), projection.mapping());
+        assert_ne!(view, projection);
+        remote::advance(view, ProjectionProgress::Active);
+        assert!(nest.recovery_ready(attempt, Fast).unwrap());
+        remote::read_word(target + 8, 0);
+        peer.release().unwrap();
+        assert!(PEER_GRANT.reclaim(peer.pend_id(), Fast).is_err());
+        revoke.revoke().unwrap();
+        assert!(!nest.recovery_ready(attempt, Fast).unwrap());
+        remote::advance(view, ProjectionProgress::Removed);
+        PEER_GRANT.reclaim(peer.pend_id(), Fast).unwrap();
+        assert!(nest.recovery_ready(first, Fast).unwrap());
+        nest.acknowledge_recovery(
+            attempt,
+            RecoveryDecision::Published {
+                input: offered,
+                projection: view,
+                revision: 1,
+            },
+        )
+        .unwrap();
+    }
+
+    // The accepted physical use changes only at native Protect completion.
+    let writable = AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
+    let (wide, revoke) = object.issue_access(&WIDE, bytes, writable, Fast).unwrap();
+    let next = prepare(&INPUT, wide, writable);
+    grant.release().unwrap();
+    assert!(GRANT.reclaim(grant.pend_id(), Fast).is_err());
+    assert_eq!(
+        owner.begin_protect(
+            projection,
+            1,
+            Rights::READ_WRITE,
+            Some((&INPUT, next)),
+            Fast,
+        ),
+        Ok(2)
+    );
+    assert!(!nest.recovery_ready(first, Fast).unwrap());
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Active
+    ));
+    GRANT.reclaim(grant.pend_id(), Fast).unwrap();
+
+    // An old successful request is historical evidence, not current Ready.
+    assert!(!nest.recovery_ready(first, Fast).unwrap());
+    assert_eq!(
+        unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) },
+        Ok(projection)
+    );
+    let last = nest.request_recovery(terms, pager, Fast).unwrap();
+    let current = RecoveryInput {
+        access: prepare(&OBSERVE, wide, writable),
+        ..input
+    };
+    assert_eq!(
+        unsafe { owner.publish_recovery(last, current, &OBSERVE, pager, Fast) },
+        Ok(projection)
+    );
+    assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
+    OBSERVE.cancel(current.access, Fast).unwrap();
+    assert!(nest.recovery_ready(last, Fast).unwrap());
+    wide.release().unwrap();
+    assert!(WIDE.reclaim(wide.pend_id(), Fast).is_err());
+    revoke.revoke().unwrap();
+    assert!(!nest.recovery_ready(last, Fast).unwrap());
+    assert_eq!(
+        nest.observe_projection(projection).unwrap().phase,
+        nest::ProjectionPhase::Removing
+    );
+    assert_eq!(
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    WIDE.reclaim(wide.pend_id(), Fast).unwrap();
+    for (attempt, input, revision) in [
+        (first, input, 1),
+        (second, observation, 1),
+        (last, current, 2),
+    ] {
+        nest.acknowledge_recovery(
+            attempt,
+            RecoveryDecision::Published {
+                input,
+                projection,
+                revision,
+            },
+        )
+        .unwrap();
+    }
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+
+    // Original Root metadata may retire before the Resident's final
+    // independent Preserve and physical refund.
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    let ticket = flat
+        .prepare_resident_maintenance(
+            held,
+            &fill.current,
+            successor.reference(),
+            &REQUEST,
+            Fast,
+        )
+        .unwrap();
+    flat.accept_resident_maintenance(held, ticket, &successor, Fast)
+        .unwrap();
+    let round = flat
+        .begin_resident_maintenance(held, ticket, &fill.current, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    let boundary = ContentBoundary {
+        held,
+        maintenance: round,
+        after: None,
+    };
+    let preserved = confirm(
+        flat,
+        &fill.authority,
+        ContentSpec {
+            boundary,
+            action: ContentAction::Preserve(version),
+        },
+        5,
+    );
+    flat.release_content(
+        boundary,
+        ticket,
+        &fill.current,
+        &release,
+        preserved.decision,
+        &preserved.evidence,
+        Fast,
+    )
+    .unwrap();
+    maintenance_done(boundary, ticket, MaintenanceResult::Released);
+    let history = flat
+        .inspect_content(&fill.authority, preserved.decision, Fast)
+        .unwrap();
+    flat.acknowledge_content(&fill.authority, history, Fast)
+        .unwrap();
+    flat.acknowledge_content(&fill.authority, restored_decision, Fast)
+        .unwrap();
+    preserved.release();
+    assert_eq!(flat.inspect(fill.page), Ok(None));
+    assert_eq!(RETURN.observe(), Ok(Some(cell)));
+    let mut retired = None;
+    unsafe {
+        custody
+            .placed_return()
+            .unwrap()
+            .retire(cell, &mut retired, Fast)
+    }
+    .unwrap();
+    let mut receipt = None;
+    unsafe { retired.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    let original = receipt.finish(Fast).unwrap();
+    assert_eq!(original.allocation, allocation);
+    assert_eq!(original.physical, fill.candidate_ram);
+    receipt.acknowledge().unwrap();
+    assert_eq!(fill.allowance.balance(), Ok(before));
+    write(
+        "PASS shared-recovery original-publication=1 observe-retains-preparation=1 protection=1 revoked-ready=1 refund=1\n",
+    );
+}

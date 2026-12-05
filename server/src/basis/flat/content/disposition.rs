@@ -20,7 +20,8 @@ use crate::{
         cage::{Directory, ObjectSlot, Published},
         cell::{
             AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin,
-            CellPermit, CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
+            CellPermit, CellRef, CellReturn, CellSlot, MaintenanceId,
+            construction::InitializedCell,
         },
         pend::{HOLDING_TURNS, HoldingAccess, initial::Handle},
     },
@@ -184,7 +185,10 @@ impl Flat {
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<
-        (Published<CellObject>, (HeldAt, MaintenanceId, MaintenanceRequestId)),
+        (
+            Published<CellObject>,
+            (HeldAt, MaintenanceId, MaintenanceRequestId),
+        ),
         (MappedStorage<'static>, Error),
     > {
         let range = match self.candidate_range(page, &material) {
@@ -218,7 +222,8 @@ impl Flat {
                     returning,
                     current.reference().physical(),
                 )?;
-                let candidate = self.commit_candidate(held, placement, cell, round, ticket, current);
+                let candidate =
+                    self.commit_candidate(held, placement, cell, round, ticket, current);
                 Ok((published, candidate))
             })?
         })();
@@ -260,7 +265,14 @@ impl Flat {
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
         request: &'static MaintenanceRequest,
-    ) -> Result<(HoldingInsertion<'turn>, MaintenanceControl, MaintenanceRequestId), Error> {
+    ) -> Result<
+        (
+            HoldingInsertion<'turn>,
+            MaintenanceControl,
+            MaintenanceRequestId,
+        ),
+        Error,
+    > {
         self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
         self.check_recovery_role_locked(
             held,

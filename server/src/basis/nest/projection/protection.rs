@@ -61,10 +61,6 @@ impl NestLocator {
         if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
             return Err(Error::Scope);
         }
-        if recovery.is_some() && input.is_some_and(PreparedAccess::shared) {
-            // Recovery's source-bound publication contract is not migrated.
-            return Err(Error::Cell(cell::Error::Access));
-        }
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");

@@ -7,7 +7,7 @@ use crate::{
             ContextPermit, ContextRef, Error, MappingId, MappingSource, Placement, ProjectionId,
             RecoveryDecision, RecoveryInput, SpanId, recovery::request::Request,
         },
-        pend::{CHAIN_TURNS, HoldingAccess, Registration},
+        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, Registration},
     },
     cross::mapping::internal::Custody,
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -132,7 +132,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 9 + CHAIN_TURNS }>(
+            self.map_checked::<{ 9 + CHAIN_TURNS + HOLDING_TURNS }>(
                 Placement::Reserved(span),
                 address,
                 receiver,

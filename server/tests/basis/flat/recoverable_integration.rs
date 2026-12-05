@@ -14,7 +14,8 @@ use crate::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
             AccessPreparation, AccessRequest, AccessStorage, CellObject, CellOrigin, CellPermit,
-            CellReturn, CellSlot, Error as CellError, MaintenancePhase, Rights, direct::ByteRequest,
+            CellReturn, CellSlot, Error as CellError, MaintenancePhase, Rights,
+            direct::ByteRequest,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -606,7 +607,13 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     assert_eq!(returning.observe(), Ok(Some(original.cell)));
     assert_eq!(custody.id(), original.cell);
     let mut retired = None;
-    unsafe { custody.placed_return().unwrap().retire(original.cell, &mut retired, Fast) }.unwrap();
+    unsafe {
+        custody
+            .placed_return()
+            .unwrap()
+            .retire(original.cell, &mut retired, Fast)
+    }
+    .unwrap();
     let refund = begin_return(retired.unwrap());
     let completed = refund.finish(Fast).unwrap();
     assert_eq!(completed.allocation, allocation);
