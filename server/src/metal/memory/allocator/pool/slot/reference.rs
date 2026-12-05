@@ -300,7 +300,7 @@ impl<'pool, U: Any + Sync> ProjectedReference<'pool, U> {
     ) -> TurnPin<'pool> {
         let view = self.get();
         let lock = select(view);
-        let erased: &dyn Any + Sync = view;
+        let erased: &(dyn Any + Sync) = view;
         // The projection was constructed from a complete Send + Sync
         // allocation. Transfer its one count; the pin returns it after
         // the planned queue has settled.

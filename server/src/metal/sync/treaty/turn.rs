@@ -44,7 +44,8 @@ impl<'object, const N: usize, const ROWS: usize> TurnWorkspace<'object, N, ROWS>
         &'work mut self,
         pins: &'work mut [Option<TurnPin<'object>>],
     ) -> TurnPlan<'object, 'work> {
-        self.queues.as_flattened_mut().fill(None);
+        // Only the inserted prefix is reachable. A forgotten plan's raw
+        // addresses cannot be read by a new plan with length zero.
         pins.fill_with(|| None);
         TurnPlan {
             queues: self.queues.as_flattened_mut(),
@@ -128,7 +129,7 @@ impl<'object> TurnPlan<'object, '_> {
         acquire(queues, mode, || {
             operation(&mut TurnAccess {
                 queues,
-                pins: self.pins,
+                pins: &*self.pins,
                 local: PhantomData,
             })
         })
