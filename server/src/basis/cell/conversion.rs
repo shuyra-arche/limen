@@ -104,7 +104,11 @@ fn take_material(
     held: &mut TurnAccess<'_>,
     (cell, source): (Cell, ConversionSource),
 ) -> (Retired, RetainedRange<'static>) {
-    cell.0.finish_conversion(held, source);
+    assert!(
+        cell.returning.is_none(),
+        "conversion cannot lose a prepaid return"
+    );
+    cell.reference.finish_conversion(held, source);
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
     let OrdinaryRecord {
         allocation,

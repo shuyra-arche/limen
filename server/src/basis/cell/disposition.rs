@@ -52,14 +52,39 @@ mod ordinary {
 
     impl Cell {
         pub(in crate::basis) fn reference(&self) -> CellRef {
-            self.0
+            self.reference
+        }
+
+        /// Bind a prepaid exit to the unique physical disposition.
+        pub(in crate::basis::cell) fn prepay_return(
+            &mut self,
+            held: &mut TurnAccess<'_>,
+            receiver: &'static CellReturn,
+        ) -> Result<(), Error> {
+            if self.returning.is_some() {
+                return Err(Error::Occupied);
+            }
+            receiver.reserve(held, self.id())?;
+            self.returning = Some(receiver);
+            Ok(())
+        }
+
+        /// Cancel only while this exact disposition is in hand.
+        pub(in crate::basis::cell) fn cancel_return(
+            &mut self,
+            held: &mut TurnAccess<'_>,
+        ) -> Result<(), Error> {
+            let receiver = self.returning.ok_or(Error::Scope)?;
+            receiver.cancel_reserved(held, self.id())?;
+            self.returning = None;
+            Ok(())
         }
 
         pub(in crate::basis) fn shut_disposition(
             &self,
             held: &mut TurnAccess<'_>,
         ) -> Result<(), Error> {
-            self.0.check_open(held)?;
+            self.reference.check_open(held)?;
             let state = held.access(&self.slot().0).expect("original Cell");
             state.ordinary_mut()?.record_mut()?.admission = Admission::Shut;
             Ok(())
@@ -231,14 +256,23 @@ mod ordinary {
         pub(in crate::basis::cell) fn receive_reserved(
             &self,
             held: &mut TurnAccess<'_>,
-            cell: Cell,
+            mut cell: Cell,
         ) {
+            assert!(
+                cell.returning
+                    .is_some_and(|receiver| core::ptr::eq(receiver, self))
+            );
             self.check_reserved(held, cell.id())
                 .expect("preflighted original return reservation");
+            cell.returning = None;
             *held.access(&self.0).expect("original return receiver") = ReturnState::Received(cell);
         }
 
         pub(in crate::basis) fn receive(&self, held: &mut TurnAccess<'_>, cell: Cell) {
+            assert!(
+                cell.returning.is_none(),
+                "ordinary return cannot consume a prepaid Cell"
+            );
             let receiver = held.access(&self.0).expect("original Cell return receiver");
             assert!(matches!(receiver, ReturnState::Vacant));
             *receiver = ReturnState::Received(cell);

@@ -166,8 +166,12 @@ pub(in crate::basis) struct CellRef {
 }
 
 /// The sole disposition right for the original physical instance.
+/// A prepaid return, when present, travels with this linear material.
 #[must_use]
-pub(crate) struct Cell(CellRef);
+pub(crate) struct Cell {
+    reference: CellRef,
+    returning: Option<&'static CellReturn>,
+}
 
 /// Linear evidence of the registered use, independent of its issuing permit.
 #[must_use]
@@ -205,24 +209,31 @@ impl CellRef {
 }
 
 impl Cell {
+    fn new(reference: CellRef) -> Self {
+        Self {
+            reference,
+            returning: None,
+        }
+    }
+
     pub(crate) fn slot(&self) -> &'static CellSlot {
-        self.0.slot
+        self.reference.slot
     }
 
     pub(crate) fn id(&self) -> CellId {
-        self.0.id
+        self.reference.id
     }
 
     pub(crate) fn allocation(&self) -> AllocationId {
-        self.0.allocation
+        self.reference.allocation
     }
 
     pub(crate) fn physical(&self) -> PhysicalRange {
-        self.0.physical
+        self.reference.physical
     }
 
     fn state<'held>(&self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
-        self.0.state(held)
+        self.reference.state(held)
     }
 }
 

@@ -88,7 +88,7 @@ impl CellSlot {
             last_maintenance: maintenance.map(|_| Generation::FIRST),
         });
         state.generation = Some(id.generation);
-        Cell(reference)
+        Cell::new(reference)
     }
 }
 
@@ -332,7 +332,7 @@ impl<'held> PreparedInitialCell<'held> {
         self.publish_construction(
             held,
             Construction {
-                cell: cell.0,
+                cell: cell.reference(),
                 disposition: None,
                 holding: LeafAuthorization::held(permit),
             },
@@ -359,7 +359,7 @@ impl<'held> PreparedInitialCell<'held> {
         self.publish_construction(
             held,
             Construction {
-                cell: cell.0,
+                cell: cell.reference(),
                 disposition: None,
                 holding: LeafAuthorization::held(permit),
             },

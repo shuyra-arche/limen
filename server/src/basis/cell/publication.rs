@@ -152,10 +152,13 @@ impl PrivateCell {
         let result = plan.acquire(mode, |held| {
             slot.publish_with(destination, held, |held| {
                 reference.check_open(held)?;
-                returning.reserve(held, reference.id())?;
+                original
+                    .as_mut()
+                    .expect("private Cell disposition")
+                    .cell
+                    .prepay_return(held, returning)?;
                 Ok::<_, Error>(CellObject {
                     private: original.take().expect("private Cell disposition"),
-                    returning,
                 })
             })
         });
@@ -172,7 +175,6 @@ impl PrivateCell {
 #[must_use]
 pub struct CellObject {
     private: PrivateCell,
-    returning: &'static CellReturn,
 }
 
 impl CellObject {
@@ -182,11 +184,12 @@ impl CellObject {
 
     /// After the original Cage returned this object, recover private
     /// disposition and end its now unnecessary shared return reservation.
-    pub fn into_private(self, mode: TurnMode) -> Result<PrivateCell, (Self, Error)> {
+    pub fn into_private(mut self, mode: TurnMode) -> Result<PrivateCell, (Self, Error)> {
+        let returning = self.private.cell.returning.expect("prepaid Cell return");
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
-        self.returning.plan(&mut plan);
-        let result = plan.acquire(mode, |held| self.returning.cancel_reserved(held, self.id()));
+        returning.plan(&mut plan);
+        let result = plan.acquire(mode, |held| self.private.cell.cancel_return(held));
         match result
             .map_err(Error::from)
             .and_then(core::convert::identity)
@@ -200,7 +203,7 @@ impl CellObject {
     /// receiving capacity is exhausted or the original Cage is retired.
     pub fn release(self, mode: TurnMode) -> Result<(), (Self, Error)> {
         let reference = self.private.cell.reference();
-        let returning = self.returning;
+        let returning = self.private.cell.returning.expect("prepaid Cell return");
         let mut original = Some(self);
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();

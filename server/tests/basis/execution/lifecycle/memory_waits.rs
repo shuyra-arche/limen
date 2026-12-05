@@ -40,6 +40,7 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
+static SECOND_RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
@@ -215,6 +216,23 @@ pub(super) fn check(
     assert_eq!(object.id(), id);
     let private = object.into_private(Fast).ok().unwrap();
     assert_eq!(RETURN.reservation(), Ok(None));
+    assert_eq!(private.id(), id);
+    returned.retire(Fast).unwrap();
+
+    // A new publication of the same physical instance may bind a different
+    // return position. The cancelled original reservation stays vacant.
+    let shared = private
+        .publish_in(home.directory(), &CELL_OBJECT, &SECOND_RETURN, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert_eq!(RETURN.reservation(), Ok(None));
+    assert_eq!(SECOND_RETURN.reservation(), Ok(Some(id)));
+    shared.revoke(Fast).unwrap();
+    assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let object = returned.take().unwrap();
+    let private = object.into_private(Fast).ok().unwrap();
+    assert_eq!(SECOND_RETURN.reservation(), Ok(None));
     assert_eq!(private.id(), id);
     let cell = private
         .install(&ORIGIN, Fast)

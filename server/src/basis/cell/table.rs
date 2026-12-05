@@ -82,7 +82,7 @@ impl CellSlot {
             owner,
         });
         state.generation = Some(id.generation);
-        Ok(Cell(CellRef {
+        Ok(Cell::new(CellRef {
             slot: self,
             id,
             allocation,
@@ -365,13 +365,13 @@ impl Cell {
         }
         // The dedicated table slot is never recycled within this Cell.
         let id = AccessId(Key::new(
-            self.0.id,
+            self.id(),
             Slot::new(0).expect("dedicated access slot"),
             Generation::FIRST,
         ));
         let (entry, access) = AccessRecord::prepare(
             id,
-            full_range(self.0.physical),
+            full_range(self.physical()),
             Rights::READ_WRITE,
             AccessPhase::Prepared,
         );
@@ -391,7 +391,7 @@ impl Cell {
         if record.state != AccessPhase::Prepared {
             return Err(Error::Access);
         }
-        if record.range != full_range(self.0.physical) || record.rights != Rights::READ_WRITE {
+        if record.range != full_range(self.physical()) || record.rights != Rights::READ_WRITE {
             return Err(Error::Scope);
         }
         record.state = AccessPhase::Accepted;
@@ -423,7 +423,7 @@ impl Cell {
     ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, Error> {
         let slot = self.state(held)?.table_mut()?;
         let registered = slot.accepted(access)?;
-        if registered.range != full_range(self.0.physical)
+        if registered.range != full_range(self.physical())
             || registered.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
