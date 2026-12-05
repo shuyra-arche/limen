@@ -1407,12 +1407,7 @@ pub fn check(boot: &mut Boot<'_>) {
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(
-        &mut owner,
-        &POOLED_RECEIVER,
-        pend_supply,
-        dynamic_address,
-    );
+    check_reserve_authority(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
     assert_eq!(
         pend_pool.capacity().unwrap().free,
         pend_storage.geometry.slots
@@ -1791,10 +1786,7 @@ fn check_pooled_pend(
             );
             assert!(borrow.observe().unwrap().revoked);
             holding.release().unwrap();
-            assert_eq!(
-                root.reclaim(Fast),
-                Err(pend::Error::References)
-            );
+            assert_eq!(root.reclaim(Fast), Err(pend::Error::References));
         })
         .unwrap();
     root.reclaim(Fast).unwrap();

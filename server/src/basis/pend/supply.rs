@@ -83,7 +83,8 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         origin.issue_with(held, |held| {
             let receiver = self.receiver.prepare(held)?;
             let (_, reference) =
-                self.records.publish_record(held, &permit, Ancestry::Origin(origin))?;
+                self.records
+                    .publish_record(held, &permit, Ancestry::Origin(origin))?;
             let original = reference.locator();
             let holding = receiver.install(held, HeldPend(reference));
             Ok((holding, (holding, BranchRevoker::issued(original))))
@@ -189,7 +190,9 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RecordDiscovery<Permit>, Error> {
-        self.discover(cursor, budget, |ancestry, _| ancestry.origin() == Some(origin))
+        self.discover(cursor, budget, |ancestry, _| {
+            ancestry.origin() == Some(origin)
+        })
     }
 
     fn discover(
@@ -201,8 +204,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         let discovered = self
             .records
             .discover_managed(&mut cursor.0, budget, |record, phase| {
-                record.node.locator.belongs_to(&self.scope)
-                    && select(&record.node.ancestry, phase)
+                record.node.locator.belongs_to(&self.scope) && select(&record.node.ancestry, phase)
             })
             .map_err(lookup_error)?;
         Ok(match discovered {
@@ -254,15 +256,17 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RetirementProgress, Error> {
-        let record = match self.discover(cursor, budget, |_, phase| {
-            phase == StablePhase::Detached
-        })? {
-            RecordDiscovery::Found(record) => record,
-            RecordDiscovery::More => return Ok(RetirementProgress::More),
-            RecordDiscovery::End => return Ok(RetirementProgress::End),
-        };
+        let record =
+            match self.discover(cursor, budget, |_, phase| phase == StablePhase::Detached)? {
+                RecordDiscovery::Found(record) => record,
+                RecordDiscovery::More => return Ok(RetirementProgress::More),
+                RecordDiscovery::End => return Ok(RetirementProgress::End),
+            };
         let id = record.pend_id();
-        let original = self.records.take_managed(record.key).map_err(lookup_error)?;
+        let original = self
+            .records
+            .take_managed(record.key)
+            .map_err(lookup_error)?;
         drop(original);
         Ok(RetirementProgress::Reclaimed(id))
     }

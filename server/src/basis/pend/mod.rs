@@ -24,10 +24,10 @@ pub(crate) use branch::{
 };
 pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
-pub use holding::{HoldingAccess, HoldingSlot};
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
 pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
+pub use holding::{HoldingAccess, HoldingSlot};
 pub use location::{PendId, PendPool};
 pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, RecordSlot};
