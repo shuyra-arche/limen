@@ -1501,6 +1501,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .prepare_zero(zero(round, None, half, zero_grant), work, Fast)
                 .unwrap();
             assert_eq!(work.observe(), Ok(Some(canceled)));
+            // A correct AccessId is not authority to settle another Holding.
+            assert_eq!(
+                left.cancel_zero(held, round, canceled, work, Fast),
+                Err(flat::Error::Scope)
+            );
+            assert_eq!(work.observe(), Ok(Some(canceled)));
             assert_eq!(
                 right.maintenance_phase(next, round, Fast),
                 Ok(MaintenancePhase::Accessing { access: canceled })
@@ -1523,6 +1529,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(
                 work.receipt(canceled),
                 Ok(Some(MaintenanceOutcome::Cancelled))
+            );
+            assert_eq!(
+                left.cancel_zero(held, round, canceled, work, Fast),
+                Err(flat::Error::Scope)
             );
             right
                 .cancel_zero(next, round, canceled, work, Fast)
@@ -3494,6 +3504,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             .prepare_copy(read, &target_flat, write, copy, Fast)
             .unwrap();
         assert_eq!(
+            target_flat.cancel_copy(&source_flat, ids, copy, Fast),
+            Err(flat::Error::Scope)
+        );
+        assert_eq!(copy.observe(), Ok(Some(ids)));
+        assert_eq!(
             source_flat.accept_copy(
                 &target_flat,
                 ids,
@@ -3567,6 +3582,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             );
         }
         assert_eq!(copy.receipt(ids), Ok(Some(MaintenanceOutcome::Completed)));
+        assert_eq!(
+            target_flat.finish_copy(&source_flat, ids, copy, Fast),
+            Err(flat::Error::Scope)
+        );
         source_flat
             .finish_copy(&target_flat, ids, copy, Fast)
             .unwrap();

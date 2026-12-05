@@ -1,6 +1,6 @@
 //! Two independently authorized and physically disjoint maintenance sides.
 
-use super::super::{ContentBoundary, Error, Flat, FlatId};
+use super::super::{ContentBoundary, Error, Flat};
 use super::{
     MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice, ObservedSlice,
     receiver::{Operation, Side},
@@ -8,7 +8,7 @@ use super::{
 use crate::{
     basis::{
         cell::{AccessId, AccessRequest, CellRef, MaintenanceId, Rights},
-        pend::{HOLDING_TURNS, Registration},
+        pend::HOLDING_TURNS,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -56,17 +56,6 @@ impl MaintenanceCopy {
         self.0.slices(accesses)
     }
 
-    fn replay(
-        &self,
-        flats: [FlatId; 2],
-        accesses: [AccessId; 2],
-        cancel: bool,
-    ) -> Result<bool, Error> {
-        self.0.replay(accesses, cancel, |sides| {
-            flats == sides.map(|side| side.held.flat)
-        })
-    }
-
     /// Copy the exact accepted spans outside all ordinary Turns.
     ///
     /// # Safety
@@ -88,16 +77,15 @@ impl Default for MaintenanceCopy {
 }
 
 impl Flat {
-    /// Protect the two real Flat/Holding and Cell positions, and, when
-    /// admitting a new effect, both independently held physical grants.
-    /// A same-Flat operation uses the same actual Turn only once.
-    fn with_copy<const TURNS: usize, R>(
+    /// Protect the two real Flat/Holding and Cell positions and both
+    /// independently held physical grants for admission. A same-Flat
+    /// operation uses the same actual Turn only once.
+    fn with_copy<R>(
         &self,
         destination: &Self,
         slices: [ObservedSlice; 2],
         receiver: &'static MaintenanceCopy,
-        controls: Option<[MaintenanceControl; 2]>,
-        registrations: [Option<Registration>; 2],
+        controls: [MaintenanceControl; 2],
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -109,33 +97,26 @@ impl Flat {
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
             return Err(Error::Scope);
         }
-        // The caller budgets either four full admission paths or the two
-        // retained physical branches needed for independent settlement.
-        let mut workspace = TurnWorkspace::<TURNS>::new();
+        // Both logical and both physical holding paths can be disjoint.
+        let mut workspace = TurnWorkspace::<{ 5 + 4 * HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         source.plan(&mut plan);
         target.plan(&mut plan);
         receiver.plan(&mut plan);
-        if let Some([read_control, write_control]) = controls {
-            read.authority
-                .plan(&mut plan)
-                .map_err(crate::basis::cell::Error::from)?;
-            write
-                .authority
-                .plan(&mut plan)
-                .map_err(crate::basis::cell::Error::from)?;
-            read_control.plan(&mut plan)?;
-            write_control.plan(&mut plan)?;
-        }
-        for original in registrations.into_iter().flatten() {
-            original.plan_branch(&mut plan);
-        }
+        let [read_control, write_control] = controls;
+        read.authority
+            .plan(&mut plan)
+            .map_err(crate::basis::cell::Error::from)?;
+        write
+            .authority
+            .plan(&mut plan)
+            .map_err(crate::basis::cell::Error::from)?;
+        read_control.plan(&mut plan)?;
+        write_control.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let cells = [source.cell(held)?, target.cell(held)?];
-            if let Some([read_control, write_control]) = controls {
-                self.check_maintenance_access_locked(held, read.held, read_control)?;
-                destination.check_maintenance_access_locked(held, write.held, write_control)?;
-            }
+            self.check_maintenance_access_locked(held, read.held, read_control)?;
+            destination.check_maintenance_access_locked(held, write.held, write_control)?;
             apply(held, cells)
         })?
     }
@@ -153,12 +134,11 @@ impl Flat {
         let (read, read_control) = read.observe_control();
         let (write, write_control) = write.observe_control();
         let controls = [read_control, write_control];
-        self.with_copy::<{ 5 + 4 * HOLDING_TURNS }, _>(
+        self.with_copy(
             destination,
             [read, write],
             receiver,
-            Some(controls),
-            [None; 2],
+            controls,
             mode,
             |held, cells| {
                 let [read_boundary, write_boundary] = [read, write].map(|slice| ContentBoundary {
@@ -203,12 +183,11 @@ impl Flat {
         {
             return Err(Error::Scope);
         }
-        self.with_copy::<{ 5 + 4 * HOLDING_TURNS }, _>(
+        self.with_copy(
             destination,
             slices,
             receiver,
-            Some(controls),
-            [None; 2],
+            controls,
             mode,
             |held, cells| {
                 Ok(receiver
@@ -249,34 +228,12 @@ impl Flat {
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if receiver.replay([self.id, destination.id], accesses, cancel)? {
-            return Ok(());
-        }
-        let attempt = (|| {
-            let slices = receiver.slices(accesses)?;
-            let registrations = receiver.0.registrations(accesses)?;
-            self.with_copy::<7, _>(
-                destination,
-                slices,
-                receiver,
-                None,
-                registrations,
-                mode,
-                |held, cells| {
-                    Ok(receiver.0.settle(
-                        held,
-                        cells,
-                        accesses,
-                        MaintenanceReceiver::Copy(receiver),
-                        cancel,
-                        registrations,
-                    )?)
-                },
-            )
-        })();
-        if attempt.is_err() && receiver.replay([self.id, destination.id], accesses, cancel)? {
-            return Ok(());
-        }
-        attempt
+        receiver.0.settle::<7>(
+            accesses,
+            MaintenanceReceiver::Copy(receiver),
+            cancel,
+            mode,
+            |sides| [self.id, destination.id] == sides.map(|side| side.held.flat),
+        )
     }
 }

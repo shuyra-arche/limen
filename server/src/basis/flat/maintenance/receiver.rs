@@ -158,8 +158,8 @@ impl MaintenanceReceiver {
     /// An accepted effect still waiting or executing retains its material.
     pub fn recover(self, access: AccessId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
         match self {
-            Self::Zero(receiver) => receiver.0.recover(access, self, mode),
-            Self::Copy(receiver) => receiver.0.recover(access, self, mode),
+            Self::Zero(receiver) => receiver.0.recover::<4>(access, self, mode),
+            Self::Copy(receiver) => receiver.0.recover::<7>(access, self, mode),
         }
     }
 
@@ -202,7 +202,7 @@ struct Work<T, const N: usize> {
     accesses: [T; N],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct History {
     pub(super) held: HeldAt,
     pub(super) round: MaintenanceId,
@@ -215,6 +215,41 @@ struct Receipt<const N: usize> {
     outcome: MaintenanceOutcome,
 }
 
+// An observation used only to collect the original settlement locks. A
+// prepared operation has no registrations; an accepted operation has all
+// of them. The final Turn still revalidates every original side.
+#[derive(Clone, Copy)]
+struct SettlementSide {
+    holding: HoldingRef,
+    round: MaintenanceId,
+    access: AccessId,
+}
+
+impl SettlementSide {
+    fn history(self) -> History {
+        History {
+            held: self.holding.at,
+            round: self.round,
+            access: self.access,
+        }
+    }
+}
+
+struct Settlement<const N: usize> {
+    sides: [SettlementSide; N],
+    registrations: Option<[Registration; N]>,
+}
+
+impl<const N: usize> Settlement<N> {
+    fn ids(&self) -> [AccessId; N] {
+        self.sides.map(|side| side.access)
+    }
+
+    fn history(&self) -> [History; N] {
+        self.sides.map(SettlementSide::history)
+    }
+}
+
 enum Position<const N: usize> {
     Empty,
     Prepared(Work<PreparedAccess, N>),
@@ -223,57 +258,53 @@ enum Position<const N: usize> {
 }
 
 impl<const N: usize> Position<N> {
-    fn active(&self) -> Option<([Side; N], [AccessId; N])> {
+    fn ids(&self) -> Option<[AccessId; N]> {
         match self {
-            Self::Prepared(work) => Some((
-                array::from_fn(|index| Side {
-                    holding: work.holdings[index],
-                    physical: work.accesses[index].spec(),
-                }),
-                work.accesses.each_ref().map(PreparedAccess::id),
-            )),
-            Self::Accepted(work) => Some((
-                array::from_fn(|index| Side {
-                    holding: work.holdings[index],
-                    physical: work.accesses[index].spec(),
-                }),
-                work.accesses.each_ref().map(AcceptedAccess::id),
-            )),
+            Self::Prepared(work) => Some(work.accesses.each_ref().map(PreparedAccess::id)),
+            Self::Accepted(work) => Some(work.accesses.each_ref().map(AcceptedAccess::id)),
             _ => None,
         }
     }
 
-    // Settlement does not retain the full admission specifications or
-    // physical authority snapshots on the path that returns material.
-    fn settlement(&self) -> Option<([HoldingRef; N], [History; N])> {
+    fn slices(&self) -> Option<[ObservedSlice; N]> {
         match self {
-            Self::Prepared(work) => Some((
-                work.holdings,
-                array::from_fn(|index| History {
-                    held: work.holdings[index].at,
-                    round: work.accesses[index].round(),
-                    access: work.accesses[index].id(),
-                }),
-            )),
-            Self::Accepted(work) => Some((
-                work.holdings,
-                array::from_fn(|index| History {
-                    held: work.holdings[index].at,
-                    round: work.accesses[index].round(),
-                    access: work.accesses[index].id(),
-                }),
-            )),
+            Self::Prepared(work) => Some(array::from_fn(|index| {
+                Side {
+                    holding: work.holdings[index],
+                    physical: work.accesses[index].spec(),
+                }
+                .slice()
+            })),
+            Self::Accepted(work) => Some(array::from_fn(|index| {
+                Side {
+                    holding: work.holdings[index],
+                    physical: work.accesses[index].spec(),
+                }
+                .slice()
+            })),
             _ => None,
         }
     }
 
-    fn registrations(&self) -> [Option<Registration>; N] {
+    fn settlement(&self) -> Option<Settlement<N>> {
         match self {
-            Self::Accepted(work) => work
-                .accesses
-                .each_ref()
-                .map(|access| Some(access.registration())),
-            _ => [None; N],
+            Self::Prepared(work) => Some(Settlement {
+                sides: array::from_fn(|index| SettlementSide {
+                    holding: work.holdings[index],
+                    round: work.accesses[index].round(),
+                    access: work.accesses[index].id(),
+                }),
+                registrations: None,
+            }),
+            Self::Accepted(work) => Some(Settlement {
+                sides: array::from_fn(|index| SettlementSide {
+                    holding: work.holdings[index],
+                    round: work.accesses[index].round(),
+                    access: work.accesses[index].id(),
+                }),
+                registrations: Some(work.accesses.each_ref().map(AcceptedAccess::registration)),
+            }),
+            _ => None,
         }
     }
 
@@ -350,16 +381,14 @@ impl<const N: usize> Operation<N> {
     }
 
     pub(super) fn observe(&self) -> Result<Option<[AccessId; N]>, Error> {
-        Ok(self
-            .position
-            .acquire(|position| position.active().map(|(_, accesses)| accesses))?)
+        Ok(self.position.acquire(|position| position.ids())?)
     }
 
     pub(super) fn original_operation(&self, access: AccessId) -> Result<[AccessId; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
                 Position::Settled(receipt) => receipt.sides.map(|side| side.access),
-                _ => position.active().ok_or(Error::Gone)?.1,
+                _ => position.ids().ok_or(Error::Gone)?,
             };
             ids.contains(&access).then_some(ids).ok_or(Error::Scope)
         })?
@@ -367,24 +396,10 @@ impl<const N: usize> Operation<N> {
 
     pub(super) fn slices(&self, accesses: [AccessId; N]) -> Result<[ObservedSlice; N], Error> {
         self.position.acquire(|position| {
-            let (sides, ids) = position.active().ok_or(Error::Gone)?;
-            if ids != accesses {
+            if position.ids().ok_or(Error::Gone)? != accesses {
                 return Err(Error::Scope);
             }
-            Ok(sides.map(Side::slice))
-        })?
-    }
-
-    pub(super) fn registrations(
-        &self,
-        accesses: [AccessId; N],
-    ) -> Result<[Option<Registration>; N], Error> {
-        self.position.acquire(|position| {
-            let (_, ids) = position.active().ok_or(Error::Gone)?;
-            if ids != accesses {
-                return Err(Error::Scope);
-            }
-            Ok(position.registrations())
+            position.slices().ok_or(Error::Gone)
         })?
     }
 
@@ -416,7 +431,7 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    pub(super) fn replay(
+    fn replay(
         &self,
         accesses: [AccessId; N],
         cancel: bool,
@@ -444,15 +459,15 @@ impl<const N: usize> Operation<N> {
         receiver: MaintenanceReceiver,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        let (sides, ids) = position.active().ok_or(Error::Gone)?;
-        if ids != accesses {
+        if position.ids().ok_or(Error::Gone)? != accesses {
             return Err(Error::Scope);
         }
-        if !matches!(position, Position::Prepared(_)) {
+        let Position::Prepared(work) = position else {
             return Err(Error::Conflict);
-        }
-        for (side, cell) in sides.into_iter().zip(cells) {
-            side.holding.check_receiver(held, cell, Some(receiver))?;
+        };
+        let holdings = work.holdings;
+        for (holding, cell) in holdings.into_iter().zip(cells) {
+            holding.check_receiver(held, cell, Some(receiver))?;
         }
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted receiver");
@@ -487,7 +502,7 @@ impl<const N: usize> Operation<N> {
                     MaintenanceOutcome::Cancelled => Err(Error::Conflict),
                 };
             }
-            let (_, active) = position.active().ok_or(Error::Gone)?;
+            let active = position.ids().ok_or(Error::Gone)?;
             if active != ids {
                 return Err(Error::Scope);
             }
@@ -515,29 +530,90 @@ impl<const N: usize> Operation<N> {
         self.effect.store(COMPLETED, Release);
     }
 
-    pub(super) fn settle(
+    /// Settle an explicit cancel or finish using only the original
+    /// receiver boundaries. Admission authority is not required to end
+    /// an effect, and replay still names the exact original operation.
+    pub(super) fn settle<const TURNS: usize>(
         &self,
-        held: &mut TurnAccess<'_>,
-        cells: [CellRef; N],
         accesses: [AccessId; N],
         receiver: MaintenanceReceiver,
         cancel: bool,
-        registrations: [Option<Registration>; N],
+        mode: TurnMode,
+        matches: impl Fn([History; N]) -> bool,
+    ) -> Result<(), Error> {
+        if self.replay(accesses, cancel, &matches)? {
+            return Ok(());
+        }
+        let attempt = (|| {
+            let original = self.position.acquire(|position| {
+                let original = position.settlement().ok_or(Error::Gone)?;
+                if original.ids() != accesses || !matches(original.history()) {
+                    return Err(Error::Scope);
+                }
+                Ok(original)
+            })??;
+            self.settle_observed::<TURNS>(&original, receiver, cancel, mode)
+        })();
+        if attempt.is_err() && self.replay(accesses, cancel, matches)? {
+            return Ok(());
+        }
+        attempt
+    }
+
+    // Collect only the receiver, exact original Holding/Cell pairs and
+    // retained physical branches. No admission chain or copied byte grant
+    // enters this settlement frame.
+    #[inline(never)]
+    fn settle_observed<const TURNS: usize>(
+        &self,
+        original: &Settlement<N>,
+        receiver: MaintenanceReceiver,
+        cancel: bool,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let mut candidates = [None; N];
+        for (candidate, side) in candidates.iter_mut().zip(original.sides) {
+            *candidate = Some(side.holding.discover()?);
+        }
+        let candidates =
+            candidates.map(|candidate| candidate.expect("one original plan per side"));
+        let mut work = TurnWorkspace::<TURNS>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        for registration in original.registrations.into_iter().flatten() {
+            registration.plan_branch(&mut plan);
+        }
+        for candidate in candidates {
+            candidate.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let cells = candidates.map(|candidate| candidate.reference());
+            self.settle_locked(held, cells, original, receiver, cancel)
+        })?
+    }
+
+    fn settle_locked(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellRef; N],
+        original: &Settlement<N>,
+        receiver: MaintenanceReceiver,
+        cancel: bool,
     ) -> Result<(), Error> {
         let position = self.position(held);
         let outcome = MaintenanceOutcome::settlement(cancel);
-        if let Some(receipt) = position.receipt(accesses) {
+        if let Some(receipt) = position.receipt(original.ids()) {
             return if receipt.outcome == outcome {
                 Ok(())
             } else {
                 Err(Error::Conflict)
             };
         }
-        let (holdings, history) = position.settlement().ok_or(Error::Gone)?;
-        if history.map(|side| side.access) != accesses {
+        let current = position.settlement().ok_or(Error::Gone)?;
+        if current.history() != original.history() {
             return Err(Error::Scope);
         }
-        if position.registrations() != registrations {
+        if current.registrations != original.registrations {
             return Err(TurnAcquireError::Busy.into());
         }
         match position {
@@ -545,8 +621,8 @@ impl<const N: usize> Operation<N> {
             Position::Accepted(_) if !cancel && self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
-        for (holding, cell) in holdings.into_iter().zip(cells) {
-            holding.check_receiver(held, cell, Some(receiver))?;
+        for (side, cell) in current.sides.into_iter().zip(cells) {
+            side.holding.check_receiver(held, cell, Some(receiver))?;
         }
         if cancel {
             self.cancel_prepared(held, cells)?;
@@ -554,11 +630,11 @@ impl<const N: usize> Operation<N> {
             // The matching resident effect published actual completion.
             unsafe { self.finish_accepted(held, cells) }?;
         }
-        for holding in holdings {
-            holding.detach_receiver(held, receiver);
+        for side in current.sides {
+            side.holding.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Settled(Receipt {
-            sides: history,
+            sides: current.history(),
             outcome,
         });
         Ok(())
@@ -605,7 +681,7 @@ impl<const N: usize> Operation<N> {
         Ok(())
     }
 
-    pub(super) fn recover(
+    pub(super) fn recover<const TURNS: usize>(
         &self,
         access: AccessId,
         receiver: MaintenanceReceiver,
@@ -619,47 +695,25 @@ impl<const N: usize> Operation<N> {
                     Err(Error::Scope)
                 };
             }
-            let (sides, ids) = position.active().ok_or(Error::Gone)?;
-            if !ids.contains(&access) {
+            let original = position.settlement().ok_or(Error::Gone)?;
+            if !original.ids().contains(&access) {
                 return Err(Error::Scope);
             }
-            let cancel = matches!(position, Position::Prepared(_));
-            if !cancel && self.effect.load(Acquire) != COMPLETED {
+            if original.registrations.is_some() && self.effect.load(Acquire) != COMPLETED {
                 return Err(TurnAcquireError::Busy.into());
             }
-            Ok(Ok((sides, ids, cancel, position.registrations())))
+            Ok(Ok(original))
         })??;
-        let (sides, ids, cancel, registrations) = match original {
+        let original = match original {
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
-        let result = (|| {
-            let mut candidates = [None; N];
-            for (candidate, side) in candidates.iter_mut().zip(sides) {
-                *candidate = Some(side.holding.discover()?);
-            }
-            let candidates =
-                candidates.map(|candidate| candidate.expect("one original plan per side"));
-            let mut work = TurnWorkspace::<7>::new();
-            let mut plan = work.plan();
-            self.plan(&mut plan);
-            for original in registrations.into_iter().flatten() {
-                original.plan_branch(&mut plan);
-            }
-            for candidate in candidates {
-                candidate.plan(&mut plan);
-            }
-            plan.acquire(mode, |held| {
-                let cells = candidates.map(|candidate| candidate.reference());
-                self.settle(held, cells, ids, receiver, cancel, registrations)?;
-                Ok(MaintenanceOutcome::settlement(cancel))
-            })?
-        })();
-        match result {
-            Ok(outcome) => Ok(outcome),
-            // Another recovery may have retired both Holdings between the
-            // receiver snapshot and collection of the original Cells.
-            Err(error) => self.receipt(ids).ok().flatten().ok_or(error),
+        let cancel = original.registrations.is_none();
+        match self.settle_observed::<TURNS>(&original, receiver, cancel, mode) {
+            Ok(()) => Ok(MaintenanceOutcome::settlement(cancel)),
+            // Another recovery may have retired the original Holdings
+            // between observation and collection of the original Cells.
+            Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),
         }
     }
 }

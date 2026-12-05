@@ -46,18 +46,6 @@ impl MaintenanceZero {
         Ok(self.0.slices([access])?[0])
     }
 
-    fn replay(
-        &self,
-        at: HeldAt,
-        round: MaintenanceId,
-        access: AccessId,
-        cancel: bool,
-    ) -> Result<bool, Error> {
-        self.0.replay([access], cancel, |[side]| {
-            side.held == at && side.round == round
-        })
-    }
-
     /// Perform the original accepted write outside all ordinary Turns.
     ///
     /// # Safety
@@ -215,40 +203,12 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        if receiver.replay(expected, id, access, cancel)? {
-            return Ok(());
-        }
-        let attempt = (|| {
-            let original = receiver.slice(access)?;
-            if original.held != expected || original.round != id {
-                return Err(Error::Scope);
-            }
-            let registrations = receiver.0.registrations([access])?;
-            self.with_holding_plan::<4, _>(
-                expected,
-                mode,
-                |plan| {
-                    receiver.plan(plan);
-                    if let Some(original) = registrations[0] {
-                        original.plan_branch(plan);
-                    }
-                    Ok(())
-                },
-                |held, cell| {
-                    Ok(receiver.0.settle(
-                        held,
-                        [cell],
-                        [access],
-                        MaintenanceReceiver::Zero(receiver),
-                        cancel,
-                        registrations,
-                    )?)
-                },
-            )
-        })();
-        if attempt.is_err() && receiver.replay(expected, id, access, cancel)? {
-            return Ok(());
-        }
-        attempt
+        receiver.0.settle::<4>(
+            [access],
+            MaintenanceReceiver::Zero(receiver),
+            cancel,
+            mode,
+            |[side]| side.held == expected && side.round == id,
+        )
     }
 }
