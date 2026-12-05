@@ -8,9 +8,9 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-            CellSlot, Error as CellError, MaintenanceMode, MaintenancePhase, PrivateCell, Rights,
-            direct::ByteRequest,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit,
+            CellReturn, CellSlot, Error as CellError, MaintenanceMode, MaintenancePhase, PrivateCell,
+            Rights, direct::ByteRequest,
         },
         flat::ConversionSource,
         flat::{
@@ -254,6 +254,11 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let (old, _) = object
         .issue_access(grant, byte_range, request, Fast)
         .unwrap();
+    // An unaccepted preparation is not a live authorization or a physical
+    // disposition. It must nevertheless be cancelled before conversion.
+    let pending: &'static AccessPreparation =
+        Box::leak(Box::new(AccessPreparation::new()));
+    let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
     grant.reclaim(old.pend_id(), Fast).unwrap();
     object.revoke(Fast).unwrap();
@@ -286,10 +291,51 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let (successor, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
     let held = place_private(&flat, start, Some(private), hold);
     let original_info = flat.inspect(start).unwrap().unwrap();
-    let boundary = quiesce(&flat, held, left_control, successor);
+    assert_eq!(pending.observe(), Ok(Some(old_access)));
+    let (maintenance_request, round) = begin_flat_maintenance(
+        &flat,
+        held,
+        MaintenanceMode::ReadOnly,
+        left_control,
+        successor,
+        Box::leak(Box::new(MaintenanceRequest::new())),
+    );
+    let boundary = ConversionSource {
+        held,
+        round,
+        after: None,
+        request: maintenance_request,
+        control: left_control,
+    };
     let outputs = [cell_slot(), cell_slot()];
     let split_receipt = Box::leak(Box::new(FlatConversion::new()));
     let returning = Box::leak(Box::new(CellReturn::new()));
+
+    // Test the access barrier only when the conversion's own lock and
+    // output capacities are sufficient. The other cases test those limits.
+    if NODES >= 11 && HOLDINGS >= 2 {
+        assert_eq!(
+            flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
+            Err(flat::Error::Cell(CellError::Access))
+        );
+        assert_eq!(split_receipt.observe(), Ok(None));
+        assert_eq!(flat.inspect(start), Ok(Some(original_info)));
+        assert_eq!(allocation_at(source, id, physical), Some(initial_key));
+        assert_eq!(allowance.balance(), Ok(occupied));
+    }
+    assert_eq!(pending.observe(), Ok(Some(old_access)));
+    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(pending.observe(), Ok(None));
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
 
     let outcome = if NODES < 11 || HOLDINGS < 2 {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)

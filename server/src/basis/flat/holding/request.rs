@@ -95,10 +95,7 @@ impl PartialEq for HoldingOperation {
                     cell: cell_other,
                 },
             ) => {
-                target == target_other
-                    && at == at_other
-                    && hold == hold_other
-                    && cell == cell_other
+                target == target_other && at == at_other && hold == hold_other && cell == cell_other
             }
             (
                 Self::HoldShared {
