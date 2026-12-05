@@ -1,5 +1,8 @@
 //! Actual shared Pend and relationship material for Unit founding grants.
 
+use super::memory::mapped;
+#[cfg(target_arch = "riscv64")]
+use super::memory::retirement;
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
@@ -17,9 +20,6 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{ByteLength, PhysicalRange};
-use super::memory::mapped;
-#[cfg(target_arch = "riscv64")]
-use super::memory::retirement;
 
 const PAGE: u64 = 4096;
 const CONFIG: Config = Config {
@@ -37,8 +37,7 @@ const CONFIG: Config = Config {
 type Records = Pool<'static, Stable<Pend<UnitPermit>>>;
 type Edges = Pool<'static, EdgeMaterial>;
 
-static mut RECORD_GROUP: [GroupSlot<'static, Stable<Pend<UnitPermit>>>; 1] =
-    [GroupSlot::EMPTY];
+static mut RECORD_GROUP: [GroupSlot<'static, Stable<Pend<UnitPermit>>>; 1] = [GroupSlot::EMPTY];
 static mut EDGE_GROUP: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
 static mut RECORDS: MaybeUninit<Records> = MaybeUninit::uninit();
 static mut EDGES: MaybeUninit<Edges> = MaybeUninit::uninit();
@@ -131,13 +130,14 @@ pub(super) unsafe fn prepare(boot: &Boot<'_>, scope: PhysicalRange) {
     let (records, record_return) =
         unsafe { install(boot, record_scope, &mut *(&raw mut RECORD_GROUP)) };
     let records = unsafe { (&mut *(&raw mut RECORDS)).write(records) };
-    let (edges, edge_return) =
-        unsafe { install(boot, edge_scope, &mut *(&raw mut EDGE_GROUP)) };
+    let (edges, edge_return) = unsafe { install(boot, edge_scope, &mut *(&raw mut EDGE_GROUP)) };
     let edges = unsafe { (&mut *(&raw mut EDGES)).write(edges) };
     unsafe { (&mut *(&raw mut SUPPLY)).write(PendPool::new(records, edges)) };
-    RETURNS.acquire(|state| {
-        assert!(state.replace([record_return, edge_return]).is_none());
-    }).unwrap();
+    RETURNS
+        .acquire(|state| {
+            assert!(state.replace([record_return, edge_return]).is_none());
+        })
+        .unwrap();
 }
 
 pub(super) fn records() -> &'static Records {
@@ -180,7 +180,10 @@ fn refund<T>(pool: &Pool<'_, T>, original: Return) {
     assert_eq!(returned.physical, original.physical);
     original.receipt.acknowledge(pool).unwrap();
     assert_eq!(original.allowance.balance().unwrap().occupied().get(), 0);
-    original.allowance.shut(Some(original.region), Slow).unwrap();
+    original
+        .allowance
+        .shut(Some(original.region), Slow)
+        .unwrap();
     original.allowance.reclaim(Slow).ok().unwrap();
 }
 

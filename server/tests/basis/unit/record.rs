@@ -347,13 +347,16 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
                 )
                 .unwrap();
             let recipient = Box::leak(Box::new(CageStorage::new())).create().unwrap();
-            let receivers = UnitReceivers::reserve(&recipient, &[UnitRights::STOP, UnitRights::SUBMIT]).unwrap();
+            let receivers =
+                UnitReceivers::reserve(&recipient, &[UnitRights::STOP, UnitRights::SUBMIT])
+                    .unwrap();
             let grants = [
                 UnitGrant::new(&recipient, receivers, 0).unwrap(),
                 UnitGrant::new(&recipient, receivers, 1).unwrap(),
             ];
             let object = Box::leak(Box::new(ObjectSlot::new()));
-            let issues = UnitIssues::new(child.directory().unwrap(), object, supply, grants).unwrap();
+            let issues =
+                UnitIssues::new(child.directory().unwrap(), object, supply, grants).unwrap();
             let free = material.capacity().unwrap().free;
             assert!(free >= 2);
             let mut reserved = std::vec::Vec::new();
@@ -366,11 +369,15 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
             let mut plan = work.plan();
             issues.plan(&mut plan);
             assert_eq!(
-                plan.acquire(TurnMode::Slow, |held| issues.check(held)).unwrap(),
+                plan.acquire(TurnMode::Slow, |held| issues.check(held))
+                    .unwrap(),
                 Err(IssueError::Pend(pend::Error::Pool(pool::Error::Full)))
             );
             assert_eq!(material.capacity().unwrap().free, 1);
-            assert_eq!(recipient.receipts().initial_result(receivers.receipt()), Ok(None));
+            assert_eq!(
+                recipient.receipts().initial_result(receivers.receipt()),
+                Ok(None)
+            );
             for claim in reserved {
                 claim.cancel().ok().unwrap();
             }

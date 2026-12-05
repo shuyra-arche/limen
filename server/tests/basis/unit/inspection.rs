@@ -240,7 +240,9 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         creation::prepare_unit(
             key,
             CreateInput {
-                issues: Some(UnitIssues::new(owner.directory(), &OBJECT, supply, [grants[0]]).unwrap()),
+                issues: Some(
+                    UnitIssues::new(owner.directory(), &OBJECT, supply, [grants[0]]).unwrap(),
+                ),
                 ..request
             },
         )

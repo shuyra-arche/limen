@@ -40,19 +40,21 @@ impl UnitRevocationSlot {
     }
 
     fn appoint(&'static self) -> Result<Appointment, IssueError> {
-        self.0.acquire(|issuer| {
-            if matches!(issuer.state, ReceiptState::Ready(_)) {
-                return Err(IssueError::ReceiptUnavailable);
-            }
-            let generation = Generation::next(issuer.generation).ok_or(pend::Error::Exhausted)?;
-            issuer.generation = Some(generation);
-            issuer.state = ReceiptState::Appointed;
-            Ok(Appointment {
-                slot: self,
-                generation,
+        self.0
+            .acquire(|issuer| {
+                if matches!(issuer.state, ReceiptState::Ready(_)) {
+                    return Err(IssueError::ReceiptUnavailable);
+                }
+                let generation =
+                    Generation::next(issuer.generation).ok_or(pend::Error::Exhausted)?;
+                issuer.generation = Some(generation);
+                issuer.state = ReceiptState::Appointed;
+                Ok(Appointment {
+                    slot: self,
+                    generation,
+                })
             })
-        })
-        .map_err(pend::Error::from)?
+            .map_err(pend::Error::from)?
     }
 }
 
@@ -93,8 +95,7 @@ impl Appointment {
 
     fn publish(self, held: &mut TurnAccess<'_>, revoker: BranchRevoker) {
         self.check(held).expect("preflighted issuer appointment");
-        held.access(&self.slot.0).expect("protected issuer").state =
-            ReceiptState::Ready(revoker);
+        held.access(&self.slot.0).expect("protected issuer").state = ReceiptState::Ready(revoker);
     }
 }
 
@@ -205,20 +206,23 @@ pub struct UnitRevocationReceipt(Appointment);
 impl UnitRevocationReceipt {
     /// Collect exactly once; no replay or reuse of the slot creates a revoker.
     pub fn take(&self) -> Result<BranchRevoker, IssueError> {
-        self.0.slot.0.acquire(|issuer| {
-            if issuer.generation != Some(self.0.generation)
-                || !matches!(issuer.state, ReceiptState::Ready(_))
-            {
-                return Err(IssueError::ReceiptUnavailable);
-            }
-            let ReceiptState::Ready(revoker) =
-                core::mem::replace(&mut issuer.state, ReceiptState::Vacant)
-            else {
-                unreachable!("matched receipt");
-            };
-            Ok(revoker)
-        })
-        .map_err(pend::Error::from)?
+        self.0
+            .slot
+            .0
+            .acquire(|issuer| {
+                if issuer.generation != Some(self.0.generation)
+                    || !matches!(issuer.state, ReceiptState::Ready(_))
+                {
+                    return Err(IssueError::ReceiptUnavailable);
+                }
+                let ReceiptState::Ready(revoker) =
+                    core::mem::replace(&mut issuer.state, ReceiptState::Vacant)
+                else {
+                    unreachable!("matched receipt");
+                };
+                Ok(revoker)
+            })
+            .map_err(pend::Error::from)?
     }
 }
 

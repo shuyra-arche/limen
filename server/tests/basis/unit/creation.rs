@@ -244,7 +244,8 @@ fn first_issue(input: CreateInput) {
     let stop_owner = STOP_RECEIVER.create().unwrap();
     let submit = UnitReceivers::reserve(&owner, &[UnitRights::SUBMIT, UnitRights::SUBMIT]).unwrap();
     let stop = UnitReceivers::reserve(&stop_owner, &[UnitRights::STOP]).unwrap();
-    let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
+    let (grant, failed_offer) =
+        UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
     let other = UnitGrant::new(&owner, submit, 1).unwrap();
     let stop_grant = UnitGrant::new(&stop_owner, stop, 0).unwrap();
     assert!(matches!(
@@ -264,7 +265,8 @@ fn first_issue(input: CreateInput) {
         UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, other, revocable_stop]),
         Err(IssueError::IndependentStop)
     ));
-    let group = UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, other, stop_grant]).unwrap();
+    let group =
+        UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
@@ -285,16 +287,13 @@ fn first_issue(input: CreateInput) {
         stop_owner.receipts().initial_result(old_stop),
         Err(cage::Error::StaleReceive)
     );
-    let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
+    let (grant, published_offer) =
+        UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
     let group = UnitIssues::supervised(
         &stop_owner,
         &OBJECT,
         supply,
-        [
-            grant,
-            other,
-            UnitGrant::new(&stop_owner, stop, 0).unwrap(),
-        ],
+        [grant, other, UnitGrant::new(&stop_owner, stop, 0).unwrap()],
     )
     .unwrap();
     let input = CreateInput {
@@ -406,15 +405,17 @@ fn reject_short_supply(
     stop: UnitReceivers,
 ) -> PreparedUnit {
     use limen_server::{
-        basis::{pend::{self, Pend}, unit::UnitPermit},
+        basis::{
+            pend::{self, Pend},
+            unit::UnitPermit,
+        },
         metal::memory::allocator::treaty::pool::{self, Stable},
     };
 
     let pool = super::grant_material::records();
     let free = pool.capacity().unwrap().free;
     assert!(free >= 3);
-    let mut occupied =
-        [const { None }; 4096 / core::mem::size_of::<Stable<Pend<UnitPermit>>>()];
+    let mut occupied = [const { None }; 4096 / core::mem::size_of::<Stable<Pend<UnitPermit>>>()];
     for slot in &mut occupied[..free - 2] {
         pool.reserve(slot).unwrap();
     }
@@ -425,7 +426,10 @@ fn reject_short_supply(
     };
     assert_eq!(pool.capacity().unwrap().free, 2);
     assert_eq!(owner.receipts().initial_result(submit.receipt()), Ok(None));
-    assert_eq!(stop_owner.receipts().initial_result(stop.receipt()), Ok(None));
+    assert_eq!(
+        stop_owner.receipts().initial_result(stop.receipt()),
+        Ok(None)
+    );
     for reservation in occupied.into_iter().flatten() {
         reservation.cancel().ok().unwrap();
     }
