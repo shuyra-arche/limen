@@ -4,9 +4,9 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::{
-            AccessId, AccessStorage, CellId, CellObject, CellOrigin, CellReturn, CellSlot,
+            AccessId, AccessStorage, CellId, CellObject, CellPermit, CellReturn, CellSlot,
             Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
         },
         flat::{
@@ -38,7 +38,7 @@ static SET: WaitSet<1, 2> = WaitSet::new();
 static INPUT: TurnLock<Option<(Interest, Result<WaitResult, Error>)>> = TurnLock::new(None);
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static ORIGIN: CellOrigin = CellOrigin::new();
+static PHYSICAL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
@@ -175,7 +175,7 @@ fn publish_cell(
     allowance: &Allowance,
     physical: PhysicalRange,
     home: &CageOwner,
-) -> (CellId, AllocationId) {
+) -> (Published<CellObject>, CellId, AllocationId) {
     let (material, spending, spending_revoker) =
         unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &CONSTRUCTION) };
     let allocation = material.id();
@@ -203,6 +203,7 @@ fn publish_cell(
     assert!(CELL_OBJECT.returned().unwrap().is_none());
     assert_eq!(RETURN.reservation(), Ok(Some(id)));
     assert_eq!(RETURN.observe(), Ok(None));
+    let first = shared.publication_id();
     shared.revoke(Fast).unwrap();
     assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -211,12 +212,14 @@ fn publish_cell(
     let private = object.into_private(Fast).ok().unwrap();
     assert_eq!(RETURN.reservation(), Ok(None));
     assert_eq!(private.id(), id);
-    let cell = private
-        .install(&ORIGIN, Fast)
+    returned.retire(Fast).unwrap();
+    let shared = private
+        .publish_in(home.directory(), &CELL_OBJECT, &RETURN, Fast)
         .map_err(|(_, error)| error)
         .unwrap();
-    returned.retire(Fast).unwrap();
-    (cell, allocation)
+    assert!(first != shared.publication_id());
+    assert_eq!(RETURN.reservation(), Ok(Some(id)));
+    (shared, id, allocation)
 }
 
 #[inline(never)]
@@ -233,7 +236,8 @@ pub(super) fn check(
                 .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
-    let (cell, allocation) = publish_cell(cell, allowance, physical, home);
+    let before = allowance.balance().unwrap();
+    let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
@@ -258,12 +262,15 @@ pub(super) fn check(
             .unwrap()
             .0
     });
-    let held = check_holding(runtime, &flat, at, cell, hold);
-    check_maintenance(runtime, &flat, held, current, successor);
-    release_holding(&flat, held, release);
+    let held = check_holding(runtime, &flat, at, &object, cell, hold);
+    check_maintenance(runtime, &flat, &object, held, current, successor);
+    let custody = retire_publication(&object, cell);
+    let returning = custody.placed_return().unwrap();
+    release_holding(&flat, held, release, returning);
+    assert_eq!(returning.reservation(), Ok(None));
+    assert_eq!(returning.observe(), Ok(Some(cell)));
     let mut retired = None;
-    unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
-    ORIGIN.forget_retired(cell, Fast).unwrap();
+    unsafe { returning.retire(cell, &mut retired, Fast) }.unwrap();
     let mut returned = None;
     unsafe { retired.unwrap().begin_return(&mut returned) }
         .ok()
@@ -273,6 +280,7 @@ pub(super) fn check(
     assert_eq!(original.allocation, allocation);
     assert_eq!(original.physical, physical);
     returned.acknowledge().unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
     home.begin_close().unwrap();
     for _ in 0..32 {
         if home.advance_close(Fast).unwrap() == CloseProgress::Retired {
@@ -300,19 +308,34 @@ pub(super) fn check(
     );
 }
 
+// The shared object can detach independently of the actual Flat holding.
+#[inline(never)]
+fn retire_publication(object: &Published<CellObject>, cell: CellId) -> CellObject {
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), &RETURN));
+    assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    returned.retire(Fast).unwrap();
+    custody
+}
+
 #[inline(never)]
 fn check_holding(
     runtime: &Resident,
     flat: &Flat,
     at: PageOffset,
+    object: &Published<CellObject>,
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> HeldAt {
-    let operation = HoldingOperation::Hold {
+    let operation = HoldingOperation::HoldShared {
         target: flat.id(),
         at,
         hold: hold.reference(),
-        construction: &ORIGIN,
+        publication: object.publication_id(),
         cell,
     };
     let ticket = HOLDING.prepare(operation, Fast).unwrap();
@@ -322,7 +345,9 @@ fn check_holding(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    let held = flat.hold(at, &ORIGIN, cell, hold, ticket, Fast).unwrap();
+    let held = flat
+        .hold_shared(at, object, cell, hold, ticket, Fast)
+        .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
@@ -355,6 +380,7 @@ fn check_holding(
 fn check_maintenance(
     runtime: &Resident,
     flat: &Flat,
+    object: &Published<CellObject>,
     held: HeldAt,
     current: HoldingAccess<FlatPermit>,
     successor: HoldingAccess<FlatPermit>,
@@ -388,6 +414,10 @@ fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
 
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
+    let (physical, revoker) = object
+        .issue_access(&PHYSICAL_GRANT, bytes, ZERO.access_request(round), Fast)
+        .unwrap();
     let access = flat
         .prepare_zero(
             MaintenanceSlice {
@@ -395,8 +425,8 @@ fn check_maintenance(
                 round,
                 after: None,
                 control: current,
-                authority: &ORIGIN,
-                range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap(),
+                authority: physical,
+                range: bytes,
             },
             &ZERO,
             Fast,
@@ -426,6 +456,9 @@ fn check_maintenance(
         Ok(Some(MaintenanceOutcome::Cancelled))
     );
     ZERO.acknowledge(access).unwrap();
+    revoker.revoke().unwrap();
+    physical.release().unwrap();
+    PHYSICAL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
     synchronize(flat, held, round, Some(access));
     selected(runtime);
     depart(runtime, original);
@@ -456,18 +489,23 @@ fn check_maintenance(
     );
 }
 
-fn release_holding(flat: &Flat, held: HeldAt, release: HoldingAccess<FlatPermit>) {
+fn release_holding(
+    flat: &Flat,
+    held: HeldAt,
+    release: HoldingAccess<FlatPermit>,
+    returning: &'static CellReturn,
+) {
     let ticket = HOLDING
         .prepare(
             HoldingOperation::Release {
                 source: held,
                 release: release.reference(),
-                receiver: &RETURN,
+                receiver: returning,
             },
             Fast,
         )
         .unwrap();
-    flat.release(held, &RETURN, release, ticket, Fast).unwrap();
+    flat.release(held, returning, release, ticket, Fast).unwrap();
     ticket
         .acknowledge(ticket.receipt().unwrap().unwrap())
         .unwrap();
