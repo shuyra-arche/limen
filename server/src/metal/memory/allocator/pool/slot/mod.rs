@@ -262,12 +262,16 @@ impl<'pool, 'storage, T> Prepared<'pool, 'storage, T> {
         if receiver.is_some() {
             return Err((self, Error::Receiver));
         }
+        *receiver = Some(self.occupy());
+        Ok(())
+    }
+
+    fn occupy(self) -> Occupied<'pool, 'storage, T> {
         let claim = self.0;
         let state = claim.state();
         assert_eq!(state.get(), State::Reserved);
         state.set(State::Occupied);
-        *receiver = Some(Occupied(claim));
-        Ok(())
+        Occupied(claim)
     }
 
     pub fn destroy(self) -> Result<Reservation<'pool, 'storage, T>, (Self, Error)> {
@@ -280,6 +284,35 @@ impl<'pool, 'storage, T> Prepared<'pool, 'storage, T> {
         }
         unsafe { self.0.value().drop_in_place() };
         Ok(Reservation(self.0))
+    }
+}
+
+impl<'storage, T> Pool<'storage, T> {
+    /// Initialize and publish a value in one joint Turn. No preparation escapes
+    /// this operation; the final occupied owner is installed before returning.
+    /// Missing protection, an occupied receiver, or exhausted supply returns
+    /// the original value without changing either owner's state.
+    pub(crate) fn occupy_held<'pool, R>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        receiver: &TurnLock<R>,
+        select: impl FnOnce(&mut R) -> &mut Option<Occupied<'pool, 'storage, T>>,
+        value: T,
+    ) -> Result<(), (T, Error)> {
+        let Some((directory, receiver)) = held.access_pair(&self.state, receiver) else {
+            return Err((value, SourceError::Protection.into()));
+        };
+        let position = select(receiver);
+        if position.is_some() {
+            return Err((value, Error::Receiver));
+        }
+        let mut reservation = None;
+        if let Err(error) = self.reserve_to(directory, &mut reservation) {
+            return Err((value, error));
+        }
+        let prepared = reservation.expect("original reservation").initialize(value);
+        *position = Some(prepared.occupy());
+        Ok(())
     }
 }
 

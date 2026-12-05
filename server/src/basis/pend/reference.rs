@@ -75,7 +75,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
         self.pend.check_chain(held)?;
-        self.pend.ledger::<Permit>(held)?.resolve()
+        self.pend.authority::<Permit>(held)
     }
 }
 

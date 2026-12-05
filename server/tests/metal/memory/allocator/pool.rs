@@ -471,6 +471,82 @@ fn reserve_and_publish_commit_into_the_held_consumer_record() {
 }
 
 #[test]
+fn immediate_occupation_returns_unaccepted_values_and_charges_once() {
+    use crate::metal::memory::allocator::treaty::Error as SourceError;
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Cell<u64>>::EMPTY];
+    let mut bytes = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let record = TurnLock::new(None);
+    let mut work = TurnWorkspace::<2>::new();
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    plan.acquire(Fast, |held| {
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(11))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 11);
+        assert_eq!(error, Error::Source(SourceError::Protection));
+        assert!(held.access(&record).unwrap().is_none());
+    })
+    .unwrap();
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    pool.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(13))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 13);
+        assert_eq!(error, Error::Full);
+        assert!(held.access(&record).unwrap().is_none());
+    })
+    .unwrap();
+
+    let mut receipt = None;
+    unsafe {
+        pool.install(
+            &mut mapped(&mut material, bytes.0.as_mut_slice()),
+            &mut receipt,
+        )
+    }
+    .unwrap();
+    let free = pool.capacity().unwrap().free;
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    pool.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        pool.occupy_held(held, &record, |record| record, Cell::new(17))
+            .unwrap();
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(19))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 19);
+        assert_eq!(error, Error::Receiver);
+        assert_eq!(
+            held.access(&record).unwrap().as_ref().unwrap().get().get(),
+            17
+        );
+    })
+    .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free - 1);
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    let original = plan
+        .acquire(Fast, |held| held.access(&record).unwrap().take().unwrap())
+        .unwrap();
+    original.destroy().ok().unwrap().release().ok().unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free);
+}
+
+#[test]
 fn all_unique_handles_transfer_a_send_value_between_workers() {
     use std::{sync::mpsc::sync_channel, thread};
 

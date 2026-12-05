@@ -343,7 +343,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.check_ancestry(held, true)?;
         let slot = self.0.slot;
         slot.storage.check_distribution(held, slot.epoch)?;
-        self.0.pend.ledger::<Permit>(held)?.resolve()
+        self.0.pend.authority::<Permit>(held)
     }
 
     pub(crate) fn deliver(
@@ -370,7 +370,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let holding = match mode {
             DeliveryMode::Transfer => self.0.slot.take(held, self.0.generation),
             DeliveryMode::Share => {
-                pend.ledger::<Permit>(held)?.share()?;
+                pend.get(held)?.share()?;
                 HeldPend(pend)
             }
         };
