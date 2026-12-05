@@ -197,7 +197,8 @@ fn cpu_word(
                 Fast,
             )
             .unwrap();
-        CPU.submit(&INPUT, access, permit, operation, Fast).unwrap();
+        CPU.submit_prepared(&INPUT, access, permit, operation, Fast)
+            .unwrap();
         match (operation, CPU.advance(access, Fast).unwrap()) {
             (Operation::Write(_), CpuOutcome::Written) => (),
             (Operation::Read, CpuOutcome::Read(value)) => *byte = value,
