@@ -894,6 +894,98 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
 }
 
 #[test]
+fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
+    struct Record {
+        state: TurnLock<u32>,
+        authority: u32,
+    }
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Stable<Record>>::EMPTY];
+    let mut page = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let mut receipt = None;
+    unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    let free = pool.capacity().unwrap().free;
+
+    let owner = TurnLock::new(None);
+    let mut publication = TurnWorkspace::<2>::new();
+    let mut plan = publication.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.insert(&owner).unwrap();
+    let (locator, first) = plan
+        .acquire(Fast, |held| {
+            pool.occupy_stable_held(held, &owner, |slot| slot, Record {
+                state: TurnLock::new(7),
+                authority: 11,
+            })
+            .ok()
+            .unwrap()
+        })
+        .unwrap();
+    let reference = retain(|| locator.resolve());
+    assert_eq!(reference.get().authority, 11);
+    drop(first);
+    let pinned = reference.project(|record| &record.state);
+
+    // Fill ordinary reference capacity before planning settlement. An existing
+    // counted projection must not need another retain to protect its Turn.
+    let mut others = Vec::new();
+    for _ in 0..REFERENCE_LIMIT - 2 {
+        others.push(retain(|| pinned.try_retain()));
+    }
+    assert_eq!(pinned.try_retain().err(), Some(Error::References));
+
+    let peer = TurnLock::new(13);
+    {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        plan.insert(pinned.get()).unwrap();
+        plan.insert(&peer).unwrap();
+
+        // The original owner can close discovery while the plan exists.
+        // Neither the projection nor a planned lock borrows that owner.
+        let detached = owner
+            .acquire(|slot| slot.take().unwrap().detach())
+            .unwrap();
+        assert_eq!(locator.resolve().err(), Some(Error::Stale));
+        others.clear();
+        let mut reclaim = None;
+        let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
+        assert_eq!(error, Error::References);
+        assert!(reclaim.is_none());
+
+        plan.acquire(Fast, |held| {
+            let (state, other) = held.access_pair(pinned.get(), &peer).unwrap();
+            assert_eq!((*state, *other), (7, 13));
+            *state = 17;
+            *other = 19;
+        })
+        .unwrap();
+        assert_eq!(pinned.get().acquire(|state| *state), Ok(17));
+        assert_eq!(peer.acquire(|state| *state), Ok(19));
+
+        // Even a settled Turn leaves the storage reference live until its
+        // owner actually returns it.
+        let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
+        assert_eq!(error, Error::References);
+        drop(work);
+        drop(pinned);
+        detached.claim(&mut reclaim).ok().unwrap();
+        reclaim
+            .unwrap()
+            .destroy()
+            .ok()
+            .unwrap()
+            .release()
+            .ok()
+            .unwrap();
+    }
+    assert_eq!(pool.capacity().unwrap().free, free);
+    assert_eq!(locator.resolve().err(), Some(Error::Stale));
+}
+
+#[test]
 fn recovery_releases_an_ordinary_object_after_its_destroyer_exits() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
