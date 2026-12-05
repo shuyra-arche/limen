@@ -30,11 +30,13 @@ fn end(unit: UnitId) {
 pub(super) fn check() {
     let units = &execution().units;
     let unit = dormant();
+    super::trace_stack("direct inspection target created");
     static INSPECTION_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = INSPECTION_HOME.publish(units, unit);
     let (root, original) = unit_object
         .issue_permit(units, UnitRights::INSPECT, &ROOT, Slow)
         .unwrap();
+    super::trace_stack("direct inspection root issued");
     assert!(matches!(
         units.derive_permit(root, &CHILD, UnitRights::STOP, Slow),
         Err(PermitError::Rights)
@@ -64,6 +66,7 @@ pub(super) fn check() {
     child.release().unwrap();
     CHILD.reclaim(derived.pend_id(), Slow).unwrap();
     ROOT.reclaim(original.pend_id(), Slow).unwrap();
+    super::trace_stack("direct inspection branch reclaimed");
 
     // Control grants can still exist when their target is reaped and reused.
     let next = dormant();

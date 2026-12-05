@@ -50,6 +50,7 @@ mod window;
 mod withdrawal;
 
 use core::{
+    fmt::Write,
     hint::black_box,
     mem::{MaybeUninit, size_of},
     ops::Range,
@@ -83,6 +84,33 @@ static PEND_SPACE: CageStorage = CageStorage::new();
 fn execution() -> &'static Resident {
     // The trusted platform initializes this once before entering any Unit.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
+}
+
+// A diagnostic sample, not an assertion of remaining stack capacity. The
+// enclosing storage ranges distinguish Unit and Dispatcher after relocation.
+#[inline(never)]
+fn trace_stack(stage: &str) {
+    let mark = black_box(0usize);
+    let sample = core::ptr::from_ref(black_box(&mark)).addr();
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        let _ = writeln!(console, "TRACE {stage} stack-sample={sample:#x}");
+    }
+}
+
+#[inline(never)]
+fn trace_storage() {
+    let units = (&raw const STACKS).addr();
+    let unit_end = units + size_of::<Stacks>();
+    let dispatcher = (&raw const DISPATCHERS).addr();
+    let dispatcher_end = dispatcher
+        + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
+    let anchor = run_lifecycle as *const () as usize;
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        let _ = writeln!(
+            console,
+            "TRACE storage units={units:#x}..{unit_end:#x} dispatcher={dispatcher:#x}..{dispatcher_end:#x} anchor={anchor:#x}"
+        );
+    }
 }
 
 fn stack_address(value: &usize) -> usize {
@@ -437,7 +465,9 @@ fn schedule(initial: &'static Initial) -> ! {
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
     let (allowance, region, physical) = initial.scratch.settle();
+    trace_storage();
     run_lifecycle(execution, initial);
+    trace_stack("lifecycle returned");
     memory_waits::check(execution, &allowance, physical, &initial.root);
     allowance.shut(Some(region), Fast).unwrap();
     allowance.reclaim(Fast).ok().unwrap();
@@ -593,12 +623,19 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
         replaced.processor(),
     ));
+    trace_stack("creation returned");
     grant_material::finish();
+    trace_stack("founding supply returned");
     permits::check();
+    trace_stack("direct permits returned");
     control::check();
+    trace_stack("control returned");
     supervision::check();
+    trace_stack("supervision returned");
     bound_cage::check();
+    trace_stack("bound Cage returned");
     cage_grant::check();
+    trace_stack("Cage grants returned");
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
     observation::check();

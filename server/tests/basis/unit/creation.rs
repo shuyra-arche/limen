@@ -65,6 +65,7 @@ pub(super) fn check(processor: ProcessorId) {
     first_issue(&input);
     write("PASS unit founding group returned to dispatcher\n");
     ended_creator();
+    super::trace_stack("ended creator returned");
 }
 
 fn reject_preparation(input: &CreateInput) {
@@ -498,7 +499,7 @@ fn reject_short_supply(
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {
-    write("TRACE ended creator entered\n");
+    super::trace_stack("ended creator entered");
     let key = SLOT.key().unwrap();
     let input = direct(ProcessorId::new(current.processor()));
     let permits = creation::CreatePermits {
@@ -510,7 +511,7 @@ fn prepare_and_return(current: &mut handoff::Current) -> u64 {
         unsafe { current.prepare_delegated_child(key, input, permits) },
         Ok(Creation::Prepared(_))
     ));
-    write("PASS ended creator prepared child\n");
+    super::trace_stack("ended creator prepared child");
     38
 }
 
@@ -522,7 +523,7 @@ fn ended_creator() {
     handoff::submit(units, &resident.room, creator).unwrap();
     write("TRACE ended creator submitted\n");
     let occupancy = dispatch(creator);
-    write("TRACE ended creator left occupancy\n");
+    super::trace_stack("ended creator left occupancy");
     let key = SLOT.key().unwrap();
     let token = key.take_over().unwrap();
     // The returning creator has already crossed BeginEnd. No owner can
@@ -540,5 +541,5 @@ fn ended_creator() {
     key.cancel_pending().unwrap();
     key.acknowledge().unwrap();
     close(&FRESH.create().unwrap());
-    write("PASS ended creator preparation retired\n");
+    super::trace_stack("ended creator preparation retired");
 }

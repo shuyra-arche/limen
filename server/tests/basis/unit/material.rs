@@ -16,6 +16,7 @@ use limen_server::{
             Allowance, Config, Initial, MappedStorage, RegionId,
             pool::{GroupId, GroupReceipt, GroupSlot, Pool, Stable},
         },
+        platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
 };
@@ -190,7 +191,10 @@ fn refund<T>(pool: &Pool<'_, T>, original: Return) {
 #[inline(never)]
 pub(super) fn finish() {
     let [record_return, edge_return] = RETURNS.acquire(|state| state.take().unwrap()).unwrap();
+    write("TRACE record refund entered\n");
     refund(records(), record_return);
+    write("TRACE record refund returned\n");
     let edges = unsafe { (&*(&raw const EDGES)).assume_init_ref() };
     refund(edges, edge_return);
+    write("TRACE edge refund returned\n");
 }
