@@ -256,7 +256,9 @@ pub(crate) fn cell_allowance() -> Allowance {
 pub(crate) fn one_cell_page(
     allowance: &Allowance,
 ) -> (crate::metal::memory::allocator::treaty::MappedStorage<'static>, Handle, Revoker) {
-    use crate::metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
+    use crate::metal::memory::allocator::treaty::{
+        AllocationConstruction, MappedStorage, RamPurpose,
+    };
     let space = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
@@ -285,7 +287,10 @@ pub(crate) fn one_cell_page(
     )
     .unwrap();
     let mut observations = [LookupObservation::EMPTY; 3];
-    let mut lookup = allowance.source().lookup(request, None, &mut observations).unwrap();
+    let mut lookup = allowance
+        .source()
+        .lookup(request, None, &mut observations)
+        .unwrap();
     let candidate = loop {
         match lookup.step().unwrap() {
             Search::Pending => {}

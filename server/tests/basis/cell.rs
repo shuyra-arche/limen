@@ -1,28 +1,40 @@
 use super::*;
 use std::boxed::Box;
 
-static FIRST: AccessPreparation = AccessPreparation::new();
-static SECOND: AccessPreparation = AccessPreparation::new();
 use crate::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::direct::ByteRequest,
         pend::{DirectSlot, HoldingAccess},
     },
-    metal::memory::allocator::{cell_allowance, one_cell_page, treaty::Allowance},
+    metal::memory::allocator::{
+        cell_allowance, one_cell_page,
+        treaty::{AllocationId, Allowance},
+    },
 };
 
+static FIRST: AccessPreparation = AccessPreparation::new();
+static SECOND: AccessPreparation = AccessPreparation::new();
+
+// These record-level tests exercise a detached index, not a native effect.
+// Their physical source is nevertheless an actually published Cell and its
+// original Pend, never a synthetic authority manufactured for the index.
 struct Fixture {
     home: CageOwner,
     position: &'static ObjectSlot<CellObject>,
     returning: &'static CellReturn,
     object: Published<CellObject>,
     id: CellId,
+    allocation: AllocationId,
+    physical: PhysicalRange,
+    consumer: &'static ByteRequest,
 }
 
 impl Fixture {
     fn publish(slot: &'static CellSlot, allowance: &Allowance) -> Self {
         let (material, spending, closing) = one_cell_page(allowance);
+        let allocation = material.id();
+        let physical = material.physical();
         let private = slot
             .create_private(spending, material, TurnMode::Fast)
             .ok()
@@ -43,18 +55,21 @@ impl Fixture {
             returning,
             object,
             id,
+            allocation,
+            physical,
+            consumer: Box::leak(Box::new(ByteRequest::new())),
         }
     }
 
     fn grant(&self) -> (&'static DirectSlot<CellPermit>, HoldingAccess<CellPermit>) {
         let position: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
-        let consumer = Box::leak(Box::new(ByteRequest::new()));
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let (holding, _) = self.object
+        let (holding, _) = self
+            .object
             .issue_access(
                 position,
                 range,
-                AccessRequest::for_direct_bytes(consumer, Rights::READ_WRITE),
+                AccessRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -67,20 +82,29 @@ impl Fixture {
             position.reclaim(grant.pend_id(), TurnMode::Fast).unwrap();
         }
         self.object.revoke(TurnMode::Fast).unwrap();
-        assert!((0..16).any(|_| self.object.advance(TurnMode::Fast).unwrap() == ObjectProgress::Detached));
+        assert!(
+            (0..16).any(|_| self.object.advance(TurnMode::Fast).unwrap() == ObjectProgress::Detached)
+        );
         let returned = self.position.returned().unwrap().unwrap();
         let object = returned.take().unwrap();
         assert_eq!(object.id(), self.id);
         object.release(TurnMode::Fast).ok().unwrap();
         returned.retire(TurnMode::Fast).unwrap();
         self.home.begin_close().unwrap();
-        assert!((0..16).any(|_| self.home.advance_close(TurnMode::Fast).unwrap() == CloseProgress::Retired));
+        assert!(
+            (0..16)
+                .any(|_| self.home.advance_close(TurnMode::Fast).unwrap() == CloseProgress::Retired)
+        );
         let mut retired = None;
         unsafe { self.returning.retire(self.id, &mut retired, TurnMode::Fast) }.unwrap();
         let mut receipt = None;
-        unsafe { retired.unwrap().begin_return(&mut receipt) }.ok().unwrap();
+        unsafe { retired.unwrap().begin_return(&mut receipt) }
+            .ok()
+            .unwrap();
         let receipt = receipt.unwrap();
-        receipt.finish(TurnMode::Fast).unwrap();
+        let refunded = receipt.finish(TurnMode::Fast).unwrap();
+        assert_eq!(refunded.allocation, self.allocation);
+        assert_eq!(refunded.physical, self.physical);
         receipt.acknowledge().unwrap();
     }
 }
@@ -126,7 +150,7 @@ fn prepared_access_is_not_an_accepted_access() {
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let prepared = AccessState::Prepared {
             receiver: &FIRST,
-            source: source,
+            source,
         };
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
@@ -185,11 +209,13 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let fixture = Fixture::publish(slot, &allowance);
         let old_grant = fixture.grant();
         let first = fixture.id;
+        let physical = fixture.physical;
+        let allocation = fixture.allocation;
         let source = PreparationSource::Holding(old_grant.1);
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let prepared = AccessState::Prepared {
             receiver: &FIRST,
-            source: source,
+            source,
         };
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
@@ -202,6 +228,8 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let new_grant = fixture.grant();
         let next = fixture.id;
         assert_ne!(first, next);
+        assert_ne!(allocation, fixture.allocation);
+        assert_eq!(physical, fixture.physical);
         let source = PreparationSource::Holding(new_grant.1);
         let prepared = AccessState::Prepared {
             receiver: &FIRST,
@@ -236,7 +264,8 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<8>();
-        let mut store = OrdinaryAccesses::new(Box::leak(Box::new(AccessStorage::<2>::new()))).unwrap();
+        let mut store =
+            OrdinaryAccesses::new(Box::leak(Box::new(AccessStorage::<2>::new()))).unwrap();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);

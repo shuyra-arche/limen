@@ -3,8 +3,7 @@ use core::num::{NonZeroU64, NonZeroUsize};
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    Box, Fast, PAGE, begin_return, flat_grant, flat_retirement, flat_slot, one_cell_page,
-    source,
+    Box, Fast, PAGE, begin_return, flat_grant, flat_retirement, flat_slot, one_cell_page, source,
 };
 use crate::{
     basis::{
