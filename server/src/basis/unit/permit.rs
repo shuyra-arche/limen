@@ -2,7 +2,9 @@
 
 use super::{Error, Pool, Records, UnitId};
 use crate::{
-    basis::pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
+    basis::pend::{
+        self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+    },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
@@ -110,7 +112,8 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         mode: TurnMode,
     ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Unit owner");
         source.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);
@@ -159,7 +162,8 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         mode: TurnMode,
     ) -> Result<HoldingAccess<UnitPermit>, PermitError> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         source.plan(&mut plan)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {

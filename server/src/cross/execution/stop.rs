@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     basis::{
+        pend::HOLDING_PINS,
         room::{FundId, FundedStack, LeaveDestination, Occupancy, Room},
         sign::Sign,
         unit::{End, Lifecycle, Queue, UnitPermit, UnitRights},
@@ -245,7 +246,8 @@ pub fn stop_deadline_with_permit<'a, const N: usize>(
     room.check_scope(units.scope)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit");
     plan.insert(&room.state).expect("Room");
     plan.insert(&sign.deadlines).expect("original clock");

@@ -410,3 +410,129 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
     .join()
     .unwrap();
 }
+
+#[test]
+fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
+    use crate::{
+        basis::{
+            cage::{self, CageStorage, ObjectProgress, ObjectSlot},
+            pend::{self, RecordCursor, RecordDiscovery},
+            unit::{
+                UnitRights,
+                first_issue::{UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
+            },
+        },
+        cross::{
+            cage::{CageSource, SourceError},
+            execution::{self, Inspection, inspect_with_permit, share_permit_to_cage},
+        },
+        metal::{
+            memory::allocator::with_pend_pool,
+            processor::executor::local,
+            sync::treaty::{TurnMode::Slow, TurnWorkspace},
+        },
+    };
+
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let object = Box::leak(Box::new(ObjectSlot::new()));
+        let issuer = Box::leak(Box::new(UnitRevocationSlot::new()));
+        let receive = UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap();
+        let (grant, revocation) = UnitGrant::revocable(issuer, &owner, receive, 0).unwrap();
+        let issues = UnitIssues::new(owner.directory(), object, supply, [grant]).unwrap();
+        let (mut records, _) = records::<1>();
+        let reservation = reserve(&mut records).unwrap();
+        let candidate = reservation.id;
+        let units = Pool::new(records, KernelProfile::Direct);
+        let capacity = material.capacity().unwrap().free;
+        let mut work = TurnWorkspace::<8>::new();
+        let mut plan = work.plan();
+        plan.insert(&units.state).unwrap();
+        issues.plan(&mut plan);
+        let (unit, (), publication) = plan
+            .acquire(Slow, |held| {
+                issues.check(held).unwrap();
+                issues.check_capacity(held, &units, candidate).unwrap();
+                issues.publish_with(held, &units, |held| {
+                    let state = held.access(&units.state).unwrap();
+                    state.check_origin(Origin::default()).unwrap();
+                    Ok::<_, cage::Error>((
+                        state.commit_reserved(reservation, 9, Origin::default()),
+                        (),
+                    ))
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(unit, candidate);
+        assert_eq!(material.capacity().unwrap().free, capacity - 1);
+
+        let original = owner
+            .receipts()
+            .initial_result(receive.receipt())
+            .unwrap()
+            .unwrap()
+            .as_slice()[0];
+        let source = CageSource::from_owner(&owner);
+        let peer_source = CageSource::from_owner(&peer);
+        assert_eq!(
+            inspect_with_permit(&units, (source, original), Slow),
+            Ok(Inspection::Live)
+        );
+        let target = peer.reserve().unwrap();
+        let shared =
+            share_permit_to_cage(&units, (source, original), &peer, target, Slow).unwrap();
+        assert_eq!(material.capacity().unwrap().free, capacity - 1);
+        assert_eq!(
+            inspect_with_permit(&units, (peer_source, shared), Slow),
+            Ok(Inspection::Live)
+        );
+
+        let sweep = revocation.take().unwrap().revoke().unwrap();
+        for (source, handle) in [(source, original), (peer_source, shared)] {
+            assert_eq!(
+                inspect_with_permit(&units, (source, handle), Slow),
+                Err(execution::Error::Source(SourceError::Pend(pend::Error::Revoked)))
+            );
+            source.release(handle, Slow).unwrap();
+        }
+        owner.receipts().forget(receive.receipt()).unwrap();
+        peer.receipts().forget(target).unwrap();
+
+        units
+            .state
+            .acquire(|state| {
+                state.begin_end(unit, End::Cancelled).unwrap();
+                state
+                    .finish_with(unit, |supply, material| *supply = Some(material))
+                    .unwrap();
+            })
+            .unwrap();
+        publication.object.revoke(Slow).unwrap();
+        let mut detached = false;
+        for _ in 0..32 {
+            match publication.object.advance(Slow).unwrap() {
+                ObjectProgress::Pending => {}
+                ObjectProgress::Detached => {
+                    detached = true;
+                    break;
+                }
+                ObjectProgress::AwaitUse(_) => panic!("the grant has no registered use"),
+            }
+        }
+        assert!(detached);
+        let returned = object.returned().unwrap().unwrap();
+        assert_eq!(returned.take().unwrap().reap(&units), Ok(End::Cancelled));
+        let RecordDiscovery::Found(record) =
+            returned.discover_root(supply, &mut RecordCursor::default(), 64).unwrap()
+        else {
+            panic!("the exact retired root remains in the actual pool");
+        };
+        assert_eq!(record.pend_id(), sweep.pend_id());
+        record.reclaim(Slow).unwrap();
+        returned.retire(Slow).unwrap();
+        assert_eq!(material.capacity().unwrap().free, capacity);
+    });
+}

@@ -19,6 +19,10 @@ use super::{
 /// A separate holding position and the full authorization path.
 pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 
+/// One original stable Node pin per branch on the complete authority path.
+/// Resident holding plans consume no entries from this same budget.
+pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
+
 /// Exactly one contribution to the original Pend's holding count. Moving it
 /// between positions preserves that contribution. Only Pend may create it
 /// or end its contribution under the original ledger's Turn.

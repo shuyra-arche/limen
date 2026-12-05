@@ -15,7 +15,7 @@ use crate::{
             self, ContextPermit,
             projection::{ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
         },
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{
             KernelProfile, Origin, UnitId, UnitPermit, UnitRights,
@@ -495,11 +495,11 @@ fn with_creation<R>(
         || request.supervisor_permit.is_some()
         || request.delegated.is_some()
     {
-        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, _>(
+        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             key, request, room, None, operation,
         )
     } else {
-        with_workspace::<4, _>(key, request, room, None, operation)
+        with_workspace::<4, 0, _>(key, request, room, None, operation)
     }
 }
 
@@ -512,18 +512,16 @@ fn with_context<R>(
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = memory.logical.unit_views(memory.qualification())?;
-    with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS }, _>(
-        key,
-        request,
-        room,
-        Some(&views),
-        operation,
-    )
+    with_workspace::<
+        { 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
+        { 3 * HOLDING_PINS + UNIT_VIEW_LIMIT * 3 * HOLDING_PINS },
+        _,
+    >(key, request, room, Some(&views), operation)
 }
 
 // Keep the larger Context and projection plan out of direct Kernel entries.
 #[inline(never)]
-fn with_workspace<const N: usize, R>(
+fn with_workspace<const N: usize, const PINS: usize, R>(
     key: CreateKey,
     request: &Request,
     room: Option<&Room>,
@@ -531,7 +529,8 @@ fn with_workspace<const N: usize, R>(
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let mut workspace = TurnWorkspace::<N>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&key.slot.0).expect("request");
     plan.insert(&request.units.state).expect("Unit owner");
     if let Some(cage) = request.cage {
