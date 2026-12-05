@@ -2,13 +2,21 @@
 #[path = "../../../../../../basis/nest/retirement_owner.rs"]
 mod retirement_owner;
 use super::*;
-use limen_server::basis::cage::CageStorage;
+use limen_server::basis::cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published};
 use limen_server::basis::nest::{ContextClose, ContextPublication, ProjectionStorage};
 use limen_server::basis::{
-    cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
+    cell::{
+        AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
+        CellReturn, Rights,
+    },
+    pend::HoldingAccess,
     nest::{Placement, ProjectionId, ProjectionProgress},
 };
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::metal::sync::treaty::TurnLock;
+
+#[path = "../../../../../../basis/ordinary_ram/mod.rs"]
+mod ordinary_ram;
 use limen_treaty::model::{ByteOffset, ByteRange};
 
 const ADDRESS: u64 = ALIAS + PAGE;
@@ -16,16 +24,30 @@ const MAJOR_WORD: u64 = 0xabc0_0171;
 const PEER_WORD: u64 = 0xdef0_0282;
 
 struct Data {
-    cell: CellOrigin,
+    home: CageStorage,
+    object: ObjectSlot<CellObject>,
+    returning: CellReturn,
+    physical: DirectSlot<CellPermit>,
     allocation: AllocationConstruction,
     spend: InitialSpend,
     input: AccessPreparation,
 }
 
+struct PublishedData {
+    home: CageOwner,
+    object: Published<CellObject>,
+    cell: CellId,
+    allocation: AllocationId,
+    physical: PhysicalRange,
+}
+
 impl Data {
     const fn new() -> Self {
         Self {
-            cell: CellOrigin::new(),
+            home: CageStorage::new(),
+            object: ObjectSlot::new(),
+            returning: CellReturn::new(),
+            physical: DirectSlot::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
             input: AccessPreparation::new(),
@@ -38,23 +60,53 @@ impl Data {
         slot: &'static mut MaybeUninit<CellSlot>,
         accesses: &'static mut AccessStorage<N>,
         start: u64,
-    ) -> (CellId, AllocationId) {
+    ) -> PublishedData {
         let slot = slot.write(CellSlot::for_ordinary(accesses).unwrap());
-        unsafe {
-            mapping::publish_data(
+        let physical = extent(start, start + PAGE);
+        let home = self.home.create().unwrap();
+        let (object, cell, allocation) = unsafe {
+            ordinary_ram::publish_shared(
                 tree.allowance,
-                extent(start, start + PAGE),
+                physical,
                 mapped,
                 slot,
                 &self.spend,
                 &self.allocation,
-                &self.cell,
+                &home,
+                &self.object,
+                &self.returning,
+                None,
             )
-        }
+        };
+        PublishedData { home, object, cell, allocation, physical }
     }
 
-    fn map(&'static self, owner: &mut Custody<'_, '_>, cell: CellId, address: u64) -> ProjectionId {
-        let id = self.stage_map(owner, cell, address);
+    fn grant(
+        &'static self,
+        owner: &Custody<'_, '_>,
+        data: &PublishedData,
+    ) -> HoldingAccess<CellPermit> {
+        let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+        data.object.issue_access(
+            &self.physical,
+            bytes,
+            AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
+            Fast,
+        ).unwrap().0
+    }
+
+    fn map(
+        &'static self,
+        owner: &mut Custody<'_, '_>,
+        cell: CellId,
+        authority: HoldingAccess<CellPermit>,
+        address: u64,
+    ) -> ProjectionId {
+        let id = self.stage_map(owner, authority, address);
         assert_eq!(
             unsafe { owner.advance_projection(id, Fast) },
             Ok(ProjectionProgress::Active)
@@ -76,21 +128,20 @@ impl Data {
     fn stage_map(
         &'static self,
         owner: &mut Custody<'_, '_>,
-        cell: CellId,
+        authority: HoldingAccess<CellPermit>,
         address: u64,
     ) -> ProjectionId {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         let input = self
-            .cell
+            .input
             .prepare(
-                cell,
+                authority,
                 bytes,
                 AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
-                &self.input,
                 Fast,
             )
             .unwrap();
@@ -98,17 +149,30 @@ impl Data {
         unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap()
     }
 
-    fn refund(&self, cell: CellId, expected: AllocationId) {
-        self.cell.shut(cell, Fast).unwrap();
-        self.cell.release_grant(cell).unwrap();
+    #[inline(never)]
+    fn refund(&'static self, data: PublishedData, authority: HoldingAccess<CellPermit>) {
+        authority.release().unwrap();
+        self.physical.reclaim(authority.pend_id(), Fast).unwrap();
+        data.object.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| data.object.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let returned = self.object.returned().unwrap().unwrap();
+        let custody = returned.take().unwrap();
+        assert_eq!(custody.id(), data.cell);
+        custody.release(Fast).ok().unwrap();
+        returned.retire(Fast).unwrap();
+        data.home.begin_close().unwrap();
+        assert!((0..16).any(|_| data.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        assert_eq!(self.returning.observe(), Ok(Some(data.cell)));
         let mut material = None;
-        unsafe { self.cell.retire(cell, &mut material, Fast) }.unwrap();
+        unsafe { self.returning.retire(data.cell, &mut material, Fast) }.unwrap();
         let mut receipt = None;
         unsafe { material.unwrap().begin_return(&mut receipt) }
             .ok()
             .unwrap();
         let receipt = receipt.unwrap();
-        assert_eq!(receipt.finish(Fast).unwrap().allocation, expected);
+        let original = receipt.finish(Fast).unwrap();
+        assert_eq!(original.allocation, data.allocation);
+        assert_eq!(original.physical, data.physical);
         receipt.acknowledge().unwrap();
     }
 }
@@ -117,9 +181,15 @@ static MAJOR: Data = Data::new();
 static PEER: Data = Data::new();
 
 pub(super) struct Peer {
-    cell: CellId,
+    data: PublishedData,
     major: ProjectionId,
 }
+
+// The peer owns this publication and its Context-specific grant between
+// DistinctMap and DistinctClose. The major receives them only after the
+// native close command has completed, for the original allocation refund.
+static PEER_DATA: TurnLock<Option<(PublishedData, HoldingAccess<CellPermit>)>> =
+    TurnLock::new(None);
 
 fn unmap(owner: &mut Custody<'_, '_>, id: ProjectionId) {
     owner.nest().begin_unmap(id.mapping()).unwrap();
@@ -397,7 +467,10 @@ pub(super) fn start(
 pub(super) fn map_peer(test: Peer) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
     assert_ne!(owner.id(), test.major.mapping().nest());
-    let ids = [0, 1, 2].map(|i| PEER.map(owner, test.cell, ADDRESS + i * PAGE));
+    let authority = PEER.grant(owner, &test.data);
+    let ids = [0, 1, 2].map(|i| {
+        PEER.map(owner, test.data.cell, authority, ADDRESS + i * PAGE)
+    });
     for (i, id) in ids.iter().enumerate() {
         let at = InternalAddress::new(ADDRESS + i as u64 * PAGE);
         assert_eq!(
@@ -434,10 +507,14 @@ pub(super) fn map_peer(test: Peer) {
     let word = ADDRESS as *mut u64;
     assert_eq!(unsafe { word.read_volatile() }, 0);
     unsafe { word.write_volatile(PEER_WORD) };
+    PEER_DATA
+        .acquire(|slot| assert!(slot.replace((test.data, authority)).is_none()))
+        .unwrap();
 }
 
 pub(super) fn close() {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
+    let (data, authority) = PEER_DATA.acquire(Option::take).unwrap().unwrap();
     assert_eq!(
         unsafe { (ADDRESS as *const u64).read_volatile() },
         PEER_WORD
@@ -461,8 +538,9 @@ pub(super) fn close() {
     }
     .unwrap();
     let active = nest.context_projection(original).unwrap().unwrap();
-    let cold = PEER.stage_map(owner, mapping.target.cell, ADDRESS + 2 * PAGE);
-    let pending = PEER.stage_map(owner, mapping.target.cell, ADDRESS + PAGE);
+    assert_eq!(mapping.target.cell, data.cell);
+    let cold = PEER.stage_map(owner, authority, ADDRESS + 2 * PAGE);
+    let pending = PEER.stage_map(owner, authority, ADDRESS + PAGE);
     assert_eq!(
         unsafe { owner.advance_projection(pending, Fast) },
         Ok(ProjectionProgress::Pending)
@@ -520,6 +598,9 @@ pub(super) fn close() {
         (&mut *(&raw mut OWNER)).assume_init_drop();
         (&mut *(&raw mut CONTROL)).assume_init_drop();
     }
+    PEER_DATA
+        .acquire(|slot| assert!(slot.replace((data, authority)).is_none()))
+        .unwrap();
 }
 
 #[inline(never)]
@@ -532,7 +613,7 @@ pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>)
     static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
 
     let balance = tree.allowance.balance().unwrap();
-    let (cell, allocation) = unsafe {
+    let data = unsafe {
         DATA.publish(
             tree,
             &mut *(&raw mut CELL),
@@ -540,7 +621,8 @@ pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>)
             BASE + (PAGES as u64 - 1) * PAGE,
         )
     };
-    let view = DATA.map(owner, cell, ADDRESS);
+    let authority = DATA.grant(owner, &data);
+    let view = DATA.map(owner, data.cell, authority, ADDRESS);
     let offered = unsafe {
         owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
             owner.prepare_shared_offer::<3, 2>().unwrap(),
@@ -575,7 +657,7 @@ pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>)
     let result = nest::ProtectOutcome::Withdrawn(request);
     assert_eq!(RESULT.observe(request), Ok(Some(result)));
     RESULT.acknowledge(result).unwrap();
-    DATA.refund(cell, allocation);
+    DATA.refund(data, authority);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
         "PASS qualification-close protect-pending=1 withdrawn-receipt=1 refund=1\n",
@@ -604,7 +686,7 @@ pub(super) fn check(
     let node = prepare_working_tree(&mut peer, boot, range, None);
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
-    let (first, left) = unsafe {
+    let first = unsafe {
         MAJOR.publish(
             primary,
             &mut *(&raw mut MAJOR_SLOT),
@@ -612,7 +694,7 @@ pub(super) fn check(
             start,
         )
     };
-    let (second, right) = unsafe {
+    let second = unsafe {
         PEER.publish(
             primary,
             &mut *(&raw mut PEER_SLOT),
@@ -620,16 +702,17 @@ pub(super) fn check(
             start + PAGE,
         )
     };
-    assert_ne!(first, second);
-    assert_ne!(left, right);
-    let major = MAJOR.map(owner, first, ADDRESS);
+    assert_ne!(first.cell, second.cell);
+    assert_ne!(first.allocation, second.allocation);
+    let authority = MAJOR.grant(owner, &first);
+    let major = MAJOR.map(owner, first.cell, authority, ADDRESS);
     let word = ADDRESS as *mut u64;
     unsafe { word.write_volatile(MAJOR_WORD) };
     smp::distinct_nest(
         root,
         boot.device_tree().unwrap(),
         Peer {
-            cell: second,
+            data: second,
             major,
         },
         || {
@@ -642,8 +725,9 @@ pub(super) fn check(
             unmap(owner, major);
         },
     );
-    MAJOR.refund(first, left);
-    PEER.refund(second, right);
+    let (second, peer_authority) = PEER_DATA.acquire(Option::take).unwrap().unwrap();
+    MAJOR.refund(first, authority);
+    PEER.refund(second, peer_authority);
     for node in peer.nodes.iter().flatten() {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
