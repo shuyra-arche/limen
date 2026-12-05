@@ -5,7 +5,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPin};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPin, TurnPlan};
 
 use super::super::{Error, GroupRecord, Pool, SourceError};
 use super::{Claim, DestructionReceipt, Occupied, Publication, State};
@@ -14,7 +14,15 @@ use super::{Claim, DestructionReceipt, Occupied, Publication, State};
 /// its base owner. It is independent of the Pool's supplied directory and slots.
 pub const REFERENCE_LIMIT: usize = 64;
 
+// A plan-funded object reserves one of the existing contributions for a
+// transient joint plan. The active bit is that contribution, not an
+// additional count. All ordinary and plan admissions use the same atomic.
+const PLAN_RESERVED: usize = 1 << (usize::BITS - 1);
+const PLAN_ACTIVE: usize = PLAN_RESERVED >> 1;
+const COUNT_MASK: usize = !(PLAN_RESERVED | PLAN_ACTIVE);
+
 /// Opt-in stable storage. Only pools for stable values pay for the count.
+#[derive(Debug)]
 pub struct Stable<T> {
     references: AtomicUsize,
     value: T,
@@ -26,6 +34,22 @@ impl<T> Stable<T> {
             references: AtomicUsize::new(1),
             value,
         }
+    }
+
+    /// Reserve one of the same 64 contributions for a short-lived Turn.
+    /// Ordinary admission then allows the base and at most 62 other
+    /// references. A competing plan returns Busy rather than consuming
+    /// ordinary capacity or waiting with a partly acquired plan.
+    pub const fn with_turn(value: T) -> Self {
+        Self {
+            references: AtomicUsize::new(PLAN_RESERVED | 1),
+            value,
+        }
+    }
+
+    /// Recover an exclusive unpublished input after a refused admission.
+    pub fn into_inner(self) -> T {
+        self.value
     }
 }
 
@@ -114,6 +138,17 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         &'pool self,
         key: StableKey<'pool>,
     ) -> Result<Reference<'pool, T>, Error> {
+        self.with_published(key, Reference::retain)
+    }
+
+    // Both ordinary and reserved lookup qualify the actual publication
+    // before touching value bytes. This callback never escapes the Pool Turn
+    // without retaining its returned view.
+    fn with_published<R>(
+        &self,
+        key: StableKey<'_>,
+        resolve: impl FnOnce(NonNull<Stable<T>>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         if key.pool != core::ptr::from_ref(self).addr() {
             return Err(Error::Stale);
         }
@@ -136,8 +171,44 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             // same Pool Turn. A lookup that observed publication first can
             // therefore retain before the unique base is reclaimed.
             let stable = unsafe { NonNull::new_unchecked(slot.value.get().cast::<Stable<T>>()) };
-            Reference::retain(stable)
+            resolve(stable)
         })?
+    }
+
+    /// Join the exact published object's actual Turn through its reserved
+    /// contribution. Ordinary reference saturation cannot refuse this
+    /// admission. The caller must abandon the partial plan on any failure.
+    /// Repeated selection of the same lock and view in one plan is free.
+    pub fn plan_key<'pool, U: Any + Sync, S>(
+        &'pool self,
+        key: StableKey<'pool>,
+        plan: &mut TurnPlan<'pool, '_>,
+        select: impl for<'a> FnOnce(&'a T) -> (&'a U, &'a TurnLock<S>),
+    ) -> Result<(), Error>
+    where
+        T: Send,
+    {
+        self.with_published(key, |original| {
+            // Lookup and the base owner keep this allocation live throughout
+            // selection, even when another owner has begun detaching it.
+            let stable = unsafe { original.as_ref() };
+            let (view, lock) = select(&stable.value);
+            let erased: &(dyn Any + Sync) = view;
+            if plan.contains_pin(erased, lock) {
+                return Ok(());
+            }
+            retain_plan(&stable.references)?;
+            let pin = unsafe {
+                TurnPin::from_counted(
+                    NonNull::from(erased),
+                    lock,
+                    NonNull::from(&stable.references),
+                    PLAN_ACTIVE,
+                )
+            };
+            plan.insert_pinned(pin)
+                .map_err(|_| SourceError::Capacity.into())
+        })
     }
 
     /// Preflight all new stable objects from this Pool in the same joint
@@ -163,8 +234,8 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         held: &mut TurnAccess<'_>,
         receiver: &TurnLock<R>,
         select: impl FnOnce(&mut R) -> &mut Option<StableOwner<'pool, 'storage, T>>,
-        value: T,
-    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (T, Error)> {
+        mut value: Stable<T>,
+    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (Stable<T>, Error)> {
         let Some((directory, receiver)) = held.access_pair(&self.state, receiver) else {
             return Err((value, SourceError::Protection.into()));
         };
@@ -189,12 +260,10 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             .expect("checked publication");
         // The base and the first reference are established together before
         // lookup can begin. No fallible retain is needed after allocation.
+        *value.references.get_mut() += 1;
         let owner = reservation
             .expect("original reservation")
-            .initialize(Stable {
-                references: AtomicUsize::new(2),
-                value,
-            })
+            .initialize(value)
             .occupy()
             .stabilize();
         let stable = unsafe { NonNull::new_unchecked(owner.0.value()) };
@@ -304,7 +373,7 @@ impl<'pool, U: Any + Sync> ProjectedReference<'pool, U> {
         // The projection was constructed from a complete Send + Sync
         // allocation. Transfer its one count; the pin returns it after
         // the planned queue has settled.
-        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count) };
+        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count, 1) };
         core::mem::forget(self);
         pin
     }
@@ -392,15 +461,39 @@ impl<'pool, T> Reference<'pool, T> {
 
 fn retain_count(references: &AtomicUsize) -> Result<(), Error> {
     let current = references.load(Ordering::Relaxed);
-    if current == 0 {
+    let count = current & COUNT_MASK;
+    if count == 0 {
         return Err(Error::Stale);
     }
-    if current >= REFERENCE_LIMIT {
+    let limit = REFERENCE_LIMIT - usize::from(current & PLAN_RESERVED != 0);
+    if count >= limit {
         return Err(Error::References);
     }
     // Make one attempt. Contention or spurious failure is retryable by the caller.
     references
         .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
+        .map_err(|_| Error::Busy)?;
+    Ok(())
+}
+
+fn retain_plan(references: &AtomicUsize) -> Result<(), Error> {
+    let current = references.load(Ordering::Relaxed);
+    if current & COUNT_MASK == 0 {
+        return Err(Error::Stale);
+    }
+    if current & PLAN_RESERVED == 0 {
+        return Err(Error::Receiver);
+    }
+    if current & PLAN_ACTIVE != 0 {
+        return Err(Error::Busy);
+    }
+    references
+        .compare_exchange(
+            current,
+            current | PLAN_ACTIVE,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        )
         .map_err(|_| Error::Busy)?;
     Ok(())
 }
@@ -459,7 +552,7 @@ impl<'pool, 'storage, T> Detached<'pool, 'storage, T> {
         // The original lookup owner has been consumed. Existing references
         // can retain only while they keep a count above one. Acquire of the
         // final Release decrement orders all their access before destruction.
-        if stable.references.load(Ordering::Acquire) != 1 {
+        if stable.references.load(Ordering::Acquire) & !PLAN_RESERVED != 1 {
             return Err((self, Error::References));
         }
         stable.references.store(0, Ordering::Relaxed);

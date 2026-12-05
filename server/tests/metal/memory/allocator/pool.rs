@@ -635,10 +635,13 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             Err(Error::Source(SourceError::Protection))
         );
         let (value, error) = pool
-            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 7)
+            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(7))
             .err()
             .unwrap();
-        assert_eq!((value, error), (7, Error::Source(SourceError::Protection)));
+        assert_eq!(
+            (value.into_inner(), error),
+            (7, Error::Source(SourceError::Protection))
+        );
     })
     .unwrap();
 
@@ -652,18 +655,18 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             assert!(held.access(&receivers).unwrap().iter().all(Option::is_none));
             pool.check_publications_held(held, 1).unwrap();
             let first = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 11)
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(11))
                 .unwrap();
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 13)
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(13))
                 .err()
                 .unwrap();
-            assert_eq!((value, error), (13, Error::Receiver));
+            assert_eq!((value.into_inner(), error), (13, Error::Receiver));
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], 17)
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], Stable::new(17))
                 .err()
                 .unwrap();
-            assert_eq!((value, error), (17, Error::Full));
+            assert_eq!((value.into_inner(), error), (17, Error::Full));
             assert!(held.access(&receivers).unwrap()[1].is_none());
             first
         })
@@ -928,10 +931,10 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
     let (left_key, right_key) = plan
         .acquire(Fast, |held| {
             let (left_locator, left_ref) = left
-                .occupy_stable_held(held, &left_owner, |slot| slot, 7)
+                .occupy_stable_held(held, &left_owner, |slot| slot, Stable::new(7))
                 .unwrap();
             let (right_locator, right_ref) = right
-                .occupy_stable_held(held, &right_owner, |slot| slot, 11)
+                .occupy_stable_held(held, &right_owner, |slot| slot, Stable::new(11))
                 .unwrap();
             assert_eq!(*left_ref.get(), 7);
             assert_eq!(*right_ref.get(), 11);
@@ -976,6 +979,100 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
 }
 
 #[test]
+fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
+    let mut page = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let mut receipt = None;
+    unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    let free = pool.capacity().unwrap().free;
+
+    let owner = TurnLock::new(None);
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.insert(&owner).unwrap();
+    let (locator, original) = plan
+        .acquire(Fast, |held| {
+            pool.occupy_stable_held(
+                held,
+                &owner,
+                |slot| slot,
+                Stable::with_turn(TurnLock::new(7)),
+            )
+            .ok()
+            .unwrap()
+        })
+        .unwrap();
+    let key = locator.key();
+    let mut ordinary = Vec::new();
+    for _ in 0..REFERENCE_LIMIT - 3 {
+        ordinary.push(retain(|| original.try_retain()));
+    }
+    assert_eq!(original.try_retain().err(), Some(Error::References));
+    assert_eq!(pool.resolve_key(key).err(), Some(Error::References));
+
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    // An existing contribution in this plan is not reacquired.
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    let mut competing = TurnWorkspace::<1>::new();
+    let mut competing_pins = [const { None }; 1];
+    let mut contender = competing.plan_with_pins(&mut competing_pins);
+    assert_eq!(
+        pool.plan_key(key, &mut contender, |state| (state, state)),
+        Err(Error::Busy)
+    );
+    drop(contender);
+    assert_eq!(original.try_retain().err(), Some(Error::References));
+
+    // Abandoning a partial plan also returns the reserved contribution.
+    drop(plan);
+    assert!(pins[0].is_none());
+    let mut plan = work.plan_with_pins(&mut pins);
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    let detached = owner.acquire(|slot| slot.take().unwrap().detach()).unwrap();
+    assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
+    drop(original);
+    ordinary.clear();
+    let mut reclaim = None;
+    let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
+    assert_eq!(error, Error::References);
+    plan.acquire(Fast, |held| {
+        let (state, _) = held
+            .access_pinned(|view| {
+                let lock = view.downcast_ref::<TurnLock<u32>>()?;
+                Some((lock, lock))
+            })
+            .unwrap();
+        assert_eq!(*state, 7);
+        *state = 11;
+    })
+    .unwrap();
+    assert!(pins[0].is_none());
+    detached.claim(&mut reclaim).ok().unwrap();
+    reclaim
+        .unwrap()
+        .destroy()
+        .ok()
+        .unwrap()
+        .release()
+        .ok()
+        .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free);
+    let mut plan = work.plan_with_pins(&mut pins);
+    assert_eq!(
+        pool.plan_key(key, &mut plan, |state| (state, state)),
+        Err(Error::Stale)
+    );
+}
+
+#[test]
 fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
     struct Record {
         state: TurnLock<u32>,
@@ -1001,10 +1098,10 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
                 held,
                 &owner,
                 |slot| slot,
-                Record {
+                Stable::new(Record {
                     state: TurnLock::new(7),
                     authority: 11,
-                },
+                }),
             )
             .ok()
             .unwrap()

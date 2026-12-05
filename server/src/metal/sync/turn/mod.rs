@@ -64,6 +64,7 @@ pub struct TurnPin<'object> {
     pub(super) queue: QueueAddress<'object>,
     pub(super) view: NonNull<dyn Any + Sync>,
     count: NonNull<AtomicUsize>,
+    contribution: usize,
 }
 
 impl<'object> TurnPin<'object> {
@@ -72,11 +73,13 @@ impl<'object> TurnPin<'object> {
     /// allocation keeps the selected shared view and lock valid, at fixed
     /// addresses, until this contribution is returned. The complete value
     /// must be Send + Sync. No destructor or other owner can consume this
-    /// contribution after the transfer.
+    /// contribution after the transfer. The supplied decrement is the exact
+    /// encoding of that contribution in the original atomic.
     pub(in crate::metal) unsafe fn from_counted<T>(
         view: NonNull<dyn Any + Sync>,
         lock: &TurnLock<T>,
         count: NonNull<AtomicUsize>,
+        contribution: usize,
     ) -> Self {
         Self {
             queue: QueueAddress {
@@ -85,6 +88,7 @@ impl<'object> TurnPin<'object> {
             },
             view,
             count,
+            contribution,
         }
     }
 }
@@ -93,7 +97,7 @@ impl Drop for TurnPin<'_> {
     fn drop(&mut self) {
         // All access to the selected view and queue is over before return.
         // The typed owner may reclaim immediately after this Release.
-        unsafe { self.count.as_ref() }.fetch_sub(1, Ordering::Release);
+        unsafe { self.count.as_ref() }.fetch_sub(self.contribution, Ordering::Release);
     }
 }
 

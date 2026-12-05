@@ -89,6 +89,17 @@ impl<'object> TurnPlan<'object, '_> {
         Ok(())
     }
 
+    pub(in crate::metal) fn contains_pin<T>(
+        &self,
+        view: &(dyn Any + Sync),
+        lock: &TurnLock<T>,
+    ) -> bool {
+        self.pins.iter().flatten().any(|original| {
+            ptr::eq(original.queue.pointer.as_ptr(), &lock.queue)
+                && ptr::eq(original.view.as_ptr(), view)
+        })
+    }
+
     /// Move an existing stable reference into the plan. Identical queue
     /// and view pairs need only one pin; different views of an already
     /// included queue still retain their own original count.
