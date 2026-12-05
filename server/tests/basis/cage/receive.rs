@@ -206,10 +206,14 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
         0usize,
         super::Generation::FIRST,
     );
-    let registered = plan
-        .acquire(Slow, |held| leaf.register_use(held, use_target))
+    let mut accepted = Some(
+        plan.acquire(Slow, |held| {
+            Ok::<_, pend::Error>(leaf.prepare_use(held, use_target)?.publish(held))
+        })
         .unwrap()
-        .unwrap();
+        .unwrap(),
+    );
+    let registered = accepted.as_ref().unwrap().locator();
     let close = storage.resume_close().unwrap().unwrap();
     let mut handed_off = false;
     for _ in 0..64 {
@@ -229,6 +233,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
                     registered.unregister(held).unwrap();
                 })
                 .unwrap();
+                drop(accepted.take().expect("original resource registration"));
                 handed_off = true;
             }
             CloseProgress::Retired => break,

@@ -674,12 +674,14 @@ impl Custody {
                 UsePhase::Active => Ok(RequesterProgress::Installed),
                 UsePhase::Withdrawn => {
                     custody.finish_withdrawal()?;
-                    state.detach_association(relation_slot, original.id());
                     if let Some(grant) = grant {
                         grant
                             .unregister(held)
                             .expect("original requester registration");
                     }
+                    held.access(nesting.state())
+                        .expect("original Nest")
+                        .detach_association(relation_slot, original.id());
                     local.position = Position::Vacant;
                     Ok(RequesterProgress::Returned)
                 }

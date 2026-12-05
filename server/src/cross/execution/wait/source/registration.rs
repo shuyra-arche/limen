@@ -5,7 +5,7 @@ use crate::{
         copy::QueueId,
         nest::projection::ProjectionAdmission,
         pend::{
-            self, PreparedUse, PreparedShutObservation, RegisteredUse, Registration,
+            self, PreparedShutObservation, PreparedUse, RegisteredUse, Registration,
             ShutObservation, ShutObservationLocator, UseTarget,
         },
         sign::{Member, RegistrationId, WaitOutcome},
