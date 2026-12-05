@@ -40,7 +40,7 @@ impl BranchRevoker {
         self.target.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let origin = self.authority.check_ancestry(held, true)?;
+            let (origin, _) = self.authority.check_ancestry(held, true)?;
             self.target.get(held)?;
             let permit = ShutPermit(ShutBranch(self.target));
             match origin {

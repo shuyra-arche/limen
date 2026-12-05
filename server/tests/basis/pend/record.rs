@@ -28,3 +28,18 @@ fn terminal_generation_cannot_reissue_a_reclaimed_record() {
         })
         .unwrap();
 }
+
+#[test]
+fn identity_and_locator_retain_their_compact_layout() {
+    use core::mem::size_of;
+
+    // Neither an optional identity nor an optional locator needs a separate
+    // discriminant. The depth bound belongs to the actual ancestry walk.
+    assert_eq!(size_of::<PendId>(), size_of::<(usize, NonZeroU64)>());
+    assert_eq!(size_of::<Option<PendId>>(), size_of::<PendId>());
+    assert_eq!(
+        size_of::<PendLocator>(),
+        size_of::<(&dyn PendStorage, NonZeroU64)>()
+    );
+    assert_eq!(size_of::<Option<PendLocator>>(), size_of::<PendLocator>());
+}

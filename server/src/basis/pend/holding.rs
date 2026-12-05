@@ -339,11 +339,19 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     }
 
     pub(crate) fn resolve_distribution(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
+        self.resolve_distribution_with_depth(held)
+            .map(|(permit, _)| permit)
+    }
+
+    pub(super) fn resolve_distribution_with_depth(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(Permit, usize), Error> {
         self.0.check_holding(held)?;
-        self.0.pend.check_ancestry(held, true)?;
+        let (_, depth) = self.0.pend.check_ancestry(held, true)?;
         let slot = self.0.slot;
         slot.storage.check_distribution(held, slot.epoch)?;
-        self.0.pend.authority::<Permit>(held)
+        Ok((self.0.pend.authority::<Permit>(held)?, depth))
     }
 
     pub(crate) fn deliver(

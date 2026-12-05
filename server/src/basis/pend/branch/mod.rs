@@ -123,13 +123,6 @@ impl Ancestry {
         }
     }
 
-    pub(super) fn depth(&self) -> u8 {
-        match self {
-            Self::Derived(parent) => parent.reference.locator().depth + 1,
-            _ => 1,
-        }
-    }
-
     pub(super) fn origin(&self) -> Option<super::RootRef> {
         match self {
             Self::Origin(origin) => Some(*origin),
@@ -350,19 +343,18 @@ impl PendLocator {
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.plan_edges(plan);
         let mut current = self;
-        for level in 1..=self.depth {
+        for _ in 0..MAX_DEPTH {
             current.plan(plan)?;
             match current
                 .storage
                 .ancestry(current.sequence, super::record::Probe::Topology)?
             {
-                AncestryLocator::Derived(parent) if level < self.depth => current = parent,
-                AncestryLocator::Origin(origin) if level == self.depth => {
+                AncestryLocator::Derived(parent) => current = parent,
+                AncestryLocator::Origin(origin) => {
                     origin.plan(plan);
                     return Ok(());
                 }
-                AncestryLocator::Private if level == self.depth => return Ok(()),
-                _ => return Err(Error::Receiver),
+                AncestryLocator::Private => return Ok(()),
             }
         }
         Err(Error::Receiver)
@@ -376,22 +368,22 @@ impl PendLocator {
         self,
         held: &mut TurnAccess<'_>,
         distribute: bool,
-    ) -> Result<Option<super::RootRef>, Error> {
-        let mut origin = None;
-        let mut current = Some(self);
-        for _ in 0..self.depth {
-            let branch = current.ok_or(Error::Receiver)?.get(held)?;
+    ) -> Result<(Option<super::RootRef>, usize), Error> {
+        let mut current = self;
+        for depth in 1..=MAX_DEPTH {
+            let branch = current.get(held)?;
             branch.check_open()?;
-            origin = branch.origin();
-            current = branch.parent();
+            if let Some(parent) = branch.parent() {
+                current = parent;
+                continue;
+            }
+            let origin = branch.origin();
+            if let Some(root) = origin {
+                root.check(held, distribute)?;
+            }
+            return Ok((origin, depth));
         }
-        if current.is_some() {
-            return Err(Error::Receiver);
-        }
-        if let Some(root) = origin {
-            root.check(held, distribute)?;
-        }
-        Ok(origin)
+        Err(Error::Receiver)
     }
 }
 
@@ -402,9 +394,9 @@ pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'st
     receiver: PreparedPosition,
     narrowed: Permit,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-    source.resolve_distribution(held)?;
+    let (_, depth) = source.resolve_distribution_with_depth(held)?;
     let parent = source.0.pend;
-    if usize::from(parent.depth) == MAX_DEPTH {
+    if depth == MAX_DEPTH {
         return Err(Error::Capacity);
     }
     let pool = parent.storage.edge_pool();

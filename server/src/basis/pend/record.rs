@@ -3,6 +3,7 @@
 use core::any::TypeId;
 use core::{
     any::Any,
+    num::NonZeroU64,
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -59,11 +60,11 @@ impl<Permit: Copy> Pend<Permit> {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PendId {
     scope: usize,
-    sequence: u64,
+    sequence: NonZeroU64,
 }
 
-fn resident_sequence(generation: Generation) -> u64 {
-    core::num::NonZeroU64::from(generation).get()
+fn resident_sequence(generation: Generation) -> NonZeroU64 {
+    generation.into()
 }
 
 /// A weak locator through the current supplier, not a retained allocation.
@@ -71,8 +72,7 @@ fn resident_sequence(generation: Generation) -> u64 {
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct PendLocator {
     pub(super) storage: &'static dyn PendStorage,
-    pub(super) sequence: u64,
-    pub(super) depth: u8,
+    pub(super) sequence: NonZeroU64,
 }
 
 impl PartialEq for PendLocator {
@@ -141,11 +141,11 @@ pub(super) enum Probe {
 pub(super) trait PendStorage: Any + Sync {
     fn identity_scope(&self) -> usize;
     fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>>;
-    fn plan(&'static self, sequence: u64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
+    fn plan(&'static self, sequence: NonZeroU64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
     fn origin_held(
         &'static self,
         held: &mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<Option<super::RootRef>, Error>;
     fn retain(
         &'static self,
@@ -155,17 +155,21 @@ pub(super) trait PendStorage: Any + Sync {
     fn branch<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<NodeAccess<'a>, Error>;
-    fn is_shut(&'static self, sequence: u64) -> Result<bool, Error>;
-    fn ancestry(&'static self, sequence: u64, probe: Probe) -> Result<AncestryLocator, Error>;
+    fn is_shut(&'static self, sequence: NonZeroU64) -> Result<bool, Error>;
+    fn ancestry(
+        &'static self,
+        sequence: NonZeroU64,
+        probe: Probe,
+    ) -> Result<AncestryLocator, Error>;
     fn references(&self) -> &AtomicUsize;
-    fn observe_resident(&'static self, sequence: u64) -> Result<RecordObservation, Error>;
+    fn observe_resident(&'static self, sequence: NonZeroU64) -> Result<RecordObservation, Error>;
     fn permit_type(&self) -> TypeId;
     fn authority<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<&'a dyn Any, Error>;
 }
 
@@ -182,7 +186,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         self.edges
     }
 
-    fn plan(&'static self, sequence: u64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    fn plan(&'static self, sequence: NonZeroU64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if self.pool.is_some() {
             // The protected original base owner can fund this plan directly.
             // In particular a contended Pool must not block discovery before
@@ -212,7 +216,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
     fn origin_held(
         &'static self,
         held: &mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<Option<super::RootRef>, Error> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
         Ok(slot.pend(sequence)?.node.ancestry.origin())
@@ -241,7 +245,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
     fn branch<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<NodeAccess<'a>, Error> {
         if self.pool.is_some() {
             let (state, ancestry) = held
@@ -258,11 +262,15 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         }
     }
 
-    fn is_shut(&'static self, sequence: u64) -> Result<bool, Error> {
+    fn is_shut(&'static self, sequence: NonZeroU64) -> Result<bool, Error> {
         self.inspect_node(sequence, |node| Ok(node.check_open().is_err()))
     }
 
-    fn ancestry(&'static self, sequence: u64, probe: Probe) -> Result<AncestryLocator, Error> {
+    fn ancestry(
+        &'static self,
+        sequence: NonZeroU64,
+        probe: Probe,
+    ) -> Result<AncestryLocator, Error> {
         if let Probe::Grant { require_holding } = probe {
             self.inspect_node(sequence, |node| {
                 node.check_open()?;
@@ -285,7 +293,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         &self.references
     }
 
-    fn observe_resident(&'static self, sequence: u64) -> Result<RecordObservation, Error> {
+    fn observe_resident(&'static self, sequence: NonZeroU64) -> Result<RecordObservation, Error> {
         self.state.acquire(|slot| {
             let node = slot.node_access(sequence)?;
             Ok(RecordObservation {
@@ -302,7 +310,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
     fn authority<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
     ) -> Result<&'a dyn Any, Error> {
         if self.pool.is_some() {
             let (state, permit) = held
@@ -327,14 +335,14 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
 }
 
 impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit, Placement> {
-    fn matches(&self, record: &Pend<Permit>, sequence: u64) -> bool {
+    fn matches(&self, record: &Pend<Permit>, sequence: NonZeroU64) -> bool {
         record.node.locator.sequence == sequence
             && ptr::from_ref(record.node.locator.storage).addr() == ptr::from_ref(self).addr()
     }
 
     fn inspect_node<R>(
         &'static self,
-        sequence: u64,
+        sequence: NonZeroU64,
         inspect: impl FnOnce(&NodeAccess<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         if self.pool.is_some() {
@@ -471,7 +479,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         self.node_access(resident_sequence(self.generation?)).ok()
     }
 
-    fn pend(&self, sequence: u64) -> Result<&Pend<Permit>, Error> {
+    fn pend(&self, sequence: NonZeroU64) -> Result<&Pend<Permit>, Error> {
         self.ledger
             .get()
             .filter(|record| record.node.locator.sequence == sequence)
@@ -483,7 +491,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         self.node_access(resident_sequence(self.generation.ok_or(Error::Receiver)?))
     }
 
-    pub(super) fn node_access(&mut self, sequence: u64) -> Result<NodeAccess<'_>, Error> {
+    pub(super) fn node_access(&mut self, sequence: NonZeroU64) -> Result<NodeAccess<'_>, Error> {
         let Ledger::Resident(Some(record)) = &mut self.ledger else {
             return Err(Error::Receiver);
         };
@@ -506,7 +514,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         *record = Some(Pend::new(locator, permit, ancestry));
     }
 
-    fn ready_to_reclaim(&mut self, sequence: u64, references: usize) -> Result<(), Error> {
+    fn ready_to_reclaim(&mut self, sequence: NonZeroU64, references: usize) -> Result<(), Error> {
         let node = self.node_access(sequence)?;
         if node.holding_count() != 0 {
             return Err(Error::Installed);
@@ -681,7 +689,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let locator = PendLocator {
             storage: self,
             sequence: resident_sequence(generation),
-            depth: ancestry.depth(),
         };
         slot.install_resident(locator, &permit, ancestry);
         slot.generation = Some(generation);
@@ -716,7 +723,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     let locator = PendLocator {
                         storage: self,
                         sequence: key.publication(),
-                        depth: ancestry.depth(),
                     };
                     Stable::with_turn(Pend::new(locator, permit, ancestry))
                 },
@@ -822,7 +828,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 
     fn reclaim_resident(
         &'static self,
-        sequence: u64,
+        sequence: NonZeroU64,
         parent: Option<PendLocator>,
         mode: TurnMode,
     ) -> Result<(), Error>
@@ -848,7 +854,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     fn reclaim_locked(
         &'static self,
         held: &mut TurnAccess<'_>,
-        sequence: u64,
+        sequence: NonZeroU64,
         parent: Option<PendLocator>,
     ) -> Result<(), Error>
     where
@@ -887,7 +893,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     // The original supplier retains base ownership and the durable return
     // obligation. The actual pooled Node and its reference head are not
     // accessed mutably through that supplier.
-    fn reclaim_pooled(&'static self, sequence: u64, mode: TurnMode) -> Result<(), Error>
+    fn reclaim_pooled(&'static self, sequence: NonZeroU64, mode: TurnMode) -> Result<(), Error>
     where
         Permit: Send + Sync,
     {
@@ -967,7 +973,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     // The Node's actual Turn and its plan pin have both ended. Only now
     // may the original detached allocation be returned and destroyed.
     #[inline(never)]
-    fn return_pooled(&'static self, sequence: u64, mode: TurnMode) -> Result<(), Error> {
+    fn return_pooled(&'static self, sequence: NonZeroU64, mode: TurnMode) -> Result<(), Error> {
         let pool = self.pool.expect("original typed supply");
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();

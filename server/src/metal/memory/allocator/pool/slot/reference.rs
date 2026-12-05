@@ -79,8 +79,9 @@ pub struct StableKey<'pool> {
 
 impl StableKey<'_> {
     /// The non-reusing publication number within this exact Pool.
-    pub(crate) fn publication(self) -> u64 {
-        self.publication.0 as u64
+    pub(crate) fn publication(self) -> core::num::NonZeroU64 {
+        core::num::NonZeroU64::new(self.publication.0 as u64)
+            .expect("issued publication is nonzero")
     }
 }
 

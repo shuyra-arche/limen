@@ -104,18 +104,16 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         // snapshot that races later closure conservatively leaves the grant for
         // the next inspection. No operation is authorized by these samples.
         let mut current = self.0;
-        for level in 0..self.0.depth {
+        for level in 0..super::branch::MAX_DEPTH {
             let probe = super::record::Probe::Grant {
                 require_holding: level == 0,
             };
-            let root = level + 1 == self.0.depth;
             match current.storage.ancestry(current.sequence, probe) {
-                Ok(super::branch::AncestryLocator::Derived(parent)) if !root => current = parent,
-                Ok(super::branch::AncestryLocator::Origin(origin)) if root => {
+                Ok(super::branch::AncestryLocator::Derived(parent)) => current = parent,
+                Ok(super::branch::AncestryLocator::Origin(origin)) => {
                     return origin.usable();
                 }
-                Ok(super::branch::AncestryLocator::Private) if root => return Ok(true),
-                Ok(_) => return Err(Error::Protection),
+                Ok(super::branch::AncestryLocator::Private) => return Ok(true),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),
             }
