@@ -2,7 +2,7 @@
 use super::{
     AccessId, AccessPreparation, AccessRequest, Admission, AllocationId, ByteRange, Cell, CellId,
     CellPermit, CellRef, CellTurn, Error, LeafAuthorization, OrdinaryMaterial, Preparation,
-    Retired, Role, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+    Retired, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
 };
 
 pub(super) struct Construction {
@@ -120,7 +120,6 @@ impl CellOrigin {
         let original = Self::original(construction, id)?;
         let permit = original.holding.resolve()?;
         if permit.cell != id
-            || permit.role != Role::Ordinary
             || !permit.range.covers(range)
             || !permit.rights.covers(rights)
         {
@@ -226,10 +225,7 @@ impl Default for CellOrigin {
 
 impl super::CellPermit {
     pub(in crate::basis) fn snapshot_window(mut self, range: ByteRange) -> Result<Self, Error> {
-        if self.role != Role::Ordinary
-            || self.rights != super::Rights::READ
-            || !self.range.covers(range)
-        {
+        if self.rights != super::Rights::READ || !self.range.covers(range) {
             return Err(Error::Scope);
         }
         self.range = range;

@@ -8,7 +8,7 @@ use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase,
 use crate::{
     basis::cell::{
         AccessId, AccessPhase, AccessRecord, CellAccess, CellOrigin, CellRef, Error, Generation,
-        Key, OrdinaryMaterial, OrdinarySlot, Rights, Role, Slot, TurnAccess, full_range,
+        Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess, full_range,
     },
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
@@ -165,7 +165,6 @@ fn check_authority(
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
         || permit.cell != cell.id()
-        || permit.role != Role::Ordinary
         || !permit.range.covers(spec.range)
         || !permit.rights.covers(rights)
     {

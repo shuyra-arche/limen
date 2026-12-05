@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
     AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, Error,
-    Role, TurnMode, TurnWorkspace,
+    TurnMode, TurnWorkspace,
 };
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
@@ -24,12 +24,10 @@ impl Rights {
     }
 }
 
-/// The first Read/Write ceiling covers this exact instance and range.
-/// Its role restricts dedicated table access to the original table node.
+/// The ordinary physical access ceiling covers this exact instance and range.
 #[derive(Clone, Copy)]
 pub struct CellPermit {
     pub(in crate::basis::cell) cell: CellId,
-    pub(in crate::basis::cell) role: Role,
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
 }
@@ -87,7 +85,6 @@ impl CellOrigin {
             let original = Self::original(source, id)?;
             let permit = original.holding.resolve()?;
             if permit.cell != id
-                || permit.role != Role::Ordinary
                 || !permit.range.covers(range)
                 || !permit.rights.covers(request.rights)
             {

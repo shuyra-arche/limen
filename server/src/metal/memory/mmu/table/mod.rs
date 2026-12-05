@@ -328,8 +328,8 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         })
     }
 
-    /// Retain the original node, transfer the access and exhaust the unique
-    /// construction holding as one commit.
+    /// Retain the original node and accept its unique private preparation
+    /// and access as one commit.
     pub fn accept(&self, id: TableId, mode: TurnMode) -> Result<(), TableError<M::Error>> {
         self.with_node(id, mode, |node, held| {
             match node {
@@ -358,7 +358,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         })
     }
 
-    /// Close the exact construction branch without ending its retained duties.
+    /// Shut the exact private preparation without ending its retained duties.
     pub fn shut(&self, id: TableId) -> Result<(), TableError<M::Error>> {
         self.state.acquire(|state| {
             self.check(state, id)?;

@@ -23,7 +23,7 @@ mod ordinary;
 use ordinary::{Admission, OrdinaryMaterial, OrdinaryRecord, OrdinarySlot};
 pub mod table;
 use crate::metal::identity::treaty::Slot;
-use table::{TableOwner, TableSlot};
+use table::TableSlot;
 
 struct State {
     generation: Option<Generation>,
@@ -63,13 +63,6 @@ impl State {
             SlotBody::Ordinary(_) => Err(Error::Scope),
         }
     }
-}
-
-/// The dedicated first-use policy is not a different physical source.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Role {
-    Ordinary,
-    Table(TableOwner),
 }
 
 fn full_range(physical: PhysicalRange) -> ByteRange {

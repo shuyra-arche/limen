@@ -6,7 +6,7 @@ use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange}
 
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, Admission, Audience, CellAccess, CellOrigin,
-    CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
+    CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
 
@@ -145,7 +145,6 @@ impl PreparedAccess {
         let permit = original.holding.resolve()?;
         if !ptr::eq(original.cell.slot(), self.slot)
             || permit.cell != cell_id
-            || permit.role != Role::Ordinary
             || !permit.range.covers(self.range)
             || !permit.rights.covers(self.rights)
         {

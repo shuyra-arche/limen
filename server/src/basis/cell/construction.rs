@@ -7,7 +7,7 @@ use limen_treaty::model::PhysicalRange;
 use super::{
     Admission, Allocation, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellRef, CellSlot,
     Construction, Error, Generation, Handle, LeafAuthorization, MappedStorage, OrdinaryMaterial,
-    OrdinaryRecord, RetainedRange, Rights, Role, SlotBody, State, TurnAccess, TurnMode, TurnPlan,
+    OrdinaryRecord, RetainedRange, Rights, SlotBody, State, TurnAccess, TurnMode, TurnPlan,
     TurnWorkspace, full_range,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
@@ -146,7 +146,6 @@ impl InitializedCell {
         );
         let permit = CellPermit {
             cell: cell.id(),
-            role: Role::Ordinary,
             range: full_range(cell.physical()),
             rights,
         };

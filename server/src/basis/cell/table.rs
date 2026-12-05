@@ -1,14 +1,14 @@
-//! Original Cell and Pend custody for the MMU's dedicated table-page material.
+//! Private Cell custody and access for the MMU's dedicated table-page material.
 
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, Allocation, Cell, CellAccess, CellId, CellPermit, CellRef,
-    CellSlot, CellTurn, Error, MappedRange, RetainedRange, Rights, Role, SlotBody, full_range,
+    AccessId, AccessPhase, AccessRecord, Allocation, Cell, CellAccess, CellId, CellRef, CellSlot,
+    CellTurn, Error, MappedRange, RetainedRange, Rights, SlotBody, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
-    basis::pend::{self, LeafAuthorization, initial::Handle},
+    basis::pend::{self, initial::Handle},
     metal::{
         memory::{
             allocator::treaty::{InitialAccess, MappedStorage, RamPurpose, Retired},
@@ -67,7 +67,7 @@ impl CellSlot {
         held: &mut TurnAccess<'_>,
         owner: TableOwner,
         material: &mut Option<MappedStorage<'static>>,
-    ) -> Result<(Cell, CellPermit), Error> {
+    ) -> Result<Cell, Error> {
         let id = self.preflight_table(held)?;
         let material = material.take().expect("original issued table material");
         let allocation = material.id();
@@ -82,20 +82,12 @@ impl CellSlot {
             owner,
         });
         state.generation = Some(id.generation);
-        Ok((
-            Cell(CellRef {
-                slot: self,
-                id,
-                allocation,
-                physical,
-            }),
-            CellPermit {
-                cell: id,
-                role: Role::Table(owner),
-                range: full_range(physical),
-                rights: Rights::READ_WRITE,
-            },
-        ))
+        Ok(Cell(CellRef {
+            slot: self,
+            id,
+            allocation,
+            physical,
+        }))
     }
 }
 
@@ -123,10 +115,28 @@ pub struct CellPage {
     access: CellAccess,
 }
 
+/// One private construction, tied to its original Table node and Cell.
+/// Shutting the preparation keeps its material and any prepared access
+/// available for abort, without creating a shared authorization holding.
 pub struct PreparedPage {
     cell: Cell,
-    holding: LeafAuthorization<CellPermit>,
+    owner: TableOwner,
+    admission: Admission,
     access: Option<CellAccess>,
+}
+
+enum Admission {
+    Open,
+    Shut,
+}
+
+impl PreparedPage {
+    fn check_open(&self) -> Result<(), MaterialError> {
+        match self.admission {
+            Admission::Open => Ok(()),
+            Admission::Shut => Err(Error::Shut.into()),
+        }
+    }
 }
 
 pub struct PageTurn<'held>(CellTurn<'held>);
@@ -149,8 +159,8 @@ fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellSlot> {
     }
 }
 
-// Acceptance consumes the only original HeldPend in the same Turn as the
-// dedicated access. The stored Cell and access remain the single linear pair.
+// Acceptance consumes the unique private preparation in the same Turn as
+// its dedicated access. The stored Cell and access remain the linear pair.
 unsafe impl MmuTableMaterial for CellPage {
     type Id = CellId;
     type Slot = CellSlot;
@@ -180,27 +190,23 @@ unsafe impl MmuTableMaterial for CellPage {
     }
 
     fn prepare(prepared: &mut PreparedPage, held: &mut PageTurn<'_>) -> Result<(), MaterialError> {
-        let permit = prepared.holding.resolve()?;
+        prepared.check_open()?;
         if prepared.access.is_none() {
-            prepared.access = Some(prepared.cell.prepare(&mut held.0, permit)?);
+            prepared.access = Some(prepared.cell.prepare_table(&mut held.0, prepared.owner)?);
         }
         Ok(())
     }
 
     fn accept(
-        mut prepared: PreparedPage,
+        prepared: PreparedPage,
         held: &mut PageTurn<'_>,
     ) -> Result<Self, (PreparedPage, TableError)> {
         let checked = (|| {
-            let permit = prepared
-                .holding
-                .resolve()
-                .map_err(MaterialError::from)
-                .map_err(TableError::Material)?;
+            prepared.check_open().map_err(TableError::Material)?;
             let access = prepared.access.as_ref().ok_or(TableError::State)?;
             prepared
                 .cell
-                .accept(&mut held.0, permit, access)
+                .accept_table(&mut held.0, prepared.owner, access)
                 .map_err(MaterialError::from)
                 .map_err(TableError::Material)?;
             Ok(())
@@ -208,10 +214,6 @@ unsafe impl MmuTableMaterial for CellPage {
         if let Err(error) = checked {
             return Err((prepared, error));
         }
-        prepared
-            .holding
-            .consume()
-            .expect("validated original holding");
         Ok(Self {
             cell: prepared.cell,
             access: prepared.access.expect("accepted original access"),
@@ -219,7 +221,7 @@ unsafe impl MmuTableMaterial for CellPage {
     }
 
     fn shut(prepared: &mut PreparedPage) {
-        prepared.holding.shut();
+        prepared.admission = Admission::Shut;
     }
 
     fn bytes<'held>(
@@ -265,7 +267,7 @@ unsafe impl MmuTableMaterial for CellPage {
     }
 }
 
-/// Publish the exact dedicated Cell, its first Pend and its private Table node.
+/// Publish the exact dedicated Cell and its private Table preparation.
 /// A rejected publication returns the original unconsumed storage.
 pub fn publish<F: TableFormat>(
     store: &'static table::TableStore<CellPage, F>,
@@ -300,15 +302,17 @@ pub fn publish<F: TableFormat>(
             return Err(TableError::Scope);
         }
         let id = store.check_publication(held)?;
-        let (cell, permit) = slot
-            .publish_table(held, owner(id), &mut original)
+        let owner = owner(id);
+        let cell = slot
+            .publish_table(held, owner, &mut original)
             .map_err(|error| TableError::Material(error.into()))?;
         store.publish_preparation(
             held,
             id,
             PreparedPage {
                 cell,
-                holding: LeafAuthorization::held(permit),
+                owner,
+                admission: Admission::Open,
                 access: None,
             },
         );
@@ -337,29 +341,25 @@ impl TableSlot {
 }
 
 impl Cell {
-    fn table_permit<'held>(
+    fn table_access<'held>(
         &self,
         held: &'held mut CellTurn<'_>,
-        permit: CellPermit,
+        owner: TableOwner,
     ) -> Result<&'held mut Option<AccessRecord<AccessPhase>>, Error> {
         let slot = self.state(held)?.table_mut()?;
-        let record = slot.record.as_ref().expect("live table Cell");
-        if permit.cell != self.0.id
-            || permit.role != Role::Table(record.owner)
-            || permit.range != full_range(self.0.physical)
-            || permit.rights != Rights::READ_WRITE
-        {
+        let record = slot.record.as_ref().ok_or(Error::Scope)?;
+        if record.owner != owner {
             return Err(Error::Scope);
         }
         Ok(&mut slot.access)
     }
 
-    pub(crate) fn prepare(
+    fn prepare_table(
         &self,
         held: &mut CellTurn<'_>,
-        permit: CellPermit,
+        owner: TableOwner,
     ) -> Result<CellAccess, Error> {
-        let record = self.table_permit(held, permit)?;
+        let record = self.table_access(held, owner)?;
         if record.is_some() {
             return Err(Error::Access);
         }
@@ -369,25 +369,29 @@ impl Cell {
             Slot::new(0).expect("dedicated access slot"),
             Generation::FIRST,
         ));
-        let (entry, access) =
-            AccessRecord::prepare(id, permit.range, permit.rights, AccessPhase::Prepared);
+        let (entry, access) = AccessRecord::prepare(
+            id,
+            full_range(self.0.physical),
+            Rights::READ_WRITE,
+            AccessPhase::Prepared,
+        );
         *record = Some(entry);
         Ok(access)
     }
 
-    pub(crate) fn accept(
+    fn accept_table(
         &self,
         held: &mut CellTurn<'_>,
-        permit: CellPermit,
+        owner: TableOwner,
         access: &CellAccess,
     ) -> Result<(), Error> {
-        let record = self.table_permit(held, permit)?;
+        let record = self.table_access(held, owner)?;
         let record = record.as_mut().ok_or(Error::Access)?;
         record.check(access)?;
         if record.state != AccessPhase::Prepared {
             return Err(Error::Access);
         }
-        if record.range != permit.range || record.rights != permit.rights {
+        if record.range != full_range(self.0.physical) || record.rights != Rights::READ_WRITE {
             return Err(Error::Scope);
         }
         record.state = AccessPhase::Accepted;
