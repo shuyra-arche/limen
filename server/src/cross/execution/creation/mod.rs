@@ -18,7 +18,7 @@ use crate::{
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{
-            KernelProfile, Origin, UnitId, UnitPermit, UnitRights,
+            KernelProfile, Origin, UnitId, UnitPermit, UnitReservation, UnitRights,
             first_issue::{ISSUE_TURNS, UnitIssues},
         },
     },
@@ -128,14 +128,8 @@ impl Request {
         held.access(&self.units.state)
             .expect("Unit owner")
             .check_origin(self.origin)?;
-        if let Some(memory) = self.memory {
-            let native = memory.check_admission(held)?;
-            if native.processor() != self.processor.get() {
-                return Err(crate::basis::nest::Error::Scope.into());
-            }
-            views
-                .expect("original Context views")
-                .validate(memory.logical, held, id)?;
+        if let Some(memory) = &self.memory {
+            self.validate_memory(held, views, id, memory)?;
         }
         self.validate_permits(held)?;
         if let Some(issues) = &self.issues {
@@ -144,31 +138,80 @@ impl Request {
         }
         Ok(())
     }
+    // Keep the native projection working set outside ordinary Unit admission.
+    #[inline(never)]
+    fn validate_memory(
+        &self,
+        held: &mut TurnAccess<'_>,
+        views: Option<&ContextViews<UNIT_VIEW_LIMIT>>,
+        id: UnitId,
+        memory: &Binding,
+    ) -> Result<(), Error> {
+        let native = memory.check_admission(held)?;
+        if native.processor() != self.processor.get() {
+            return Err(crate::basis::nest::Error::Scope.into());
+        }
+        views
+            .expect("original Context views")
+            .validate(memory.logical, held, id)?;
+        Ok(())
+    }
+
     #[inline(never)]
     fn validate_permits(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if let Some(grant) = self.supervisor_permit {
-            let permit = grant.resolve(held).map_err(|error| {
-                Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
-            })?;
-            if self.origin.supervisor != Some(permit.unit())
-                || !permit.rights().contains(UnitRights::ADMIT_MEMBER)
-            {
-                return Err(Error::Protection);
+        if let Some(grant) = &self.supervisor_permit {
+            self.validate_supervisor(held, grant)?;
+        }
+        if let Some(delegated) = &self.delegated {
+            if let Some(grant) = &delegated.cage {
+                self.validate_cage(held, grant)?;
+            }
+            if let Some(grant) = &delegated.context {
+                self.validate_context(held, grant)?;
             }
         }
-        if let Some(delegated) = self.delegated {
-            if let Some(grant) = delegated.cage {
-                let permit = grant.resolve(held).map_err(cage::Error::Pend)?;
-                if self.cage != Some(CageTarget::Existing(permit.reference())) {
-                    return Err(Error::Protection);
-                }
-            }
-            if let Some(grant) = delegated.context {
-                let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
-                if !permit.admits_unit(self.memory.expect("delegated Context").context()) {
-                    return Err(Error::Protection);
-                }
-            }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn validate_supervisor(
+        &self,
+        held: &mut TurnAccess<'_>,
+        grant: &HoldingAccess<UnitPermit>,
+    ) -> Result<(), Error> {
+        let permit = grant.resolve(held).map_err(|error| {
+            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
+        })?;
+        if self.origin.supervisor != Some(permit.unit())
+            || !permit.rights().contains(UnitRights::ADMIT_MEMBER)
+        {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn validate_cage(
+        &self,
+        held: &mut TurnAccess<'_>,
+        grant: &HoldingAccess<CageBind>,
+    ) -> Result<(), Error> {
+        let permit = grant.resolve(held).map_err(cage::Error::Pend)?;
+        if self.cage != Some(CageTarget::Existing(permit.reference())) {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn validate_context(
+        &self,
+        held: &mut TurnAccess<'_>,
+        grant: &HoldingAccess<ContextPermit>,
+    ) -> Result<(), Error> {
+        let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
+        if !permit.admits_unit(self.memory.expect("delegated Context").context()) {
+            return Err(Error::Protection);
         }
         Ok(())
     }
@@ -296,7 +339,8 @@ fn prepare(
             .expect("Unit owner")
             .vacant()?;
         request.validate(held, views, unit)?;
-        reserve_materials(key, request, held, unit)?;
+        let reservation = reserve_unit(key, request, held, unit)?;
+        prepare_materials(key, request, held, reservation)?;
         Ok(Creation::Prepared(PreparedUnit {
             key,
             worker: NonZeroU64::MIN,
@@ -317,19 +361,32 @@ fn prepare(
     }
 }
 
+// The reservation and history admission complete under the same joint Turn.
+// Do not keep the subsequent Cage and Context working set live on this stack
+// while claiming a child stack or copying the accepted request into its slot.
 #[inline(never)]
-fn reserve_materials(
+fn reserve_unit(
     key: CreateKey,
     request: &Request,
     held: &mut TurnAccess<'_>,
     unit: UnitId,
-) -> Result<(), Error> {
+) -> Result<UnitReservation, Error> {
     let reservation = held
         .access(&request.units.state)
         .expect("Unit owner")
         .reserve()?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
+    Ok(reservation)
+}
+
+#[inline(never)]
+fn prepare_materials(
+    key: CreateKey,
+    request: &Request,
+    held: &mut TurnAccess<'_>,
+    reservation: UnitReservation,
+) -> Result<(), Error> {
     let cage = request.cage.map(|target| target.prepare(held)).transpose();
     let materials = Materials::prepare(held, request.units, reservation, cage, request.memory)?;
     held.access(&key.slot.0)
@@ -494,6 +551,7 @@ fn with_creation<R>(
     } else if request.supervisor_permit.is_some()
         || request
             .delegated
+            .as_ref()
             .is_some_and(|permits| permits.cage.is_some() || permits.context.is_some())
     {
         if request.issues.is_some() {
@@ -562,16 +620,16 @@ fn with_workspace<const N: usize, const PINS: usize, R>(
 
 #[inline(never)]
 fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-    if let Some(grant) = request.supervisor_permit {
+    if let Some(grant) = &request.supervisor_permit {
         grant.plan(plan).map_err(|error| {
             Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
         })?;
     }
-    if let Some(delegated) = request.delegated {
-        if let Some(grant) = delegated.cage {
+    if let Some(delegated) = &request.delegated {
+        if let Some(grant) = &delegated.cage {
             grant.plan(plan).map_err(cage::Error::Pend)?;
         }
-        if let Some(grant) = delegated.context {
+        if let Some(grant) = &delegated.context {
             grant.plan(plan).map_err(nest::Error::Pend)?;
         }
     }
