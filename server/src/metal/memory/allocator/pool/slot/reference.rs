@@ -132,8 +132,7 @@ impl<'pool, T> StableLocator<'pool, '_, T> {
     /// Erase only the value type, not the original lookup scope or identity.
     pub fn key(self) -> StableKey<'pool> {
         StableKey {
-            pool: NonZeroUsize::new(core::ptr::from_ref(self.pool).addr())
-                .expect("borrowed Pool"),
+            pool: NonZeroUsize::new(core::ptr::from_ref(self.pool).addr()).expect("borrowed Pool"),
             position: self.position,
             lifetime: PhantomData,
         }
@@ -398,7 +397,11 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         };
         Ok(StableLocator {
             pool: self,
-            position: PublishedSlot::new(owner.0.position.group.0, owner.0.position.index, publication),
+            position: PublishedSlot::new(
+                owner.0.position.group.0,
+                owner.0.position.index,
+                publication,
+            ),
         })
     }
 }
