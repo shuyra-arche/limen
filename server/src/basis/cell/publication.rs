@@ -1,8 +1,7 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
     AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
-    Handle, InitializedCell,
-    LeafAuthorization, MappedStorage, Rights, TurnMode, TurnWorkspace,
+    Handle, InitializedCell, LeafAuthorization, MappedStorage, Rights, TurnMode, TurnWorkspace,
 };
 use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},

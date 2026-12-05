@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, CellRef, Error,
-    TurnMode, TurnWorkspace,
+    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, CellRef,
+    Error, TurnMode, TurnWorkspace,
 };
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.

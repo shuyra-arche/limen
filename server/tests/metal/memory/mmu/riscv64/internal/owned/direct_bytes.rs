@@ -53,7 +53,10 @@ pub(super) fn check(tree: &Tree<'_>) {
     closing.revoke().unwrap();
     spending.release().unwrap();
     let home = HOME.create().unwrap();
-    let object = private.publish_in(home.directory(), &OBJECT, Fast).ok().unwrap();
+    let object = private
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
 
     let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
@@ -100,7 +103,9 @@ pub(super) fn check(tree: &Tree<'_>) {
     assert_eq!(OWNER.advance(write, Fast), Ok(Outcome::Written));
     OWNER.forget(write).unwrap();
 
-    let read = OWNER.submit(physical, byte, permit, Operation::Read, Fast).unwrap();
+    let read = OWNER
+        .submit(physical, byte, permit, Operation::Read, Fast)
+        .unwrap();
     assert_eq!(OWNER.advance(write, Fast), Err(Error::Scope));
     assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(read).unwrap();
@@ -131,7 +136,9 @@ pub(super) fn check(tree: &Tree<'_>) {
     OWNER.forget(cancelled).unwrap();
 
     let (next, _) = unsafe { OWNER.issue(&NEXT, Fast) }.unwrap();
-    let accepted = OWNER.submit(physical, byte, next, Operation::Read, Fast).unwrap();
+    let accepted = OWNER
+        .submit(physical, byte, next, Operation::Read, Fast)
+        .unwrap();
     next.release().unwrap();
     physical.release().unwrap();
     assert_eq!(OWNER.advance(accepted, Fast), Ok(Outcome::Read(0x6e)));
@@ -145,7 +152,9 @@ pub(super) fn check(tree: &Tree<'_>) {
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
-    let pending = OWNER.submit(physical, byte, last, Operation::Write(0x44), Fast).unwrap();
+    let pending = OWNER
+        .submit(physical, byte, last, Operation::Write(0x44), Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     let mut detached = false;
     for _ in 0..64 {
@@ -175,7 +184,9 @@ pub(super) fn check(tree: &Tree<'_>) {
     let mut material = None;
     unsafe { DATA.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }.ok().unwrap();
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
