@@ -2,7 +2,7 @@
 //! position has accepted it. Old direct Pend branches retain only the authorization Root.
 use super::{CageOwner, CageRef, CageStorage, Error, Phase};
 use crate::{
-    basis::pend::{Root, RootRef, Sweep},
+    basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef, RootSupply, Sweep},
     metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -152,6 +152,17 @@ pub struct ReturnedObject<T: 'static> {
 }
 
 impl<T: Send + 'static> ReturnedObject<T> {
+    /// Recover the original publication's pooled roots after custody was
+    /// returned. The exact Origin remains qualified by this return receipt.
+    pub fn discover_root<P: Copy + Send + Sync>(
+        &self,
+        supply: &'static PendPool<P>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<P>, Error> {
+        Ok(supply.discover_root(self.origin, cursor, budget)?)
+    }
+
     pub fn take(&self) -> Result<T, Error> {
         self.slot.custody.acquire(|s| match s {
             Custody::Returned(key, value) if *key == self.origin => value.take().ok_or(Error::Gone),
@@ -365,6 +376,17 @@ impl<T> Published<T> {
     pub(in crate::basis) fn origin(&self) -> RootRef {
         self.origin
     }
+
+    /// Discover only roots belonging to this exact publishing Origin.
+    /// This is a retirement observation, not distribution authority.
+    pub fn discover_root<P: Copy + Send + Sync>(
+        &self,
+        supply: &'static PendPool<P>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<P>, Error> {
+        Ok(supply.discover_root(self.origin, cursor, budget)?)
+    }
 }
 
 impl Entry {
@@ -517,6 +539,30 @@ impl Published<CageOwner> {
             Ok(self
                 .origin
                 .issue(held, receiver, super::CageBind::new(child))?)
+        })?
+    }
+
+    /// Issue BIND directly from a shared Pend pool to an independent holding.
+    pub fn issue_pooled_bind(
+        &self,
+        supply: RootSupply<super::CageBind>,
+        mode: TurnMode,
+    ) -> Result<
+        (
+            crate::basis::pend::HoldingAccess<super::CageBind>,
+            crate::basis::pend::BranchRevoker,
+        ),
+        Error,
+    > {
+        let child = self.reference()?;
+        let mut work = TurnWorkspace::<4>::new();
+        let mut plan = work.plan();
+        self.origin.plan(&mut plan);
+        child.plan(&mut plan);
+        supply.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            child.locked(held)?.check_open()?;
+            Ok(supply.issue(held, self.origin, super::CageBind::new(child))?)
         })?
     }
 }

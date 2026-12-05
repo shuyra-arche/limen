@@ -21,8 +21,8 @@ use limen_server::{
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, ChildCursor, ChildDiscovery, DerivationSupply, DirectSlot, EdgeMaterial, Pend,
-            PendPool, RetirementProgress,
+            self, DerivationSupply, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendId, PendPool,
+            PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -143,7 +143,7 @@ type EdgePool = Pool<'static, EdgeMaterial>;
 static mut EDGE_GROUPS: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
 static mut EDGE_POOL: MaybeUninit<EdgePool> = MaybeUninit::uninit();
 static mut PEND_SUPPLY: MaybeUninit<PendPool<NestReserve>> = MaybeUninit::uninit();
-static mut POOLED_CHILD: MaybeUninit<DirectSlot<NestReserve>> = MaybeUninit::uninit();
+static POOLED_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
 static EXTRA_SPACE: CageStorage = CageStorage::new();
 static RESERVE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
@@ -1224,8 +1224,6 @@ pub fn check(boot: &mut Boot<'_>) {
     let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
     let pend_supply =
         unsafe { (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool)) };
-    let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_supply)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
@@ -1409,7 +1407,12 @@ pub fn check(boot: &mut Boot<'_>) {
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, pooled_child, pend_supply, dynamic_address);
+    check_reserve_authority(
+        &mut owner,
+        &POOLED_RECEIVER,
+        pend_supply,
+        dynamic_address,
+    );
     assert_eq!(
         pend_pool.capacity().unwrap().free,
         pend_storage.geometry.slots
@@ -1418,12 +1421,12 @@ pub fn check(boot: &mut Boot<'_>) {
         edge_pool.capacity().unwrap().free,
         edge_pool.supply(edge_group).unwrap().geometry.slots
     );
-    check_pooled_pend(&mut owner, pooled_child, dynamic_address);
+    check_pooled_pend(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
     check_cage_pooled_record(
         &owner,
         pend_pool,
         pend_group,
-        pooled_child,
+        &POOLED_RECEIVER,
         pend_supply,
         dynamic_address,
     );
@@ -1565,10 +1568,32 @@ fn refund_pool<T>(
     receipt.acknowledge(pool).unwrap();
 }
 
+fn reserve_root(
+    owner: &Custody<'_, '_>,
+    supply: &'static PendPool<NestReserve>,
+    original: PendId,
+) -> PooledRecord<NestReserve> {
+    let mut cursor = RecordCursor::default();
+    // The fixture supplies one actual record group. Each bounded step may
+    // return one candidate before the end of that same group.
+    for _ in 0..64 {
+        match owner
+            .nest()
+            .discover_reserve_root(owner.id(), supply, &mut cursor, 64)
+            .unwrap()
+        {
+            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    panic!("the exact reservation root remains in its original pool")
+}
+
 #[inline(never)]
 fn check_reserve_authority(
     owner: &mut Custody<'_, '_>,
-    parent_slot: &'static DirectSlot<NestReserve>,
+    receiver: &'static HoldingSlot<NestReserve>,
     supply: &'static PendPool<NestReserve>,
     start: u64,
 ) {
@@ -1582,7 +1607,7 @@ fn check_reserve_authority(
     let window = page(start);
     let (original, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(parent_slot, window.into(), Fast)
+        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_eq!(
         owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
@@ -1603,11 +1628,13 @@ fn check_reserve_authority(
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
-    parent_slot.reclaim(original.pend_id(), Fast).unwrap();
+    reserve_root(owner, supply, original.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     let (reissued, _) = owner
         .reserve_issuer()
-        .issue_reserve(parent_slot, window.into(), Fast)
+        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
@@ -1697,8 +1724,8 @@ fn check_reserve_authority(
     let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
     let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
-    let mut cursor = ChildCursor::default();
-    let ChildDiscovery::Found(record) = supply.discover_child(&mut cursor, 64).unwrap() else {
+    let mut cursor = RecordCursor::default();
+    let RecordDiscovery::Found(record) = supply.discover_child(&mut cursor, 64).unwrap() else {
         panic!("the actual pool retains the derived branch");
     };
     assert_eq!(record.pend_id(), child_id);
@@ -1722,7 +1749,9 @@ fn check_reserve_authority(
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
     record.reclaim(Fast).unwrap();
     reissued.release().unwrap();
-    parent_slot.reclaim(reissued.pend_id(), Fast).unwrap();
+    reserve_root(owner, supply, reissued.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",
     );
@@ -1731,19 +1760,21 @@ fn check_reserve_authority(
 #[inline(never)]
 fn check_pooled_pend(
     owner: &mut Custody<'_, '_>,
-    pooled: &'static DirectSlot<NestReserve>,
+    receiver: &'static HoldingSlot<NestReserve>,
+    supply: &'static PendPool<NestReserve>,
     start: u64,
 ) {
     let address = InternalAddress::new(start);
     let window = address.range(ByteLength::new(PAGE)).unwrap();
     let (holding, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(pooled, window.into(), Fast)
+        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(window.into(), holding, Fast)
         .unwrap();
     let sweep = revoker.revoke().unwrap();
+    let root = reserve_root(owner, supply, holding.pend_id());
     holding
         .with_borrow(Fast, |borrow| {
             assert_eq!(
@@ -1761,20 +1792,22 @@ fn check_pooled_pend(
             assert!(borrow.observe().unwrap().revoked);
             holding.release().unwrap();
             assert_eq!(
-                pooled.reclaim(sweep.pend_id(), Fast),
+                root.reclaim(Fast),
                 Err(pend::Error::References)
             );
         })
         .unwrap();
-    pooled.reclaim(sweep.pend_id(), Fast).unwrap();
+    root.reclaim(Fast).unwrap();
     let (next, _) = owner
         .reserve_issuer()
-        .issue_reserve(pooled, window.into(), Fast)
+        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
-    pooled.reclaim(next.pend_id(), Fast).unwrap();
+    reserve_root(owner, supply, next.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 }
 
 #[inline(never)]
@@ -1782,7 +1815,7 @@ fn check_cage_pooled_record(
     owner: &Custody<'_, '_>,
     pool: &'static RecordPool,
     group: GroupId,
-    parent_slot: &'static DirectSlot<NestReserve>,
+    receiver: &'static HoldingSlot<NestReserve>,
     supply: &'static PendPool<NestReserve>,
     start: u64,
 ) {
@@ -1792,7 +1825,7 @@ fn check_cage_pooled_record(
         .unwrap();
     let (parent, parent_revoker) = owner
         .reserve_issuer()
-        .issue_reserve(parent_slot, window.into(), Fast)
+        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
@@ -1841,8 +1874,8 @@ fn check_cage_pooled_record(
     ));
     assert_eq!(observer.result(receive), Ok(None));
     assert!(matches!(
-        supply.discover_child(&mut ChildCursor::default(), 64),
-        Ok(ChildDiscovery::End)
+        supply.discover_child(&mut RecordCursor::default(), 64),
+        Ok(RecordDiscovery::End)
     ));
     assert_eq!(pool.capacity().unwrap().free, 0);
     for reservation in reservations.into_iter().flatten() {
@@ -1863,7 +1896,7 @@ fn check_cage_pooled_record(
     assert_eq!(observer.result(receive), Ok(Some(handle)));
     assert_eq!(pool.capacity().unwrap().free + 2, slots);
     let recover = || {
-        let mut cursor = ChildCursor::default();
+        let mut cursor = RecordCursor::default();
         // One actual group: this bound covers every slot and the end.
         for _ in 0..slots + 2 {
             match supply.advance_child_reclamation(&mut cursor, 64, Fast)? {
@@ -1883,12 +1916,16 @@ fn check_cage_pooled_record(
     // Resume the original root sweep. The child has no record receipt;
     // its original pool and the Cage's held contribution keep it discoverable.
     parent_revoker.revoke().unwrap();
+    drop(parent_revoker);
     for expected in [
         nest::RevocationProgress::Pending,
         nest::RevocationProgress::Pending,
         nest::RevocationProgress::Settled,
     ] {
-        let sweep = parent_slot.resume_revocation().unwrap().unwrap();
+        let sweep = reserve_root(owner, supply, parent.pend_id())
+            .resume_revocation()
+            .unwrap()
+            .unwrap();
         assert_eq!(
             owner.nest().advance_revoke(owner.id(), &sweep, Fast),
             Ok(expected)
@@ -1896,7 +1933,7 @@ fn check_cage_pooled_record(
     }
     parent.release().unwrap();
     assert_eq!(
-        parent_slot.reclaim(parent.pend_id(), Fast),
+        reserve_root(owner, supply, parent.pend_id()).reclaim(Fast),
         Err(pend::Error::References)
     );
 
@@ -1909,7 +1946,9 @@ fn check_cage_pooled_record(
     assert_eq!(recover(), Ok(1));
     assert_eq!(recover(), Ok(0));
     assert_eq!(pool.capacity().unwrap().free + 1, slots);
-    parent_slot.reclaim(parent.pend_id(), Fast).unwrap();
+    reserve_root(owner, supply, parent.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(pool.capacity().unwrap().free, slots);
     observer.forget(receive).unwrap();
     cage.begin_close().unwrap();

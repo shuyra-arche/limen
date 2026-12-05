@@ -24,7 +24,7 @@ pub(crate) use branch::{
 };
 pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
-pub use holding::HoldingAccess;
+pub use holding::{HoldingAccess, HoldingSlot};
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
 pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
@@ -34,7 +34,9 @@ pub use record::{DirectSlot, Pend, RecordSlot};
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
-pub use supply::{ChildCursor, ChildDiscovery, ChildRecord, DerivationSupply, RetirementProgress};
+pub use supply::{
+    DerivationSupply, PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
+};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 

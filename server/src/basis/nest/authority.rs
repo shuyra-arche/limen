@@ -3,7 +3,10 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::pend::{Discovery, HoldingAccess, PreparedUse, Sweep},
+    basis::pend::{
+        Discovery, HoldingAccess, PendPool, PreparedUse, RecordCursor, RecordDiscovery, RootSupply,
+        Sweep,
+    },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
@@ -31,6 +34,19 @@ impl NestReserve {
             .issue_root(held, nest, receiver, Self { nest, window })
     }
 
+    pub(crate) fn publish_pooled(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        supply: RootSupply<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let nest = binding.id();
+        let origin = binding.owner().origin_held(held, nest)?;
+        supply
+            .issue(held, origin, Self { nest, window })
+            .map_err(Error::Pend)
+    }
+
     pub(crate) fn belongs_to(self, nest: NestId) -> bool {
         self.nest == nest
     }
@@ -55,6 +71,24 @@ pub enum RevocationProgress {
 }
 
 impl super::Nest {
+    /// Rediscover a pooled reservation root of this exact Nest publication.
+    /// This recovery operation does not require a current native Usage or
+    /// reopen the original distribution gate.
+    pub fn discover_reserve_root(
+        &self,
+        id: NestId,
+        supply: &'static PendPool<NestReserve>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<NestReserve>, Error> {
+        let origin = self
+            .state
+            .acquire(|state| state.record(id).map(|record| record.origin))??;
+        supply
+            .discover_root(origin, cursor, budget)
+            .map_err(Error::Pend)
+    }
+
     /// Hand an exact registered use to its original address owner, including
     /// an owner with only a Fixed Context and no translated worker.
     pub fn advance_revoke(

@@ -2048,7 +2048,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
         cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         cell::CellPermit,
-        pend::{self, DirectSlot, EdgeMaterial, Pend, PendPool},
+        pend::{self, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply},
     };
     use std::boxed::Box;
 
@@ -2154,14 +2154,14 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         Err(pend::Error::References)
     );
     second.release().unwrap();
-    let mut cursor = pend::ChildCursor::default();
-    let pend::ChildDiscovery::Found(discovered) = supply.discover_child(&mut cursor, 64).unwrap()
+    let mut cursor = pend::RecordCursor::default();
+    let pend::RecordDiscovery::Found(discovered) = supply.discover_child(&mut cursor, 64).unwrap()
     else {
         panic!("the pool retains the original child");
     };
     assert_eq!(discovered.pend_id(), second.pend_id());
     assert_eq!(
-        supply.advance_child_reclamation(&mut pend::ChildCursor::default(), 64, Fast),
+        supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
         Ok(pend::RetirementProgress::Reclaimed(second.pend_id()))
     );
     assert_eq!(discovered.reclaim(Fast), Err(pend::Error::Receiver));
@@ -2216,11 +2216,92 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     next.release().unwrap();
     root.reclaim(next.pend_id(), Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
+    // A receive position need not supply or retain a root record. It can
+    // receive another grant while the old exhausted root still exists.
+    let receiver = &*Box::leak(Box::new(HoldingSlot::new()));
+    let (first_root, first_revoker) = published
+        .issue_pooled_bind(RootSupply::new(supply, receiver), Fast)
+        .unwrap();
+    assert!(matches!(
+        published.issue_pooled_bind(RootSupply::new(supply, receiver), Fast),
+        Err(CageError::Pend(pend::Error::Installed))
+    ));
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
+    first_root.release().unwrap();
+    let (second_root, second_revoker) = published
+        .issue_pooled_bind(RootSupply::new(supply, receiver), Fast)
+        .unwrap();
+    assert_ne!(first_root.pend_id(), second_root.pend_id());
+    assert_eq!(first_root.release(), Err(pend::Error::Receiver));
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 2);
+    let mut cursor = pend::RecordCursor::default();
+    let pend::RecordDiscovery::Found(root_record) =
+        published.discover_root(supply, &mut cursor, 64).unwrap()
+    else {
+        panic!("the origin retains its pooled roots");
+    };
+    assert!(
+        root_record.pend_id() == first_root.pend_id()
+            || root_record.pend_id() == second_root.pend_id()
+    );
+    let other_object = Box::leak(Box::new(ObjectSlot::new()));
+    let other = home
+        .directory()
+        .publish_cage(Box::leak(Box::new(CageStorage::new())), other_object, Fast)
+        .unwrap();
+    assert!(matches!(
+        other.discover_root(supply, &mut pend::RecordCursor::default(), 64),
+        Ok(pend::RecordDiscovery::End)
+    ));
+    other.revoke(Fast).unwrap();
+    assert_eq!(other.advance(Fast), Ok(ObjectProgress::Detached));
+    let other_return = other_object.returned().unwrap().unwrap();
+    other_return.take().unwrap();
+    other_return.retire(Fast).unwrap();
+    second_root.release().unwrap();
+    drop(first_revoker);
+    drop(second_revoker);
+
     published.revoke(Fast).unwrap();
-    assert_eq!(published.advance(Fast), Ok(ObjectProgress::Detached));
+    let mut detached = false;
+    for _ in 0..32 {
+        match published.advance(Fast).unwrap() {
+            ObjectProgress::Pending => {}
+            ObjectProgress::Detached => {
+                detached = true;
+                break;
+            }
+            ObjectProgress::AwaitUse(_) => panic!("these roots have no uses"),
+        }
+    }
+    assert!(detached);
     let returned = object.returned().unwrap().unwrap();
     returned.take().unwrap();
+    assert_eq!(
+        returned.retire(Fast),
+        Err(CageError::Pend(pend::Error::References))
+    );
+    let mut cursor = pend::RecordCursor::default();
+    let mut roots = 0;
+    for _ in 0..64 {
+        match returned.discover_root(supply, &mut cursor, 64).unwrap() {
+            pend::RecordDiscovery::Found(record) => {
+                assert!(record.resume_revocation().unwrap().is_some());
+                record.reclaim(Fast).unwrap();
+                roots += 1;
+            }
+            pend::RecordDiscovery::More => {}
+            pend::RecordDiscovery::End => break,
+        }
+    }
+    assert_eq!(roots, 2);
+    assert_eq!(root_record.reclaim(Fast), Err(pend::Error::Receiver));
     returned.retire(Fast).unwrap();
+    assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
+    assert_eq!(
+        supply.advance_detached_reclamation(&mut pend::RecordCursor::default(), 64),
+        Ok(pend::RetirementProgress::End)
+    );
 
     records_pool.shut(record_group).unwrap();
     unsafe { records_pool.begin_return(record_group, Fast) }.unwrap();

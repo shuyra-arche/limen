@@ -220,6 +220,18 @@ impl Nest {
         Ok(())
     }
 
+    pub(super) fn origin_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: NestId,
+    ) -> Result<crate::basis::pend::RootRef, Error> {
+        Ok(held
+            .access(&self.state)
+            .ok_or(Error::Pend(crate::basis::pend::Error::Protection))?
+            .record(id)?
+            .origin)
+    }
+
     pub(super) fn issue_root<P: Copy + Send + Sync>(
         &self,
         held: &mut TurnAccess<'_>,
@@ -227,12 +239,9 @@ impl Nest {
         receiver: &'static DirectSlot<P>,
         permit: P,
     ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        let origin = held
-            .access(&self.state)
-            .expect("original Nest")
-            .record(id)?
-            .origin;
-        origin.issue(held, receiver, permit).map_err(Error::Pend)
+        self.origin_held(held, id)?
+            .issue(held, receiver, permit)
+            .map_err(Error::Pend)
     }
 
     /// Publish the logical address domain, its first management grant and

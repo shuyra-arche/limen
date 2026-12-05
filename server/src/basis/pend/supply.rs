@@ -6,9 +6,10 @@ use crate::metal::{
 };
 
 use super::{
-    BranchRevoker, Error, HoldingAccess, PendId, PendLocator, PendPool, PreparedPosition,
-    RecordSlot, Sweep,
+    BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
+    PreparedPosition, RecordSlot, RootRef, Sweep,
     branch::{self, Ancestry},
+    holding::HeldPend,
     location::lookup_error,
     record::Pend,
     reference::PendRef,
@@ -53,12 +54,51 @@ impl<Permit: Copy + Send + Sync> DerivationSupply<Permit> {
     }
 }
 
-/// A bounded pass through the actual shared supply, not a retained object.
-#[derive(Default)]
-pub struct ChildCursor(ManagedCursor);
+/// Independent supply and receive appointments for a root grant.
+/// Only the original domain issuer may publish through this appointment.
+pub struct RootSupply<Permit: 'static> {
+    records: &'static PendPool<Permit>,
+    receiver: &'static HoldingSlot<Permit>,
+}
 
-pub enum ChildDiscovery<Permit: 'static> {
-    Found(ChildRecord<Permit>),
+impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
+    pub const fn new(
+        records: &'static PendPool<Permit>,
+        receiver: &'static HoldingSlot<Permit>,
+    ) -> Self {
+        Self { records, receiver }
+    }
+
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.records.plan_publication(plan);
+        self.receiver.plan(plan);
+    }
+
+    pub(in crate::basis) fn issue(
+        self,
+        held: &mut TurnAccess<'_>,
+        origin: RootRef,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        origin.issue_with(held, |held| {
+            let receiver = self.receiver.prepare(held)?;
+            let (_, reference) =
+                self.records.publish_record(held, &permit, Ancestry::Origin(origin))?;
+            let original = reference.locator();
+            let holding = receiver.install(held, HeldPend(reference));
+            Ok((holding, (holding, BranchRevoker::issued(original))))
+        })
+    }
+}
+
+/// A bounded pass through one actual shared supply and selection.
+/// Restart with a fresh cursor when changing the supply or Origin.
+/// It retains no object or retirement obligation.
+#[derive(Default)]
+pub struct RecordCursor(ManagedCursor);
+
+pub enum RecordDiscovery<Permit: 'static> {
+    Found(PooledRecord<Permit>),
     More,
     End,
 }
@@ -71,12 +111,12 @@ pub enum RetirementProgress {
 }
 
 /// An exact weak recovery observation, not a new base owner or held grant.
-pub struct ChildRecord<Permit: 'static> {
+pub struct PooledRecord<Permit: 'static> {
     supply: &'static PendPool<Permit>,
     key: StableKey<'static>,
 }
 
-impl<Permit: Copy + Send + Sync> ChildRecord<Permit> {
+impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
     fn locator(&self) -> PendLocator {
         PendLocator::pooled(&self.supply.scope, self.key)
     }
@@ -134,22 +174,43 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     /// Each call examines at most the supplied bounded number of positions.
     pub fn discover_child(
         &'static self,
-        cursor: &mut ChildCursor,
+        cursor: &mut RecordCursor,
         budget: usize,
-    ) -> Result<ChildDiscovery<Permit>, Error> {
+    ) -> Result<RecordDiscovery<Permit>, Error> {
+        self.discover(cursor, budget, |ancestry, _| ancestry.parent().is_some())
+    }
+
+    /// Only an original publishing/return owner supplies this exact Origin.
+    /// Its old root remains discoverable after a settled revocation removes
+    /// the active root index entry, without granting distribution authority.
+    pub(in crate::basis) fn discover_root(
+        &'static self,
+        origin: RootRef,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<Permit>, Error> {
+        self.discover(cursor, budget, |ancestry, _| ancestry.origin() == Some(origin))
+    }
+
+    fn discover(
+        &'static self,
+        cursor: &mut RecordCursor,
+        budget: usize,
+        mut select: impl FnMut(&Ancestry, StablePhase) -> bool,
+    ) -> Result<RecordDiscovery<Permit>, Error> {
         let discovered = self
             .records
-            .discover_managed(&mut cursor.0, budget, |record, _| {
+            .discover_managed(&mut cursor.0, budget, |record, phase| {
                 record.node.locator.belongs_to(&self.scope)
-                    && record.node.ancestry.parent().is_some()
+                    && select(&record.node.ancestry, phase)
             })
             .map_err(lookup_error)?;
         Ok(match discovered {
             ManagedDiscovery::Found(key) => {
-                ChildDiscovery::Found(ChildRecord { supply: self, key })
+                RecordDiscovery::Found(PooledRecord { supply: self, key })
             }
-            ManagedDiscovery::More => ChildDiscovery::More,
-            ManagedDiscovery::End => ChildDiscovery::End,
+            ManagedDiscovery::More => RecordDiscovery::More,
+            ManagedDiscovery::End => RecordDiscovery::End,
         })
     }
 
@@ -159,14 +220,14 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     /// The cursor advances past blocked candidates so another pass can retry.
     pub fn advance_child_reclamation(
         &'static self,
-        cursor: &mut ChildCursor,
+        cursor: &mut RecordCursor,
         budget: usize,
         mode: TurnMode,
     ) -> Result<RetirementProgress, Error> {
         let child = match self.discover_child(cursor, budget)? {
-            ChildDiscovery::Found(child) => child,
-            ChildDiscovery::More => return Ok(RetirementProgress::More),
-            ChildDiscovery::End => return Ok(RetirementProgress::End),
+            RecordDiscovery::Found(child) => child,
+            RecordDiscovery::More => return Ok(RetirementProgress::More),
+            RecordDiscovery::End => return Ok(RetirementProgress::End),
         };
         let phase = self
             .records
@@ -182,6 +243,27 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         }
         let id = child.pend_id();
         child.reclaim(mode)?;
+        Ok(RetirementProgress::Reclaimed(id))
+    }
+
+    /// Recover a previously accepted typed return even if its original
+    /// issuer or discovery receipt no longer exists. Detachment already
+    /// settled the domain relationship; this pass cannot close a live grant.
+    pub fn advance_detached_reclamation(
+        &'static self,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RetirementProgress, Error> {
+        let record = match self.discover(cursor, budget, |_, phase| {
+            phase == StablePhase::Detached
+        })? {
+            RecordDiscovery::Found(record) => record,
+            RecordDiscovery::More => return Ok(RetirementProgress::More),
+            RecordDiscovery::End => return Ok(RetirementProgress::End),
+        };
+        let id = record.pend_id();
+        let original = self.records.take_managed(record.key).map_err(lookup_error)?;
+        drop(original);
         Ok(RetirementProgress::Reclaimed(id))
     }
 

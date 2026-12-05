@@ -1,10 +1,10 @@
 //! Linear installed holdings and their exact receive positions.
 
-use core::ptr;
+use core::{marker::PhantomData, ptr};
 
 use crate::metal::{
     identity::treaty::Generation,
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::branch::UseTarget;
@@ -146,6 +146,98 @@ pub(in crate::basis) trait HoldingOwner: Sync {
         generation: Generation,
         holding: HeldPend,
     );
+}
+
+/// An independent typed receive position. It owns only a holding, not
+/// a record, its allocation, or a retirement receipt.
+pub struct HoldingSlot<Permit> {
+    state: TurnLock<HoldingPosition>,
+    permit: PhantomData<fn() -> Permit>,
+}
+
+impl<Permit: 'static> HoldingSlot<Permit> {
+    pub const fn new() -> Self {
+        Self {
+            state: TurnLock::new(HoldingPosition::EMPTY),
+            permit: PhantomData,
+        }
+    }
+
+    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(&self.state);
+    }
+
+    pub(super) fn prepare(&'static self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
+        PositionRef::new(self, None, 0).prepare(held)
+    }
+
+    fn position<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+    ) -> Result<&'a mut HoldingPosition, Error> {
+        if epoch.is_some() || index != 0 {
+            return Err(Error::Receiver);
+        }
+        held.access(&self.state).ok_or(Error::Protection)
+    }
+}
+
+impl<Permit: 'static> Default for HoldingSlot<Permit> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
+    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        HoldingSlot::plan(self, plan);
+    }
+
+    fn check_distribution(
+        &'static self,
+        _held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<(), Error> {
+        if epoch.is_some() {
+            return Err(Error::Receiver);
+        }
+        Ok(())
+    }
+
+    fn inspect<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+    ) -> Result<&'a HoldingPosition, Error> {
+        self.position(held, epoch, index).map(|position| &*position)
+    }
+
+    fn withdraw(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+    ) -> Result<HeldPend, Error> {
+        self.position(held, epoch, index)?.withdraw(generation)
+    }
+
+    fn accept(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+        holding: HeldPend,
+    ) {
+        assert!(holding.0.locator().has_permit::<Permit>());
+        self.position(held, epoch, index)
+            .expect("protected direct holding")
+            .accept(generation, holding);
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cell::table::CellPage,
         nest::{ContextRef, Error, NestReserve, Qualification},
-        pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
+        pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, RootSupply},
     },
     metal::{
         memory::mmu::internal::Usage,
@@ -65,6 +65,25 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         plan.acquire(mode, |held| {
             self.check(held)?;
             NestReserve::publish(self.binding, held, receiver, window)
+        })?
+    }
+
+    /// Issue directly from the actual shared Pend pool to an independent
+    /// holding position. Both are admitted with the original Nest Origin.
+    pub fn issue_pooled_reserve(
+        &self,
+        supply: RootSupply<NestReserve>,
+        window: NestRange,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        self.plan_reserve_issuer(&mut plan)?;
+        self.binding.owner().plan_origin(&mut plan)?;
+        supply.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            self.check(held)?;
+            NestReserve::publish_pooled(self.binding, held, supply, window)
         })?
     }
 
