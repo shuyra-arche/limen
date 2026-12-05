@@ -76,7 +76,7 @@ impl<const M: usize, const R: usize> Storage<M, R> {
     pub const fn new() -> Self {
         Self {
             messages: [None; M],
-            routes: [None; R],
+            routes: [const { None }; R],
         }
     }
 }
