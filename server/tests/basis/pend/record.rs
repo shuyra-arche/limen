@@ -43,3 +43,13 @@ fn identity_and_locator_retain_their_compact_layout() {
     );
     assert_eq!(size_of::<Option<PendLocator>>(), size_of::<PendLocator>());
 }
+
+#[test]
+fn shared_supply_and_weak_location_are_send_and_sync() {
+    fn check<T: Send + Sync>() {}
+
+    check::<PendLocator>();
+    check::<PendPool<u8>>();
+    check::<DirectSlot<u8>>();
+    check::<RecordSlot<u8>>();
+}

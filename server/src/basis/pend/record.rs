@@ -99,7 +99,11 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> ResidentStorage
         RecordStorage::edge_pool(self)
     }
 
-    fn plan(&'static self, _sequence: NonZeroU64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    fn plan(
+        &'static self,
+        _sequence: NonZeroU64,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
         RecordStorage::plan(self, plan);
         Ok(())
     }
@@ -461,7 +465,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     }
 
     pub(super) fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>> {
-        self.pool.map(|pool| pool.scope.edges).or(self.edges)
+        self.pool.map(|pool| pool.scope.edge_pool()).or(self.edges)
     }
 
     pub(super) fn supplies(
@@ -706,7 +710,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     {
         let pool = self.pool.expect("original typed supply").records;
         let pending = self.state.acquire(|slot| match &slot.ledger {
-            Ledger::Returning(record) if record.get().node.locator.sequence() == sequence => Ok(None),
+            Ledger::Returning(record) if record.get().node.locator.sequence() == sequence => {
+                Ok(None)
+            }
             Ledger::Pooled(Some(owner)) if owner.get().node.locator.sequence() == sequence => {
                 let record = owner.get();
                 Ok(Some((

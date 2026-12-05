@@ -41,7 +41,26 @@ impl<Permit: Copy + Send + Sync + 'static> PendPool<Permit> {
 /// an instance directory: no record or per-instance forwarding state lives here.
 pub(super) struct PoolScope {
     records: &'static dyn PoolLookup,
-    pub(super) edges: &'static Pool<'static, EdgeMaterial>,
+    edges: &'static dyn EdgeSupply,
+}
+
+impl PoolScope {
+    pub(super) fn edge_pool(&self) -> &'static Pool<'static, EdgeMaterial> {
+        self.edges.pool()
+    }
+}
+
+// A weak branch location must stop at the actual supply interface.
+// Following the concrete edge pool's type would recursively expand
+// EdgeMaterial -> PendLocator -> PoolScope -> EdgeMaterial.
+trait EdgeSupply: Sync {
+    fn pool(&'static self) -> &'static Pool<'static, EdgeMaterial>;
+}
+
+impl EdgeSupply for Pool<'static, EdgeMaterial> {
+    fn pool(&'static self) -> &'static Pool<'static, EdgeMaterial> {
+        self
+    }
 }
 
 trait PoolLookup: Sync {
@@ -261,7 +280,10 @@ impl PendLocator {
 
     /// The pooled plan receives immutable ancestry from the same checked
     /// directory lookup that establishes the actual Node's reserved pin.
-    pub(super) fn plan_ancestry(self, plan: &mut TurnPlan<'_, '_>) -> Result<AncestryLocator, Error> {
+    pub(super) fn plan_ancestry(
+        self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<AncestryLocator, Error> {
         if let Some(location) = self.pooled_location() {
             location
                 .scope
@@ -276,9 +298,11 @@ impl PendLocator {
 
     pub(super) fn edge_pool(self) -> Option<&'static Pool<'static, EdgeMaterial>> {
         if let Some(location) = self.pooled_location() {
-            Some(location.scope.edges)
+            Some(location.scope.edge_pool())
         } else {
-            self.resident_storage().expect("resident source").edge_pool()
+            self.resident_storage()
+                .expect("resident source")
+                .edge_pool()
         }
     }
 
@@ -356,7 +380,9 @@ impl PendLocator {
         let actual = if let Some(location) = self.pooled_location() {
             location.scope.records.permit_type()
         } else {
-            self.resident_storage().expect("resident source").permit_type()
+            self.resident_storage()
+                .expect("resident source")
+                .permit_type()
         };
         actual == TypeId::of::<Permit>()
     }

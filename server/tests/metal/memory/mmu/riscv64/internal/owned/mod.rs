@@ -1222,9 +1222,8 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
-    let pend_supply = unsafe {
-        (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool))
-    };
+    let pend_supply =
+        unsafe { (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool)) };
     let pooled_child =
         unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_supply)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
