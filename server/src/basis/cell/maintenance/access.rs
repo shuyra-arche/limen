@@ -164,7 +164,7 @@ fn check_authority(
     let original = CellOrigin::original(source, cell.id())?;
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
-        || permit.cell != cell.id()
+        || permit.cell.id() != cell.id()
         || !permit.range.covers(spec.range)
         || !permit.rights.covers(rights)
     {

@@ -90,6 +90,39 @@ impl OrdinaryAccesses {
         Ok(access)
     }
 
+    /// Preflight the exact access for a direct, exclusive acceptance.
+    /// No separate preparation is published in this combined operation.
+    pub(in crate::basis::cell) fn direct_position(&self, cell: CellId) -> Result<AccessId, Error> {
+        if !matches!(self.usage, Usage::NonExclusive { retained: 0 }) {
+            return Err(Error::Occupied);
+        }
+        let key = self.entries.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
+        })?;
+        Ok(AccessId(Key::new(cell, key.slot(), key.generation())))
+    }
+
+    /// All participants, including the persistent authorization edges, were
+    /// preflighted under the same Turn before the first publication.
+    pub(in crate::basis::cell) fn publish_direct(
+        &mut self,
+        id: AccessId,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+    ) -> CellAccess {
+        assert_eq!(self.direct_position(id.0.scope()), Ok(id));
+        let reservation = self.entries.reserve().expect("preflighted direct access");
+        let (record, access) =
+            AccessRecord::prepare(id, range, rights, AccessState::Accepted(consumer));
+        self.entries
+            .publish(reservation, record)
+            .expect("original direct access");
+        self.usage = Usage::Exclusive;
+        access
+    }
+
     pub(in crate::basis::cell) fn cancel(
         &mut self,
         access: &CellAccess,

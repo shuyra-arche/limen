@@ -134,7 +134,14 @@ pub enum Error {
     Access,
     Shut,
     Pend(pend::Error),
+    Cage(super::cage::Error),
     Acquire(TurnAcquireError),
+}
+
+impl From<super::cage::Error> for Error {
+    fn from(error: super::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<pend::Error> for Error {

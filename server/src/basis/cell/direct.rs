@@ -1,8 +1,8 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use super::{
-    AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, AccessRequest,
-    ByteRange, CellOrigin, CellSlot, Error, OrdinaryMaterial, PhysicalRange, Rights, TurnLock,
-    TurnMode, TurnWorkspace, pend, ptr,
+    AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessRequest, Admission, ByteRange,
+    CellPermit, CellSlot, Error, OrdinaryMaterial, PhysicalRange, Rights, TurnLock, TurnMode,
+    TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
     BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget,
@@ -30,7 +30,7 @@ pub struct Permit(usize);
 struct Pending {
     access: AcceptedAccess,
     registration: Registration,
-    source: &'static CellOrigin,
+    physical: Registration,
     range: ByteRange,
     extent: PhysicalRange,
     rights: Rights,
@@ -44,7 +44,7 @@ enum Request {
 }
 enum Step {
     Finished(Outcome),
-    Pending(&'static CellSlot, &'static CellOrigin, Registration),
+    Pending(&'static CellSlot, Registration, Registration),
 }
 
 struct State {
@@ -89,31 +89,38 @@ impl ByteRequest {
         })?
     }
 
+    /// Jointly accept the exact physical authorization and the original
+    /// consumer control. A direct byte operation needs no independently
+    /// published preparation; both durable registrations precede its effect.
     pub fn submit(
         &'static self,
-        preparation: &'static AccessPreparation,
-        id: AccessId,
+        physical: HoldingAccess<CellPermit>,
+        range: ByteRange,
         authority: HoldingAccess<Permit>,
         op: Operation,
         mode: TurnMode,
-    ) -> Result<(), Error> {
-        let input = preparation.discover(id)?;
-        let region = input.region();
+    ) -> Result<AccessId, Error> {
         let required = match op {
             Operation::Read => Rights::READ,
             Operation::Write(_) => Rights::WRITE,
         };
-        if region.bytes.length() != ByteLength::new(1)
-            || !input.rights().covers(required)
-            || !Rights::READ_WRITE.covers(input.rights())
-        {
+        if range.length() != ByteLength::new(1) {
             return Err(Error::Access);
         }
-        let mut ws = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let request = AccessRequest::for_direct_bytes(self, required);
+        let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
+        let mut plan = discovery.plan();
+        physical.plan(&mut plan)?;
+        let cell = plan.acquire(mode, |held| {
+            physical.resolve(held).map(|permit| permit.cell)
+        })??;
+
+        let mut ws = TurnWorkspace::<{ 2 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
-        input.plan(&mut plan);
-        plan.insert(&self.0).expect("byte request");
+        physical.plan(&mut plan)?;
         authority.plan(&mut plan)?;
+        cell.slot().plan(&mut plan);
+        plan.insert(&self.0).expect("byte request");
         plan.acquire(mode, |held| {
             let state = held.access(&self.0).expect("byte request");
             if state.shut {
@@ -122,35 +129,71 @@ impl ByteRequest {
             if !matches!(state.request, Request::Empty) {
                 return Err(Error::Occupied);
             }
-            let permit = authority.resolve(held)?;
-            if permit.0 != ptr::from_ref(self).addr() {
+            let control = authority.resolve(held)?;
+            if control.0 != ptr::from_ref(self).addr() {
                 return Err(Error::Scope);
             }
-            let state = held.access(&input.slot().0).expect("Cell");
-            let record = state.ordinary()?.record()?;
-            let OrdinaryMaterial::Retained(storage) = &record.storage else {
-                return Err(Error::Access);
+            let permit = physical.resolve(held)?;
+            if permit.cell.id() != cell.id() || !permit.range.covers(range) {
+                return Err(Error::Scope);
+            }
+            let ceiling = AccessRequest {
+                rights: permit.rights,
+                audience: permit.audience,
             };
-            if !storage
-                .bytes_in(region.bytes)
-                .is_some_and(|bytes| bytes.is_bare_range(input.physical()))
-            {
-                return Err(Error::Scope);
-            }
+            ceiling.narrow(request)?;
+            let audience = request.audience.expect("direct byte audience");
+            cell.check_open(held)?;
+            let extent = cell
+                .physical()
+                .start()
+                .advance(ByteLength::new(range.start().get()))
+                .and_then(|start| start.range(range.length()))
+                .ok_or(Error::Scope)?;
+            let id = {
+                let mut locked = cell.slot().locked(held);
+                let slot = cell.state(&mut locked)?.ordinary_mut()?;
+                let record = slot.record()?;
+                if record.admission != Admission::Open {
+                    return Err(Error::Shut);
+                }
+                let OrdinaryMaterial::Retained(storage) = &record.storage else {
+                    return Err(Error::Access);
+                };
+                if !storage
+                    .bytes_in(range)
+                    .is_some_and(|bytes| bytes.is_bare_range(extent))
+                {
+                    return Err(Error::Scope);
+                }
+                slot.accesses.direct_position(cell.id())?
+            };
             let target = Self::target(id);
-            let use_edge = authority.prepare_use(held, target.0)?;
-            let access = input.accept_direct(held, target, self)?;
-            let registration = use_edge.publish(held);
+            let control_use = authority.prepare_use(held, target.0)?;
+            let physical_use = physical.prepare_use(held, target.0)?;
+
+            let access = {
+                let mut locked = cell.slot().locked(held);
+                cell.state(&mut locked)
+                    .expect("preflighted Cell")
+                    .ordinary_mut()
+                    .expect("preflighted ordinary Cell")
+                    .accesses
+                    .publish_direct(id, range, required, target)
+            };
+            let access = AcceptedAccess::direct(cell.slot(), access, audience);
+            let registration = control_use.publish(held);
+            let physical = physical_use.publish(held);
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                source: input.source(),
-                range: region.bytes,
-                extent: input.physical(),
-                rights: input.rights(),
+                physical,
+                range,
+                extent,
+                rights: required,
                 operation: Some(op),
             });
-            Ok(())
+            Ok(id)
         })?
     }
 
@@ -175,20 +218,22 @@ impl ByteRequest {
         let info = self.0.acquire(|s| match &s.request {
             Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
             Request::Pending(p) if p.access.id() == id => {
-                Ok(Step::Pending(p.access.slot(), p.source, p.registration))
+                Ok(Step::Pending(p.access.slot(), p.physical, p.registration))
             }
             _ => Err(Error::Scope),
         })??;
-        let (slot, source, registration) = match info {
-            Step::Pending(slot, source, edge) => (slot, source, edge),
+        let (slot, physical, registration) = match info {
+            Step::Pending(slot, physical, edge) => (slot, physical, edge),
             Step::Finished(result) => return Ok(result),
         };
-        let mut ws = TurnWorkspace::<{ 3 + CHAIN_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 2 + 2 * CHAIN_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.0).expect("consumer");
         slot.plan(&mut plan);
-        plan.insert(&source.0).expect("physical issuer");
-        if let Err(error) = registration.plan_admission(&mut plan) {
+        if let Err(error) = registration
+            .plan_admission(&mut plan)
+            .and_then(|()| physical.plan_admission(&mut plan))
+        {
             return self.0.acquire(|state| match state.request {
                 Request::Done(current, result) if current == id => Ok(result),
                 _ => Err(Error::Pend(error)),
@@ -197,7 +242,10 @@ impl ByteRequest {
         plan.acquire(mode, |held| {
             match &held.access(&self.0).expect("consumer").request {
                 Request::Done(current, result) if *current == id => return Ok(*result),
-                Request::Pending(p) if p.access.id() == id && p.registration == registration => {}
+                Request::Pending(p)
+                    if p.access.id() == id
+                        && p.registration == registration
+                        && p.physical == physical => {}
                 _ => return Err(Error::Scope),
             }
             let live = match registration.check_admission(held) {
@@ -205,12 +253,11 @@ impl ByteRequest {
                 Err(pend::Error::Revoked) => false,
                 Err(e) => return Err(Error::Pend(e)),
             };
-            let source_open = !CellOrigin::original(
-                held.access(&source.0).expect("physical issuer"),
-                id.0.scope(),
-            )?
-            .holding
-            .is_shut();
+            let source_open = match physical.check_admission(held) {
+                Ok(()) => true,
+                Err(pend::Error::Revoked) => false,
+                Err(e) => return Err(Error::Pend(e)),
+            };
             let (s, mut cell) = slot.together(held, &self.0);
             let Request::Pending(p) = &s.request else {
                 return Err(Error::Scope);
@@ -240,6 +287,9 @@ impl ByteRequest {
             registration
                 .unregister(held)
                 .expect("validated original registration");
+            physical
+                .unregister(held)
+                .expect("validated physical registration");
             Ok(result)
         })?
     }
@@ -251,7 +301,9 @@ impl ByteRequest {
             pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
             pend::Discovery::Use(edge) => {
                 let id = self.0.acquire(|state| match &state.request {
-                    Request::Pending(p) if p.registration == edge => Some(p.access.id()),
+                    Request::Pending(p) if p.registration == edge || p.physical == edge => {
+                        Some(p.access.id())
+                    }
                     _ => None,
                 })?;
                 if let Some(id) = id {

@@ -1,9 +1,13 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
-    Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error, Handle, InitializedCell,
+    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
+    Handle, InitializedCell,
     LeafAuthorization, MappedStorage, Rights, TurnMode, TurnWorkspace,
 };
-use crate::basis::cage::{self, Directory, ObjectSlot, Published};
+use crate::basis::{
+    cage::{self, Directory, ObjectSlot, Published},
+    pend::{BranchRevoker, DirectSlot, HoldingAccess},
+};
 
 /// An unpublished ordinary Cell or the exact Cell returned by its original Cage.
 /// The allocation stays in the original physical slot throughout the transfer.
@@ -115,5 +119,48 @@ impl PrivateCell {
             .map_err(cage::Error::from)
             .and_then(core::convert::identity)
             .map_err(|error| (original.expect("unpublished Cell"), error))
+    }
+}
+
+impl Published<PrivateCell> {
+    /// Issue a shared access constraint from the exact resident Cell.
+    /// The immutable range and audience are part of the Pend, not a new
+    /// copyable grant source. The original Cell remains in this Cage.
+    pub fn issue_access(
+        &self,
+        receiver: &'static DirectSlot<CellPermit>,
+        range: ByteRange,
+        request: AccessRequest,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
+        let mut discovery = TurnWorkspace::<1>::new();
+        let mut plan = discovery.plan();
+        self.plan_custody(&mut plan);
+        let cell = plan.acquire(mode, |held| {
+            Ok::<_, Error>(self.resident(held)?.cell.reference())
+        })??;
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        self.plan_custody(&mut plan);
+        self.origin().plan(&mut plan);
+        cell.slot().plan(&mut plan);
+        receiver.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            let original = self.resident(held)?;
+            if original.cell.id() != cell.id()
+                || !original.permit.range.covers(range)
+                || !original.permit.rights.covers(request.rights)
+            {
+                return Err(Error::Scope);
+            }
+            let permit = CellPermit {
+                cell,
+                range,
+                rights: request.rights,
+                audience: request.audience,
+            };
+            cell.check_open(held)?;
+            Ok(self.origin().issue(held, receiver, permit)?)
+        })?
     }
 }

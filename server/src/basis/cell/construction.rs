@@ -145,9 +145,10 @@ impl InitializedCell {
             maintenance,
         );
         let permit = CellPermit {
-            cell: cell.id(),
+            cell: cell.reference(),
             range: full_range(cell.physical()),
             rights,
+            audience: None,
         };
         (cell, permit)
     }

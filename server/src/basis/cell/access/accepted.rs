@@ -96,9 +96,6 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
-    pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
-        self.source
-    }
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
@@ -144,7 +141,7 @@ impl PreparedAccess {
         let original = CellOrigin::original(source, cell_id)?;
         let permit = original.holding.resolve()?;
         if !ptr::eq(original.cell.slot(), self.slot)
-            || permit.cell != cell_id
+            || permit.cell.id() != cell_id
             || !permit.range.covers(self.range)
             || !permit.rights.covers(self.rights)
         {
@@ -243,6 +240,19 @@ pub(crate) struct AcceptedAccess {
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis::cell) fn direct(
+        slot: &'static CellSlot,
+        access: CellAccess,
+        audience: Audience,
+    ) -> Self {
+        Self {
+            slot,
+            access,
+            audience,
+            target: audience,
+        }
+    }
+
     pub(crate) fn audiences(&self) -> [Audience; 2] {
         [self.audience, self.target]
     }

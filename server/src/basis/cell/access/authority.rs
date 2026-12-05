@@ -1,6 +1,6 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, Error,
+    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, CellRef, Error,
     TurnMode, TurnWorkspace,
 };
 
@@ -27,9 +27,10 @@ impl Rights {
 /// The ordinary physical access ceiling covers this exact instance and range.
 #[derive(Clone, Copy)]
 pub struct CellPermit {
-    pub(in crate::basis::cell) cell: CellId,
+    pub(in crate::basis::cell) cell: CellRef,
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
+    pub(in crate::basis::cell) audience: Option<super::super::Audience>,
 }
 
 /// A delegatable ceiling on one original ordinary Cell. A recipient can prepare
@@ -84,7 +85,7 @@ impl CellOrigin {
             let (source, mut locked) = cell.slot().together(held, &self.0);
             let original = Self::original(source, id)?;
             let permit = original.holding.resolve()?;
-            if permit.cell != id
+            if permit.cell.id() != id
                 || !permit.range.covers(range)
                 || !permit.rights.covers(request.rights)
             {
