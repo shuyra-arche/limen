@@ -16,7 +16,7 @@ pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::Registration;
 pub(crate) use branch::UseTarget;
 pub(super) use branch::derive;
-pub use branch::{BranchRevoker, Sweep};
+pub use branch::{BranchRevoker, ChildEdge, Sweep};
 pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
 pub(crate) use branch::{ShutBranch, ShutObservation};
 pub use branch::{ShutPermit, SweepProgress};

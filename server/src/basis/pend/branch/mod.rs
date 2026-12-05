@@ -3,7 +3,8 @@
 use core::num::NonZeroUsize;
 
 mod index;
-use index::Index;
+pub use index::ChildEdge;
+use index::{Children, Index};
 mod revocation;
 pub(crate) use revocation::Discovery;
 pub(crate) use revocation::PreparedUse;
@@ -50,6 +51,9 @@ impl Parent {
         held: &mut TurnAccess<'_>,
         target: PendLocator,
     ) -> Result<(), Error> {
+        if self.indexed {
+            self.branch.check_child_supply(held, 0)?;
+        }
         let parent = self.branch.get(held)?;
         if parent.retained_children == 0
             || parent.children.contains(self.ordinal, target) != self.indexed
@@ -61,10 +65,16 @@ impl Parent {
 
     pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
         let parent = self.branch.get(held).expect("checked parent");
-        if self.indexed {
-            assert!(parent.children.remove_exact(self.ordinal, target));
-        }
+        let removed = self.indexed.then(|| {
+            parent
+                .children
+                .remove_exact(self.ordinal, target)
+                .expect("checked original child edge")
+        });
         parent.retained_children -= 1;
+        if let Some(removed) = removed {
+            removed.release(held);
+        }
     }
 }
 
@@ -79,8 +89,10 @@ pub(super) struct Node {
     holdings: Option<NonZeroUsize>,
     admission: Admission,
     pub(super) ancestry: Ancestry,
-    retained_children: usize,
-    children: Index<PendLocator, CHILDREN>,
+    // A parent cannot acquire new children after detaching a shut edge.
+    // Live plus detached children therefore never exceed CHILDREN.
+    retained_children: u8,
+    children: Children,
     uses: Index<UseTarget, 4>,
     schedule: revocation::Schedule,
 }
@@ -91,7 +103,7 @@ impl Node {
         admission: Admission::Open,
         ancestry: Ancestry::Private,
         retained_children: 0,
-        children: Index::new(),
+        children: Children::new(false),
         uses: Index::new(),
         schedule: revocation::Schedule::NEW,
     };
@@ -116,9 +128,10 @@ impl Node {
         Ok(())
     }
 
-    pub(super) fn with_parent(parent: Option<Parent>) -> Self {
+    pub(super) fn with_parent(parent: Option<Parent>, supplied_children: bool) -> Self {
         Self {
             ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
+            children: Children::new(supplied_children),
             ..Self::OPEN
         }
     }
@@ -261,15 +274,33 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     if usize::from(parent.depth) == MAX_DEPTH {
         return Err(Error::Capacity);
     }
+    let pool = parent.storage.child_pool();
+    // A supplied tree inherits the actual edge source at derivation.
+    let same_supply = match (pool, storage.child_pool()) {
+        (None, None) => true,
+        (Some(parent), Some(child)) => core::ptr::eq(parent, child),
+        _ => false,
+    };
+    if !same_supply {
+        return Err(Error::Protection);
+    }
     let index = parent.get(held)?.children.prepare()?;
+    parent.check_child_supply(held, 1)?;
     let parent_edge = Parent {
         branch: parent,
         ordinal: index.ordinal,
         indexed: true,
     };
     let child = storage.publish_record(held, narrowed, Some(parent_edge))?;
+    // The child record is published only after checking the actual edge
+    // supply. Its typed record pool cannot consume a ChildEdge slot.
+    let material = pool.map(|pool| {
+        pool.occupy_value_held(held, ChildEdge::new(&index, child))
+            .ok()
+            .expect("checked child supply in the same Turn")
+    });
     let original = parent.get(held).expect("checked parent");
-    original.children.insert(index, child);
+    original.children.insert(index, child, material);
     original.retained_children += 1;
     Ok((
         receiver.install(held, HeldPend(child)),

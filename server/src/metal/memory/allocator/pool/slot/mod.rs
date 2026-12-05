@@ -331,6 +331,26 @@ impl<'pool, 'storage, T> Prepared<'pool, 'storage, T> {
 }
 
 impl<'storage, T> Pool<'storage, T> {
+    /// Acquire a value for a caller's already protected linear collection.
+    /// The caller must install the returned token before leaving this Turn.
+    pub(crate) fn occupy_value_held<'pool>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        value: T,
+    ) -> Result<Occupied<'pool, 'storage, T>, (T, Error)> {
+        let Some(directory) = held.access(&self.state) else {
+            return Err((value, SourceError::Protection.into()));
+        };
+        let mut reservation = None;
+        if let Err(error) = self.reserve_to(directory, &mut reservation) {
+            return Err((value, error));
+        }
+        Ok(reservation
+            .expect("original reservation")
+            .initialize(value)
+            .occupy())
+    }
+
     /// Initialize and publish a value in one joint Turn. No preparation escapes
     /// this operation; the final occupied owner is installed before returning.
     /// Missing protection, an occupied receiver, or exhausted supply returns

@@ -297,16 +297,18 @@ impl Sweep {
         let mut target = root;
         let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
         for _ in 0..MAX_DEPTH {
-            let mut work = TurnWorkspace::<3>::new();
+            let mut work = TurnWorkspace::<4>::new();
             let mut plan = work.plan();
             root.plan(&mut plan);
             if let Some((parent, _)) = via {
                 parent.plan(&mut plan);
+                parent.plan_children(&mut plan);
             }
             target.plan(&mut plan);
             let candidate = plan.acquire(mode, |held| {
                 root.get(held)?;
                 if let Some((parent, edge)) = via {
+                    parent.check_child_supply(held, 0)?;
                     let original = match parent.get(held) {
                         Ok(original) => original,
                         Err(Error::Receiver) => return Ok(None),
@@ -333,7 +335,11 @@ impl Sweep {
                     }
                     original_parent.indexed = false;
                     let original = parent.get(held).expect("protected parent edge");
-                    assert!(original.children.remove_exact(edge.ordinal, target));
+                    original
+                        .children
+                        .remove_exact(edge.ordinal, target)
+                        .expect("checked original child edge")
+                        .release(held);
                 }
                 Ok(Some(candidate))
             })??;

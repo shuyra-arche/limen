@@ -1265,3 +1265,93 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
     next_receipt.unwrap().acknowledge(&pool).unwrap();
     assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
 }
+
+#[test]
+fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
+    use crate::basis::{
+        cage::{CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        pend::{self, ChildEdge, DirectSlot, SweepProgress},
+    };
+    use std::boxed::Box;
+
+    let ([mut material, _], _) = supply();
+    let directory = Box::leak(Box::new([GroupSlot::<ChildEdge>::EMPTY]));
+    let page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let pool = &*Box::leak(Box::new(Pool::new(directory).unwrap()));
+    let mut receipt = None;
+    let group = unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }
+        .unwrap();
+    let capacity = pool.capacity().unwrap().free;
+    assert!(capacity > 1);
+    let mut reservations = Vec::new();
+    for _ in 0..capacity - 1 {
+        let mut reserved = None;
+        pool.reserve(&mut reserved).unwrap();
+        reservations.push(reserved.unwrap());
+    }
+
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let object = Box::leak(Box::new(ObjectSlot::new()));
+    let subject = home
+        .directory()
+        .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
+        .unwrap();
+    let cage = subject.reference().unwrap();
+    let left = Box::leak(Box::new(DirectSlot::with_children(pool)));
+    let right = Box::leak(Box::new(DirectSlot::with_children(pool)));
+    let child = Box::leak(Box::new(DirectSlot::with_children(pool)));
+    let other = Box::leak(Box::new(DirectSlot::with_children(pool)));
+    let (first, _) = subject.issue_bind(left, Fast).unwrap();
+    let (second, revoker) = subject.issue_bind(right, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 1);
+
+    let (derived, _) = cage.derive_bind(first, child, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    assert!(matches!(
+        cage.derive_bind(second, other, Fast),
+        Err(CageError::Pend(pend::Error::Pool(Error::Full)))
+    ));
+    let original = derived.pend_id();
+    derived.release().unwrap();
+    child.reclaim(original, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 1);
+
+    let (derived, _) = cage.derive_bind(second, other, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    let sweep = revoker.revoke().unwrap();
+    let mut settled = false;
+    for _ in 0..8 {
+        if sweep.advance(Fast).unwrap() == SweepProgress::Settled {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+    // Sweep returns the edge independently of the child's old holding.
+    assert_eq!(pool.capacity().unwrap().free, 1);
+    assert_eq!(
+        right.reclaim(second.pend_id(), Fast),
+        Err(pend::Error::Installed)
+    );
+    derived.release().unwrap();
+    other.reclaim(derived.pend_id(), Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 1);
+
+    first.release().unwrap();
+    left.reclaim(first.pend_id(), Fast).unwrap();
+    second.release().unwrap();
+    right.reclaim(second.pend_id(), Fast).unwrap();
+    subject.revoke(Fast).unwrap();
+    assert!(matches!(subject.advance(Fast), Ok(ObjectProgress::Detached)));
+    let returned = object.returned().unwrap().unwrap();
+    let _owner = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    for reservation in reservations {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(pool.capacity().unwrap().free, capacity);
+    pool.shut(group).unwrap();
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    pool.finish_return(group, Fast).unwrap();
+    receipt.unwrap().acknowledge(pool).unwrap();
+}

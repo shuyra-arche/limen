@@ -15,7 +15,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Ancestry, Node},
+    branch::{Ancestry, ChildEdge, Node},
     holding::{HoldingOwner, HoldingPosition},
     reference::RecordObservation,
 };
@@ -46,9 +46,9 @@ pub struct Pend<Permit> {
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    fn new(permit: Permit, parent: Option<branch::Parent>) -> Self {
+    fn new(permit: Permit, parent: Option<branch::Parent>, supplied_children: bool) -> Self {
         Self {
-            node: Node::with_parent(parent),
+            node: Node::with_parent(parent, supplied_children),
             permit,
         }
     }
@@ -93,6 +93,19 @@ impl PendLocator {
         self.storage.plan(plan);
     }
 
+    pub(super) fn plan_children(self, plan: &mut TurnPlan<'_, '_>) {
+        if let Some(pool) = self.storage.child_pool() {
+            let _ = pool.plan(plan);
+        }
+    }
+
+    pub(super) fn check_child_supply(self, held: &mut TurnAccess<'_>, count: usize) -> Result<(), Error> {
+        if let Some(pool) = self.storage.child_pool() {
+            pool.check_slots_held(held, count).map_err(Error::Pool)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn consume(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.get(held)?.consume()
     }
@@ -120,6 +133,7 @@ pub(super) enum Probe {
 
 /// A resident Pend can settle its holding without knowing the resource domain.
 pub(super) trait PendStorage: Any + Sync {
+    fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>>;
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn branch<'a>(
         &'static self,
@@ -141,6 +155,10 @@ pub(super) trait PendStorage: Any + Sync {
 impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     for RecordStorage<Permit, Placement>
 {
+    fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>> {
+        self.children
+    }
+
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         RecordStorage::plan(self, plan);
     }
@@ -364,6 +382,7 @@ pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     borrows: AtomicUsize,
     pool: Option<&'static Pool<'static, Pend<Permit>>>,
+    children: Option<&'static Pool<'static, ChildEdge>>,
 }
 
 /// Supply a branch record independently of the receiver that will install it.
@@ -376,6 +395,11 @@ pub type DirectSlot<Permit> = RecordStorage<Permit, HoldingPosition>;
 impl<Permit: Copy> DirectSlot<Permit> {
     pub const fn new() -> Self {
         Self::resident(HoldingPosition::EMPTY)
+    }
+
+    /// Supply actual child edges for this resident record and its descendants.
+    pub const fn with_children(pool: &'static Pool<'static, ChildEdge>) -> Self {
+        Self::resident_with_children(HoldingPosition::EMPTY, Some(pool))
     }
 
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
@@ -391,6 +415,11 @@ impl<Permit: Copy> RecordSlot<Permit> {
         Self::resident(())
     }
 
+    /// Supply actual child edges independently of the receiving position.
+    pub const fn with_children(pool: &'static Pool<'static, ChildEdge>) -> Self {
+        Self::resident_with_children((), Some(pool))
+    }
+
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
     where
         Permit: Send + Sync,
@@ -401,6 +430,13 @@ impl<Permit: Copy> RecordSlot<Permit> {
 
 impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     pub(in crate::basis) const fn resident(placement: Placement) -> Self {
+        Self::resident_with_children(placement, None)
+    }
+
+    const fn resident_with_children(
+        placement: Placement,
+        children: Option<&'static Pool<'static, ChildEdge>>,
+    ) -> Self {
         Self {
             state: TurnLock::new(Slot {
                 placement,
@@ -409,6 +445,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             }),
             borrows: AtomicUsize::new(0),
             pool: None,
+            children,
         }
     }
 
@@ -424,6 +461,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             }),
             borrows: AtomicUsize::new(0),
             pool: Some(pool),
+            children: None,
         }
     }
 
@@ -432,6 +470,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         if let Some(pool) = self.pool {
             let _ = pool.plan(plan);
         }
+        // A supplied child shares its parent's source. Include the actual
+        // edge pool in the existing joint derivation plan.
+        if let Some(pool) = self.children {
+            let _ = pool.plan(plan);
+        }
+    }
+
+    pub(super) fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>> {
+        self.children
     }
 
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
@@ -464,13 +511,13 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     };
                     record
                 },
-                Pend::new(permit, parent),
+                Pend::new(permit, parent, self.children.is_some()),
             )
             .map_err(|(_, error)| Error::Pool(error))?;
         }
         let slot = held.access(&self.state).expect("protected record");
         match &mut slot.ledger {
-            Ledger::Resident(record) => *record = Some(Pend::new(permit, parent)),
+            Ledger::Resident(record) => *record = Some(Pend::new(permit, parent, self.children.is_some())),
             Ledger::Pooled(_) => {}
         }
         slot.generation = Some(generation);
@@ -566,7 +613,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send,
     {
-        let mut work = TurnWorkspace::<3>::new();
+        let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         if let Ancestry::Origin(origin) = self.ancestry(generation, Probe::Topology)? {
@@ -577,6 +624,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         if let Some(parent) = parent {
             parent.plan(&mut plan);
+            parent.plan_children(&mut plan);
         }
         plan.acquire(mode, |held| self.reclaim_locked(held, generation, parent))?
     }
