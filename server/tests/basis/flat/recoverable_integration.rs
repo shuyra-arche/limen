@@ -24,10 +24,7 @@ use crate::{
         },
         pend::{self, DirectSlot},
     },
-    metal::{
-        memory::allocator::treaty::AllocationId,
-        processor::executor::local,
-    },
+    metal::{memory::allocator::treaty::AllocationId, processor::executor::local},
 };
 
 fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_COUNT - 1]) {

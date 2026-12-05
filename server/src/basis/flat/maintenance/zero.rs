@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, PreparationSource, Rights},
-        pend::HOLDING_TURNS,
+        cell::{AccessId, AccessRequest, CellPermit, CellRef, MaintenanceId, Rights},
+        pend::{HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
@@ -83,7 +83,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         control: MaintenanceControl,
-        authority: PreparationSource,
+        authority: HoldingAccess<CellPermit>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
@@ -93,7 +93,7 @@ impl Flat {
             mode,
             |plan| {
                 control.plan(plan)?;
-                authority.plan(plan)?;
+                authority.plan(plan).map_err(crate::basis::cell::Error::from)?;
                 receiver.plan(plan);
                 Ok(())
             },
@@ -109,7 +109,7 @@ impl Flat {
     /// original exception slot, without exposing any storage.
     pub fn prepare_zero(
         &self,
-        slice: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
+        slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {

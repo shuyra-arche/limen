@@ -7,11 +7,11 @@ use limen_treaty::model::ByteRange;
 use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_progress};
 use crate::{
     basis::cell::{
-        AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellRef, Error, Generation,
-        Key, OrdinaryMaterial, OrdinarySlot, PreparationSource, Rights, Slot, TurnAccess,
+        AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellPermit, CellRef,
+        Error, Generation, Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess,
         full_range,
     },
-    basis::pend::{PreparedUse, Registration},
+    basis::pend::{HoldingAccess, PreparedUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 
@@ -30,7 +30,7 @@ impl ReceiverId {
 }
 
 pub(in crate::basis::cell) struct Exception {
-    record: AccessRecord<PreparationSource>,
+    record: AccessRecord<HoldingAccess<CellPermit>>,
     receiver: ReceiverId,
 }
 
@@ -83,7 +83,7 @@ pub(in crate::basis) struct AccessSpec {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: ControlRef,
-    pub authority: PreparationSource,
+    pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
 }
 
@@ -114,7 +114,7 @@ pub(in crate::basis) struct PreparedAccess {
 pub(in crate::basis) struct AcceptedAccess {
     prepared: PreparedAccess,
     storage: RetainedRange<'static>,
-    registration: Option<Registration>,
+    registration: Registration,
 }
 
 impl PreparedAccess {
@@ -157,7 +157,7 @@ impl AcceptedAccess {
         self.prepared.round()
     }
 
-    pub(in crate::basis) fn registration(&self) -> Option<Registration> {
+    pub(in crate::basis) fn registration(&self) -> Registration {
         self.registration
     }
 
@@ -176,7 +176,7 @@ fn check_authority(
     rights: Rights,
     receiver: ReceiverId,
 ) -> Result<(), Error> {
-    spec.authority.check(
+    spec.authority.check_access(
         held,
         cell.id(),
         cell.slot(),
@@ -299,7 +299,7 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         prepared: PreparedAccess,
-        registration: Option<Registration>,
+        registration: Registration,
     ) -> AcceptedAccess {
         let state = self
             .maintained(held, prepared.spec().round)
@@ -353,11 +353,10 @@ impl CellRef {
     /// were preflighted in this same Turn. No effect still uses the mapping.
     unsafe fn finish_access(self, held: &mut TurnAccess<'_>, access: AcceptedAccess) {
         self.settle(held, access.prepared, Some(access.storage));
-        if let Some(original) = access.registration {
-            original
-                .unregister(held)
-                .expect("original maintenance physical registration");
-        }
+        access
+            .registration
+            .unregister(held)
+            .expect("original maintenance physical registration");
     }
 
     fn settle(
@@ -425,10 +424,12 @@ pub(in crate::basis) fn accept_all<const N: usize>(
         let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
         for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
             cell.check_acceptance(held, access.check())?;
-            if let PreparationSource::Holding(source) = access.spec.authority {
-                uses[index] =
-                    Some(source.prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?);
-            }
+            uses[index] = Some(
+                access
+                    .spec
+                    .authority
+                    .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?,
+            );
         }
         Ok(uses)
     })();
@@ -444,7 +445,8 @@ pub(in crate::basis) fn accept_all<const N: usize>(
         let registration = uses
             .next()
             .expect("checked original use position")
-            .map(|original| original.publish(held));
+            .expect("checked physical use")
+            .publish(held);
         cells[index].accept_work(
             held,
             accesses.next().expect("checked original side"),
@@ -491,9 +493,7 @@ pub(in crate::basis) unsafe fn finish_all<const N: usize>(
         check_distinct(&cells)?;
         for (cell, access) in cells.into_iter().zip(&accesses) {
             cell.check_finish(held, access.check())?;
-            if let Some(original) = access.registration
-                && !original.registered(held)?
-            {
+            if !access.registration.registered(held)? {
                 return Err(Error::Scope);
             }
         }

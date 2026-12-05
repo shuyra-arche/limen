@@ -31,8 +31,8 @@ impl Cell {
 
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellId, CellOrigin, CellRef, CellSlot, Error, TurnAccess,
-        TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+        AccessCursor, Admission, Cell, CellId, CellRef, CellSlot, Error, TurnAccess, TurnLock,
+        TurnMode, TurnPlan, TurnWorkspace,
     };
     use super::Retired;
 
@@ -45,19 +45,6 @@ mod ordinary {
             let record = state.ordinary()?.record()?;
             if record.admission != Admission::Open {
                 return Err(Error::Shut);
-            }
-            Ok(())
-        }
-
-        /// Confirm that the original generation no longer owns physical
-        /// material. A later instance in the same slot is not this Cell.
-        pub(in crate::basis) fn check_retired(
-            self,
-            held: &mut TurnAccess<'_>,
-        ) -> Result<(), Error> {
-            let state = held.access(&self.slot.0).ok_or(Error::Scope)?;
-            if state.generation == Some(self.id.generation) && state.is_live() {
-                return Err(Error::Access);
             }
             Ok(())
         }
@@ -114,80 +101,6 @@ mod ordinary {
             let state = held.access(&self.slot().0).expect("original Cell");
             state.ordinary_mut()?.record_mut()?.admission = Admission::Shut;
             Ok(())
-        }
-    }
-
-    impl CellOrigin {
-        pub(in crate::basis) fn disposition(&self, id: CellId) -> Result<CellRef, Error> {
-            self.0.acquire(|state| {
-                let original = Self::original(state, id)?;
-                if original.disposition.is_none() {
-                    return Err(Error::Access);
-                }
-                Ok(original.cell)
-            })?
-        }
-
-        pub(in crate::basis) fn plan_disposition<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-            plan.insert(&self.0).expect("original construction");
-        }
-
-        /// The target Holding has already preflighted its exact interval
-        /// and permanent slot. This is the first disposition commit write.
-        pub(in crate::basis) fn take_disposition(
-            &self,
-            held: &mut TurnAccess<'_>,
-            reference: CellRef,
-        ) -> Result<Cell, Error> {
-            reference.check_open(held)?;
-            let state = held.access(&self.0).expect("original construction");
-            let original = Self::original(state, reference.id())?;
-            original.disposition.take().ok_or(Error::Access)
-        }
-
-        /// End the original direct authorization position after the Cell
-        /// was retired by its actual new owner. No physical refund occurs
-        /// here, and a live original instance is never forgotten.
-        pub fn forget_retired(&self, id: CellId, mode: TurnMode) -> Result<(), Error> {
-            let slot = self
-                .0
-                .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
-            let mut workspace = TurnWorkspace::<2>::new();
-            let mut plan = workspace.plan();
-            self.plan_disposition(&mut plan);
-            slot.plan(&mut plan);
-            plan.acquire(mode, |held| {
-                self.check_retired(held, slot, id)?;
-                self.finish_retired(held);
-                Ok(())
-            })?
-        }
-
-        pub(in crate::basis) fn check_retired(
-            &self,
-            held: &mut TurnAccess<'_>,
-            slot: &'static CellSlot,
-            id: CellId,
-        ) -> Result<(), Error> {
-            let (state, cell) = slot.together(held, &self.0);
-            let original = Self::original(state, id)?;
-            if original.disposition.is_some()
-                || (cell.state.generation == Some(id.generation) && cell.state.is_live())
-            {
-                return Err(Error::Access);
-            }
-            Ok(())
-        }
-
-        pub(in crate::basis) fn finish_retired(&self, held: &mut TurnAccess<'_>) {
-            let state = held.access(&self.0).expect("preflighted Cell origin");
-            let original = state.as_mut().expect("preflighted Cell");
-            original.holding.shut();
-            match original.holding.consume() {
-                Ok(_) | Err(pend::Error::Exhausted) => {}
-                Err(_) => unreachable!("original direct holding"),
-            }
-            *state = None;
         }
     }
 

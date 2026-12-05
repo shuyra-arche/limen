@@ -83,7 +83,8 @@ impl Fixture {
         }
         self.object.revoke(TurnMode::Fast).unwrap();
         assert!(
-            (0..16).any(|_| self.object.advance(TurnMode::Fast).unwrap() == ObjectProgress::Detached)
+            (0..16)
+                .any(|_| self.object.advance(TurnMode::Fast).unwrap() == ObjectProgress::Detached)
         );
         let returned = self.position.returned().unwrap().unwrap();
         let object = returned.take().unwrap();
@@ -144,8 +145,8 @@ fn prepared_access_is_not_an_accepted_access() {
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
         let a = fixture.grant();
         let b = fixture.grant();
-        let source = PreparationSource::Holding(a.1);
-        let other_source = PreparationSource::Holding(b.1);
+        let source = a.1;
+        let other_source = b.1;
         let cell = fixture.id;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let prepared = AccessState::Prepared {
@@ -211,7 +212,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let first = fixture.id;
         let physical = fixture.physical;
         let allocation = fixture.allocation;
-        let source = PreparationSource::Holding(old_grant.1);
+        let source = old_grant.1;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let prepared = AccessState::Prepared {
             receiver: &FIRST,
@@ -230,7 +231,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         assert_ne!(first, next);
         assert_ne!(allocation, fixture.allocation);
         assert_eq!(physical, fixture.physical);
-        let source = PreparationSource::Holding(new_grant.1);
+        let source = new_grant.1;
         let prepared = AccessState::Prepared {
             receiver: &FIRST,
             source,
@@ -270,7 +271,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
         let grant = fixture.grant();
-        let source = PreparationSource::Holding(grant.1);
+        let source = grant.1;
         let cell = fixture.id;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let rights = Rights::READ;

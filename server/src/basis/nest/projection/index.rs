@@ -104,11 +104,11 @@ impl State {
         Ok([
             projection.authorization,
             record.span,
-            projection.current.access.registration(),
+            Some(projection.current.access.registration()),
             projection
                 .target()
                 .and_then(|target| target.replacement())
-                .and_then(|access| access.registration()),
+                .map(|access| access.registration()),
         ])
     }
     pub(crate) fn projection_target(

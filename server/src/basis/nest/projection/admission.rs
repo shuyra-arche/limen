@@ -537,7 +537,7 @@ impl<const N: usize> ContextViews<N> {
             let state = held.access(binding.state()).expect("original Nest");
             for audience in audiences {
                 let required =
-                    state.source_audience(binding.context(), self.qualification, Some(audience))?;
+                    state.source_audience(binding.context(), self.qualification, audience)?;
                 if !audience.covers(required) {
                     return Err(Error::Scope);
                 }

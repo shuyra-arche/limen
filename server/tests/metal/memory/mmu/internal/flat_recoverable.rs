@@ -115,7 +115,7 @@ static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new(
 static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
 static CONFIRMATIONS: [ContentConfirmation; 6] = [const { ContentConfirmation::new() }; 6];
 
-type Maintained = MaintenanceSlice<MaintenanceControl, HoldingAccess<CellPermit>>;
+type Maintained = MaintenanceSlice<MaintenanceControl>;
 
 #[derive(Clone, Copy)]
 struct NativeGrants {

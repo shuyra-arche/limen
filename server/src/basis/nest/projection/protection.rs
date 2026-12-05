@@ -257,7 +257,7 @@ impl Projection {
         let retired = if let TargetAccess::Replace(replacement) = target.access {
             let original = self.current.access.registration();
             self.current.access = replacement;
-            original
+            Some(original)
         } else {
             None
         };

@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    AccessId, AccessPreparation, AccessRequest, Admission, Audience, ByteRange, CellId, CellOrigin,
-    CellRef, Error, TurnAccess, TurnMode, TurnWorkspace,
+    AccessRequest, Audience, ByteRange, CellId, CellRef, CellSlot, Error, TurnAccess, TurnMode,
+    TurnWorkspace,
 };
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
 
@@ -57,6 +57,25 @@ impl CellPermit {
     }
 }
 
+impl HoldingAccess<CellPermit> {
+    /// Check the actual physical holding for this exact original Cell.
+    /// The caller protects the Cell and complete holding path in one Turn.
+    pub(in crate::basis::cell) fn check_access(
+        self,
+        held: &mut TurnAccess<'_>,
+        cell: CellId,
+        slot: &'static CellSlot,
+        range: ByteRange,
+        request: AccessRequest,
+    ) -> Result<(), Error> {
+        let permit = self.resolve(held)?.narrow(range, request)?;
+        if permit.cell.id() != cell || !core::ptr::eq(permit.cell.slot(), slot) {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+}
+
 impl CellRef {
     /// Issuance never opens the physical gate. Maintenance-only audiences
     /// name the exact existing round and cannot become ordinary access.
@@ -109,75 +128,4 @@ pub fn derive_access(
         cell.check_issuance(held, request)?;
         Ok(receiver.derive(held, source, child)?)
     })?
-}
-
-/// A delegatable ceiling on one original ordinary Cell. A recipient can prepare
-/// the exact selection or narrow it again. The original construction and Cell
-/// still join every preparation and acceptance, including after a slot is reused.
-#[derive(Clone, Copy)]
-pub struct PhysicalGrant {
-    source: &'static CellOrigin,
-    cell: CellId,
-    range: ByteRange,
-    request: AccessRequest,
-}
-
-impl PhysicalGrant {
-    pub fn narrow(self, range: ByteRange, request: AccessRequest) -> Result<Self, Error> {
-        if !self.range.covers(range) {
-            return Err(Error::Scope);
-        }
-        Ok(Self {
-            range,
-            request: self.request.narrow(request)?,
-            ..self
-        })
-    }
-
-    pub fn prepare(
-        self,
-        receiver: &'static AccessPreparation,
-        mode: TurnMode,
-    ) -> Result<AccessId, Error> {
-        self.source
-            .prepare(self.cell, self.range, self.request, receiver, mode)
-    }
-}
-
-impl CellOrigin {
-    pub fn grant(
-        &'static self,
-        id: CellId,
-        range: ByteRange,
-        request: AccessRequest,
-        mode: TurnMode,
-    ) -> Result<PhysicalGrant, Error> {
-        let cell = self
-            .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell))??;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("original Cell holding");
-        cell.slot().plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let (source, mut locked) = cell.slot().together(held, &self.0);
-            let original = Self::original(source, id)?;
-            let permit = original.holding.resolve()?;
-            if permit.cell.id() != id
-                || !permit.range.covers(range)
-                || !permit.rights.covers(request.rights)
-            {
-                return Err(Error::Scope);
-            }
-            if cell.state(&mut locked)?.ordinary()?.record()?.admission != Admission::Open {
-                return Err(Error::Shut);
-            }
-            Ok(PhysicalGrant {
-                source: self,
-                cell: id,
-                range,
-                request,
-            })
-        })?
-    }
 }

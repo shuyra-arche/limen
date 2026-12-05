@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, PreparationSource, Rights},
+        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, Rights},
         pend::{HOLDING_TURNS, Registration},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -117,8 +117,12 @@ impl Flat {
         target.plan(&mut plan);
         receiver.plan(&mut plan);
         if let Some([read_control, write_control]) = controls {
-            read.authority.plan(&mut plan)?;
-            write.authority.plan(&mut plan)?;
+            read.authority
+                .plan(&mut plan)
+                .map_err(crate::basis::cell::Error::from)?;
+            write.authority
+                .plan(&mut plan)
+                .map_err(crate::basis::cell::Error::from)?;
             read_control.plan(&mut plan)?;
             write_control.plan(&mut plan)?;
         }
@@ -139,9 +143,9 @@ impl Flat {
     /// quiescent maintained Cells. Neither side is published on rejection.
     pub fn prepare_copy(
         &self,
-        read: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
+        read: MaintenanceSlice<impl Into<MaintenanceControl>>,
         destination: &Self,
-        write: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
+        write: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<[AccessId; 2], Error> {

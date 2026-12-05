@@ -6,10 +6,10 @@ use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange}
 
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessRequest, Admission, Audience, CellAccess,
-    CellSlot, Error, OrdinaryMaterial, PreparationSource, Rights, TurnAccess, TurnPlan,
+    CellPermit, CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
-use crate::basis::pend::Registration;
+use crate::basis::pend::{HoldingAccess, Registration};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -22,13 +22,13 @@ fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Er
 /// authorizes acceptance after dropping protection.
 pub(crate) struct PreparedAccess {
     receiver: &'static AccessPreparation,
-    source: PreparationSource,
+    source: HoldingAccess<CellPermit>,
     slot: &'static CellSlot,
     id: AccessId,
     range: ByteRange,
     rights: Rights,
     physical: PhysicalRange,
-    pub(crate) audience: Option<Audience>,
+    pub(crate) audience: Audience,
 }
 
 impl AccessPreparation {
@@ -97,10 +97,6 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
-    pub(in crate::basis::cell) fn source(&self) -> PreparationSource {
-        self.source
-    }
-
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
@@ -124,7 +120,7 @@ impl PreparedAccess {
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
             .expect("original access receiver");
-        self.source.plan(plan)
+        Ok(self.source.plan(plan)?)
     }
 
     pub(crate) fn check_prepared(
@@ -142,14 +138,14 @@ impl PreparedAccess {
         consumer: Option<(AccessConsumer, bool)>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
-        self.source.check(
+        self.source.check_access(
             held,
             cell_id,
             self.slot,
             self.range,
             AccessRequest {
                 rights: self.rights,
-                audience: self.audience,
+                audience: Some(self.audience),
             },
         )?;
         let (receiver, locked) = self.slot.together(held, &self.receiver.0);
@@ -157,10 +153,10 @@ impl PreparedAccess {
             .as_ref()
             .filter(|p| p.access.id == self.id)
             .ok_or(Error::Scope)?;
-        let audience = original
-            .audience
-            .filter(|allowed| allowed.covers(target))
-            .ok_or(Error::Scope)?;
+        let audience = original.audience;
+        if !audience.covers(target) {
+            return Err(Error::Scope);
+        }
         if !ptr::eq(original.slot, self.slot)
             || original.source != self.source
             || original.audience != self.audience
@@ -225,10 +221,7 @@ impl PreparedAccess {
         target: Audience,
         exclusive: bool,
     ) -> Result<AcceptedAccess, Error> {
-        let physical = match self.source {
-            PreparationSource::Origin(_) => None,
-            PreparationSource::Holding(source) => Some(source.prepare_use(held, owner.0)?),
-        };
+        let physical = self.source.prepare_use(held, owner.0)?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
@@ -237,7 +230,7 @@ impl PreparedAccess {
             access: original.access,
             audience,
             target,
-            physical: physical.map(|use_edge| use_edge.publish(held)),
+            physical: physical.publish(held),
         })
     }
 }
@@ -250,7 +243,7 @@ pub(crate) struct AcceptedAccess {
     // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
     target: Audience,
-    physical: Option<Registration>,
+    physical: Registration,
 }
 
 impl AcceptedAccess {
@@ -265,13 +258,13 @@ impl AcceptedAccess {
             access,
             audience,
             target: audience,
-            physical: Some(physical),
+            physical,
         }
     }
 
     /// The original physical use belongs to this accepted access revision.
     /// A consumer must settle it only after the actual effect has ended.
-    pub(crate) fn registration(&self) -> Option<Registration> {
+    pub(crate) fn registration(&self) -> Registration {
         self.physical
     }
 

@@ -6,7 +6,7 @@ use super::{Admission, Error};
 
 /// The shared gate and ledger for a compact, resident single holding.
 /// The original resource owner serializes changes to both in its Turn.
-pub(crate) struct LeafAuthorization<Permit> {
+pub(super) struct LeafAuthorization<Permit> {
     permit: Option<Permit>,
     admission: Admission,
 }

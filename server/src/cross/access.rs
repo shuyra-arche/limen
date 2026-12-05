@@ -255,14 +255,10 @@ impl Command {
         let mut plan = ws.plan();
         work.grant.plan_branch(&mut plan);
         let physical = work.access.registration();
-        if let Some(original) = physical {
-            original.plan_branch(&mut plan);
-        }
+        physical.plan_branch(&mut plan);
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !work.grant.registered(held)?
-                || physical.map(|edge| edge.registered(held)).transpose()? == Some(false)
-            {
+            if !work.grant.registered(held)? || !physical.registered(held)? {
                 return Err(Error::Scope);
             }
             let mut cell = slot.locked(held);
@@ -276,11 +272,9 @@ impl Command {
             work.grant
                 .unregister(held)
                 .expect("original DMA control registration");
-            if let Some(original) = physical {
-                original
-                    .unregister(held)
-                    .expect("original DMA physical registration");
-            }
+            physical
+                .unregister(held)
+                .expect("original DMA physical registration");
             Ok::<_, Error>(())
         })??;
         let outcome = if work.confirmed {
@@ -302,7 +296,7 @@ impl Command {
             pend::Discovery::Use(edge) => {
                 let id = match &self.controller()?.request {
                     Request::Active(work)
-                        if work.grant == edge || work.access.registration() == Some(edge) =>
+                        if work.grant == edge || work.access.registration() == edge =>
                     {
                         Some(work.access.id())
                     }

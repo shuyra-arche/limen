@@ -4,7 +4,6 @@ pub use audience::AccessRequest;
 pub(crate) use audience::Audience;
 mod preparation;
 pub use preparation::AccessPreparation;
-pub use preparation::PreparationSource;
 mod accepted;
 pub(crate) use accepted::{AcceptedAccess, PreparedAccess};
 
@@ -19,5 +18,5 @@ pub(in crate::basis::cell) use store::OrdinaryAccesses;
 mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
 mod authority;
-pub use authority::{CellPermit, PhysicalGrant, Rights, derive_access};
+pub use authority::{CellPermit, Rights, derive_access};
 mod snapshot;

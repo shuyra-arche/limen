@@ -1,101 +1,16 @@
 //! Prepaid receiver of one revocable ordinary access preparation.
 use super::super::{
-    AccessId, CellAccess, CellId, CellOrigin, CellRef, CellSlot, Error, OrdinaryMaterial,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, fmt, ptr,
+    AccessId, CellAccess, CellRef, CellSlot, Error, OrdinaryMaterial, TurnAccess, TurnLock,
+    TurnMode, TurnPlan, TurnWorkspace,
 };
 use super::{AccessRequest, Audience, CellPermit};
 use crate::basis::pend::{HOLDING_TURNS, HoldingAccess};
 use limen_treaty::model::ByteRange;
 
-/// Exact authority installation used by an unaccepted preparation.
-/// This retains no additional holding or accepted-use registration.
-#[derive(Clone, Copy)]
-pub enum PreparationSource {
-    Origin(&'static CellOrigin),
-    Holding(HoldingAccess<CellPermit>),
-}
-
-impl PartialEq for PreparationSource {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Origin(a), Self::Origin(b)) => ptr::eq(a, b),
-            (Self::Holding(a), Self::Holding(b)) => a == b,
-            _ => false,
-        }
-    }
-}
-
-impl Eq for PreparationSource {}
-
-impl fmt::Debug for PreparationSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Origin(origin) => f
-                .debug_tuple("Origin")
-                .field(&ptr::from_ref(origin))
-                .finish(),
-            Self::Holding(holding) => f.debug_tuple("Holding").field(&holding.pend_id()).finish(),
-        }
-    }
-}
-
-impl From<&'static CellOrigin> for PreparationSource {
-    fn from(origin: &'static CellOrigin) -> Self {
-        Self::Origin(origin)
-    }
-}
-
-impl From<HoldingAccess<CellPermit>> for PreparationSource {
-    fn from(holding: HoldingAccess<CellPermit>) -> Self {
-        Self::Holding(holding)
-    }
-}
-
-impl PreparationSource {
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        match self {
-            Self::Origin(origin) => {
-                plan.insert(&origin.0).expect("original Cell holding");
-                Ok(())
-            }
-            Self::Holding(holding) => Ok(holding.plan(plan)?),
-        }
-    }
-
-    pub(in crate::basis::cell) fn check(
-        self,
-        held: &mut TurnAccess<'_>,
-        cell: CellId,
-        slot: &'static CellSlot,
-        range: ByteRange,
-        request: AccessRequest,
-    ) -> Result<(), Error> {
-        let permit = match self {
-            Self::Origin(origin) => {
-                let state = held.access(&origin.0).ok_or(Error::Scope)?;
-                let original = CellOrigin::original(state, cell)?;
-                if !ptr::eq(original.cell.slot(), slot) {
-                    return Err(Error::Scope);
-                }
-                original.holding.resolve()?
-            }
-            Self::Holding(holding) => holding.resolve(held)?.narrow(range, request)?,
-        };
-        if permit.cell.id() != cell
-            || !ptr::eq(permit.cell.slot(), slot)
-            || !permit.range.covers(range)
-            || !permit.rights.covers(request.rights)
-        {
-            return Err(Error::Scope);
-        }
-        Ok(())
-    }
-}
-
 pub(in crate::basis::cell) struct Preparation {
-    pub(in crate::basis::cell) audience: Option<Audience>,
+    pub(in crate::basis::cell) audience: Audience,
     pub(in crate::basis::cell) slot: &'static CellSlot,
-    pub(in crate::basis::cell) source: PreparationSource,
+    pub(in crate::basis::cell) source: HoldingAccess<CellPermit>,
     pub(in crate::basis::cell) access: CellAccess,
 }
 
@@ -157,43 +72,20 @@ impl AccessPreparation {
         request: AccessRequest,
         source: HoldingAccess<CellPermit>,
     ) -> Result<AccessId, Error> {
-        if !matches!(
-            request.audience,
-            Some(Audience::Direct(_) | Audience::Context(_))
-        ) {
-            return Err(Error::Access);
-        }
-        self.prepare_locked(
-            held,
-            cell,
-            range,
-            request,
-            PreparationSource::Holding(source),
-        )
-    }
-
-    /// The same physical preparation and receiver commit for all sources.
-    pub(in crate::basis::cell) fn prepare_locked(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        expected: CellRef,
-        range: ByteRange,
-        request: AccessRequest,
-        source: PreparationSource,
-    ) -> Result<AccessId, Error> {
-        if matches!(request.audience, Some(Audience::Maintenance { .. })) {
-            return Err(Error::Access);
-        }
+        let audience = match request.audience {
+            Some(audience @ (Audience::Direct(_) | Audience::Context(_))) => audience,
+            _ => return Err(Error::Access),
+        };
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
-        let slot = expected.slot();
-        let id = expected.id();
-        source.check(held, id, slot, range, request)?;
-        expected.check_open(held)?;
+        let slot = cell.slot();
+        let id = cell.id();
+        source.check_access(held, id, slot, range, request)?;
+        cell.check_open(held)?;
         let access = {
             let mut locked = slot.locked(held);
-            let ordinary = expected.state(&mut locked)?.ordinary_mut()?;
+            let ordinary = cell.state(&mut locked)?.ordinary_mut()?;
             if !matches!(ordinary.record()?.storage, OrdinaryMaterial::Retained(_)) {
                 return Err(Error::Access);
             }
@@ -205,7 +97,7 @@ impl AccessPreparation {
         *held.access(&self.0).expect("original access receiver") = Some(Preparation {
             slot,
             source,
-            audience: request.audience,
+            audience,
             access,
         });
         Ok(id)

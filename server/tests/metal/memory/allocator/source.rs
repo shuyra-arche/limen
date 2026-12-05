@@ -255,7 +255,11 @@ pub(crate) fn cell_allowance() -> Allowance {
 
 pub(crate) fn one_cell_page(
     allowance: &Allowance,
-) -> (crate::metal::memory::allocator::treaty::MappedStorage<'static>, Handle, Revoker) {
+) -> (
+    crate::metal::memory::allocator::treaty::MappedStorage<'static>,
+    Handle,
+    Revoker,
+) {
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,
     };
@@ -1038,10 +1042,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let object_slot: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
 
-    let (material, error) = cell
-        .create_private(other, material, Fast)
-        .err()
-        .unwrap();
+    let (material, error) = cell.create_private(other, material, Fast).err().unwrap();
     assert_eq!(
         error,
         CellError::Pend(PendError::Source(Error::PermitOrigin))
@@ -1473,8 +1474,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(returning.observe(), Ok(None));
             let work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
             let other_work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
-            let zero_slot: &'static DirectSlot<CellPermit> =
-                Box::leak(Box::new(DirectSlot::new()));
+            let zero_slot: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
             let other_slot: &'static DirectSlot<CellPermit> =
                 Box::leak(Box::new(DirectSlot::new()));
             let (zero_grant, _) = object
@@ -1795,7 +1795,15 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right.begin_delete(delete, Fast).unwrap();
             first.cancel(c, Fast).unwrap();
             let selected = right
-                .select_shared(next, select, physical_grant, half, read_request, first, Fast)
+                .select_shared(
+                    next,
+                    select,
+                    physical_grant,
+                    half,
+                    read_request,
+                    first,
+                    Fast,
+                )
                 .unwrap();
             let request = prepare_movement(next, right_transfer, &left, at, left_hold);
             let moved = right
@@ -1806,7 +1814,15 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             request.acknowledge(receipt).unwrap();
             assert_eq!(first.observe(), Ok(Some(selected)));
             assert_eq!(
-                right.select_shared(next, select, physical_grant, half, read_request, third, Fast),
+                right.select_shared(
+                    next,
+                    select,
+                    physical_grant,
+                    half,
+                    read_request,
+                    third,
+                    Fast
+                ),
                 Err(flat::Error::Gone)
             );
             assert_ne!(moved, held);
@@ -1947,7 +1963,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     assert_eq!(returning.observe(), Ok(None));
     assert_eq!(returning.reservation(), Ok(None));
     assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
-    assert!(third.prepare(physical_grant, range, read_request, Fast).is_err());
+    assert!(
+        third
+            .prepare(physical_grant, range, read_request, Fast)
+            .is_err()
+    );
     let receipt = begin_return(retired.take().unwrap());
     let refunded = receipt.finish(Fast).unwrap();
     assert_eq!(refunded.allocation, id);

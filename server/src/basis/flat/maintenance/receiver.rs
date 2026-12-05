@@ -269,7 +269,7 @@ impl<const N: usize> Position<N> {
 
     fn registrations(&self) -> [Option<Registration>; N] {
         match self {
-            Self::Accepted(work) => work.accesses.each_ref().map(AcceptedAccess::registration),
+            Self::Accepted(work) => work.accesses.each_ref().map(|access| Some(access.registration())),
             _ => [None; N],
         }
     }
@@ -390,7 +390,7 @@ impl<const N: usize> Operation<N> {
             Position::Accepted(work) => work
                 .accesses
                 .iter()
-                .find(|access| access.registration() == Some(original))
+                .find(|access| access.registration() == original)
                 .map(AcceptedAccess::id),
             _ => None,
         })?)

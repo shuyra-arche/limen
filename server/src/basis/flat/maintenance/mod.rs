@@ -5,8 +5,8 @@ use limen_treaty::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            AccessId, CellOrigin, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
-            MaintenanceMode, PreparationSource, maintenance::access::AccessSpec,
+            AccessId, CellPermit, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
+            MaintenanceMode, maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
@@ -89,7 +89,7 @@ struct ObservedSlice {
     round: MaintenanceId,
     after: Option<AccessId>,
     control: ControlRef,
-    authority: PreparationSource,
+    authority: HoldingAccess<CellPermit>,
     range: ByteRange,
 }
 
@@ -107,16 +107,16 @@ impl ObservedSlice {
 
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>, A = &'static CellOrigin> {
+pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: C,
-    pub authority: A,
+    pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
 }
 
-impl<C: Into<MaintenanceControl>, A: Into<PreparationSource>> MaintenanceSlice<C, A> {
+impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
     fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
         let control = self.control.into();
         let observed = ObservedSlice {
@@ -124,7 +124,7 @@ impl<C: Into<MaintenanceControl>, A: Into<PreparationSource>> MaintenanceSlice<C
             round: self.round,
             after: self.after,
             control: control.reference().physical(),
-            authority: self.authority.into(),
+            authority: self.authority,
             range: self.range,
         };
         (observed, control)

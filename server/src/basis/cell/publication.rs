@@ -1,8 +1,8 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
-    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellRef, CellReturn, CellSlot,
-    Construction, ControlRef, Error, Handle, InitializedCell, LeafAuthorization, MaintenanceId,
-    MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace, maintenance::Maintenance,
+    AccessRequest, ByteRange, Cell, CellId, CellPermit, CellRef, CellReturn, CellSlot, ControlRef,
+    Error, Handle, InitializedCell, MaintenanceId, MappedStorage, Rights, TurnAccess, TurnMode,
+    TurnPlan, TurnWorkspace, maintenance::Maintenance,
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
@@ -67,7 +67,7 @@ impl CellSlot {
             let input = material.take().expect("preflighted allocation");
             let rights = input.rights();
             let (cell, permit) = input.install(self, held, publication, None, rights);
-            Ok(PrivateCell { cell, permit })
+            Ok(PrivateCell::new(cell, permit))
         });
         result
             .map_err(Error::from)
@@ -143,34 +143,6 @@ impl PrivateCell {
         self.cell
     }
 
-    /// Move into a private construction position for ordinary Cell operations.
-    /// A failed transfer returns the same disposition and original rights.
-    pub fn install(
-        self,
-        receiver: &'static CellOrigin,
-        mode: TurnMode,
-    ) -> Result<CellId, (Self, Error)> {
-        let reference = self.cell.reference();
-        let mut original = Some(self);
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        receiver.plan_disposition(&mut plan);
-        reference.slot().plan(&mut plan);
-        let result = plan.acquire(mode, |held| {
-            reference.check_open(held)?;
-            let position = held.access(&receiver.0).expect("private Cell receiver");
-            if position.is_some() {
-                return Err(Error::Occupied);
-            }
-            *position = Some(original.take().expect("private Cell").into_construction());
-            Ok(reference.id())
-        });
-        result
-            .map_err(Error::from)
-            .and_then(core::convert::identity)
-            .map_err(|error| (original.expect("untransferred Cell"), error))
-    }
-
     /// End this exact private or returned Cell's disposition, without
     /// installing a new physical access grant. The prepaid return receiver
     /// retains the original Cell until all accesses and the refund settle.
@@ -204,16 +176,8 @@ impl PrivateCell {
             .map_err(|error| (original.expect("untransferred Cell"), error))
     }
 
-    pub(super) fn new(cell: Cell, permit: CellPermit) -> Self {
+    fn new(cell: Cell, permit: CellPermit) -> Self {
         Self { cell, permit }
-    }
-
-    pub(super) fn into_construction(self) -> Construction {
-        Construction {
-            cell: self.cell.reference(),
-            disposition: Some(self.cell),
-            holding: LeafAuthorization::held(self.permit),
-        }
     }
 
     /// Publish the actual Cell together with an independent return slot.

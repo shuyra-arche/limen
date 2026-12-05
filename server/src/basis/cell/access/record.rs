@@ -2,7 +2,8 @@
 use super::super::{
     AccessPreparation, ByteRange, CellAccess, CellId, Error, Key, Rights, fmt, pend, ptr,
 };
-use super::preparation::PreparationSource;
+use super::CellPermit;
+use crate::basis::pend::HoldingAccess;
 
 /// Identifies one registered use in an exact Cell instance, not a permit
 /// or the identity of the owner that consumes the use.
@@ -35,7 +36,7 @@ pub(in crate::basis::cell) enum AccessPhase {
 pub(in crate::basis::cell) enum AccessState {
     Prepared {
         receiver: &'static AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
     },
     Accepted(AccessConsumer),
 }
@@ -54,7 +55,7 @@ impl fmt::Debug for AccessState {
             Self::Prepared { receiver, source } => formatter
                 .debug_tuple("Prepared")
                 .field(&ptr::from_ref(receiver))
-                .field(&source)
+                .field(&source.pend_id())
                 .finish(),
             Self::Accepted(consumer) => formatter.debug_tuple("Accepted").field(&consumer).finish(),
         }
@@ -113,7 +114,7 @@ impl AccessRecord {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,
@@ -127,7 +128,7 @@ impl AccessRecord {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {

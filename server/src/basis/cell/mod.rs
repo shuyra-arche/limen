@@ -15,7 +15,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::pend::{self, LeafAuthorization, initial::Handle};
+use super::pend::{self, initial::Handle};
 
 mod identity;
 pub use identity::{CellId, CellRegion};
@@ -225,7 +225,7 @@ impl Cell {
     }
 
     pub(crate) fn allocation(&self) -> AllocationId {
-        self.reference.allocation
+        self.reference.allocation()
     }
 
     pub(crate) fn physical(&self) -> PhysicalRange {
@@ -243,7 +243,7 @@ pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;
 pub use access::{AccessCursor, AccessDiscovery};
-pub use access::{CellPermit, PhysicalGrant, derive_access};
+pub use access::{CellPermit, derive_access};
 pub use disposition::CellReturn;
 pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
@@ -252,15 +252,11 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 mod access;
 pub use access::AccessConsumer;
 pub(crate) use access::Audience;
-pub use access::PreparationSource;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;
 pub use publication::{CellObject, CellPublicationId, PrivateCell};
-mod origin;
 use construction::OrdinaryPublication;
-pub use origin::CellOrigin;
-use origin::Construction;
 pub mod direct;
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 

@@ -25,7 +25,6 @@ pub use holding::HoldingAccess;
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
 pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
-pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;
 pub(super) use record::RecordStorage;

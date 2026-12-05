@@ -12,8 +12,8 @@ use super::{
 use crate::basis::{
     cage::Published,
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin,
-        CellPermit, CellRef, CellReturn, PrivateCell,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit, CellRef,
+        CellReturn, PrivateCell,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -150,56 +150,6 @@ impl Flat {
             state.check_instance(self.id)?;
             Ok(state.holdings.containing(at))
         })?
-    }
-
-    /// Receive the original construction's disposition under a live HOLD
-    /// covering the full target interval. Replays read the original result.
-    pub fn hold(
-        &self,
-        at: PageOffset,
-        source: &'static CellOrigin,
-        id: CellId,
-        hold: HoldingAccess<FlatPermit>,
-        ticket: HoldingRequestId,
-        mode: TurnMode,
-    ) -> Result<HeldAt, Error> {
-        let input = HoldingOperation::Hold {
-            target: self.id,
-            at,
-            hold: hold.reference(),
-            construction: source,
-            cell: id,
-        };
-        let result = holding_request(ticket, input, || {
-            let cell = source.disposition(id)?;
-            let range = self.range(at, cell)?;
-            // Flat, original construction, Cell, request, and the full Holding path.
-            let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
-            plan.insert(&self.slot.state).expect("target Flat");
-            source.plan_disposition(&mut plan);
-            cell.slot().plan(&mut plan);
-            hold.plan(&mut plan)?;
-            ticket.plan(&mut plan);
-            plan.acquire(mode, |held| {
-                if let Some(result) = ticket.check(held, input)? {
-                    return Ok(result);
-                }
-                hold.resolve(held)?
-                    .verify_range(self.id, range, FlatRight::Hold)?;
-                let turn = super::FlatTurn::new(held);
-                let position = self.locked(held)?.prepare(turn, range)?;
-                let disposition = source.take_disposition(held, cell)?;
-                let state = self.locked(held).expect("validated target Flat");
-                let result = HoldingResult::Held(state.publish(turn, position, disposition));
-                ticket.finish(held, input, result);
-                Ok(result)
-            })?
-        })?;
-        let HoldingResult::Held(held) = result else {
-            unreachable!("holding request retains its original operation")
-        };
-        Ok(held)
     }
 
     /// Move a private Cell into a real Holding, without installing a byte
@@ -371,35 +321,6 @@ impl Flat {
             unreachable!("holding request retains its original operation")
         };
         Ok(held)
-    }
-
-    /// Match logical scope and exact HeldAt before preparing a byte access
-    /// at the original Cell receiver. A later transfer cannot redirect it.
-    pub fn select_access(
-        &self,
-        expected: HeldAt,
-        select: HoldingAccess<FlatPermit>,
-        authority: &'static CellOrigin,
-        range: ByteRange,
-        request: impl Into<AccessRequest>,
-        receiver: &'static AccessPreparation,
-        mode: TurnMode,
-    ) -> Result<AccessId, Error> {
-        let request = request.into();
-        let original_plan = self.prepare_holding(expected)?;
-        let cell = original_plan.reference();
-        let pages = self.selected_pages(expected, range)?;
-        // Flat, Cell, physical grant, access receiver, and the complete Holding path.
-        let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        original_plan.plan(&mut plan);
-        select.plan(&mut plan)?;
-        authority.plan_access_preparation(&mut plan, cell, receiver);
-        plan.acquire(mode, |held| {
-            original_plan.cell(held)?;
-            self.check_selection(held, expected, pages, select)?;
-            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
-        })?
     }
 
     /// Select a physical range of the exact logical Holding using the

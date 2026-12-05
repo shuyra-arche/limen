@@ -19,8 +19,8 @@ use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
         cell::{
-            AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin,
-            CellPermit, CellRef, CellReturn, CellSlot, MaintenanceId,
+            AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
+            CellRef, CellReturn, CellSlot, MaintenanceId,
             construction::InitializedCell,
         },
         pend::{HOLDING_TURNS, HoldingAccess, initial::Handle},
@@ -102,68 +102,6 @@ impl Flat {
                 .expect("preflighted original content");
             content.publish_cancel(turn, boundary.held, holding, cancellation);
         }
-    }
-
-    /// Prepare cleared bytes outside ordinary Turns and jointly create the
-    /// actual closed Cell and exact Candidate without an Open aperture.
-    /// The independently preaccepted withdrawal uses the retained Flat
-    /// retirement owner if the creating actor disappears.
-    pub fn create_candidate(
-        &self,
-        page: PageOffset,
-        construction: &'static CellOrigin,
-        slot: &'static CellSlot,
-        spending: Handle,
-        material: MappedStorage<'static>,
-        hold: &RecoveryHolding,
-        content: &RecoveryHolding,
-        current: &RecoveryHolding,
-        withdrawal: RecoveryReference,
-        request: &'static MaintenanceRequest,
-        mode: TurnMode,
-    ) -> Result<(HeldAt, MaintenanceId, MaintenanceRequestId), (MappedStorage<'static>, Error)>
-    {
-        let range = match self.candidate_range(page, &material) {
-            Ok(range) => range,
-            Err(error) => return Err((material, error)),
-        };
-        let mut cleared = Some(InitializedCell::cleared(material));
-        let result = (|| -> Result<_, Error> {
-            let mut workspace = TurnWorkspace::<14>::new();
-            let mut plan = workspace.plan();
-            plan.insert(&self.slot.state).expect("original Flat");
-            construction.plan_initial_cell(&mut plan, slot, spending)?;
-            hold.plan(&mut plan)?;
-            content.plan(&mut plan)?;
-            current.plan(&mut plan)?;
-            withdrawal.plan(&mut plan)?;
-            request.plan(&mut plan);
-            plan.acquire(mode, |held| {
-                let (placement, current, ticket) = self.preflight_candidate(
-                    held, range, hold, content, current, withdrawal, request,
-                )?;
-                let candidate = construction.preflight_initial_cell(
-                    held,
-                    slot,
-                    spending,
-                    cleared.as_ref().expect("unpublished original bytes"),
-                )?;
-                let (cell, round) = candidate.publish_candidate(
-                    held,
-                    cleared.take().expect("preflighted original bytes"),
-                    current.reference().physical(),
-                );
-                Ok(self.commit_candidate(held, placement, cell, round, ticket, current))
-            })?
-        })();
-        result.map_err(|error| {
-            (
-                cleared
-                    .expect("failed preflight retains original bytes")
-                    .into_material(),
-                error,
-            )
-        })
     }
 
     /// Construct a closed Candidate directly in its original shared
@@ -314,32 +252,6 @@ impl Flat {
         assert_eq!(published, at);
         ticket.start_independent(held, at, id, round, Control::Candidate(current.reference()));
         (at, round, ticket)
-    }
-
-    /// Ordinary byte access is possible only for the exact currently
-    /// published Resident, under independent SELECT and Cell byte rights.
-    pub fn select_recoverable(
-        &self,
-        at: HeldAt,
-        publication: ContentPublication,
-        select: &RecoveryHolding,
-        authority: &'static CellOrigin,
-        range: ByteRange,
-        request: impl Into<AccessRequest>,
-        receiver: &'static AccessPreparation,
-        mode: TurnMode,
-    ) -> Result<AccessId, Error> {
-        let request = request.into();
-        let cell = self.reference(at)?;
-        let mut workspace = TurnWorkspace::<6>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        select.plan(&mut plan)?;
-        authority.plan_access_preparation(&mut plan, cell, receiver);
-        plan.acquire(mode, |held| {
-            self.check_resident_selection(held, at, cell, publication, select)?;
-            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
-        })?
     }
 
     /// The content publication is a logical gate, not physical authority.

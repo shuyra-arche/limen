@@ -3,7 +3,8 @@ use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessRecord, AccessState, ByteRange, CellAccess,
     CellId, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot, maintenance, ptr,
 };
-use super::preparation::PreparationSource;
+use super::CellPermit;
+use crate::basis::pend::HoldingAccess;
 
 /// Explicitly supplied ordinary Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
@@ -66,7 +67,7 @@ impl OrdinaryAccesses {
         range: ByteRange,
         rights: Rights,
         receiver: &'static AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
     ) -> Result<CellAccess, Error> {
         let Usage::NonExclusive { retained } = &mut self.usage else {
             return Err(Error::Occupied);
@@ -152,7 +153,7 @@ impl OrdinaryAccesses {
         &self,
         id: AccessId,
         receiver: &AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
     ) -> Result<&AccessRecord, Error> {
         let record = self.original(id)?;
         if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
@@ -166,7 +167,7 @@ impl OrdinaryAccesses {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
@@ -207,7 +208,7 @@ impl OrdinaryAccesses {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: PreparationSource,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,

@@ -1,8 +1,8 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use super::{
     AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, AccessRequest,
-    Admission, ByteRange, CellOrigin, CellPermit, CellSlot, Error, OrdinaryMaterial, PhysicalRange,
-    PreparationSource, Rights, TurnLock, TurnMode, TurnWorkspace, pend, ptr,
+    Admission, ByteRange, CellPermit, CellSlot, Error, OrdinaryMaterial, PhysicalRange, Rights,
+    TurnLock, TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
     BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget,
@@ -27,43 +27,13 @@ pub enum Outcome {
 #[derive(Clone, Copy)]
 pub struct Permit(usize);
 
-// Private preparations retain their original construction source.
-// Both shared admission paths retain the same exact physical Pend registration.
-#[derive(Clone, Copy)]
-enum Source {
-    Prepared(&'static CellOrigin),
-    Registered(Registration),
-}
-
-impl PartialEq for Source {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Prepared(a), Self::Prepared(b)) => ptr::eq(a, b),
-            (Self::Registered(a), Self::Registered(b)) => a == b,
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Source {}
-
 struct Pending {
     access: AcceptedAccess,
     registration: Registration,
-    origin: Option<&'static CellOrigin>,
     range: ByteRange,
     extent: PhysicalRange,
     rights: Rights,
     operation: Option<Operation>,
-}
-
-impl Pending {
-    fn physical(&self) -> Source {
-        match self.origin {
-            Some(origin) => Source::Prepared(origin),
-            None => Source::Registered(self.access.registration().expect("accepted shared access")),
-        }
-    }
 }
 
 enum Request {
@@ -73,7 +43,7 @@ enum Request {
 }
 enum Step {
     Finished(Outcome),
-    Pending(&'static CellSlot, Source, Registration),
+    Pending(&'static CellSlot, Registration, Registration),
 }
 
 struct State {
@@ -119,7 +89,7 @@ impl ByteRequest {
     }
 
     /// Accept a separately published physical preparation at its original
-    /// source. A shared preparation registers the exact physical Pend use
+    /// source. The preparation registers the exact physical Pend use
     /// together with the consumer control before any byte effect.
     pub fn submit_prepared(
         &'static self,
@@ -173,14 +143,9 @@ impl ByteRequest {
             let use_edge = authority.prepare_use(held, target.0)?;
             let access = input.accept_direct(held, target, self)?;
             let registration = use_edge.publish(held);
-            let origin = match input.source() {
-                PreparationSource::Origin(source) => Some(source),
-                PreparationSource::Holding(_) => None,
-            };
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                origin,
                 range: region.bytes,
                 extent: input.physical(),
                 rights: input.rights(),
@@ -284,7 +249,6 @@ impl ByteRequest {
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                origin: None,
                 range,
                 extent,
                 rights: required,
@@ -315,7 +279,11 @@ impl ByteRequest {
         let info = self.0.acquire(|s| match &s.request {
             Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
             Request::Pending(p) if p.access.id() == id => {
-                Ok(Step::Pending(p.access.slot(), p.physical(), p.registration))
+                Ok(Step::Pending(
+                    p.access.slot(),
+                    p.access.registration(),
+                    p.registration,
+                ))
             }
             _ => Err(Error::Scope),
         })??;
@@ -323,19 +291,13 @@ impl ByteRequest {
             Step::Pending(slot, physical, edge) => (slot, physical, edge),
             Step::Finished(result) => return Ok(result),
         };
-        let mut ws = TurnWorkspace::<{ 3 + 2 * CHAIN_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 2 + 2 * CHAIN_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.0).expect("consumer");
         slot.plan(&mut plan);
-        if let Source::Prepared(source) = physical {
-            plan.insert(&source.0).expect("original physical source");
-        }
         let planned = registration
             .plan_admission(&mut plan)
-            .and_then(|()| match physical {
-                Source::Prepared(_) => Ok(()),
-                Source::Registered(edge) => edge.plan_admission(&mut plan),
-            });
+            .and_then(|()| physical.plan_admission(&mut plan));
         if let Err(error) = planned {
             return self.0.acquire(|state| match state.request {
                 Request::Done(current, result) if current == id => Ok(result),
@@ -348,7 +310,7 @@ impl ByteRequest {
                 Request::Pending(p)
                     if p.access.id() == id
                         && p.registration == registration
-                        && p.physical() == physical => {}
+                        && p.access.registration() == physical => {}
                 _ => return Err(Error::Scope),
             }
             let live = match registration.check_admission(held) {
@@ -356,18 +318,10 @@ impl ByteRequest {
                 Err(pend::Error::Revoked) => false,
                 Err(e) => return Err(Error::Pend(e)),
             };
-            let source_open = match physical {
-                Source::Prepared(source) => !CellOrigin::original(
-                    held.access(&source.0).expect("original physical source"),
-                    id.0.scope(),
-                )?
-                .holding
-                .is_shut(),
-                Source::Registered(edge) => match edge.check_admission(held) {
-                    Ok(()) => true,
-                    Err(pend::Error::Revoked) => false,
-                    Err(e) => return Err(Error::Pend(e)),
-                },
+            let source_open = match physical.check_admission(held) {
+                Ok(()) => true,
+                Err(pend::Error::Revoked) => false,
+                Err(e) => return Err(Error::Pend(e)),
             };
             let (s, mut cell) = slot.together(held, &self.0);
             let Request::Pending(p) = &s.request else {
@@ -398,10 +352,9 @@ impl ByteRequest {
             registration
                 .unregister(held)
                 .expect("validated original registration");
-            if let Source::Registered(edge) = physical {
-                edge.unregister(held)
-                    .expect("validated physical registration");
-            }
+            physical
+                .unregister(held)
+                .expect("validated physical registration");
             Ok(result)
         })?
     }
@@ -414,7 +367,7 @@ impl ByteRequest {
             pend::Discovery::Use(edge) => {
                 let id = self.0.acquire(|state| match &state.request {
                     Request::Pending(p)
-                        if p.registration == edge || p.physical() == Source::Registered(edge) =>
+                        if p.registration == edge || p.access.registration() == edge =>
                     {
                         Some(p.access.id())
                     }
