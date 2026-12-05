@@ -21,10 +21,10 @@ use limen_server::{
 };
 use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
-#[path = "../../entry/boot/material/memory.rs"]
-mod memory;
 #[path = "../ordinary_ram/allocation.rs"]
 mod allocation;
+#[path = "../../entry/boot/material/memory.rs"]
+mod memory;
 #[path = "../../../benches/metal/machine/stack.rs"]
 mod stack;
 #[cfg(target_os = "uefi")]
@@ -120,15 +120,12 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let before = allowance.balance().unwrap();
     let slots = unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
     let (material, spending, closing) = unsafe {
-        allocation::allocate(
-            allowance,
-            physical,
-            memory::mapped,
-            &SPENDING,
-            &ALLOCATION,
-        )
+        allocation::allocate(allowance, physical, memory::mapped, &SPENDING, &ALLOCATION)
     };
-    let private = slots[0].create_private(spending, material, Fast).ok().unwrap();
+    let private = slots[0]
+        .create_private(spending, material, Fast)
+        .ok()
+        .unwrap();
     let original = private.id();
     closing.revoke().unwrap();
     spending.release().unwrap();
