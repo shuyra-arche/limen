@@ -5,8 +5,8 @@ use super::{
     TurnLock, TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
-    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedUse,
-    Registration, UseTarget,
+    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedRegistration,
+    RegisteredUse, Registration, UseTarget,
 };
 use limen_treaty::model::ByteLength;
 
@@ -30,7 +30,7 @@ pub struct Permit(usize);
 
 struct Pending {
     access: AcceptedAccess,
-    registration: Registration,
+    registration: RegisteredUse,
     range: ByteRange,
     extent: PhysicalRange,
     rights: Rights,
@@ -141,7 +141,7 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let target = Self::target(id);
-            let use_edge = authority.prepare_use(held, target.0)?;
+            let use_edge = authority.prepare_use(held, target.0)?.retain(held)?;
             let access = input.accept_direct(held, target, self, &use_edge)?;
             let registration = use_edge.publish(held);
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
@@ -232,9 +232,9 @@ impl ByteRequest {
                 slot.accesses.direct_position(cell.id())?
             };
             let target = Self::target(id);
-            let control_use = authority.prepare_use(held, target.0)?;
-            let physical_use = physical.prepare_use(held, target.0)?;
-            PreparedUse::check_group(held, [&control_use, &physical_use].into_iter())?;
+            let control_use = authority.prepare_use(held, target.0)?.retain(held)?;
+            let physical_use = physical.prepare_use(held, target.0)?.retain(held)?;
+            PreparedRegistration::check_group(held, [&control_use, &physical_use].into_iter())?;
 
             let access = {
                 let mut locked = cell.slot().locked(held);
@@ -283,7 +283,7 @@ impl ByteRequest {
             Request::Pending(p) if p.access.id() == id => Ok(Step::Pending(
                 p.access.slot(),
                 p.access.registration(),
-                p.registration,
+                p.registration.locator(),
             )),
             _ => Err(Error::Scope),
         })??;
@@ -309,7 +309,7 @@ impl ByteRequest {
                 Request::Done(current, result) if *current == id => return Ok(*result),
                 Request::Pending(p)
                     if p.access.id() == id
-                        && p.registration == registration
+                        && p.registration.locator() == registration
                         && p.access.registration() == physical => {}
                 _ => return Err(Error::Scope),
             }
@@ -348,13 +348,15 @@ impl ByteRequest {
                 }
                 None => Outcome::Cancelled,
             };
-            s.request = Request::Done(id, result);
             registration
                 .unregister(held)
                 .expect("validated original registration");
             physical
                 .unregister(held)
                 .expect("validated physical registration");
+            // Both original registrations settle before their owners return
+            // the retained references with the completed request.
+            held.access(&self.0).expect("consumer").request = Request::Done(id, result);
             Ok(result)
         })?
     }
@@ -367,7 +369,7 @@ impl ByteRequest {
             pend::Discovery::Use(edge) => {
                 let id = self.0.acquire(|state| match &state.request {
                     Request::Pending(p)
-                        if p.registration == edge || p.access.registration() == edge =>
+                        if p.registration.locator() == edge || p.access.registration() == edge =>
                     {
                         Some(p.access.id())
                     }

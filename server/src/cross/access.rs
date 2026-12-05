@@ -8,7 +8,7 @@ use crate::basis::{
 use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration},
+    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, RegisteredUse},
     metal::platform::pci::EcamBusMaster,
 };
 use core::cell::{Ref, RefCell, RefMut};
@@ -69,7 +69,7 @@ struct Active {
     access: AcceptedAccess,
     extent: PhysicalRange,
     rights: Rights,
-    grant: Registration,
+    grant: RegisteredUse,
     confirmed: bool,
 }
 enum Request {
@@ -211,7 +211,7 @@ impl Command {
                 return Err(Error::Scope);
             }
             let target = Self::target(id);
-            let registration = authority.prepare_use(held, target.0)?;
+            let registration = authority.prepare_use(held, target.0)?.retain(held)?;
             let access = input.accept_direct(held, target, self, &registration)?;
             state.request = Request::Active(Active {
                 access,
@@ -253,12 +253,13 @@ impl Command {
         let slot = work.access.slot();
         let mut ws = TurnWorkspace::<5>::new();
         let mut plan = ws.plan();
-        work.grant.plan_retirement(&mut plan);
+        let grant = work.grant.locator();
+        grant.plan_retirement(&mut plan);
         let physical = work.access.registration();
         physical.plan_retirement(&mut plan);
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !work.grant.registered(held)? || !physical.registered(held)? {
+            if !grant.registered(held)? || !physical.registered(held)? {
                 return Err(Error::Scope);
             }
             let mut cell = slot.locked(held);
@@ -269,7 +270,7 @@ impl Command {
                 work.rights,
                 None,
             )?;
-            work.grant
+            grant
                 .unregister(held)
                 .expect("original DMA control registration");
             physical
@@ -296,7 +297,7 @@ impl Command {
             pend::Discovery::Use(edge) => {
                 let id = match &self.controller()?.request {
                     Request::Active(work)
-                        if work.grant == edge || work.access.registration() == edge =>
+                        if work.grant.locator() == edge || work.access.registration() == edge =>
                     {
                         Some(work.access.id())
                     }

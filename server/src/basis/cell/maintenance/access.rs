@@ -10,7 +10,7 @@ use crate::{
         AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellPermit, CellRef, Error,
         Generation, Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess, full_range,
     },
-    basis::pend::{HoldingAccess, PreparedUse, Registration},
+    basis::pend::{HoldingAccess, PreparedRegistration, RegisteredUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 
@@ -113,7 +113,7 @@ pub(in crate::basis) struct PreparedAccess {
 pub(in crate::basis) struct AcceptedAccess {
     prepared: PreparedAccess,
     storage: RetainedRange<'static>,
-    registration: Registration,
+    registration: RegisteredUse,
 }
 
 impl PreparedAccess {
@@ -157,7 +157,7 @@ impl AcceptedAccess {
     }
 
     pub(in crate::basis) fn registration(&self) -> Registration {
-        self.registration
+        self.registration.locator()
     }
 
     /// A temporary checked byte span. The caller must establish exclusive
@@ -298,7 +298,7 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         prepared: PreparedAccess,
-        registration: Registration,
+        registration: RegisteredUse,
     ) -> AcceptedAccess {
         let state = self
             .maintained(held, prepared.spec().round)
@@ -351,9 +351,9 @@ impl CellRef {
     /// The receiver observed actual completion and all relevant Cells
     /// were preflighted in this same Turn. No effect still uses the mapping.
     unsafe fn finish_access(self, held: &mut TurnAccess<'_>, access: AcceptedAccess) {
+        let registration = access.registration();
         self.settle(held, access.prepared, Some(access.storage));
-        access
-            .registration
+        registration
             .unregister(held)
             .expect("original maintenance physical registration");
     }
@@ -420,17 +420,18 @@ pub(in crate::basis) fn accept_all<const N: usize>(
 ) -> Result<[AcceptedAccess; N], (Error, [PreparedAccess; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
-        let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
+        let mut uses: [Option<PreparedRegistration>; N] = [const { None }; N];
         for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
             cell.check_acceptance(held, access.check())?;
             uses[index] = Some(
                 access
                     .spec
                     .authority
-                    .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?,
+                    .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?
+                    .retain(held)?,
             );
         }
-        PreparedUse::check_group(held, uses.iter().flatten())?;
+        PreparedRegistration::check_group(held, uses.iter().flatten())?;
         Ok(uses)
     })();
     let uses = match checked {
@@ -493,7 +494,7 @@ pub(in crate::basis) unsafe fn finish_all<const N: usize>(
         check_distinct(&cells)?;
         for (cell, access) in cells.into_iter().zip(&accesses) {
             cell.check_finish(held, access.check())?;
-            if !access.registration.registered(held)? {
+            if !access.registration().registered(held)? {
                 return Err(Error::Scope);
             }
         }

@@ -9,7 +9,9 @@ use super::super::{
     CellPermit, CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
-use crate::basis::pend::{HoldingAccess, PreparedUse, Registration};
+use crate::basis::pend::{
+    HoldingAccess, PreparedRegistration, PreparedUse, RegisteredUse, Registration,
+};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -70,14 +72,14 @@ impl PreparedAccess {
         held: &mut TurnAccess<'_>,
         consumer: AccessConsumer,
         owner: &'static T,
-        control: &PreparedUse,
+        control: &PreparedRegistration,
     ) -> Result<AcceptedAccess, Error> {
         self.accept_for(
             held,
             consumer,
             Audience::Direct(ConsumerKey::of(owner)),
             true,
-            &[Some(control)],
+            &[Some(control.edge())],
         )
     }
 
@@ -254,6 +256,7 @@ impl PreparedAccess {
                 .flatten()
                 .chain(core::iter::once(&physical)),
         )?;
+        let physical = physical.retain(held)?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
@@ -275,7 +278,7 @@ pub(crate) struct AcceptedAccess {
     // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
     target: Audience,
-    physical: Registration,
+    physical: RegisteredUse,
 }
 
 impl AcceptedAccess {
@@ -283,7 +286,7 @@ impl AcceptedAccess {
         slot: &'static CellSlot,
         access: CellAccess,
         audience: Audience,
-        physical: Registration,
+        physical: RegisteredUse,
     ) -> Self {
         Self {
             slot,
@@ -297,7 +300,7 @@ impl AcceptedAccess {
     /// The original physical use belongs to this accepted access revision.
     /// A consumer must settle it only after the actual effect has ended.
     pub(crate) fn registration(&self) -> Registration {
-        self.physical
+        self.physical.locator()
     }
 
     pub(crate) fn audiences(&self) -> [Audience; 2] {

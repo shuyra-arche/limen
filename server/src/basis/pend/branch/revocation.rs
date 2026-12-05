@@ -97,6 +97,11 @@ impl RegisteredUse {
 }
 
 impl PreparedRegistration {
+    /// The same prepared edge participates in combined physical supply checks.
+    pub(crate) fn edge(&self) -> &PreparedUse {
+        &self.prepared
+    }
+
     pub(crate) fn pend_id(&self) -> super::PendId {
         self.prepared.pend_id()
     }
