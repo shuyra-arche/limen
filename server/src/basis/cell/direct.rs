@@ -5,7 +5,7 @@ use super::{
     TurnLock, TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
-    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedRegistration,
+    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedUse,
     RegisteredUse, Registration, UseTarget,
 };
 use limen_treaty::model::ByteLength;
@@ -141,7 +141,7 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let target = Self::target(id);
-            let use_edge = authority.prepare_use(held, target.0)?.retain(held)?;
+            let use_edge = authority.prepare_use(held, target.0)?;
             let access = input.accept_direct(held, target, self, &use_edge)?;
             let registration = use_edge.publish(held);
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
@@ -232,9 +232,9 @@ impl ByteRequest {
                 slot.accesses.direct_position(cell.id())?
             };
             let target = Self::target(id);
-            let control_use = authority.prepare_use(held, target.0)?.retain(held)?;
-            let physical_use = physical.prepare_use(held, target.0)?.retain(held)?;
-            PreparedRegistration::check_group(held, [&control_use, &physical_use].into_iter())?;
+            let control_use = authority.prepare_use(held, target.0)?;
+            let physical_use = physical.prepare_use(held, target.0)?;
+            PreparedUse::check_group(held, [&control_use, &physical_use].into_iter())?;
 
             let access = {
                 let mut locked = cell.slot().locked(held);

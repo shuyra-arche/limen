@@ -211,7 +211,7 @@ impl Command {
                 return Err(Error::Scope);
             }
             let target = Self::target(id);
-            let registration = authority.prepare_use(held, target.0)?.retain(held)?;
+            let registration = authority.prepare_use(held, target.0)?;
             let access = input.accept_direct(held, target, self, &registration)?;
             state.request = Request::Active(Active {
                 access,

@@ -289,11 +289,11 @@ impl Projection {
             return Err(Error::Scope);
         }
         let span = span
-            .map(|original| original.prepare_use(held, id.target())?.retain(held))
+            .map(|original| original.prepare_use(held, id.target()))
             .transpose()
             .map_err(Error::Pend)?;
         let context = permit
-            .map(|original| original.prepare_use(held, id.target())?.retain(held))
+            .map(|original| original.prepare_use(held, id.target()))
             .transpose()
             .map_err(Error::Pend)?;
         let access = input
@@ -301,10 +301,7 @@ impl Projection {
                 held,
                 id.consumer(),
                 audience,
-                &[
-                    span.as_ref().map(|entry| entry.edge()),
-                    context.as_ref().map(|entry| entry.edge()),
-                ],
+                &[span.as_ref(), context.as_ref()],
             )
             .map_err(Error::Cell)?;
         let span = span.map(|prepared| prepared.publish(held));

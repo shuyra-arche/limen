@@ -5,7 +5,7 @@ use crate::{
         copy::QueueId,
         nest::projection::ProjectionAdmission,
         pend::{
-            self, PreparedRegistration, PreparedShutObservation, RegisteredUse, Registration,
+            self, PreparedUse, PreparedShutObservation, RegisteredUse, Registration,
             ShutObservation, ShutObservationLocator, UseTarget,
         },
         sign::{Member, RegistrationId, WaitOutcome},
@@ -152,7 +152,7 @@ impl Prepared {
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
-        grant: Option<PreparedRegistration>,
+        grant: Option<PreparedUse>,
     ) -> Link {
         let grant = grant.map(|grant| grant.publish(held));
         match self {

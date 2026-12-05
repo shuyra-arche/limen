@@ -336,17 +336,12 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
         );
     }
     assert!(matches!(
-        change(holding, original, |held| {
-            holding.prepare_use(held, target)?.retain(held)
-        }),
+        change(holding, original, |held| holding.prepare_use(held, target)),
         Err(Error::References)
     ));
     shares.pop().unwrap().release().unwrap();
 
-    let prepared = change(holding, original, |held| {
-        holding.prepare_use(held, target)?.retain(held)
-    })
-    .unwrap();
+    let prepared = change(holding, original, |held| holding.prepare_use(held, target)).unwrap();
     assert!(matches!(
         change(holding, receiver, |held| {
             holding.deliver(held, receiver, DeliveryMode::Share)
@@ -355,7 +350,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
     ));
     drop(prepared);
     let accepted = change(holding, original, |held| {
-        let prepared = holding.prepare_use(held, target)?.retain(held)?;
+        let prepared = holding.prepare_use(held, target)?;
         Ok(prepared.publish(held))
     })
     .unwrap();
@@ -391,23 +386,27 @@ fn same_target_uses_unregister_only_the_original_registration() {
         IdentitySlot::new(0).unwrap(),
         Generation::FIRST,
     );
-    let (first, second) = change(holding, original, |held| {
+    let (first_owner, second_owner) = change(holding, original, |held| {
         Ok((
-            holding.register_use(held, target)?,
-            holding.register_use(held, target)?,
+            holding.prepare_use(held, target)?.publish(held),
+            holding.prepare_use(held, target)?.publish(held),
         ))
     })
     .unwrap();
-    let replacement = change(holding, original, |held| {
+    let first = first_owner.locator();
+    let second = second_owner.locator();
+    let replacement_owner = change(holding, original, |held| {
         second.unregister(held)?;
         assert_eq!(first.check_admission(held), Ok(()));
         assert_eq!(second.unregister(held), Err(Error::Receiver));
         let replacement = first.prepare_use(held, target)?.publish(held);
         assert_eq!(second.unregister(held), Err(Error::Receiver));
-        assert_eq!(replacement.check_admission(held), Ok(()));
+        assert_eq!(replacement.locator().check_admission(held), Ok(()));
         Ok(replacement)
     })
     .unwrap();
+    drop(second_owner);
+    let replacement = replacement_owner.locator();
 
     let sweep = revoker.revoke().unwrap();
     for expected in [first, replacement] {
@@ -439,6 +438,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
         first.unregister(held)
     })
     .unwrap();
+    drop((first_owner, replacement_owner));
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Settled)
@@ -448,10 +448,11 @@ fn same_target_uses_unregister_only_the_original_registration() {
     let (next, _) = issue(original).unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     change(next, original, |held| {
-        let current = next.register_use(held, target)?;
+        let current = next.prepare_use(held, target)?.publish(held);
+        let locator = current.locator();
         assert_eq!(first.unregister(held), Err(Error::Receiver));
-        assert_eq!(current.check_admission(held), Ok(()));
-        current.unregister(held)
+        assert_eq!(locator.check_admission(held), Ok(()));
+        locator.unregister(held)
     })
     .unwrap();
     next.release().unwrap();
@@ -472,27 +473,35 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
             Generation::FIRST,
         )
     };
-    let registrations: [Registration; 4] = change(holding, original, |held| {
-        let records =
-            core::array::from_fn(|index| holding.register_use(held, make_use(index)).unwrap());
+    let owners: [RegisteredUse; 4] = change(holding, original, |held| {
+        let records = core::array::from_fn(|index| {
+            holding
+                .prepare_use(held, make_use(index))
+                .unwrap()
+                .publish(held)
+        });
         assert!(matches!(
-            holding.register_use(held, make_use(4)),
+            holding.prepare_use(held, make_use(4)),
             Err(Error::Capacity)
         ));
         Ok(records)
     })
     .unwrap();
+    let registrations = owners.each_ref().map(RegisteredUse::locator);
+    let [first_owner, second_owner, third_owner, last_owner] = owners;
     assert!(
         make_use(0)
             .identity::<u16>(ptr::from_ref(original).addr(), Generation::FIRST)
             .is_none()
     );
     let extra = make_use(4);
-    let replacement = change(holding, original, |held| {
+    let replacement_owner = change(holding, original, |held| {
         registrations[3].unregister(held)?;
         Ok(registrations[0].prepare_use(held, extra)?.publish(held))
     })
     .unwrap();
+    drop(last_owner);
+    let replacement = replacement_owner.locator();
     let first = registrations[0];
     assert_eq!(
         change(holding, original, |held| first.check_admission(held)),
@@ -514,6 +523,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     })
     .join()
     .unwrap();
+    drop(first_owner);
     assert_eq!(
         change(holding, original, |held| obsolete.check_handoff(held)),
         Ok(false)
@@ -557,6 +567,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(())
     })
     .unwrap();
+    drop((second_owner, third_owner, replacement_owner));
     original.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
     let (new_holding, new_revoker) = issue(original).unwrap();
     new_revoker.revoke().unwrap();
@@ -669,8 +680,8 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         child_slot.derive(held, parent, 3)
     })
     .unwrap();
-    let independent = change(parent, original, |held| {
-        parent.register_use(
+    let independent_owner = change(parent, original, |held| {
+        let prepared = parent.prepare_use(
             held,
             UseTarget::new::<u8>(
                 ptr::from_ref(original).addr(),
@@ -678,9 +689,11 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 IdentitySlot::new(0).unwrap(),
                 Generation::FIRST,
             ),
-        )
+        )?;
+        Ok(prepared.publish(held))
     })
     .unwrap();
+    let independent = independent_owner.locator();
     parent.release().unwrap();
     assert_eq!(change(child, child_slot, |held| child.resolve(held)), Ok(3));
     let sweep = revoke.revoke().unwrap();
@@ -719,6 +732,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         candidate.unregister(held)
     })
     .unwrap();
+    drop(independent_owner);
     assert!(child_slot.resume_revocation().unwrap().is_none());
     assert!(matches!(
         sweep.discover(TurnMode::Fast),

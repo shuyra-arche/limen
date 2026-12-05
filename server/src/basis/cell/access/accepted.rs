@@ -9,9 +9,7 @@ use super::super::{
     CellPermit, CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
-use crate::basis::pend::{
-    HoldingAccess, PreparedRegistration, PreparedUse, RegisteredUse, Registration,
-};
+use crate::basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -72,14 +70,14 @@ impl PreparedAccess {
         held: &mut TurnAccess<'_>,
         consumer: AccessConsumer,
         owner: &'static T,
-        control: &PreparedRegistration,
+        control: &PreparedUse,
     ) -> Result<AcceptedAccess, Error> {
         self.accept_for(
             held,
             consumer,
             Audience::Direct(ConsumerKey::of(owner)),
             true,
-            &[Some(control.edge())],
+            &[Some(control)],
         )
     }
 
@@ -256,7 +254,6 @@ impl PreparedAccess {
                 .flatten()
                 .chain(core::iter::once(&physical)),
         )?;
-        let physical = physical.retain(held)?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");

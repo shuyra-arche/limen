@@ -9,7 +9,7 @@ use crate::{
         cell::MaintenanceObservation,
         copy::{Permit, QueueId},
         nest::{ContextOperation, ContextPermit, projection::ProjectionAdmission},
-        pend::{self, HoldingAccess, PreparedRegistration, ShutBranch, ShutPermit, UseTarget},
+        pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
@@ -52,8 +52,8 @@ impl Granted {
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-        earlier: impl Iterator<Item = &'a PreparedRegistration>,
-        destination: &mut Option<PreparedRegistration>,
+        earlier: impl Iterator<Item = &'a PreparedUse>,
+        destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
         let prepare = match self {
             Self::Trusted => return Ok(()),
@@ -71,18 +71,14 @@ fn prepare_grant<'a, Permit: Copy>(
     holding: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
     target: UseTarget,
-    earlier: impl Iterator<Item = &'a PreparedRegistration>,
-    destination: &mut Option<PreparedRegistration>,
+    earlier: impl Iterator<Item = &'a PreparedUse>,
+    destination: &mut Option<PreparedUse>,
 ) -> Result<(), pend::Error> {
     let branch = holding.pend_id();
     let count = earlier
         .filter(|use_record| use_record.pend_id() == branch)
         .count();
-    *destination = Some(
-        holding
-            .prepare_use_after(held, target, count)?
-            .retain(held)?,
-    );
+    *destination = Some(holding.prepare_use_after(held, target, count)?);
     Ok(())
 }
 
@@ -215,8 +211,8 @@ impl Pending {
         held: &mut TurnAccess<'_>,
         prepared: &Prepared,
         tock_use: UseTarget,
-        earlier: impl Iterator<Item = &'a PreparedRegistration>,
-        destination: &mut Option<PreparedRegistration>,
+        earlier: impl Iterator<Item = &'a PreparedUse>,
+        destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
         let grant = self.admit(held)?;
         let target = prepared.use_target(held, tock_use);

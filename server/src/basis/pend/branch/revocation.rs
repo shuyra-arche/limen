@@ -56,8 +56,8 @@ impl UseTarget {
     }
 }
 
-/// Exact original registration kept by the resource owner. Copied locators
-/// do not retain another edge or advance discovery.
+/// Exact registration locator. Copying it neither retains storage nor
+/// creates another resource-owned registration.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registration {
     branch: PendLocator,
@@ -65,17 +65,12 @@ pub(crate) struct Registration {
     target: UseTarget,
 }
 
+/// A use preflighted together with its real resource-owned retention.
+/// Dropping a rejected preparation returns the reference without publishing.
 pub(crate) struct PreparedUse {
-    branch: PendLocator,
+    reference: PendRef,
     position: index::Position,
     target: UseTarget,
-}
-
-/// A use preflighted together with its real resource-owned retention.
-/// Dropping a rejected preparation returns only that reference.
-pub(crate) struct PreparedRegistration {
-    prepared: PreparedUse,
-    reference: PendRef,
 }
 
 /// The accepted resource record owns the original storage contribution.
@@ -96,46 +91,9 @@ impl RegisteredUse {
     }
 }
 
-impl PreparedRegistration {
-    /// The same prepared edge participates in combined physical supply checks.
-    pub(crate) fn edge(&self) -> &PreparedUse {
-        &self.prepared
-    }
-
-    pub(crate) fn pend_id(&self) -> super::PendId {
-        self.prepared.pend_id()
-    }
-
-    pub(crate) fn check_group<'a>(
-        held: &mut TurnAccess<'_>,
-        group: impl Iterator<Item = &'a Self> + Clone,
-    ) -> Result<(), Error> {
-        PreparedUse::check_group(held, group.map(|entry| &entry.prepared))
-    }
-
-    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
-        let registration = self.prepared.publish(held);
-        RegisteredUse {
-            reference: self.reference,
-            ordinal: registration.ordinal,
-            target: registration.target,
-        }
-    }
-}
-
 impl PreparedUse {
-    /// Reserve storage retention in the same preparation Turn, before any
-    /// source accepts an irreversible effect.
-    pub(crate) fn retain(self, held: &mut TurnAccess<'_>) -> Result<PreparedRegistration, Error> {
-        let reference = PendRef::retain(self.branch, held)?;
-        Ok(PreparedRegistration {
-            prepared: self,
-            reference,
-        })
-    }
-
     pub(crate) fn pend_id(&self) -> super::PendId {
-        self.branch.id()
+        self.reference.locator().id()
     }
 
     /// Check the actual combined slot demand before publishing any member.
@@ -146,12 +104,13 @@ impl PreparedUse {
         group: impl Iterator<Item = &'a Self> + Clone,
     ) -> Result<(), Error> {
         for (index, entry) in group.clone().enumerate() {
-            let Some(pool) = entry.branch.storage.edge_pool() else {
+            let Some(pool) = entry.reference.locator().storage.edge_pool() else {
                 continue;
             };
             let same_pool = |other: &&Self| {
                 other
-                    .branch
+                    .reference
+                    .locator()
                     .storage
                     .edge_pool()
                     .is_some_and(|other| core::ptr::eq(pool, other))
@@ -165,16 +124,17 @@ impl PreparedUse {
         Ok(())
     }
 
-    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Registration {
-        let material = self.branch.storage.edge_pool().map(|pool| {
+    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
+        let branch = self.reference.locator();
+        let material = branch.storage.edge_pool().map(|pool| {
             pool.occupy_value_held(held, index::EdgeMaterial::new(&self.position, self.target))
                 .ok()
                 .expect("checked group edge supply in the same Turn")
         });
-        let mut record = self.branch.get(held).expect("preflighted branch");
+        let mut record = branch.get(held).expect("preflighted branch");
         let ordinal = record.uses().insert(self.position, self.target, material);
-        Registration {
-            branch: self.branch,
+        RegisteredUse {
+            reference: self.reference,
             ordinal,
             target: self.target,
         }
@@ -275,7 +235,7 @@ impl PendLocator {
         let position = self.get(held)?.uses().prepare_after(earlier)?;
         self.check_edge_supply(held, earlier.checked_add(1).ok_or(Error::Capacity)?)?;
         Ok(PreparedUse {
-            branch: self,
+            reference: PendRef::retain(self, held)?,
             position,
             target,
         })

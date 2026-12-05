@@ -11,7 +11,7 @@ use index::Index;
 mod revocation;
 pub(crate) use revocation::Discovery;
 pub(crate) use revocation::UseTarget;
-pub(crate) use revocation::{PreparedRegistration, PreparedUse, RegisteredUse, Registration};
+pub(crate) use revocation::{PreparedUse, RegisteredUse, Registration};
 mod observation;
 pub use observation::ShutPermit;
 pub(crate) use observation::{

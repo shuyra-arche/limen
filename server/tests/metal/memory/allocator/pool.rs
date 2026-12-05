@@ -1586,10 +1586,13 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
 
     let mut plan = work.plan();
     first.plan(&mut plan).unwrap();
-    let registration = plan
-        .acquire(Fast, |held| first.register_use(held, target))
+    let accepted = plan
+        .acquire(Fast, |held| {
+            Ok::<_, pend::Error>(first.prepare_use(held, target)?.publish(held))
+        })
         .unwrap()
         .unwrap();
+    let registration = accepted.locator();
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
         cage.derive_bind(second, other, Fast),
@@ -1615,6 +1618,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
         assert_eq!(registration.unregister(held), Err(pend::Error::Receiver));
     })
     .unwrap();
+    drop(accepted);
     assert_eq!(pool.capacity().unwrap().free, 1);
     assert_eq!(sweep.advance(Fast), Ok(SweepProgress::Settled));
 

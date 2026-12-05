@@ -125,8 +125,6 @@ impl Nest {
             }
             let prepared = push
                 .prepare_use(held, NestId::use_target::<FaultRoute>(span.0))
-                .map_err(Error::Pend)?
-                .retain(held)
                 .map_err(Error::Pend)?;
             let grant = prepared.publish(held);
             let locator = grant.locator();

@@ -102,7 +102,10 @@ impl State {
         let record = self.projection_index.original(id)?;
         let projection = &record.projection;
         Ok([
-            projection.authorization.as_ref().map(RegisteredUse::locator),
+            projection
+                .authorization
+                .as_ref()
+                .map(RegisteredUse::locator),
             record.span.as_ref().map(RegisteredUse::locator),
             Some(projection.current.access.registration()),
             projection

@@ -242,11 +242,11 @@ impl BoundSource {
         span_use: &crate::basis::pend::PreparedUse,
     ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
         // These are distinct, independently consented roles from the same issue.
-        let source = self.source.prepare_use(held, target)?.retain(held)?;
-        let select = self.select.prepare_use(held, target)?.retain(held)?;
+        let source = self.source.prepare_use(held, target)?;
+        let select = self.select.prepare_use(held, target)?;
         crate::basis::pend::PreparedUse::check_group(
             held,
-            [span_use, source.edge(), select.edge()].into_iter(),
+            [span_use, &source, &select].into_iter(),
         )?;
         *self.original(held).expect("preflighted Flat") = Some(span);
         Ok([source.publish(held), select.publish(held)])

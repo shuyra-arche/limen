@@ -15,7 +15,7 @@ use core::{
 use crate::{
     basis::{
         nest::projection::{PROJECTION_TURNS, ProjectionAdmission},
-        pend::PreparedRegistration,
+        pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
@@ -56,7 +56,7 @@ struct Candidate {
     pending: Option<Pending>,
     projection: Option<ProjectionAdmission>,
     prepared: Option<Prepared>,
-    grant: Option<PreparedRegistration>,
+    grant: Option<PreparedUse>,
 }
 
 impl Candidate {

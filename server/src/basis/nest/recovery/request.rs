@@ -157,7 +157,10 @@ impl super::super::State {
         }
     }
 
-    fn original_request(&mut self, id: RecoveryRequestId) -> Result<&mut Request<RegisteredUse>, Error> {
+    fn original_request(
+        &mut self,
+        id: RecoveryRequestId,
+    ) -> Result<&mut Request<RegisteredUse>, Error> {
         self.recovery
             .requests
             .get_mut(id.0.slot().index())
@@ -444,7 +447,10 @@ impl Nest {
                 .access(&self.state)
                 .expect("request")
                 .request(attempt)?;
-            if original == RecoveryDecision::Waiting || r.decision != original || r.grant_locator() != grant {
+            if original == RecoveryDecision::Waiting
+                || r.decision != original
+                || r.grant_locator() != grant
+            {
                 return Err(Error::State);
             }
             if r.observers != 0 {
@@ -516,8 +522,6 @@ impl<'nest> RequestAdmission<'nest> {
         );
         let prepared = permit
             .prepare_use(held, NestId::use_target::<RecoveryRequestId>(key))
-            .map_err(Error::Pend)?
-            .retain(held)
             .map_err(Error::Pend)?;
         let grant = prepared.publish(held);
         let attempt = RecoveryAttempt {

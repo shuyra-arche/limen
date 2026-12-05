@@ -251,7 +251,7 @@ fn reserve_members(
             &mut candidate.grant,
         )?;
     }
-    crate::basis::pend::PreparedRegistration::check_group(
+    crate::basis::pend::PreparedUse::check_group(
         held,
         candidates
             .iter()

@@ -7,7 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::branch::{Registration, UseTarget};
+use super::branch::UseTarget;
 use super::{branch::CHAIN_TURNS, record::DirectSlot};
 
 use super::{
@@ -431,14 +431,5 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     ) -> Result<super::branch::PreparedUse, Error> {
         self.resolve(held)?;
         self.0.pend.prepare_use_after(held, target, earlier)
-    }
-
-    pub(crate) fn register_use(
-        self,
-        held: &mut TurnAccess<'_>,
-        target: UseTarget,
-    ) -> Result<Registration, Error> {
-        self.resolve(held)?;
-        Ok(self.0.pend.prepare_use(held, target)?.publish(held))
     }
 }

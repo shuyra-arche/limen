@@ -235,7 +235,10 @@ impl ContextRef {
         original.plan(&mut plan).map_err(Error::Flat)?;
         let pending = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            if state.recovery.sources[at].as_ref().is_none_or(|r| r.id != id) {
+            if state.recovery.sources[at]
+                .as_ref()
+                .is_none_or(|r| r.id != id)
+            {
                 return Err(Error::Gone);
             }
             let span = state.address.spans.observe(id)?;
@@ -256,7 +259,10 @@ impl ContextRef {
                 state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
             }
-            if state.recovery.sources[at].as_ref().is_some_and(|r| r.route.is_some()) {
+            if state.recovery.sources[at]
+                .as_ref()
+                .is_some_and(|r| r.route.is_some())
+            {
                 return Ok(SourceExit::DetachRoute);
             }
             let grants = state.recovery.sources[at]
@@ -297,9 +303,7 @@ impl super::State {
             .sources
             .iter_mut()
             .flatten()
-            .find(|r| {
-                r.id == span && r.grants.iter().any(|original| original.locator() == grant)
-            })
+            .find(|r| r.id == span && r.grants.iter().any(|original| original.locator() == grant))
             .ok_or(Error::Scope)?;
         source.draining = true;
         Ok(())

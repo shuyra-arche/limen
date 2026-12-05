@@ -10,7 +10,7 @@ use crate::{
         AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellPermit, CellRef, Error,
         Generation, Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess, full_range,
     },
-    basis::pend::{HoldingAccess, PreparedRegistration, RegisteredUse, Registration},
+    basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 
@@ -420,18 +420,17 @@ pub(in crate::basis) fn accept_all<const N: usize>(
 ) -> Result<[AcceptedAccess; N], (Error, [PreparedAccess; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
-        let mut uses: [Option<PreparedRegistration>; N] = [const { None }; N];
+        let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
         for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
             cell.check_acceptance(held, access.check())?;
             uses[index] = Some(
                 access
                     .spec
                     .authority
-                    .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?
-                    .retain(held)?,
+                    .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?,
             );
         }
-        PreparedRegistration::check_group(held, uses.iter().flatten())?;
+        PreparedUse::check_group(held, uses.iter().flatten())?;
         Ok(uses)
     })();
     let uses = match checked {
