@@ -44,8 +44,11 @@ pub(super) fn check(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let request =
-        AccessRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ_WRITE);
+    let request = AccessRequest::for_admitted(
+        owner.context(),
+        owner.qualification().id(),
+        Rights::READ_WRITE,
+    );
     let (cpu, _) = object.issue_access(&CPU, bytes, request, Fast).unwrap();
     let access = CPU_ACCESS.prepare(cpu, bytes, request, Fast).unwrap();
     let inline = unsafe {
@@ -79,14 +82,24 @@ pub(super) fn check(
             Fast,
         )
         .unwrap();
-    let duty = native.prepay_requester_exclusion(projection, source).unwrap();
+    let duty = native
+        .prepay_requester_exclusion(projection, source)
+        .unwrap();
     let binding = arm(native, projection, admin, source);
     unsafe { (ADDRESS as *mut u32).write_volatile(0x19ba_4f20) };
     physical.release().unwrap();
     assert!(DEVICE.reclaim(physical.pend_id(), Fast).is_err());
     device::HOLD_DRAIN.store(true, Ordering::Release);
-    unsafe { native.submit_command(binding, source, ByteLength::new(4), Direction::ReadMemory, Fast) }
-        .unwrap();
+    unsafe {
+        native.submit_command(
+            binding,
+            source,
+            ByteLength::new(4),
+            Direction::ReadMemory,
+            Fast,
+        )
+    }
+    .unwrap();
     assert_eq!(
         source.observe_pair(binding).map(|view| view.pending),
         Ok([true, false])
@@ -131,17 +144,26 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(unsafe { pte.read_volatile() }, 0);
-    assert!((0..16).any(
-        |_| owner.nest().advance_revoke(owner.id(), &sweep, Fast).unwrap()
+    assert!((0..16).any(|_| {
+        owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap()
             == nest::RevocationProgress::Settled
-    ));
+    }));
     DEVICE.reclaim(physical.pend_id(), Fast).unwrap();
     assert_eq!(
         owner.nest().observe_projection(inline).unwrap().phase,
         nest::ProjectionPhase::Active
     );
-    assert_eq!(unsafe { (ADDRESS as *const u32).read_volatile() }, 0x19ba_4f20);
-    owner.nest().settle_requester_exclusion(duty, source).unwrap();
+    assert_eq!(
+        unsafe { (ADDRESS as *const u32).read_volatile() },
+        0x19ba_4f20
+    );
+    owner
+        .nest()
+        .settle_requester_exclusion(duty, source)
+        .unwrap();
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },

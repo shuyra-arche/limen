@@ -11,9 +11,10 @@ use super::{
 };
 use crate::{
     basis::{
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessPreparation, AccessStorage, CellOrigin, CellSlot, Error as CellError,
-            MaintenancePhase, Rights,
+            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellOrigin, CellPermit,
+            CellReturn, CellSlot, Error as CellError, MaintenancePhase, Rights, direct::ByteRequest,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -23,7 +24,7 @@ use crate::{
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
         pend::{
-            self,
+            self, DirectSlot,
             initial::{Handle, Revoker},
         },
     },
@@ -495,6 +496,137 @@ fn confirm(
 }
 
 #[test]
+fn shared_candidate_withdrawal_uses_original_return_even_after_root_retires() {
+    std::thread::spawn(shared_candidate_withdrawal::<false>)
+        .join()
+        .unwrap();
+    std::thread::spawn(shared_candidate_withdrawal::<true>)
+        .join()
+        .unwrap();
+}
+
+fn shared_candidate_withdrawal<const DELETE: bool>() {
+    local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+    let (allocator, allowance) = source(&mut None, 8 * PAGE);
+    let before = allowance.balance().unwrap();
+    let (flat, delete, [content, _, current, _, _, settlement, _, hold, _]) = create_recoverable();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
+    let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let slot = Box::leak(Box::new(
+        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+    ));
+    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let (material, spending, close) = one_page(allocator, &allowance);
+    let allocation = material.id();
+    let physical = material.physical();
+    let page = PageOffset::new(0);
+    let closed = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    closed.begin_close().unwrap();
+    let (material, error) = flat
+        .create_shared_candidate(
+            page,
+            closed.directory(),
+            object,
+            returning,
+            slot,
+            spending,
+            material,
+            &hold,
+            &content,
+            &current,
+            settlement.reference(),
+            request,
+            Fast,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        flat::Error::Cell(CellError::Cage(crate::basis::cage::Error::Shutting))
+    );
+    assert_eq!(material.id(), allocation);
+    assert_eq!(returning.reservation(), Ok(None));
+    assert_eq!(flat.inspect(page), Ok(None));
+    let (published, (held, round, ticket)) = flat
+        .create_shared_candidate(
+            page,
+            home.directory(),
+            object,
+            returning,
+            slot,
+            spending,
+            material,
+            &hold,
+            &content,
+            &current,
+            settlement.reference(),
+            request,
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    close.revoke().unwrap();
+    spending.release().unwrap();
+    let original = flat.inspect(page).unwrap().unwrap();
+    assert_eq!(returning.reservation(), Ok(Some(original.cell)));
+    assert_eq!(
+        flat.maintenance_phase(held, round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    published.revoke(Fast).unwrap();
+    assert_eq!(published.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let detached = object.returned().unwrap().unwrap();
+    let custody = detached.take().unwrap();
+    detached.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    current.release().unwrap();
+    flat.begin_delete(delete, Fast).unwrap();
+    if DELETE {
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::OriginalReturn(original.cell))
+        );
+    } else {
+        flat.withdraw_candidate(
+            ContentBoundary {
+                held,
+                maintenance: round,
+                after: None,
+            },
+            ticket,
+            delete,
+            Fast,
+        )
+        .unwrap();
+    }
+    assert_eq!(flat.inspect(page), Ok(None));
+    assert_eq!(delete.receiver().observe(), Ok(None));
+    assert_eq!(returning.observe(), Ok(Some(original.cell)));
+    assert_eq!(custody.id(), original.cell);
+    let mut retired = None;
+    unsafe { custody.placed_return().unwrap().retire(original.cell, &mut retired, Fast) }.unwrap();
+    let refund = begin_return(retired.unwrap());
+    let completed = refund.finish(Fast).unwrap();
+    assert_eq!(completed.allocation, allocation);
+    assert_eq!(completed.physical, physical);
+    refund.acknowledge().unwrap();
+    let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
+        panic!("original Candidate withdrawal completion");
+    };
+    ticket.acknowledge(receipt).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+}
+
+#[test]
 fn restore_consumes_exact_evidence_and_reports_the_original_publication() {
     std::thread::spawn(restore_and_preserve::<false>)
         .join()
@@ -533,13 +665,17 @@ fn restore_and_preserve<const DELETE: bool>() {
     let cell_slot = Box::leak(Box::new(
         CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
     ));
-    let construction = Box::leak(Box::new(CellOrigin::new()));
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
+    let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let request = Box::leak(Box::new(MaintenanceRequest::new()));
     let page = PageOffset::new(0);
-    let (held, round, ticket) = flat
-        .create_candidate(
+    let (published, (held, round, ticket)) = flat
+        .create_shared_candidate(
             page,
-            construction,
+            home.directory(),
+            object,
+            returning,
             cell_slot,
             spending,
             material,
@@ -555,6 +691,15 @@ fn restore_and_preserve<const DELETE: bool>() {
     spending.release().unwrap();
     let info = flat.inspect(page).unwrap().unwrap();
     assert_eq!(info.physical, physical);
+    assert_eq!(returning.reservation(), Ok(Some(info.cell)));
+    let grant = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+    let consumer = Box::leak(Box::new(ByteRequest::new()));
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    assert!(matches!(
+        published.issue_access(grant, bytes, access_request, Fast),
+        Err(CellError::Shut)
+    ));
     let boundary = ContentBoundary {
         held,
         maintenance: round,
@@ -604,17 +749,19 @@ fn restore_and_preserve<const DELETE: bool>() {
     assert!(flat.acknowledge_content(&content, pending, Fast).is_err());
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
     let access = Box::leak(Box::new(AccessPreparation::new()));
-    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let (physical_holding, _) = published
+        .issue_access(grant, bytes, access_request, Fast)
+        .unwrap();
     let mut wrong_publication = publication;
     wrong_publication.version = NonZeroU64::new(2).unwrap();
     assert_eq!(
-        flat.select_recoverable(
+        flat.select_recoverable_shared(
             held,
             wrong_publication,
             &select,
-            construction,
+            physical_holding,
             bytes,
-            Rights::READ,
+            access_request,
             access,
             Fast,
         ),
@@ -622,19 +769,34 @@ fn restore_and_preserve<const DELETE: bool>() {
     );
     assert_eq!(access.observe(), Ok(None));
     let id = flat
-        .select_recoverable(
+        .select_recoverable_shared(
             held,
             publication,
             &select,
-            construction,
+            physical_holding,
             bytes,
-            Rights::READ,
+            access_request,
             access,
             Fast,
         )
         .unwrap();
     assert_eq!(access.observe(), Ok(Some(id)));
     access.cancel(id, Fast).unwrap();
+    physical_holding.release().unwrap();
+    grant.reclaim(physical_holding.pend_id(), Fast).unwrap();
+    // Original metadata may retire while the actual Resident still owns
+    // its content and independently funded disposition.
+    published.revoke(Fast).unwrap();
+    assert_eq!(published.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let original = object.returned().unwrap().unwrap();
+    let custody = original.take().unwrap();
+    assert_eq!(custody.id(), info.cell);
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), returning));
+    let (custody, error) = custody.into_private(Fast).err().unwrap();
+    assert_eq!(error, CellError::Access);
+    original.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let MaintenanceRequestState::Done(opened) = ticket.observe().unwrap() else {
         panic!("exact initial maintenance completion");
     };
@@ -657,7 +819,7 @@ fn restore_and_preserve<const DELETE: bool>() {
         info,
         version,
         allocation,
-        construction,
+        custody.placed_return().unwrap(),
     );
     accepted.release().unwrap();
     assert_eq!(allowance.balance(), Ok(baseline));
@@ -760,7 +922,7 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     original: flat::HoldingObservation,
     version: NonZeroU64,
     allocation: AllocationId,
-    construction: &'static CellOrigin,
+    returning: &'static CellReturn,
 ) {
     let held = original.held;
     let request = Box::leak(Box::new(MaintenanceRequest::new()));
@@ -886,8 +1048,10 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     }
     assert_eq!(flat.inspect(held.start), Ok(None));
     let mut retired = None;
-    unsafe { delete.receiver().retire(original.cell, &mut retired, Fast) }.unwrap();
-    construction.forget_retired(original.cell, Fast).unwrap();
+    assert_eq!(delete.receiver().observe(), Ok(None));
+    assert_eq!(returning.reservation(), Ok(None));
+    assert_eq!(returning.observe(), Ok(Some(original.cell)));
+    unsafe { returning.retire(original.cell, &mut retired, Fast) }.unwrap();
     let receipt = begin_return(retired.unwrap());
     let completed = receipt.finish(Fast).unwrap();
     assert_eq!(completed.allocation, allocation);

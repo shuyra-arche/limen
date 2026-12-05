@@ -174,8 +174,7 @@ impl Custody {
                     )
                     .map_err(Error::Table)?;
                 let native_range = prepared.range();
-                let mut workspace =
-                    TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
+                let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
                 let mut plan = workspace.plan();
                 plan.insert(binding.state()).expect("original Nest");
                 qualification.plan(&mut plan)?;

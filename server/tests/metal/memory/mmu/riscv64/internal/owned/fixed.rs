@@ -389,10 +389,11 @@ fn withdraw(
         (0..32).any(|_| nest.advance_revoke(fixed.owner, &sweep, Fast).unwrap()
             == nest::RevocationProgress::Settled)
     );
-    assert!((0..32).any(
-        |_| nest.advance_revoke(fixed.owner, &physical_sweep, Fast).unwrap()
+    assert!((0..32).any(|_| {
+        nest.advance_revoke(fixed.owner, &physical_sweep, Fast)
+            .unwrap()
             == nest::RevocationProgress::Settled
-    ));
+    }));
     exclusion
 }
 #[inline(never)]

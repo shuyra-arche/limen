@@ -1,8 +1,9 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
     AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellRef, CellReturn, CellSlot,
-    Construction, Error, Handle, InitializedCell, LeafAuthorization, MappedStorage, Rights,
-    TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    Construction, ControlRef, Error, Handle, InitializedCell, LeafAuthorization, MaintenanceId,
+    MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    maintenance::Maintenance,
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
@@ -52,6 +53,46 @@ impl CellSlot {
                     error,
                 )
             })
+    }
+}
+
+impl CellSlot {
+    /// The recovering Flat owns the initial maintenance boundary. Preflight
+    /// every physical and publication position before installing the closed
+    /// instance, then publish its actual placed custody and prepaid return.
+    pub(in crate::basis) fn publish_shared_candidate(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        issuer: Handle,
+        material: &mut Option<InitializedCell>,
+        destination: Directory<'_>,
+        object: &'static ObjectSlot<CellObject>,
+        returning: &'static CellReturn,
+        control: ControlRef,
+    ) -> Result<(Published<CellObject>, (Cell, MaintenanceId)), Error> {
+        object.publish_with_receipt(destination, held, |held| {
+            material
+                .as_ref()
+                .expect("unpublished candidate bytes")
+                .check_spending(issuer, held)?;
+            let publication = self.preflight_ordinary(held)?;
+            returning.check_empty(held)?;
+            let maintenance = Maintenance::initial(publication.id, control);
+            let round = maintenance.id;
+            let (mut cell, permit) = material
+                .take()
+                .expect("preflighted candidate bytes")
+                .install(self, held, publication, Some(maintenance), Rights::READ_WRITE);
+            cell.prepay_return(held, returning)
+                .expect("preflighted original return");
+            Ok((
+                CellObject {
+                    permit,
+                    custody: Custody::Placed(returning),
+                },
+                (cell, round),
+            ))
+        })
     }
 }
 

@@ -256,9 +256,6 @@ impl Flat {
                 return Err(Error::Conflict);
             }
             let returning = holding.cell.prepaid_return();
-            if recoverable && returning.is_some() {
-                return Err(Error::Scope);
-            }
             Ok(Some(Candidate {
                 range: holding.range,
                 next,
