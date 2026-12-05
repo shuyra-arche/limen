@@ -915,10 +915,15 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
     plan.insert(&owner).unwrap();
     let (locator, first) = plan
         .acquire(Fast, |held| {
-            pool.occupy_stable_held(held, &owner, |slot| slot, Record {
-                state: TurnLock::new(7),
-                authority: 11,
-            })
+            pool.occupy_stable_held(
+                held,
+                &owner,
+                |slot| slot,
+                Record {
+                    state: TurnLock::new(7),
+                    authority: 11,
+                },
+            )
             .ok()
             .unwrap()
         })
@@ -949,7 +954,6 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
             .acquire(|slot| slot.take().unwrap().detach())
             .unwrap();
         assert_eq!(locator.resolve().err(), Some(Error::Stale));
-        others.clear();
         let mut reclaim = None;
         let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
         assert_eq!(error, Error::References);
@@ -964,6 +968,8 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
         .unwrap();
         assert_eq!(pinned.get().acquire(|state| *state), Ok(17));
         assert_eq!(peer.acquire(|state| *state), Ok(19));
+        assert_eq!(pinned.try_retain().err(), Some(Error::References));
+        others.clear();
 
         // Even a settled Turn leaves the storage reference live until its
         // owner actually returns it.
