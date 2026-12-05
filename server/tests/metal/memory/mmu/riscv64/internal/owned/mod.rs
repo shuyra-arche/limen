@@ -134,9 +134,7 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 const SHARE_VIEWS: usize = 3;
 const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
-static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
-static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
 type PendPool = Pool<'static, Stable<Pend<NestReserve>>>;
 static mut PEND_GROUPS: [GroupSlot<'static, Stable<Pend<NestReserve>>>; 1] = [GroupSlot::EMPTY];
 static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
@@ -1409,14 +1407,27 @@ pub fn check(boot: &mut Boot<'_>) {
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, dynamic_address);
-    check_pooled_pend(&mut owner, pooled_child, dynamic_address);
     let pooled_records = unsafe {
         (&mut *(&raw mut POOLED_RECORDS)).write([
             RecordSlot::with_pool(pend_pool, edge_pool),
             RecordSlot::with_pool(pend_pool, edge_pool),
         ])
     };
+    check_reserve_authority(
+        &mut owner,
+        pooled_child,
+        &pooled_records[0],
+        dynamic_address,
+    );
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
+    );
+    check_pooled_pend(&mut owner, pooled_child, dynamic_address);
     check_cage_pooled_record(
         &owner,
         pend_pool,
@@ -1564,7 +1575,12 @@ fn refund_pool<T>(
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
+fn check_reserve_authority(
+    owner: &mut Custody<'_, '_>,
+    parent_slot: &'static DirectSlot<NestReserve>,
+    child_slot: &'static RecordSlot<NestReserve>,
+    start: u64,
+) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1575,7 +1591,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     let window = page(start);
     let (original, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
+        .issue_reserve(parent_slot, window.into(), Fast)
         .unwrap();
     assert_eq!(
         owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
@@ -1596,11 +1612,11 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
-    RESERVE_AUTHORITY.reclaim(original.pend_id(), Fast).unwrap();
+    parent_slot.reclaim(original.pend_id(), Fast).unwrap();
 
     let (reissued, _) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
+        .issue_reserve(parent_slot, window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
@@ -1631,7 +1647,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         derive_reserve_to_cage(
             &owner.reserve_issuer(),
             reissued,
-            &SPACE_CHILD,
+            child_slot,
             &space,
             child_receive,
             page(start + PAGE).into(),
@@ -1643,7 +1659,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     let (child, child_revocation) = derive_reserve_to_cage(
         &owner.reserve_issuer(),
         reissued,
-        &SPACE_CHILD,
+        child_slot,
         &space,
         child_receive,
         window.into(),
@@ -1690,7 +1706,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
     let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
-    let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
+    let sweep = child_slot.resume_revocation().unwrap().unwrap();
     assert_eq!(sweep.pend_id(), child_id);
     assert_eq!(
         owner.nest().advance_revoke(owner.id(), &sweep, Fast),
@@ -1708,8 +1724,9 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
-    SPACE_CHILD.reclaim(child_id, Fast).unwrap();
+    child_slot.reclaim(child_id, Fast).unwrap();
     reissued.release().unwrap();
+    parent_slot.reclaim(reissued.pend_id(), Fast).unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",
     );
