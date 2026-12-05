@@ -426,19 +426,18 @@ pub(super) fn check(
             .unwrap();
         let qualification = owner.qualification().id();
         let prepare = |bytes| {
-            PEER
-                .prepare(
-                    physical.peer,
-                    bytes,
-                    if primary_first {
-                        cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
-                            .unwrap()
-                    } else {
-                        cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
-                    },
-                    Fast,
-                )
-                .unwrap()
+            PEER.prepare(
+                physical.peer,
+                bytes,
+                if primary_first {
+                    cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
+                        .unwrap()
+                } else {
+                    cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
+                },
+                Fast,
+            )
+            .unwrap()
         };
         let wrong = prepare(wrong_bytes);
         assert_eq!(project(request, wrong), Err(nest::Error::Scope));
@@ -852,14 +851,13 @@ fn check_reserved(
         .unwrap();
     let qualification = owner.qualification().id();
     let access = || {
-        PEER
-            .prepare(
-                physical.peer,
-                bytes,
-                cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
-                Fast,
-            )
-            .unwrap()
+        PEER.prepare(
+            physical.peer,
+            bytes,
+            cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
+            Fast,
+        )
+        .unwrap()
     };
     let first = owner
         .nest()
@@ -968,14 +966,13 @@ fn writable(
     context: nest::ContextId,
     qualification: nest::QualificationId,
 ) -> AccessId {
-    PEER
-        .prepare(
-            physical,
-            bytes,
-            cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
-            Fast,
-        )
-        .unwrap()
+    PEER.prepare(
+        physical,
+        bytes,
+        cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+        Fast,
+    )
+    .unwrap()
 }
 
 #[inline(never)]
@@ -1019,7 +1016,12 @@ fn check_protect(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let other = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let wrong = writable(physical.peer, other, extra.context(), owner.qualification().id());
+    let wrong = writable(
+        physical.peer,
+        other,
+        extra.context(),
+        owner.qualification().id(),
+    );
     issue(Command::Protect(
         widen,
         Some(wrong),
@@ -1038,7 +1040,12 @@ fn check_protect(
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let input = writable(physical.peer, bytes, extra.context(), owner.qualification().id());
+    let input = writable(
+        physical.peer,
+        bytes,
+        extra.context(),
+        owner.qualification().id(),
+    );
     issue(Command::Protect(
         denied,
         Some(input),

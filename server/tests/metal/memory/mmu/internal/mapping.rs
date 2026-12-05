@@ -19,12 +19,12 @@ use limen_server::cross::{
 };
 use limen_server::{
     basis::{
-        cage::{self, CageStorage, CloseProgress},
+        cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::table::{CellPage, TableError},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellId, CellOrigin, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
-            MaintenancePhase, Rights,
+            CellId, CellObject, CellOrigin, CellPermit, CellReturn, CellSlot, MaintenanceId,
+            MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::MaintenanceSlice,
         flat::{
@@ -65,6 +65,12 @@ static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static CLOSING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static DATA_CONSTRUCTION: CellOrigin = CellOrigin::new();
+static TRANSLATION_HOME: CageStorage = CageStorage::new();
+static TRANSLATION_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static TRANSLATION_RETURN: CellReturn = CellReturn::new();
+static TRANSLATION_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static TRANSLATION_OTHER: DirectSlot<CellPermit> = DirectSlot::new();
+static TRANSLATION_LATE: DirectSlot<CellPermit> = DirectSlot::new();
 static STAGING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static REISSUE_SPENDING: InitialSpend = InitialSpend::for_cells();
@@ -247,11 +253,45 @@ mod ordinary_ram;
 pub(super) use ordinary_ram::publish_data;
 
 #[inline(never)]
+unsafe fn publish_translation(
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    slot: &'static CellSlot,
+) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
+    let (material, spending, closing) = unsafe {
+        ordinary_ram::allocation::allocate(
+            allowance,
+            physical,
+            mapped,
+            &DATA_SPENDING,
+            &DATA_ALLOCATION,
+        )
+    };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = TRANSLATION_HOME.create().unwrap();
+    let object = private
+        .publish_in(
+            home.directory(),
+            &TRANSLATION_OBJECT,
+            &TRANSLATION_RETURN,
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    (home, object, cell, allocation)
+}
+
+#[inline(never)]
 unsafe fn check_denied_audience(
     owner: &mut Custody<'_, '_>,
     span: nest::SpanId,
     virtual_address: InternalAddress,
-    cell: CellId,
+    authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     first: AccessId,
 ) -> AccessId {
@@ -267,16 +307,15 @@ unsafe fn check_denied_audience(
     limen_server::metal::platform::boot::treaty::write(
         "PASS cell-audience other-context-denied=1 original-returned=1\n",
     );
-    DATA_CONSTRUCTION
+    FIRST_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap()
@@ -397,33 +436,34 @@ unsafe fn check_translations(
             .write(CellSlot::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
     limen_server::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
-    let (cell, allocation) = unsafe {
-        publish_data(
-            allowance,
-            physical,
-            mapped,
-            slot,
-            &DATA_SPENDING,
-            &DATA_ALLOCATION,
-            &DATA_CONSTRUCTION,
-        )
-    };
+    let (home, object, cell, allocation) =
+        unsafe { publish_translation(allowance, physical, mapped, slot) };
+    assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
-    assert_eq!(
-        DATA_CONSTRUCTION.prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_EXECUTE
-            ),
-            &FIRST_ACCESS,
-            Fast
-        ),
-        Err(cell::Error::Scope)
+    let request = cell::AccessRequest::for_admitted(
+        owner.context(),
+        owner.qualification().id(),
+        Rights::READ_WRITE,
     );
+    assert_eq!(
+        object
+            .issue_access(
+                &TRANSLATION_PHYSICAL,
+                bytes,
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_EXECUTE,
+                ),
+                Fast,
+            )
+            .err(),
+        Some(cell::Error::Scope)
+    );
+    let (authority, _) = object
+        .issue_access(&TRANSLATION_PHYSICAL, bytes, request, Fast)
+        .unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let (parent_holding, revoker) = owner
         .reserve_issuer()
@@ -454,30 +494,35 @@ unsafe fn check_translations(
         ),
         Err(nest::Error::Conflict)
     );
-    let audience = other_context.unwrap_or(owner.context());
-    let first = DATA_CONSTRUCTION
+    let other = other_context.map(|context| {
+        let request =
+            cell::AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ_WRITE);
+        object
+            .issue_access(&TRANSLATION_OTHER, bytes, request, Fast)
+            .unwrap()
+            .0
+    });
+    let first = FIRST_ACCESS
         .prepare(
-            cell,
+            other.unwrap_or(authority),
             bytes,
             cell::AccessRequest::for_admitted(
-                audience,
+                other_context.unwrap_or(owner.context()),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap();
-    let second = DATA_CONSTRUCTION
+    let second = SECOND_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
             ),
-            &SECOND_ACCESS,
             Fast,
         )
         .unwrap();
@@ -614,10 +659,14 @@ unsafe fn check_translations(
     );
     let first = match other_context {
         Some(_) => unsafe {
-            check_denied_audience(owner, span, virtual_address, cell, bytes, first)
+            check_denied_audience(owner, span, virtual_address, authority, bytes, first)
         },
         None => first,
     };
+    if let Some(other) = other {
+        other.release().unwrap();
+        TRANSLATION_OTHER.reclaim(other.pend_id(), Fast).unwrap();
+    }
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     let first_projection = mapping;
@@ -683,9 +732,11 @@ unsafe fn check_translations(
         Err(nest::Error::Conflict)
     );
     let mut cancelled = None;
+    assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut cancelled, Fast) },
-        Err(cell::Error::Access)
+        unsafe { TRANSLATION_RETURN.retire(cell, &mut cancelled, Fast) },
+        Err(cell::Error::Scope)
     );
     assert!(cancelled.is_none());
     assert_eq!(
@@ -696,16 +747,15 @@ unsafe fn check_translations(
         owner.nest().observe_projection(first_projection),
         Err(nest::Error::Gone)
     );
-    let first = DATA_CONSTRUCTION
+    let first = FIRST_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap();
@@ -813,8 +863,17 @@ unsafe fn check_translations(
     );
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
-    let second =
-        unsafe { check_expansion(owner, cell, bytes, mapping, second, [left, right], address) };
+    let second = unsafe {
+        check_expansion(
+            owner,
+            authority,
+            bytes,
+            mapping,
+            second,
+            [left, right],
+            address,
+        )
+    };
     store(address, written);
     store(address + PAGE, adjacent);
     assert_eq!(load(address), written);
@@ -825,9 +884,11 @@ unsafe fn check_translations(
         ProjectionPhase::Removing
     );
     let mut retired = None;
+    assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Scope)
     );
     assert!(retired.is_none());
     assert_eq!(
@@ -838,9 +899,11 @@ unsafe fn check_translations(
         owner.nest().observe_projection(projection).unwrap().phase,
         ProjectionPhase::Removing
     );
+    assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_projection(projection, Fast) },
@@ -857,6 +920,7 @@ unsafe fn check_translations(
             span,
             virtual_address,
             cell,
+            authority,
             &read_only,
             left,
             physical.start(),
@@ -867,16 +931,15 @@ unsafe fn check_translations(
     // A second change loses to Unmap after the first target Make.
     // Both the old and possible target effects must be retired by the
     // original Mapping; the target revision must never become Active.
-    let fresh = DATA_CONSTRUCTION
+    let fresh = FIRST_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap();
@@ -914,9 +977,11 @@ unsafe fn check_translations(
     assert_eq!(closing.phase, ProjectionPhase::Removing);
     assert_eq!(closing.revision, old.revision);
     assert_eq!(closing.access, fresh);
+    assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_projection(projection, Fast) },
@@ -952,6 +1017,7 @@ unsafe fn check_translations(
         check_expansion_retirement(
             owner,
             cell,
+            authority,
             bytes,
             span,
             replacement,
@@ -959,20 +1025,15 @@ unsafe fn check_translations(
             address,
         )
     };
-    let late = DATA_CONSTRUCTION
-        .prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &FIRST_ACCESS,
-            Fast,
-        )
+    // Revoke a distinct physical branch for the unaccepted replacement.
+    // The current projection retains its own live physical registration.
+    let (late_authority, late_revoker) = object
+        .issue_access(&TRANSLATION_LATE, bytes, request, Fast)
         .unwrap();
-    DATA_CONSTRUCTION.revoke(cell).unwrap();
+    let late = FIRST_ACCESS
+        .prepare(late_authority, bytes, request, Fast)
+        .unwrap();
+    late_revoker.revoke().unwrap();
     let projection = replacement;
     let before = owner.nest().observe_projection(projection).unwrap();
     assert_eq!(
@@ -987,7 +1048,7 @@ unsafe fn check_translations(
     );
     assert_eq!(owner.nest().observe_projection(projection), Ok(before));
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
-    // The direct grant governs admission, not ongoing one-time accepted use.
+    // The independently revoked preparation branch cannot remove the current use.
     assert_eq!(
         owner.nest().observe_projection(projection).unwrap().phase,
         ProjectionPhase::Active
@@ -1101,17 +1162,70 @@ unsafe fn check_translations(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The rejected accept must also have released the actual leaf claim.
     owner.cancel_preparation(Fast).unwrap();
-    DATA_CONSTRUCTION.shut(cell, Fast).unwrap();
-    DATA_CONSTRUCTION.release_grant(cell).unwrap();
-    let mut cursor = DATA_CONSTRUCTION.closed_accesses(cell).unwrap();
+    let cursor = unsafe {
+        retire_translation(
+            owner,
+            next_span,
+            &home,
+            &object,
+            cell,
+            allocation,
+            physical,
+            authority,
+            late_authority,
+        )
+    };
+    assert_eq!(allowance.balance(), Ok(balance));
+    (slot, cursor, cell)
+}
+
+// Keep physical return and Cage retirement temporaries out of the native
+// mapping and protection paths.
+#[inline(never)]
+unsafe fn retire_translation(
+    owner: &mut Custody<'_, '_>,
+    next_span: nest::SpanId,
+    home: &CageOwner,
+    object: &Published<CellObject>,
+    cell: CellId,
+    allocation: AllocationId,
+    physical: PhysicalRange,
+    authority: HoldingAccess<CellPermit>,
+    late_authority: HoldingAccess<CellPermit>,
+) -> AccessCursor {
+    late_authority.release().unwrap();
+    authority.release().unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = TRANSLATION_OBJECT.returned().unwrap().unwrap();
+    let original = returned.take().unwrap();
+    assert_eq!(original.id(), cell);
+    original.release(Fast).ok().unwrap();
+    TRANSLATION_LATE
+        .reclaim(late_authority.pend_id(), Fast)
+        .unwrap();
+    TRANSLATION_PHYSICAL
+        .reclaim(authority.pend_id(), Fast)
+        .unwrap();
+    returned.retire(Fast).unwrap();
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(Some(cell)));
+    let mut retired = None;
+    assert_eq!(
+        unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Access)
+    );
+    assert!(retired.is_none());
+    let mut cursor = TRANSLATION_RETURN.closed_accesses(cell).unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     owner.nest().begin_release_span(next_span).unwrap();
     owner.finish_release_span(next_span).unwrap();
-    unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) }.unwrap();
-    assert_eq!(DATA_CONSTRUCTION.locate(allocation), Ok(None));
+    unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let mut receipt = None;
     unsafe { retired.take().unwrap().begin_return(&mut receipt) }
         .ok()
@@ -1121,8 +1235,7 @@ unsafe fn check_translations(
     assert_eq!(returned.allocation, allocation);
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
-    assert_eq!(allowance.balance(), Ok(balance));
-    (slot, cursor, cell)
+    cursor
 }
 
 /// Reuse the exact refunded physical range with a new Cell generation.
@@ -2665,7 +2778,7 @@ unsafe fn check_flat_reuse(
 #[inline(never)]
 unsafe fn check_expansion(
     owner: &mut Custody<'_, '_>,
-    cell: CellId,
+    authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     mapping: ProjectionId,
     second: AccessId,
@@ -2693,16 +2806,15 @@ unsafe fn check_expansion(
     SECOND_ACCESS.cancel(second, Fast).unwrap();
 
     let short = ByteRange::new(bytes.start(), ByteOffset::new(4096)).unwrap();
-    let wrong = DATA_CONSTRUCTION
+    let wrong = SECOND_ACCESS
         .prepare(
-            cell,
+            authority,
             short,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &SECOND_ACCESS,
             Fast,
         )
         .unwrap();
@@ -2719,16 +2831,15 @@ unsafe fn check_expansion(
     assert_eq!(owner.nest().observe_projection(projection), Ok(before));
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
 
-    let new = DATA_CONSTRUCTION
+    let new = SECOND_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &SECOND_ACCESS,
             Fast,
         )
         .unwrap();
@@ -2756,15 +2867,14 @@ unsafe fn check_expansion(
         // Both accepted records occupy real Cell access slots until the
         // last target leaf and original joint revision commit settle.
         assert_eq!(
-            DATA_CONSTRUCTION.prepare(
-                cell,
+            FIRST_ACCESS.prepare(
+                authority,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
-                &FIRST_ACCESS,
                 Fast
             ),
             Err(cell::Error::Capacity)
@@ -2795,30 +2905,28 @@ unsafe fn check_expansion(
     assert_eq!(after.target_access, None);
     // The original old slot is actually free, not just absent from an
     // observation. The new accepted use still occupies its own slot.
-    let next = DATA_CONSTRUCTION
+    let next = SECOND_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
             ),
-            &SECOND_ACCESS,
             Fast,
         )
         .unwrap();
     assert_ne!(next, before.access);
     assert_eq!(
-        DATA_CONSTRUCTION.prepare(
-            cell,
+        FIRST_ACCESS.prepare(
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ
             ),
-            &FIRST_ACCESS,
             Fast
         ),
         Err(cell::Error::Capacity)
@@ -2830,6 +2938,7 @@ unsafe fn check_expansion(
 unsafe fn check_expansion_retirement(
     owner: &mut Custody<'_, '_>,
     cell: CellId,
+    authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     span: nest::SpanId,
     mut mapping: ProjectionId,
@@ -2857,16 +2966,15 @@ unsafe fn check_expansion_retirement(
         if let Some(earlier) = earlier {
             assert_eq!(RECEIPT.acknowledge(earlier), Err(nest::Error::Gone));
         }
-        let target = DATA_CONSTRUCTION
+        let target = FIRST_ACCESS
             .prepare(
-                cell,
+                authority,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
-                &FIRST_ACCESS,
                 Fast,
             )
             .unwrap();
@@ -2901,22 +3009,23 @@ unsafe fn check_expansion_retirement(
         assert_eq!(closing.access, before.access);
         assert_eq!(closing.target_access, Some(target));
         assert_eq!(
-            DATA_CONSTRUCTION.prepare(
-                cell,
+            SECOND_ACCESS.prepare(
+                authority,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
-                &SECOND_ACCESS,
                 Fast
             ),
             Err(cell::Error::Capacity)
         );
+        assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
+        assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
         assert_eq!(
-            unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
-            Err(cell::Error::Access)
+            unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
+            Err(cell::Error::Scope)
         );
         assert_eq!(
             unsafe { owner.advance_projection(projection, Fast) },
@@ -2944,29 +3053,27 @@ unsafe fn check_expansion_retirement(
         assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         // Both original access slots must be reclaimed. Occupy both
         // again before remapping the next ordinary read-only revision.
-        let read = DATA_CONSTRUCTION
+        let read = SECOND_ACCESS
             .prepare(
-                cell,
+                authority,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ,
                 ),
-                &SECOND_ACCESS,
                 Fast,
             )
             .unwrap();
-        let other = DATA_CONSTRUCTION
+        let other = FIRST_ACCESS
             .prepare(
-                cell,
+                authority,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
-                &FIRST_ACCESS,
                 Fast,
             )
             .unwrap();

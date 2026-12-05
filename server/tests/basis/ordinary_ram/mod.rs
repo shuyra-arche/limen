@@ -13,7 +13,7 @@ use limen_server::{
     },
 };
 use limen_treaty::model::PhysicalRange;
-mod allocation;
+pub(super) mod allocation;
 
 /// Obtain and publish an ordinary RAM Cell. Each construction
 /// has its own original spending holding and allocation receiver; the
