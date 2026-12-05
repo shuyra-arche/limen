@@ -1,6 +1,7 @@
 //! Slot storage and the original rights to prepare, destroy, and release it.
 mod reference;
 
+pub(crate) use reference::StablePhase;
 pub use reference::{
     Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
     StableLocator, StableOwner,

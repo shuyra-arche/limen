@@ -1,4 +1,4 @@
-//! Typed ledgers, permanent record anchors, and their supply and return.
+//! Resident records, exact supply receipts, and receiving positions.
 
 use core::any::TypeId;
 use core::{
@@ -8,7 +8,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::memory::allocator::treaty::pool::{Detached, Pool, Stable, StableOwner};
+use crate::metal::memory::allocator::treaty::pool::{Pool, StableKey, StablePhase};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -18,7 +18,7 @@ use super::{
     Error,
     branch::{Ancestry, AncestryLocator, EdgeMaterial, Node, NodeAccess, ResidentEdges},
     holding::{HoldingOwner, HoldingPosition},
-    location::{PendId, PendLocator, PendPool, Probe, resident_sequence},
+    location::{PendId, PendLocator, PendPool, Probe, lookup_error, resident_sequence},
     reference::{PendRef, RecordObservation},
 };
 use super::{
@@ -259,23 +259,16 @@ impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Place
 
 enum Ledger<Permit: 'static> {
     Resident(Option<Pend<Permit>>),
-    Pooled(Option<StableOwner<'static, 'static, Pend<Permit>>>),
-    Returning(Detached<'static, 'static, Pend<Permit>>),
+    // Only the exact publication receipt remains here. The original Pool
+    // owns both the base retention and every unfinished storage return.
+    Pooled(Option<StableKey<'static>>),
 }
 
 impl<Permit> Ledger<Permit> {
     fn get(&self) -> Option<&Pend<Permit>> {
         match self {
             Self::Resident(record) => record.as_ref(),
-            Self::Pooled(record) => record.as_ref().map(StableOwner::get),
-            Self::Returning(_) => None,
-        }
-    }
-
-    fn returning(&self) -> Option<&Pend<Permit>> {
-        match self {
-            Self::Returning(record) => Some(record.get()),
-            _ => None,
+            Self::Pooled(_) => None,
         }
     }
 }
@@ -345,7 +338,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
 
     fn next_record(&mut self, references: usize) -> Result<Generation, Error> {
         match &self.ledger {
-            Ledger::Pooled(_) | Ledger::Returning(_) => return Err(Error::Protection),
+            Ledger::Pooled(_) => return Err(Error::Protection),
             Ledger::Resident(Some(_)) => {
                 let sequence = resident_sequence(self.generation.expect("published resident"));
                 self.ready_to_reclaim(sequence, references)?;
@@ -360,8 +353,8 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
     }
 }
 
-/// Generation and placement storage. A supplied pool owns the complete
-/// typed Pend, including its ancestry, holdings and revocation indices.
+/// Resident record or exact issue receipt, together with its separately
+/// qualified receiving position. A supplied Pool owns the pooled record.
 pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     references: AtomicUsize,
@@ -474,10 +467,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         original: PendLocator,
     ) -> Result<bool, Error> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        Ok(slot
-            .ledger
-            .get()
-            .is_some_and(|record| record.node.locator == original))
+        Ok(match &slot.ledger {
+            Ledger::Resident(record) => record
+                .as_ref()
+                .is_some_and(|record| record.node.locator == original),
+            Ledger::Pooled(key) => key.is_some_and(|key| {
+                let pool = self.pool.expect("original typed supply");
+                PendLocator::pooled(&pool.scope, key) == original
+            }),
+        })
     }
 
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
@@ -525,24 +523,18 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send + Sync,
     {
-        let (_, reference) = pool
+        let (locator, reference) = pool
             .records
-            .occupy_stable_held(
-                held,
-                &self.state,
-                |slot| {
-                    let Ledger::Pooled(record) = &mut slot.ledger else {
-                        unreachable!("original pooled ledger");
-                    };
-                    record
-                },
-                ancestry,
-                |ancestry, key| {
-                    let locator = PendLocator::pooled(&pool.scope, key);
-                    Stable::with_turn(Pend::new(locator, permit, ancestry))
-                },
-            )
+            .occupy_managed_held(held, ancestry, |ancestry, key| {
+                let locator = PendLocator::pooled(&pool.scope, key);
+                Pend::new(locator, permit, ancestry)
+            })
             .map_err(|(_, error)| Error::Pool(error))?;
+        let slot = held.access(&self.state).expect("original supply position");
+        let Ledger::Pooled(receipt) = &mut slot.ledger else {
+            unreachable!("original pooled ledger");
+        };
+        assert!(receipt.replace(locator.key()).is_none());
         Ok(PendRef::Pooled(reference.project(|record| &record.node)))
     }
 
@@ -572,12 +564,19 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send + Sync,
     {
+        if let Some(pool) = self.pool {
+            let key = self.pooled_receipt()?.ok_or(Error::Receiver)?;
+            let origin = pool
+                .records
+                .inspect_managed(key, |record, _| record.node.ancestry.origin())
+                .map_err(lookup_error)?;
+            if origin.is_none() {
+                return Err(Error::Receiver);
+            }
+            return self.reclaim(PendLocator::pooled(&pool.scope, key).id(), mode);
+        }
         let original = self.state.acquire(|slot| {
-            let record = slot
-                .ledger
-                .get()
-                .or_else(|| slot.ledger.returning())
-                .ok_or(Error::Receiver)?;
+            let record = slot.ledger.get().ok_or(Error::Receiver)?;
             if record.node.ancestry.origin().is_none() {
                 return Err(Error::Receiver);
             }
@@ -603,34 +602,44 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 
     /// Recover one child record after its revocation edge has detached.
     ///
-    /// The supplier retains this anchor in its own inventory. The current
-    /// sequence and immutable parent in the anchor identify the obligation
+    /// The supplier's inventory retains the issue receipt. The actual
+    /// publication and immutable parent identify the original obligation
     /// without a caller's PendId or Sweep. Slots without a detached child
     /// return false. A successful return of true reclaims the selected
-    /// instance, including its ledger in the original Pool if supplied
-    /// there. Live holdings, references, descendants, or a busy Turn leave
-    /// the obligation in place. A concurrent return of that instance
+    /// instance. Live holdings, references, descendants, or a busy Turn
+    /// leave the obligation in place. A concurrent return of that instance
     /// after selection yields Error::Receiver.
     pub fn advance_child_reclamation(&'static self, mode: TurnMode) -> Result<bool, Error>
     where
         Permit: Send + Sync,
     {
-        let pending = self.state.acquire(|slot| {
-            if let Some(record) = slot.ledger.returning() {
-                return Ok::<_, Error>(
-                    record
-                        .node
-                        .ancestry
-                        .parent()
-                        .map(|_| (record.node.locator, true)),
-                );
+        if let Some(pool) = self.pool {
+            let Some(key) = self.pooled_receipt()? else {
+                return Ok(false);
+            };
+            let (parent, phase) = pool
+                .records
+                .inspect_managed(key, |record, phase| (record.node.ancestry.parent(), phase))
+                .map_err(lookup_error)?;
+            let original = PendLocator::pooled(&pool.scope, key);
+            if parent.is_none() {
+                return Ok(false);
             }
-            Ok(slot.ledger.get().map(|record| (record.node.locator, false)))
-        })??;
-        let Some((original, returning)) = pending else {
+            if phase == StablePhase::Published
+                && !original.inspect(|node| Ok(node.detached_parent().is_some()))?
+            {
+                return Ok(false);
+            }
+            self.reclaim(original.id(), mode)?;
+            return Ok(true);
+        }
+        let pending = self
+            .state
+            .acquire(|slot| slot.ledger.get().map(|record| record.node.locator))?;
+        let Some(original) = pending else {
             return Ok(false);
         };
-        if !returning && !original.inspect(|node| Ok(node.detached_parent().is_some()))? {
+        if !original.inspect(|node| Ok(node.detached_parent().is_some()))? {
             return Ok(false);
         }
         self.reclaim(original.id(), mode)?;
@@ -701,29 +710,36 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Ok(())
     }
 
-    // The original supplier retains base ownership and the durable return
-    // obligation. The actual pooled Node and its reference head are not
-    // accessed mutably through that supplier.
+    fn pooled_receipt(&self) -> Result<Option<StableKey<'static>>, Error> {
+        self.state.acquire(|slot| match slot.ledger {
+            Ledger::Pooled(key) => Ok(key),
+            _ => Err(Error::Protection),
+        })?
+    }
+
+    // The original Pool owns the base and its detached publication. This
+    // supply position retains only the issue receipt until typed return.
     fn reclaim_pooled(&'static self, sequence: NonZeroU64, mode: TurnMode) -> Result<(), Error>
     where
         Permit: Send + Sync,
     {
-        let pool = self.pool.expect("original typed supply").records;
-        let pending = self.state.acquire(|slot| match &slot.ledger {
-            Ledger::Returning(record) if record.get().node.locator.sequence() == sequence => {
-                Ok(None)
-            }
-            Ledger::Pooled(Some(owner)) if owner.get().node.locator.sequence() == sequence => {
-                let record = owner.get();
-                Ok(Some((
-                    record.node.locator,
+        let supply = self.pool.expect("original typed supply");
+        let pool = supply.records;
+        let key = self.pooled_receipt()?.ok_or(Error::Receiver)?;
+        if key.publication() != sequence {
+            return Err(Error::Receiver);
+        }
+        let target = PendLocator::pooled(&supply.scope, key);
+        let (parent, origin, phase) = pool
+            .inspect_managed(key, |record, phase| {
+                (
                     record.node.ancestry.parent(),
                     record.node.ancestry.origin(),
-                )))
-            }
-            _ => Err(Error::Receiver),
-        })??;
-        if let Some((target, parent, origin)) = pending {
+                    phase,
+                )
+            })
+            .map_err(lookup_error)?;
+        if phase == StablePhase::Published {
             let mut work = TurnWorkspace::<5>::new();
             let mut pins = [const { None }; 2];
             let mut plan = work.plan_with_pins(&mut pins);
@@ -755,22 +771,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 if let Some(origin) = origin {
                     origin.check_reclaim(held)?;
                 }
-                // Exclude all new lookup before checking ordinary references.
-                pool.check_slots_held(held, 0).map_err(Error::Pool)?;
                 let slot = held.access(&self.state).ok_or(Error::Protection)?;
-                let Ledger::Pooled(Some(owner)) = &slot.ledger else {
-                    return Err(Error::Receiver);
-                };
-                if owner.get().node.locator.sequence() != sequence {
+                if !matches!(slot.ledger, Ledger::Pooled(Some(original)) if original == key) {
                     return Err(Error::Receiver);
                 }
-                if owner.ordinary_references() != 1 {
-                    return Err(Error::References);
-                }
-                let Ledger::Pooled(owner) = &mut slot.ledger else {
-                    unreachable!()
-                };
-                slot.ledger = Ledger::Returning(owner.take().expect("original base").detach());
+                pool.detach_managed_held(held, key).map_err(lookup_error)?;
                 if let Some(parent) = parent {
                     parent.finish_reclaim(held, target);
                 }
@@ -780,13 +785,13 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 Ok(())
             })??;
         }
-        self.return_pooled(sequence, mode)
+        self.return_pooled(key, mode)
     }
 
     // The Node's actual Turn and its plan pin have both ended. Only now
-    // may the original detached allocation be returned and destroyed.
+    // may the original detached allocation be moved out for destruction.
     #[inline(never)]
-    fn return_pooled(&'static self, sequence: NonZeroU64, mode: TurnMode) -> Result<(), Error> {
+    fn return_pooled(&'static self, key: StableKey<'static>, mode: TurnMode) -> Result<(), Error> {
         let pool = self.pool.expect("original typed supply").records;
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -794,26 +799,14 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let _ = pool.plan(&mut plan);
         let record = plan.acquire(mode, |held| {
             let slot = held.access(&self.state).ok_or(Error::Protection)?;
-            if !slot
-                .ledger
-                .returning()
-                .is_some_and(|record| record.node.locator.sequence() == sequence)
-            {
+            if !matches!(slot.ledger, Ledger::Pooled(Some(original)) if original == key) {
                 return Err(Error::Receiver);
             }
-            let Ledger::Returning(owner) =
-                core::mem::replace(&mut slot.ledger, Ledger::Pooled(None))
-            else {
-                unreachable!()
-            };
-            match owner.take_held(held) {
-                Ok(record) => Ok(record),
-                Err((owner, error)) => {
-                    held.access(&self.state).expect("original supplier").ledger =
-                        Ledger::Returning(owner);
-                    Err(Error::Pool(error))
-                }
-            }
+            let record = pool.take_managed_held(held, key).map_err(lookup_error)?;
+            held.access(&self.state)
+                .expect("original supply position")
+                .ledger = Ledger::Pooled(None);
+            Ok(record)
         })??;
         drop(record);
         Ok(())
@@ -917,9 +910,19 @@ impl<Permit: Copy> Default for DirectSlot<Permit> {
 impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// Recover only an already closed branch.
     pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {
-        let original = self
-            .state
-            .acquire(|slot| slot.ledger.get().map(|record| record.node.locator))?;
+        let original = if let Some(pool) = self.pool {
+            let Some(key) = self.pooled_receipt()? else {
+                return Ok(None);
+            };
+            let phase = pool
+                .records
+                .inspect_managed(key, |_, phase| phase)
+                .map_err(lookup_error)?;
+            (phase == StablePhase::Published).then(|| PendLocator::pooled(&pool.scope, key))
+        } else {
+            self.state
+                .acquire(|slot| slot.ledger.get().map(|record| record.node.locator))?
+        };
         let Some(original) = original else {
             return Ok(None);
         };

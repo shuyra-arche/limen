@@ -2,6 +2,7 @@
 
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError};
 
+pub(crate) use super::super::pool::StablePhase;
 pub use super::super::pool::{
     Capacity, DestructionReceipt, Detached, Error, Geometry, GroupId, GroupReceipt, GroupSlot,
     Growth, Occupied, Pool, Prepared, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference,

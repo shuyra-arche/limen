@@ -9,7 +9,7 @@ use core::{
 use crate::metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPin, TurnPlan};
 
 use super::super::{Directory, Error, GroupRecord, Pool, SourceError};
-use super::{Claim, DestructionReceipt, Occupied, Publication, State};
+use super::{Claim, DestructionReceipt, Occupied, Publication, Slot, SlotPosition, State};
 
 /// Fixed admission cap on simultaneous owners of a stable object, including
 /// its base owner. It is independent of the Pool's supplied directory and slots.
@@ -20,7 +20,18 @@ pub const REFERENCE_LIMIT: usize = 64;
 // additional count. All ordinary and plan admissions use the same atomic.
 const PLAN_RESERVED: usize = 1 << (usize::BITS - 1);
 const PLAN_ACTIVE: usize = PLAN_RESERVED >> 1;
-const COUNT_MASK: usize = !(PLAN_RESERVED | PLAN_ACTIVE);
+// A pool-owned base lives in the original slot rather than a separately
+// supplied linear token. Closing its lookup keeps the exact publication
+// number available to its typed retirement authority.
+const POOL_OWNED: usize = PLAN_ACTIVE >> 1;
+const LOOKUP_CLOSED: usize = POOL_OWNED >> 1;
+const COUNT_MASK: usize = !(PLAN_RESERVED | PLAN_ACTIVE | POOL_OWNED | LOOKUP_CLOSED);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StablePhase {
+    Published,
+    Detached,
+}
 
 /// Opt-in stable storage. Only pools for stable values pay for the count.
 #[derive(Debug)]
@@ -169,9 +180,36 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         self.with_published(key, true, Reference::retain)
     }
 
-    // Both ordinary and reserved lookup qualify the actual publication
-    // before touching value bytes. This callback never escapes the Pool Turn
-    // without retaining its returned view.
+    // The original directory must remain protected while these raw positions
+    // are used. Both ordinary and reserved lookup qualify the publication
+    // before accessing any initialized value bytes.
+    fn published_slot(
+        &self,
+        directory: &Directory<'storage, Stable<T>>,
+        key: StableKey<'_>,
+    ) -> Result<NonNull<Slot<Stable<T>>>, Error> {
+        if key.pool.get() != core::ptr::from_ref(self).addr() {
+            return Err(Error::Stale);
+        }
+        let position = key.position;
+        let entry = directory
+            .groups
+            .get(position.group as usize)
+            .ok_or(Error::Stale)?;
+        let Some(GroupRecord::Open(group)) = &entry.record else {
+            return Err(Error::Stale);
+        };
+        if position.slot as usize >= group.geometry.slots {
+            return Err(Error::Stale);
+        }
+        let slot = group.slot(position.slot as usize);
+        // The protected open group keeps this slot mapped.
+        if unsafe { slot.as_ref().state.get() } != State::Published(position.publication) {
+            return Err(Error::Stale);
+        }
+        Ok(slot)
+    }
+
     fn with_published<R>(
         &self,
         key: StableKey<'_>,
@@ -182,28 +220,15 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             return Err(Error::Stale);
         }
         let lookup = |directory: &mut Directory<'storage, Stable<T>>| {
-            let position = key.position;
-            let entry = directory
-                .groups
-                .get(position.group as usize)
-                .ok_or(Error::Stale)?;
-            let Some(GroupRecord::Open(group)) = &entry.record else {
-                return Err(Error::Stale);
+            let slot = self.published_slot(directory, key)?;
+            // The exact published value remains initialized until the same
+            // directory Turn admits destruction or reuse.
+            let stable = unsafe {
+                NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>())
             };
-            if position.slot as usize >= group.geometry.slots {
+            if unsafe { stable.as_ref().references.load(Ordering::Acquire) } & LOOKUP_CLOSED != 0 {
                 return Err(Error::Stale);
             }
-            // The Pool Turn keeps the current group mapped. Check its slot
-            // word before accessing a possibly uninitialized or reused value.
-            let slot = unsafe { group.slot(position.slot as usize).as_ref() };
-            if slot.state.get() != State::Published(position.publication) {
-                return Err(Error::Stale);
-            }
-            // Publication requires the stable base owner. Its detach may
-            // withdraw lookup concurrently, but reclamation must take this
-            // same Pool Turn. A lookup that observed publication first can
-            // therefore retain before the unique base is reclaimed.
-            let stable = unsafe { NonNull::new_unchecked(slot.value.get().cast::<Stable<T>>()) };
             resolve(stable)
         };
         if wait {
@@ -356,6 +381,48 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         if position.is_some() {
             return Err((input, Error::Receiver));
         }
+        let (locator, owner, reference) = self.initialize_stable(directory, input, initialize)?;
+        *position = Some(owner);
+        Ok((locator, reference))
+    }
+
+    /// Publish a stable value whose base ownership belongs to the original
+    /// typed Pool. The caller preflights and installs the first domain
+    /// relationship in the same held Turn. No external base token is issued.
+    pub(crate) fn occupy_managed_held<'pool, I>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        input: I,
+        initialize: impl FnOnce(I, StableKey<'pool>) -> T,
+    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (I, Error)>
+    where
+        T: Send,
+    {
+        let Some(directory) = held.access(&self.state) else {
+            return Err((input, SourceError::Protection.into()));
+        };
+        // Reserve the retirement plan contribution at construction. An
+        // ordinary-reference limit cannot later prevent typed retirement.
+        let (locator, owner, reference) = self.initialize_stable(directory, input, |input, key| {
+            Stable::with_turn(initialize(input, key))
+        })?;
+        owner.transfer_to_pool();
+        Ok((locator, reference))
+    }
+
+    fn initialize_stable<'pool, I>(
+        &'pool self,
+        directory: &mut Directory<'storage, Stable<T>>,
+        input: I,
+        initialize: impl FnOnce(I, StableKey<'pool>) -> Stable<T>,
+    ) -> Result<
+        (
+            StableLocator<'pool, 'storage, T>,
+            StableOwner<'pool, 'storage, T>,
+            Reference<'pool, T>,
+        ),
+        (I, Error),
+    > {
         if let Err(error) = directory
             .check_slots(1)
             .and_then(|()| directory.next_publication.check(1))
@@ -400,8 +467,108 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         debug_assert_eq!(owner.0.position.group.0, locator.position.group as usize);
         debug_assert_eq!(owner.0.position.index, locator.position.slot as usize);
         owner.0.state().set(State::Published(publication));
-        *position = Some(owner);
-        Ok((locator, reference))
+        Ok((locator, owner, reference))
+    }
+
+    /// Read immutable domain identity in either pool-owned phase. This
+    /// scoped observation supplies no reference or permission to mutate T.
+    pub(crate) fn inspect_managed<R>(
+        &self,
+        key: StableKey<'_>,
+        inspect: impl for<'a> FnOnce(&'a T, StablePhase) -> R,
+    ) -> Result<R, Error> {
+        if key.pool.get() != core::ptr::from_ref(self).addr() {
+            return Err(Error::Stale);
+        }
+        self.state
+            .attempt(|directory| {
+                let slot = self.published_slot(directory, key)?;
+                let stable = unsafe { &*slot.as_ref().value.get().cast::<Stable<T>>() };
+                let account = stable.references.load(Ordering::Acquire);
+                if account & POOL_OWNED == 0 {
+                    return Err(Error::Receiver);
+                }
+                let phase = if account & LOOKUP_CLOSED == 0 {
+                    StablePhase::Published
+                } else {
+                    StablePhase::Detached
+                };
+                Ok(inspect(&stable.value, phase))
+            })
+            .map_err(|error| match error {
+                TurnAcquireError::Busy => Error::Busy,
+                other => other.into(),
+            })?
+    }
+
+    /// After the domain has preflighted its exact retirement under this
+    /// joint Turn, close lookup without losing the original typed ownership
+    /// or publication identity. The original plan pin must still be held.
+    pub(crate) fn detach_managed_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        key: StableKey<'_>,
+    ) -> Result<(), Error>
+    where
+        T: Send,
+    {
+        let slot = {
+            let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
+            self.published_slot(directory, key)?
+        };
+        let original = unsafe {
+            NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>())
+        };
+        // Only the exact plan contribution can admit the domain's closing
+        // transaction; another plan's pin is not sufficient.
+        held.retained_source(NonNull::from(self).cast(), |material| {
+            (material == original.cast()).then_some(())
+        })
+        .ok_or(SourceError::Protection)?;
+        let references = unsafe { &original.as_ref().references };
+        let account = references.load(Ordering::Acquire);
+        if account & POOL_OWNED == 0 || account & LOOKUP_CLOSED != 0 {
+            return Err(Error::Receiver);
+        }
+        if account & COUNT_MASK != 1 {
+            return Err(Error::References);
+        }
+        if account & PLAN_ACTIVE == 0 {
+            return Err(SourceError::Protection.into());
+        }
+        // No ordinary owner can retain from the sole base. The held pin
+        // cannot leave before this commit, and all new lookups need this
+        // same directory Turn. Retain the publication for typed recovery.
+        references.fetch_or(LOOKUP_CLOSED, Ordering::Release);
+        Ok(())
+    }
+
+    /// Move a settled detached value out once, after its plan pin has left.
+    /// A refused return leaves the exact original publication discoverable.
+    /// The returned value is destroyed outside the directory Turn.
+    pub(crate) fn take_managed_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        key: StableKey<'_>,
+    ) -> Result<T, Error> {
+        let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
+        let slot = self.published_slot(directory, key)?;
+        let stable = unsafe { slot.as_ref().value.get().cast::<Stable<T>>() };
+        let account = unsafe { (*stable).references.load(Ordering::Acquire) };
+        if account & (POOL_OWNED | LOOKUP_CLOSED) != (POOL_OWNED | LOOKUP_CLOSED) {
+            return Err(Error::Receiver);
+        }
+        if account & (COUNT_MASK | PLAN_ACTIVE) != 1 {
+            return Err(Error::References);
+        }
+        let group = key.position.group as usize;
+        let position = SlotPosition {
+            group: directory.groups[group].id(group).ok_or(Error::Stale)?,
+            index: key.position.slot as usize,
+        };
+        directory.release(position, State::Published(key.position.publication))?;
+        // The directory Turn still excludes reuse and group retirement.
+        Ok(unsafe { stable.read() }.into_inner())
     }
 
     /// Publish lookup from the original durable stable owner under the Pool
@@ -519,6 +686,14 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, Stable<T>> {
 }
 
 impl<'pool, 'storage, T> StableOwner<'pool, 'storage, T> {
+    // Consume the unique external token while its original Pool Turn still
+    // protects the newly published slot. The Pool now owns the base.
+    fn transfer_to_pool(self) {
+        let references = unsafe { &(*self.0.value()).references };
+        let original = references.fetch_or(POOL_OWNED, Ordering::Relaxed);
+        assert_eq!(original & (POOL_OWNED | LOOKUP_CLOSED), 0);
+    }
+
     /// The unique base owner keeps the immutable view live for its borrow.
     pub fn get(&self) -> &T {
         unsafe { &(*self.0.value()).value }
@@ -618,7 +793,7 @@ impl<'pool, T> Reference<'pool, T> {
 fn retain_count(references: &AtomicUsize) -> Result<(), Error> {
     let current = references.load(Ordering::Relaxed);
     let count = current & COUNT_MASK;
-    if count == 0 {
+    if count == 0 || current & LOOKUP_CLOSED != 0 {
         return Err(Error::Stale);
     }
     let limit = REFERENCE_LIMIT - usize::from(current & PLAN_RESERVED != 0);
@@ -634,7 +809,7 @@ fn retain_count(references: &AtomicUsize) -> Result<(), Error> {
 
 fn retain_plan(references: &AtomicUsize) -> Result<(), Error> {
     let current = references.load(Ordering::Relaxed);
-    if current & COUNT_MASK == 0 {
+    if current & COUNT_MASK == 0 || current & LOOKUP_CLOSED != 0 {
         return Err(Error::Stale);
     }
     if current & PLAN_RESERVED == 0 {

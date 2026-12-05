@@ -89,7 +89,7 @@ trait PoolLookup: Sync {
     ) -> Result<&'a dyn Any, Error>;
 }
 
-fn lookup_error(error: pool::Error) -> Error {
+pub(super) fn lookup_error(error: pool::Error) -> Error {
     match error {
         pool::Error::Stale => Error::Receiver,
         pool::Error::Busy => Error::Acquire(TurnAcquireError::Busy),
