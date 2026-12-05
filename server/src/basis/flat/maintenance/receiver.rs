@@ -158,8 +158,8 @@ impl MaintenanceReceiver {
     /// An accepted effect still waiting or executing retains its material.
     pub fn recover(self, access: AccessId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
         match self {
-            Self::Zero(receiver) => receiver.0.recover::<4>(access, self, mode),
-            Self::Copy(receiver) => receiver.0.recover::<7>(access, self, mode),
+            Self::Zero(receiver) => receiver.0.recover::<5>(access, self, mode),
+            Self::Copy(receiver) => receiver.0.recover::<9>(access, self, mode),
         }
     }
 
@@ -580,7 +580,7 @@ impl<const N: usize> Operation<N> {
         let mut plan = work.plan();
         self.plan(&mut plan);
         for registration in original.registrations.into_iter().flatten() {
-            registration.plan_branch(&mut plan);
+            registration.plan_retirement(&mut plan);
         }
         for candidate in candidates {
             candidate.plan(&mut plan);

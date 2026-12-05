@@ -180,6 +180,7 @@ pub fn report() {
         "FlatDelete" => flat::FlatDelete,
         "DirectSlot<FlatPermit>" => pend::DirectSlot<flat::FlatPermit>,
         "PendId" => pend::PendId,
+        "EdgeMaterial" => pend::EdgeMaterial,
         "HoldingLocator<CellPermit>" => pend::HoldingLocator<cell::CellPermit>,
         "StorageBorrow" => pend::StorageBorrow,
         "BranchRevoker" => pend::BranchRevoker,
@@ -202,6 +203,14 @@ pub fn report() {
         "Stack<32KiB>" => Stack<{ 32 * 1024 }>,
         "Stack<192KiB>" => Stack<{ 192 * 1024 }>,
     }
+    let edges = allocator::pool::Geometry::of::<pend::EdgeMaterial>(4096)
+        .expect("actual relationship material fits its Pool");
+    writeln!(
+        output,
+        "pend-edge-pool,{},{},{},{}",
+        edges.slots, edges.stride, edges.alignment, edges.tail
+    )
+    .unwrap();
     writeln!(output, "pend-layout,authority,type,bytes,alignment").unwrap();
     writeln!(
         output,

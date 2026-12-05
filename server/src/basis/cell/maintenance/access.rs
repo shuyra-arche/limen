@@ -430,6 +430,7 @@ pub(in crate::basis) fn accept_all<const N: usize>(
                     .prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?,
             );
         }
+        PreparedUse::check_group(held, uses.iter().flatten())?;
         Ok(uses)
     })();
     let uses = match checked {

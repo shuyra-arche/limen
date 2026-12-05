@@ -212,7 +212,7 @@ impl Command {
             }
             let target = Self::target(id);
             let registration = authority.prepare_use(held, target.0)?;
-            let access = input.accept_direct(held, target, self)?;
+            let access = input.accept_direct(held, target, self, &registration)?;
             state.request = Request::Active(Active {
                 access,
                 extent,
@@ -251,11 +251,11 @@ impl Command {
             unreachable!()
         };
         let slot = work.access.slot();
-        let mut ws = TurnWorkspace::<3>::new();
+        let mut ws = TurnWorkspace::<5>::new();
         let mut plan = ws.plan();
-        work.grant.plan_branch(&mut plan);
+        work.grant.plan_retirement(&mut plan);
         let physical = work.access.registration();
-        physical.plan_branch(&mut plan);
+        physical.plan_retirement(&mut plan);
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
             if !work.grant.registered(held)? || !physical.registered(held)? {

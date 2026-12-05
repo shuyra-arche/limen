@@ -15,7 +15,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Ancestry, ChildEdge, Node},
+    branch::{Ancestry, EdgeMaterial, Node},
     holding::{HoldingOwner, HoldingPosition},
     reference::RecordObservation,
 };
@@ -46,9 +46,9 @@ pub struct Pend<Permit> {
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    fn new(permit: Permit, parent: Option<branch::Parent>, supplied_children: bool) -> Self {
+    fn new(permit: Permit, parent: Option<branch::Parent>, supplied_edges: bool) -> Self {
         Self {
-            node: Node::with_parent(parent, supplied_children),
+            node: Node::with_parent(parent, supplied_edges),
             permit,
         }
     }
@@ -93,18 +93,18 @@ impl PendLocator {
         self.storage.plan(plan);
     }
 
-    pub(super) fn plan_children(self, plan: &mut TurnPlan<'_, '_>) {
-        if let Some(pool) = self.storage.child_pool() {
+    pub(super) fn plan_edges(self, plan: &mut TurnPlan<'_, '_>) {
+        if let Some(pool) = self.storage.edge_pool() {
             let _ = pool.plan(plan);
         }
     }
 
-    pub(super) fn check_child_supply(
+    pub(super) fn check_edge_supply(
         self,
         held: &mut TurnAccess<'_>,
         count: usize,
     ) -> Result<(), Error> {
-        if let Some(pool) = self.storage.child_pool() {
+        if let Some(pool) = self.storage.edge_pool() {
             pool.check_slots_held(held, count).map_err(Error::Pool)?;
         }
         Ok(())
@@ -137,7 +137,7 @@ pub(super) enum Probe {
 
 /// A resident Pend can settle its holding without knowing the resource domain.
 pub(super) trait PendStorage: Any + Sync {
-    fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>>;
+    fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>>;
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn branch<'a>(
         &'static self,
@@ -159,8 +159,8 @@ pub(super) trait PendStorage: Any + Sync {
 impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     for RecordStorage<Permit, Placement>
 {
-    fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>> {
-        self.children
+    fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>> {
+        self.edges
     }
 
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
@@ -386,7 +386,7 @@ pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     borrows: AtomicUsize,
     pool: Option<&'static Pool<'static, Pend<Permit>>>,
-    children: Option<&'static Pool<'static, ChildEdge>>,
+    edges: Option<&'static Pool<'static, EdgeMaterial>>,
 }
 
 /// Supply a branch record independently of the receiver that will install it.
@@ -401,9 +401,9 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Self::resident(HoldingPosition::EMPTY)
     }
 
-    /// Supply actual child edges for this resident record and its descendants.
-    pub const fn with_children(pool: &'static Pool<'static, ChildEdge>) -> Self {
-        Self::resident_with_children(HoldingPosition::EMPTY, Some(pool))
+    /// Supply actual relationship edges for this record and its descendants.
+    pub const fn with_edges(pool: &'static Pool<'static, EdgeMaterial>) -> Self {
+        Self::resident_with_edges(HoldingPosition::EMPTY, Some(pool))
     }
 
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
@@ -419,9 +419,9 @@ impl<Permit: Copy> RecordSlot<Permit> {
         Self::resident(())
     }
 
-    /// Supply actual child edges independently of the receiving position.
-    pub const fn with_children(pool: &'static Pool<'static, ChildEdge>) -> Self {
-        Self::resident_with_children((), Some(pool))
+    /// Supply actual relationship edges independently of the receiver.
+    pub const fn with_edges(pool: &'static Pool<'static, EdgeMaterial>) -> Self {
+        Self::resident_with_edges((), Some(pool))
     }
 
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
@@ -434,12 +434,12 @@ impl<Permit: Copy> RecordSlot<Permit> {
 
 impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     pub(in crate::basis) const fn resident(placement: Placement) -> Self {
-        Self::resident_with_children(placement, None)
+        Self::resident_with_edges(placement, None)
     }
 
-    const fn resident_with_children(
+    const fn resident_with_edges(
         placement: Placement,
-        children: Option<&'static Pool<'static, ChildEdge>>,
+        edges: Option<&'static Pool<'static, EdgeMaterial>>,
     ) -> Self {
         Self {
             state: TurnLock::new(Slot {
@@ -449,7 +449,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             }),
             borrows: AtomicUsize::new(0),
             pool: None,
-            children,
+            edges,
         }
     }
 
@@ -465,7 +465,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             }),
             borrows: AtomicUsize::new(0),
             pool: Some(pool),
-            children: None,
+            edges: None,
         }
     }
 
@@ -474,15 +474,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         if let Some(pool) = self.pool {
             let _ = pool.plan(plan);
         }
-        // A supplied child shares its parent's source. Include the actual
+        // A supplied descendant shares its parent's source. Include the actual
         // edge pool in the existing joint derivation plan.
-        if let Some(pool) = self.children {
+        if let Some(pool) = self.edges {
             let _ = pool.plan(plan);
         }
     }
 
-    pub(super) fn child_pool(&self) -> Option<&'static Pool<'static, ChildEdge>> {
-        self.children
+    pub(super) fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>> {
+        self.edges
     }
 
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
@@ -515,14 +515,14 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                     };
                     record
                 },
-                Pend::new(permit, parent, self.children.is_some()),
+                Pend::new(permit, parent, self.edges.is_some()),
             )
             .map_err(|(_, error)| Error::Pool(error))?;
         }
         let slot = held.access(&self.state).expect("protected record");
         match &mut slot.ledger {
             Ledger::Resident(record) => {
-                *record = Some(Pend::new(permit, parent, self.children.is_some()))
+                *record = Some(Pend::new(permit, parent, self.edges.is_some()))
             }
             Ledger::Pooled(_) => {}
         }
@@ -619,7 +619,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send,
     {
-        // In this migration the record pool and supplied child pool are
+        // In this migration the record pool and supplied edge pool are
         // mutually exclusive. Root or parent occupies one other Turn.
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
@@ -632,7 +632,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         if let Some(parent) = parent {
             parent.plan(&mut plan);
-            parent.plan_children(&mut plan);
+            parent.plan_edges(&mut plan);
         }
         plan.acquire(mode, |held| self.reclaim_locked(held, generation, parent))?
     }

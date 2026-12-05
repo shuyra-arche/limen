@@ -182,9 +182,9 @@ impl ContextRef {
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
-        let (id, grants) = self.reserve_span_with(held, range, grant, |held, id| {
+        let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
             source
-                .register(held, id, NestId::use_target::<SpanId>(id.0))
+                .register(held, id, NestId::use_target::<SpanId>(id.0), span)
                 .map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");

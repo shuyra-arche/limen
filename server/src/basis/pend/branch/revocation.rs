@@ -75,9 +75,41 @@ impl PreparedUse {
         self.branch.id()
     }
 
+    /// Check the actual combined slot demand before publishing any member.
+    /// All candidates belong to this same held Turn. Equal pool addresses
+    /// describe one supply, even when the branches and permit types differ.
+    pub(crate) fn check_group<'a>(
+        held: &mut TurnAccess<'_>,
+        group: impl Iterator<Item = &'a Self> + Clone,
+    ) -> Result<(), Error> {
+        for (index, entry) in group.clone().enumerate() {
+            let Some(pool) = entry.branch.storage.edge_pool() else {
+                continue;
+            };
+            let same_pool = |other: &&Self| {
+                other
+                    .branch
+                    .storage
+                    .edge_pool()
+                    .is_some_and(|other| core::ptr::eq(pool, other))
+            };
+            if group.clone().take(index).any(|other| same_pool(&other)) {
+                continue;
+            }
+            pool.check_slots_held(held, group.clone().filter(same_pool).count())
+                .map_err(Error::Pool)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Registration {
+        let material = self.branch.storage.edge_pool().map(|pool| {
+            pool.occupy_value_held(held, index::EdgeMaterial::new(&self.position, self.target))
+                .ok()
+                .expect("checked group edge supply in the same Turn")
+        });
         let record = self.branch.get(held).expect("preflighted branch");
-        let ordinal = record.uses.insert(self.position, self.target);
+        let ordinal = record.uses.insert(self.position, self.target, material);
         Registration {
             branch: self.branch,
             ordinal,
@@ -97,6 +129,11 @@ impl Registration {
 
     pub(crate) fn plan_branch(self, plan: &mut TurnPlan<'_, '_>) {
         self.branch.plan(plan);
+    }
+
+    pub(crate) fn plan_retirement(self, plan: &mut TurnPlan<'_, '_>) {
+        self.branch.plan(plan);
+        self.branch.plan_edges(plan);
     }
 
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -122,10 +159,13 @@ impl Registration {
     }
 
     pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.branch.check_edge_supply(held, 0)?;
         let record = self.branch.get(held)?;
-        if !record.uses.remove_exact(self.ordinal, self.target) {
-            return Err(Error::Receiver);
-        }
+        let removed = record
+            .uses
+            .remove_exact(self.ordinal, self.target)
+            .ok_or(Error::Receiver)?;
+        removed.release(held);
         Ok(())
     }
 
@@ -170,6 +210,7 @@ impl PendLocator {
         earlier: usize,
     ) -> Result<PreparedUse, Error> {
         let position = self.get(held)?.uses.prepare_after(earlier)?;
+        self.check_edge_supply(held, earlier.checked_add(1).ok_or(Error::Capacity)?)?;
         Ok(PreparedUse {
             branch: self,
             position,
@@ -302,13 +343,13 @@ impl Sweep {
             root.plan(&mut plan);
             if let Some((parent, _)) = via {
                 parent.plan(&mut plan);
-                parent.plan_children(&mut plan);
+                parent.plan_edges(&mut plan);
             }
             target.plan(&mut plan);
             let candidate = plan.acquire(mode, |held| {
                 root.get(held)?;
                 if let Some((parent, edge)) = via {
-                    parent.check_child_supply(held, 0)?;
+                    parent.check_edge_supply(held, 0)?;
                     let original = match parent.get(held) {
                         Ok(original) => original,
                         Err(Error::Receiver) => return Ok(None),

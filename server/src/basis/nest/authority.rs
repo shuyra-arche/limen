@@ -3,7 +3,7 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::pend::{Discovery, HoldingAccess, Sweep},
+    basis::pend::{Discovery, HoldingAccess, PreparedUse, Sweep},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
@@ -108,7 +108,7 @@ impl ContextRef {
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
-        self.reserve_span_with(held, range, reserve, |_, _| Ok(()))
+        self.reserve_span_with(held, range, reserve, |_, _, _| Ok(()))
             .map(|(id, ())| id)
     }
 
@@ -119,7 +119,7 @@ impl ContextRef {
         held: &mut TurnAccess<'_>,
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
-        publish_source: impl FnOnce(&mut TurnAccess<'_>, SpanId) -> Result<T, Error>,
+        publish_source: impl FnOnce(&mut TurnAccess<'_>, SpanId, &PreparedUse) -> Result<T, Error>,
     ) -> Result<(SpanId, T), Error> {
         let binding = *self;
         binding.check_open(held)?;
@@ -135,7 +135,7 @@ impl ContextRef {
         let registration = reserve
             .prepare_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;
-        let source = publish_source(held, id)?;
+        let source = publish_source(held, id, &registration)?;
         let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")

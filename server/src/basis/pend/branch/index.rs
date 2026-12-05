@@ -2,7 +2,7 @@
 
 use crate::metal::{memory::allocator::treaty::pool::Occupied, sync::treaty::TurnAccess};
 
-use super::{CHILDREN, PendLocator};
+use super::{PendLocator, UseTarget};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum EdgeState {
@@ -16,7 +16,7 @@ pub(super) struct Edge<T> {
     pub(super) value: T,
 }
 
-pub(super) struct Index<T, const N: usize> {
+pub(super) struct ResidentIndex<T, const N: usize> {
     last: u64,
     edges: [Option<Edge<T>>; N],
     // Keep the per-position handoff tags adjacent so each edge avoids word padding.
@@ -28,7 +28,7 @@ pub(super) struct Position {
     pub(super) ordinal: u64,
 }
 
-impl<T: Copy + Eq, const N: usize> Index<T, N> {
+impl<T: Copy + Eq, const N: usize> ResidentIndex<T, N> {
     pub(super) const fn new() -> Self {
         Self {
             last: 0,
@@ -39,10 +39,6 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
 
     pub(super) fn is_empty(&self) -> bool {
         self.edges.iter().all(Option::is_none)
-    }
-
-    pub(super) fn prepare(&self) -> Result<Position, super::Error> {
-        self.prepare_after(0)
     }
 
     /// Reserve a position behind earlier preparations in the same Turn.
@@ -82,10 +78,6 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         self.edges.iter().position(|slot| {
             slot.is_some_and(|edge| edge.ordinal == ordinal && edge.value == value)
         })
-    }
-
-    pub(super) fn contains(&self, ordinal: u64, value: T) -> bool {
-        self.position(ordinal, value).is_some()
     }
 
     pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
@@ -128,22 +120,60 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
     }
 }
 
-/// Physical material for one accepted child relationship, owned by its
-/// parent's index.
-pub struct ChildEdge {
-    edge: Edge<PendLocator>,
-    state: EdgeState,
-    next: Option<ChildMaterial>,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Target {
+    Child(PendLocator),
+    Use(UseTarget),
 }
 
-type ChildMaterial = Occupied<'static, 'static, ChildEdge>;
+// The two real edge kinds share physical storage, not authorization policy.
+pub(super) trait Relation: Copy + Eq {
+    fn target(self) -> Target;
+    fn from_target(target: Target) -> Option<Self>;
+}
 
-impl ChildEdge {
-    pub(super) fn new(position: &Position, child: PendLocator) -> Self {
+impl Relation for PendLocator {
+    fn target(self) -> Target {
+        Target::Child(self)
+    }
+
+    fn from_target(target: Target) -> Option<Self> {
+        match target {
+            Target::Child(child) => Some(child),
+            Target::Use(_) => None,
+        }
+    }
+}
+
+impl Relation for UseTarget {
+    fn target(self) -> Target {
+        Target::Use(self)
+    }
+
+    fn from_target(target: Target) -> Option<Self> {
+        match target {
+            Target::Use(target) => Some(target),
+            Target::Child(_) => None,
+        }
+    }
+}
+
+/// Physical material for one accepted Child or Use relationship. The
+/// original parent index owns its occupied token and successor.
+pub struct EdgeMaterial {
+    edge: Edge<Target>,
+    state: EdgeState,
+    next: Option<Material>,
+}
+
+type Material = Occupied<'static, 'static, EdgeMaterial>;
+
+impl EdgeMaterial {
+    pub(super) fn new<T: Relation>(position: &Position, value: T) -> Self {
         Self {
             edge: Edge {
                 ordinal: position.ordinal,
-                value: child,
+                value: value.target(),
             },
             state: EdgeState::Registered,
             next: None,
@@ -152,7 +182,7 @@ impl ChildEdge {
 }
 
 pub(super) struct Chain {
-    head: Option<ChildMaterial>,
+    head: Option<Material>,
     count: u8,
     last: u64,
 }
@@ -164,11 +194,11 @@ impl Chain {
         last: 0,
     };
 
-    fn find(&self, ordinal: u64, child: PendLocator) -> Option<&ChildEdge> {
+    fn find(&self, ordinal: u64, target: Target) -> Option<&EdgeMaterial> {
         let mut next = self.head.as_ref();
         while let Some(material) = next {
             let edge = material.get();
-            if edge.edge.ordinal == ordinal && edge.edge.value == child {
+            if edge.edge.ordinal == ordinal && edge.edge.value == target {
                 return Some(edge);
             }
             next = edge.next.as_ref();
@@ -176,11 +206,11 @@ impl Chain {
         None
     }
 
-    fn find_mut(&mut self, ordinal: u64, child: PendLocator) -> Option<&mut ChildEdge> {
+    fn find_mut(&mut self, ordinal: u64, target: Target) -> Option<&mut EdgeMaterial> {
         let mut next = self.head.as_mut();
         while let Some(material) = next {
             let edge = material.get_mut();
-            if edge.edge.ordinal == ordinal && edge.edge.value == child {
+            if edge.edge.ordinal == ordinal && edge.edge.value == target {
                 return Some(edge);
             }
             next = edge.next.as_mut();
@@ -188,35 +218,35 @@ impl Chain {
         None
     }
 
-    fn remove(&mut self, ordinal: u64, child: PendLocator) -> Option<ChildMaterial> {
+    fn remove(&mut self, ordinal: u64, target: Target) -> Option<Material> {
         let mut link = &mut self.head;
         loop {
             let edge = &link.as_ref()?.get().edge;
-            if edge.ordinal == ordinal && edge.value == child {
-                let mut removed = link.take().expect("original child edge");
+            if edge.ordinal == ordinal && edge.value == target {
+                let mut removed = link.take().expect("original edge");
                 *link = removed.get_mut().next.take();
                 self.count -= 1;
                 return Some(removed);
             }
-            link = &mut link.as_mut().expect("original child edge").get_mut().next;
+            link = &mut link.as_mut().expect("original edge").get_mut().next;
         }
     }
 }
 
-/// Resident grants still use their original prepaid positions during the
+/// A resident grant still uses its original prepaid positions during the
 /// migration. A supplied node instead owns only the actual edge claims.
-/// There is never a second index for the same node.
-pub(super) enum Children {
-    Resident(Index<PendLocator, CHILDREN>),
+/// There is never a second index for the same relationship.
+pub(super) enum Index<T, const N: usize> {
+    Resident(ResidentIndex<T, N>),
     Supplied(Chain),
 }
 
-pub(super) enum RemovedChild {
+pub(super) enum RemovedEdge {
     Resident,
-    Supplied(ChildMaterial),
+    Supplied(Material),
 }
 
-impl RemovedChild {
+impl RemovedEdge {
     /// Requires the original pool protection checked before unlinking.
     pub(super) fn release(self, held: &mut TurnAccess<'_>) {
         if let Self::Supplied(material) = self {
@@ -226,12 +256,12 @@ impl RemovedChild {
     }
 }
 
-impl Children {
+impl<T: Relation, const N: usize> Index<T, N> {
     pub(super) const fn new(supplied: bool) -> Self {
         if supplied {
             Self::Supplied(Chain::EMPTY)
         } else {
-            Self::Resident(Index::new())
+            Self::Resident(ResidentIndex::new())
         }
     }
 
@@ -243,14 +273,27 @@ impl Children {
     }
 
     pub(super) fn prepare(&self) -> Result<Position, super::Error> {
+        self.prepare_after(0)
+    }
+
+    pub(super) fn prepare_after(&self, earlier: usize) -> Result<Position, super::Error> {
         match self {
-            Self::Resident(index) => index.prepare(),
+            Self::Resident(index) => index.prepare_after(earlier),
             Self::Supplied(chain) => {
-                let index = usize::from(chain.count);
-                if index >= CHILDREN {
+                let index = usize::from(chain.count)
+                    .checked_add(earlier)
+                    .ok_or(super::Error::Capacity)?;
+                if index >= N {
                     return Err(super::Error::Capacity);
                 }
-                let ordinal = chain.last.checked_add(1).ok_or(super::Error::Exhausted)?;
+                let distance = u64::try_from(earlier)
+                    .ok()
+                    .and_then(|count| count.checked_add(1))
+                    .ok_or(super::Error::Exhausted)?;
+                let ordinal = chain
+                    .last
+                    .checked_add(distance)
+                    .ok_or(super::Error::Exhausted)?;
                 Ok(Position { index, ordinal })
             }
         }
@@ -259,69 +302,70 @@ impl Children {
     pub(super) fn insert(
         &mut self,
         position: Position,
-        child: PendLocator,
-        material: Option<ChildMaterial>,
-    ) {
+        value: T,
+        material: Option<Material>,
+    ) -> u64 {
         match self {
             Self::Resident(index) => {
                 assert!(material.is_none());
-                index.insert(position, child);
+                index.insert(position, value)
             }
             Self::Supplied(chain) => {
-                let mut material = material.expect("preflighted child material");
+                let mut material = material.expect("preflighted edge material");
                 assert_eq!(position.index, usize::from(chain.count));
                 assert_eq!(chain.last.checked_add(1), Some(position.ordinal));
                 assert_eq!(material.get().edge.ordinal, position.ordinal);
-                assert!(material.get().edge.value == child);
+                assert!(material.get().edge.value == value.target());
                 material.get_mut().next = chain.head.take();
                 chain.head = Some(material);
                 chain.count += 1;
                 chain.last = position.ordinal;
+                chain.last
             }
         }
     }
 
-    pub(super) fn contains(&self, ordinal: u64, child: PendLocator) -> bool {
-        self.state(ordinal, child).is_some()
+    pub(super) fn contains(&self, ordinal: u64, value: T) -> bool {
+        self.state(ordinal, value).is_some()
     }
 
-    pub(super) fn state(&self, ordinal: u64, child: PendLocator) -> Option<EdgeState> {
+    pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
         match self {
-            Self::Resident(index) => index.state(ordinal, child),
-            Self::Supplied(chain) => chain.find(ordinal, child).map(|edge| edge.state),
+            Self::Resident(index) => index.state(ordinal, value),
+            Self::Supplied(chain) => chain.find(ordinal, value.target()).map(|edge| edge.state),
         }
     }
 
-    pub(super) fn hand_off(&mut self, ordinal: u64, child: PendLocator) {
+    pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
         match self {
-            Self::Resident(index) => index.hand_off(ordinal, child),
+            Self::Resident(index) => index.hand_off(ordinal, value),
             Self::Supplied(chain) => {
-                let edge = chain.find_mut(ordinal, child).expect("original child edge");
+                let edge = chain
+                    .find_mut(ordinal, value.target())
+                    .expect("original edge");
                 assert!(edge.state == EdgeState::Registered);
                 edge.state = EdgeState::HandedOff;
             }
         }
     }
 
-    pub(super) fn remove_exact(
-        &mut self,
-        ordinal: u64,
-        child: PendLocator,
-    ) -> Option<RemovedChild> {
+    pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> Option<RemovedEdge> {
         match self {
             Self::Resident(index) => index
-                .remove_exact(ordinal, child)
-                .then_some(RemovedChild::Resident),
-            Self::Supplied(chain) => chain.remove(ordinal, child).map(RemovedChild::Supplied),
+                .remove_exact(ordinal, value)
+                .then_some(RemovedEdge::Resident),
+            Self::Supplied(chain) => chain
+                .remove(ordinal, value.target())
+                .map(RemovedEdge::Supplied),
         }
     }
 
-    pub(super) fn next(&self, cursor: &mut u64, state: EdgeState) -> Option<Edge<PendLocator>> {
+    pub(super) fn next(&self, cursor: &mut u64, state: EdgeState) -> Option<Edge<T>> {
         match self {
             Self::Resident(index) => index.next(cursor, state),
             Self::Supplied(chain) => {
                 let mut next = chain.head.as_ref();
-                let mut best: Option<Edge<PendLocator>> = None;
+                let mut best: Option<Edge<Target>> = None;
                 while let Some(material) = next {
                     let entry = material.get();
                     let edge = entry.edge;
@@ -337,7 +381,10 @@ impl Children {
                 }
                 let edge = best?;
                 *cursor = edge.ordinal;
-                Some(edge)
+                Some(Edge {
+                    ordinal: edge.ordinal,
+                    value: T::from_target(edge.value).expect("original index kind"),
+                })
             }
         }
     }

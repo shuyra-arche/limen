@@ -51,7 +51,7 @@ impl NestLocator {
                     state.projection_grants(id)?,
                 ))
             })??;
-        let mut workspace = TurnWorkspace::<9>::new();
+        let mut workspace = TurnWorkspace::<13>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
@@ -65,7 +65,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         for grant in grants.into_iter().flatten() {
-            grant.plan_branch(&mut plan);
+            grant.plan_retirement(&mut plan);
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");

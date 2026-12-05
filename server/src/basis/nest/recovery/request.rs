@@ -374,11 +374,11 @@ impl Nest {
         let grant = self
             .state
             .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant))??;
-        let mut space = TurnWorkspace::<2>::new();
+        let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("request");
         if let Some(g) = grant {
-            g.plan_branch(&mut plan);
+            g.plan_retirement(&mut plan);
         }
         plan.acquire(mode, |held| {
             let r = held
@@ -411,11 +411,11 @@ impl Nest {
         let grant = self
             .state
             .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant))??;
-        let mut space = TurnWorkspace::<2>::new();
+        let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("request");
         if let Some(g) = grant {
-            g.plan_branch(&mut plan);
+            g.plan_retirement(&mut plan);
         }
         plan.acquire(TurnMode::Slow, |held| {
             let r = held

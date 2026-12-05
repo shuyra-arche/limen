@@ -1267,15 +1267,16 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
 }
 
 #[test]
-fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
+fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use crate::basis::{
         cage::{CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
-        pend::{self, ChildEdge, DirectSlot, SweepProgress},
+        pend::{self, DirectSlot, EdgeMaterial, PreparedUse, SweepProgress, UseTarget},
     };
+    use crate::metal::identity::treaty::Generation;
     use std::boxed::Box;
 
     let ([mut material, _], _) = supply();
-    let directory = Box::leak(Box::new([GroupSlot::<ChildEdge>::EMPTY]));
+    let directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
     let page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let pool = &*Box::leak(Box::new(Pool::new(directory).unwrap()));
     let mut receipt = None;
@@ -1297,11 +1298,11 @@ fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
         .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
         .unwrap();
     let cage = subject.reference().unwrap();
-    let left = Box::leak(Box::new(DirectSlot::with_children(pool)));
-    let right = Box::leak(Box::new(DirectSlot::with_children(pool)));
-    let child = Box::leak(Box::new(DirectSlot::with_children(pool)));
-    let other = Box::leak(Box::new(DirectSlot::with_children(pool)));
-    let (first, _) = subject.issue_bind(left, Fast).unwrap();
+    let left = Box::leak(Box::new(DirectSlot::with_edges(pool)));
+    let right = Box::leak(Box::new(DirectSlot::with_edges(pool)));
+    let child = Box::leak(Box::new(DirectSlot::with_edges(pool)));
+    let other = Box::leak(Box::new(DirectSlot::with_edges(pool)));
+    let (first, first_revoker) = subject.issue_bind(left, Fast).unwrap();
     let (second, revoker) = subject.issue_bind(right, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, 1);
 
@@ -1315,6 +1316,67 @@ fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
     derived.release().unwrap();
     child.reclaim(original, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, 1);
+
+    // Distinct authorization branches have separate ordinal spaces, but
+    // their simultaneous Use preparations must count the shared last slot.
+    let target = UseTarget::new::<u64>(
+        ptr::from_ref(object).addr(),
+        Generation::FIRST,
+        0usize,
+        Generation::FIRST,
+    );
+    let mut work = TurnWorkspace::<6>::new();
+    let mut plan = work.plan();
+    first.plan(&mut plan).unwrap();
+    second.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        let left = first.prepare_use(held, target).unwrap();
+        let right = second.prepare_use(held, target).unwrap();
+        assert_eq!(
+            PreparedUse::check_group(held, [&left, &right].into_iter()),
+            Err(pend::Error::Pool(Error::Full))
+        );
+        assert!(matches!(
+            first.prepare_use_after(held, target, 1),
+            Err(pend::Error::Pool(Error::Full))
+        ));
+    })
+    .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 1);
+
+    let mut plan = work.plan();
+    first.plan(&mut plan).unwrap();
+    let registration = plan
+        .acquire(Fast, |held| first.register_use(held, target))
+        .unwrap()
+        .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    assert!(matches!(
+        cage.derive_bind(second, other, Fast),
+        Err(CageError::Pend(pend::Error::Pool(Error::Full)))
+    ));
+    let sweep = first_revoker.revoke().unwrap();
+    let mut discovered = None;
+    for _ in 0..4 {
+        if let pend::Discovery::Use(candidate) = sweep.discover(Fast).unwrap() {
+            discovered = Some(candidate);
+            break;
+        }
+    }
+    let candidate = discovered.expect("original sustained use");
+    assert!(candidate == registration);
+    let mut plan = work.plan();
+    registration.plan_retirement(&mut plan);
+    plan.acquire(Fast, |held| {
+        assert_eq!(registration.check_handoff(held), Ok(true));
+        registration.acknowledge_handoff(held);
+        assert_eq!(registration.check_handoff(held), Ok(false));
+        registration.unregister(held).unwrap();
+        assert_eq!(registration.unregister(held), Err(pend::Error::Receiver));
+    })
+    .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 1);
+    assert_eq!(sweep.advance(Fast), Ok(SweepProgress::Settled));
 
     let (derived, _) = cage.derive_bind(second, other, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, 0);

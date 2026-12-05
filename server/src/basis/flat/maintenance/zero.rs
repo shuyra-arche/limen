@@ -203,7 +203,7 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        receiver.0.settle::<4>(
+        receiver.0.settle::<5>(
             [access],
             MaintenanceReceiver::Zero(receiver),
             cancel,

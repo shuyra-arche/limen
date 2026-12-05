@@ -9,7 +9,7 @@ use super::super::{
     CellPermit, CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
-use crate::basis::pend::{HoldingAccess, Registration};
+use crate::basis::pend::{HoldingAccess, PreparedUse, Registration};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -70,12 +70,14 @@ impl PreparedAccess {
         held: &mut TurnAccess<'_>,
         consumer: AccessConsumer,
         owner: &'static T,
+        control: &PreparedUse,
     ) -> Result<AcceptedAccess, Error> {
         self.accept_for(
             held,
             consumer,
             Audience::Direct(ConsumerKey::of(owner)),
             true,
+            &[Some(control)],
         )
     }
 
@@ -211,7 +213,19 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
-        self.accept_for(held, owner, target, false)
+        self.accept_for(held, owner, target, false, &[])
+    }
+
+    /// Accept a physical use with other exact uses still prepared in this
+    /// Turn. Their independent branches may consume the same edge supply.
+    pub(crate) fn accept_after(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        target: Audience,
+        earlier: &[Option<&PreparedUse>],
+    ) -> Result<AcceptedAccess, Error> {
+        self.accept_for(held, owner, target, false, earlier)
     }
 
     fn accept_for(
@@ -220,8 +234,26 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
         exclusive: bool,
+        earlier: &[Option<&PreparedUse>],
     ) -> Result<AcceptedAccess, Error> {
         let physical = self.source.prepare_use(held, owner.0)?;
+        // The physical edge commits before these outer roles. They must
+        // name distinct branches so their per-index ordinals cannot alias.
+        if earlier
+            .iter()
+            .flatten()
+            .any(|other| other.pend_id() == physical.pend_id())
+        {
+            return Err(Error::Scope);
+        }
+        PreparedUse::check_group(
+            held,
+            earlier
+                .iter()
+                .copied()
+                .flatten()
+                .chain(core::iter::once(&physical)),
+        )?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");

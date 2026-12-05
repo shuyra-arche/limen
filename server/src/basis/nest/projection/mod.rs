@@ -297,7 +297,7 @@ impl Projection {
             .transpose()
             .map_err(Error::Pend)?;
         let access = input
-            .accept(held, id.consumer(), audience)
+            .accept_after(held, id.consumer(), audience, &[span.as_ref(), context.as_ref()])
             .map_err(Error::Cell)?;
         let span = span.map(|prepared| prepared.publish(held));
         let context = context.map(|prepared| prepared.publish(held));

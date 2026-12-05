@@ -3,8 +3,8 @@
 use core::num::NonZeroUsize;
 
 mod index;
-pub use index::ChildEdge;
-use index::{Children, Index};
+pub use index::EdgeMaterial;
+use index::Index;
 mod revocation;
 pub(crate) use revocation::Discovery;
 pub(crate) use revocation::PreparedUse;
@@ -33,8 +33,9 @@ use super::{
 
 /// Maximum number of branch records in an admission chain.
 pub(crate) const MAX_DEPTH: usize = 4;
-/// A full authorization path includes each Pend record and its publishing Origin.
-pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 1;
+/// A full path includes each Pend, the publishing Root, and at most one
+/// actual shared edge pool inherited by the complete branch tree.
+pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 2;
 
 const CHILDREN: usize = 4;
 
@@ -52,7 +53,7 @@ impl Parent {
         target: PendLocator,
     ) -> Result<(), Error> {
         if self.indexed {
-            self.branch.check_child_supply(held, 0)?;
+            self.branch.check_edge_supply(held, 0)?;
         }
         let parent = self.branch.get(held)?;
         if parent.retained_children == 0
@@ -92,7 +93,7 @@ pub(super) struct Node {
     // A parent cannot acquire new children after detaching a shut edge.
     // Live plus detached children therefore never exceed CHILDREN.
     retained_children: u8,
-    children: Children,
+    children: Index<PendLocator, CHILDREN>,
     uses: Index<UseTarget, 4>,
     schedule: revocation::Schedule,
 }
@@ -103,8 +104,8 @@ impl Node {
         admission: Admission::Open,
         ancestry: Ancestry::Private,
         retained_children: 0,
-        children: Children::new(false),
-        uses: Index::new(),
+        children: Index::new(false),
+        uses: Index::new(false),
         schedule: revocation::Schedule::NEW,
     };
 
@@ -128,10 +129,11 @@ impl Node {
         Ok(())
     }
 
-    pub(super) fn with_parent(parent: Option<Parent>, supplied_children: bool) -> Self {
+    pub(super) fn with_parent(parent: Option<Parent>, supplied_edges: bool) -> Self {
         Self {
             ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
-            children: Children::new(supplied_children),
+            children: Index::new(supplied_edges),
+            uses: Index::new(supplied_edges),
             ..Self::OPEN
         }
     }
@@ -216,6 +218,7 @@ impl PendLocator {
     }
 
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.plan_edges(plan);
         let mut current = self;
         for level in 1..=self.depth {
             current.plan(plan);
@@ -274,9 +277,9 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     if usize::from(parent.depth) == MAX_DEPTH {
         return Err(Error::Capacity);
     }
-    let pool = parent.storage.child_pool();
+    let pool = parent.storage.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
-    let same_supply = match (pool, storage.child_pool()) {
+    let same_supply = match (pool, storage.edge_pool()) {
         (None, None) => true,
         (Some(parent), Some(child)) => core::ptr::eq(parent, child),
         _ => false,
@@ -285,7 +288,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
         return Err(Error::Protection);
     }
     let index = parent.get(held)?.children.prepare()?;
-    parent.check_child_supply(held, 1)?;
+    parent.check_edge_supply(held, 1)?;
     let parent_edge = Parent {
         branch: parent,
         ordinal: index.ordinal,
@@ -293,9 +296,9 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     };
     let child = storage.publish_record(held, narrowed, Some(parent_edge))?;
     // The child record is published only after checking the actual edge
-    // supply. Its typed record pool cannot consume a ChildEdge slot.
+    // supply. Its typed record pool cannot consume an EdgeMaterial slot.
     let material = pool.map(|pool| {
-        pool.occupy_value_held(held, ChildEdge::new(&index, child))
+        pool.occupy_value_held(held, EdgeMaterial::new(&index, child))
             .ok()
             .expect("checked child supply in the same Turn")
     });

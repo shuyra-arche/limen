@@ -64,7 +64,7 @@ impl Nest {
         plan.insert(&queue.0).expect("original queue");
         if let Some(prior) = source.route {
             plan.insert(&prior.queue.0).expect("original queue");
-            prior.grant.plan_branch(&mut plan);
+            prior.grant.plan_retirement(&mut plan);
         }
         source.source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
@@ -177,11 +177,11 @@ impl Nest {
         route: FaultRoute,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut work = TurnWorkspace::<3>::new();
+        let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&route.queue.0).expect("original queue");
-        route.grant.plan_branch(&mut plan);
+        route.grant.plan_retirement(&mut plan);
         plan.acquire(mode, |held| {
             if held
                 .access(&self.state)

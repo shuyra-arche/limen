@@ -228,7 +228,7 @@ impl Flat {
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        receiver.0.settle::<7>(
+        receiver.0.settle::<9>(
             accesses,
             MaintenanceReceiver::Copy(receiver),
             cancel,
