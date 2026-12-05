@@ -38,7 +38,7 @@ use uefi::Status;
 mod material;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../../../basis/ordinary_ram/mod.rs"]
+#[path = "../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;

@@ -16,7 +16,7 @@ use limen_server::cross::mapping::internal::Custody;
 use limen_server::metal::sync::treaty::TurnLock;
 use limen_treaty::model::{ByteOffset, ByteRange};
 
-#[path = "../../../../../../basis/ordinary_ram/mod.rs"]
+#[path = "../../../../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
 
 const ADDRESS: u64 = ALIAS + PAGE;

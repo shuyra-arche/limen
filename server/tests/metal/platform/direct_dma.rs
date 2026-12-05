@@ -40,7 +40,7 @@ mod aperture;
 mod edu;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../../basis/ordinary_ram/mod.rs"]
+#[path = "../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
@@ -205,9 +205,7 @@ impl ClosingFlat {
         self.release.release().unwrap();
         RELEASE.reclaim(self.release.pend_id(), Fast).unwrap();
         self.home.begin_close().unwrap();
-        assert!(
-            (0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired)
-        );
+        assert!((0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
         let returned = FLAT_OBJECT.returned().unwrap().unwrap();
         let (original, delete) = returned.take().unwrap().into_parts();
         assert_eq!(original.id(), self.flat.id());
@@ -456,13 +454,14 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap();
     let (permit, revoke) = admin.issue(&CONTROL, Fast).unwrap();
     let prepare = |byte, rights| {
-        INPUT.prepare(
-            dma_physical,
-            ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
-            owner.access_request(rights),
-            Fast,
-        )
-        .unwrap()
+        INPUT
+            .prepare(
+                dma_physical,
+                ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
+                owner.access_request(rights),
+                Fast,
+            )
+            .unwrap()
     };
     static CPU_CONTROL: DirectSlot<CpuPermit> = DirectSlot::new();
     let (cpu, _) = unsafe { CPU.issue(&CPU_CONTROL, Fast) }.unwrap();
@@ -546,9 +545,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     cpu.release().unwrap();
     CPU.shut().unwrap();
     cpu_physical.release().unwrap();
-    CPU_PHYSICAL
-        .reclaim(cpu_physical.pend_id(), Fast)
-        .unwrap();
+    CPU_PHYSICAL.reclaim(cpu_physical.pend_id(), Fast).unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
@@ -618,15 +615,16 @@ pub(super) fn check(boot: &Boot<'_>) {
         AccessDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
-    DMA_PHYSICAL
-        .reclaim(dma_physical.pend_id(), Fast)
-        .unwrap();
+    DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
     let custody = returned.take().unwrap();
     assert_eq!(custody.id(), cell);
-    assert!(core::ptr::eq(custody.placed_return().unwrap(), &CELL_RETURN));
+    assert!(core::ptr::eq(
+        custody.placed_return().unwrap(),
+        &CELL_RETURN
+    ));
     returned.retire(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
