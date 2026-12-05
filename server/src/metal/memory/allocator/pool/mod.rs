@@ -17,8 +17,8 @@ pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,
 };
 pub use slot::{
-    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableLocator,
-    StableOwner,
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
+    StableLocator, StableOwner,
 };
 
 /// Largest value supported by this increment's by-value initializer.

@@ -2,8 +2,8 @@
 mod reference;
 
 pub use reference::{
-    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableLocator,
-    StableOwner,
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
+    StableLocator, StableOwner,
 };
 
 use core::{

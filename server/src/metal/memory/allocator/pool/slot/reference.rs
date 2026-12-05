@@ -40,6 +40,18 @@ pub struct Detached<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
 #[must_use]
 pub struct Reclamation<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
 
+/// A non-retaining lookup key with its original Pool scope, independent of
+/// the value type. The lifetime keeps that Pool borrowed even after the
+/// typed locator has been erased. No object address or reference is retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StableKey<'pool> {
+    pool: usize,
+    group: usize,
+    slot: usize,
+    publication: Publication,
+    lifetime: PhantomData<&'pool ()>,
+}
+
 /// Non-retaining lookup identity in the actual Pool directory. The Pool
 /// borrow keeps the directory alive, not the group mapping or object.
 /// The publication number never repeats within this Pool, even after a
@@ -70,23 +82,52 @@ impl<T> PartialEq for StableLocator<'_, '_, T> {
 
 impl<T> Eq for StableLocator<'_, '_, T> {}
 
+impl<'pool, T> StableLocator<'pool, '_, T> {
+    /// Erase only the value type, not the original lookup scope or identity.
+    pub fn key(self) -> StableKey<'pool> {
+        StableKey {
+            pool: core::ptr::from_ref(self.pool).addr(),
+            group: self.group,
+            slot: self.slot,
+            publication: self.publication,
+            lifetime: PhantomData,
+        }
+    }
+}
+
 impl<'pool, T: Sync> StableLocator<'pool, '_, T> {
     /// Resolve through the real directory before accessing any object bytes.
     /// A successful lookup contributes exactly one stable reference. The
     /// caller must still check the actual domain's admission.
     pub fn resolve(self) -> Result<Reference<'pool, T>, Error> {
-        self.pool.state.acquire(|directory| {
-            let entry = directory.groups.get(self.group).ok_or(Error::Stale)?;
+        self.pool.resolve_key(self.key())
+    }
+}
+
+impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
+    /// Resolve a type-erased key using its actual original typed Pool.
+    /// A different Pool cannot qualify the key, even with the same local
+    /// group, slot and publication. No object bytes are accessed until the
+    /// original directory and publication have both been checked.
+    pub fn resolve_key<'pool>(
+        &'pool self,
+        key: StableKey<'pool>,
+    ) -> Result<Reference<'pool, T>, Error> {
+        if key.pool != core::ptr::from_ref(self).addr() {
+            return Err(Error::Stale);
+        }
+        self.state.acquire(|directory| {
+            let entry = directory.groups.get(key.group).ok_or(Error::Stale)?;
             let Some(GroupRecord::Open(group)) = &entry.record else {
                 return Err(Error::Stale);
             };
-            if self.slot >= group.geometry.slots {
+            if key.slot >= group.geometry.slots {
                 return Err(Error::Stale);
             }
             // The Pool Turn keeps the current group mapped. Check its slot
             // word before accessing a possibly uninitialized or reused value.
-            let slot = unsafe { group.slot(self.slot).as_ref() };
-            if slot.state.get() != State::Published(self.publication) {
+            let slot = unsafe { group.slot(key.slot).as_ref() };
+            if slot.state.get() != State::Published(key.publication) {
                 return Err(Error::Stale);
             }
             // Publication requires the stable base owner. Its detach may
@@ -97,9 +138,7 @@ impl<'pool, T: Sync> StableLocator<'pool, '_, T> {
             Reference::retain(stable)
         })?
     }
-}
 
-impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     /// Preflight all new stable objects from this Pool in the same joint
     /// Turn. Account for both actual free slots and non-reusing publications.
     /// The caller must retain the Turn and count the whole operation.

@@ -759,7 +759,8 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
             locator
         })
         .unwrap();
-    let found = retain(|| locator.resolve());
+    let key = locator.key();
+    let found = retain(|| pool.resolve_key(key));
     assert_eq!(found.get().1, [11, 13, 17, 19]);
     drop(found);
     let reference = original
@@ -783,6 +784,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     }
     assert_eq!(reference.try_retain().err(), Some(Error::References));
     assert_eq!(locator.resolve().err(), Some(Error::References));
+    assert_eq!(pool.resolve_key(key).err(), Some(Error::References));
     let projection = reference.project(|record| &record.1[1..]);
     assert_eq!(projection.try_retain().err(), Some(Error::References));
     copies.clear();
@@ -871,8 +873,10 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         .unwrap()
         .unwrap();
     assert!(current != locator);
+    assert_ne!(current.key(), key);
     assert_eq!(locator.resolve().err(), Some(Error::Stale));
-    let reference = retain(|| current.resolve());
+    assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
+    let reference = retain(|| pool.resolve_key(current.key()));
     assert_eq!(ptr::from_ref(reference.get()).addr(), address);
     drop(reference);
     let mut reclaim = None;
@@ -891,6 +895,78 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         .unwrap();
     assert_eq!(drops.load(Relaxed), 2);
     assert_eq!(pool.capacity().unwrap().free, slots);
+}
+
+#[test]
+fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
+    let [mut first, mut second] = supplies();
+    let mut left_directory = [GroupSlot::<Stable<u32>>::EMPTY];
+    let mut right_directory = [GroupSlot::<Stable<u64>>::EMPTY];
+    let mut left_page = Page([MaybeUninit::uninit(); PAGE]);
+    let mut right_page = Page([MaybeUninit::uninit(); PAGE]);
+    let left = Pool::new(&mut left_directory).unwrap();
+    let right = Pool::new(&mut right_directory).unwrap();
+    let mut left_receipt = None;
+    let mut right_receipt = None;
+    unsafe { left.install(&mut mapped(&mut first, &mut left_page.0), &mut left_receipt) }
+        .unwrap();
+    unsafe { right.install(&mut mapped(&mut second, &mut right_page.0), &mut right_receipt) }
+        .unwrap();
+
+    let left_owner = TurnLock::new(None);
+    let right_owner = TurnLock::new(None);
+    let mut work = TurnWorkspace::<4>::new();
+    let mut plan = work.plan();
+    left.plan(&mut plan).unwrap();
+    right.plan(&mut plan).unwrap();
+    plan.insert(&left_owner).unwrap();
+    plan.insert(&right_owner).unwrap();
+    let (left_key, right_key) = plan
+        .acquire(Fast, |held| {
+            let (left_locator, left_ref) = left
+                .occupy_stable_held(held, &left_owner, |slot| slot, 7)
+                .unwrap();
+            let (right_locator, right_ref) = right
+                .occupy_stable_held(held, &right_owner, |slot| slot, 11)
+                .unwrap();
+            assert_eq!(*left_ref.get(), 7);
+            assert_eq!(*right_ref.get(), 11);
+            (left_locator.key(), right_locator.key())
+        })
+        .unwrap();
+
+    assert_ne!(left_key, right_key);
+    assert_eq!(left.resolve_key(right_key).err(), Some(Error::Stale));
+    assert_eq!(right.resolve_key(left_key).err(), Some(Error::Stale));
+    assert_eq!(*retain(|| left.resolve_key(left_key)).get(), 7);
+    assert_eq!(*retain(|| right.resolve_key(right_key)).get(), 11);
+
+    let left_detached = left_owner.acquire(|slot| slot.take().unwrap().detach()).unwrap();
+    let right_detached = right_owner
+        .acquire(|slot| slot.take().unwrap().detach())
+        .unwrap();
+    let mut left_reclaim = None;
+    let mut right_reclaim = None;
+    left_detached.claim(&mut left_reclaim).ok().unwrap();
+    right_detached.claim(&mut right_reclaim).ok().unwrap();
+    left_reclaim
+        .unwrap()
+        .destroy()
+        .ok()
+        .unwrap()
+        .release()
+        .ok()
+        .unwrap();
+    right_reclaim
+        .unwrap()
+        .destroy()
+        .ok()
+        .unwrap()
+        .release()
+        .ok()
+        .unwrap();
+    assert_eq!(left.resolve_key(left_key).err(), Some(Error::Stale));
+    assert_eq!(right.resolve_key(right_key).err(), Some(Error::Stale));
 }
 
 #[test]
@@ -950,9 +1026,7 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
 
         // The original owner can close discovery while the plan exists.
         // Neither the projection nor a planned lock borrows that owner.
-        let detached = owner
-            .acquire(|slot| slot.take().unwrap().detach())
-            .unwrap();
+        let detached = owner.acquire(|slot| slot.take().unwrap().detach()).unwrap();
         assert_eq!(locator.resolve().err(), Some(Error::Stale));
         let mut reclaim = None;
         let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
