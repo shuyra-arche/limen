@@ -1,8 +1,8 @@
 //! Ordinary allocation disposition and its independently revocable physical grant.
 use super::{
     AccessId, AccessPreparation, AccessRequest, Admission, AllocationId, ByteRange, Cell, CellId,
-    CellPermit, CellRef, Error, LeafAuthorization, PreparationSource, Retired,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+    CellPermit, CellRef, Error, LeafAuthorization, PreparationSource, Retired, TurnAccess,
+    TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
 };
 
 pub(super) struct Construction {

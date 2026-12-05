@@ -37,10 +37,13 @@ impl CellSlot {
             .expect("unpublished snapshot")
             .check_spending(issuer, held)?;
         let publication = self.preflight_ordinary(held)?;
-        Ok(initialized
-            .take()
-            .expect("preflighted snapshot")
-            .install(self, held, publication, None, Rights::READ))
+        Ok(initialized.take().expect("preflighted snapshot").install(
+            self,
+            held,
+            publication,
+            None,
+            Rights::READ,
+        ))
     }
 
     /// The fixed slot category is checked separately by the original publisher.

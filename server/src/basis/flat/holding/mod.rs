@@ -13,7 +13,7 @@ use crate::basis::{
     cage::Published,
     cell::{
         AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin,
-        CellPermit, CellRef, CellReturn,
+        CellPermit, CellRef, CellReturn, PrivateCell,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -190,6 +190,63 @@ impl Flat {
                 let turn = super::FlatTurn::new(held);
                 let position = self.locked(held)?.prepare(turn, range)?;
                 let disposition = source.take_disposition(held, cell)?;
+                let state = self.locked(held).expect("validated target Flat");
+                let result = HoldingResult::Held(state.publish(turn, position, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Held(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Move a private Cell into a real Holding, without installing a byte
+    /// grant or acquiring another owner. Failure retains the original input;
+    /// replay uses the historical receipt and does not need the consumed Cell.
+    pub fn hold_private(
+        &self,
+        at: PageOffset,
+        source: &mut Option<PrivateCell>,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = HoldingOperation::HoldPrivate {
+            target: self.id,
+            at,
+            hold: hold.reference(),
+            cell: id,
+        };
+        let result = holding_request(ticket, input, || {
+            let private = source.as_ref().ok_or(Error::Gone)?;
+            if private.id() != id {
+                return Err(Error::Scope);
+            }
+            let cell = private.reference();
+            let range = self.range(at, cell)?;
+            // Flat, physical Cell, request and the original HOLD path.
+            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("target Flat");
+            cell.slot().plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let turn = super::FlatTurn::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
+                cell.check_open(held)?;
+                let disposition = source
+                    .take()
+                    .expect("preflighted private Cell")
+                    .into_disposition();
                 let state = self.locked(held).expect("validated target Flat");
                 let result = HoldingResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);

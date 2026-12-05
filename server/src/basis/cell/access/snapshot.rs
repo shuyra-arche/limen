@@ -12,7 +12,11 @@ impl CellPermit {
         Ok(self)
     }
 
-    pub(in crate::basis) fn check_snapshot(self, id: CellId, range: ByteRange) -> Result<(), Error> {
+    pub(in crate::basis) fn check_snapshot(
+        self,
+        id: CellId,
+        range: ByteRange,
+    ) -> Result<(), Error> {
         if self.cell.id() != id {
             return Err(Error::Scope);
         }

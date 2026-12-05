@@ -117,7 +117,8 @@ impl Snapshot {
     }
 
     pub(in crate::basis) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.slot.state).expect("original private Flat");
+        plan.insert(&self.slot.state)
+            .expect("original private Flat");
         self.cell.slot().plan(plan);
     }
 

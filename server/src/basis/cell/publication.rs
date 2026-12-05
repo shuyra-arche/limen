@@ -106,6 +106,17 @@ impl PrivateCell {
         self.cell.id()
     }
 
+    pub(in crate::basis) fn reference(&self) -> CellRef {
+        self.cell.reference()
+    }
+
+    /// Move the unique physical disposition into a private Holding.
+    /// The uninstalled first-access ceiling is not a shared grant.
+    pub(in crate::basis) fn into_disposition(self) -> Cell {
+        assert!(self.cell.prepaid_return().is_none());
+        self.cell
+    }
+
     /// Move into a private construction position for ordinary Cell operations.
     /// A failed transfer returns the same disposition and original rights.
     pub fn install(
