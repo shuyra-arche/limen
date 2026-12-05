@@ -313,6 +313,73 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 }
 
 #[test]
+fn retained_use_preparation_and_settlement_own_the_exact_reference() {
+    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+
+    let original = place();
+    let receiver = place();
+    let (holding, _) = issue(original).unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(original).addr(),
+        Generation::FIRST,
+        crate::metal::identity::treaty::Slot::new(0).unwrap(),
+        Generation::FIRST,
+    );
+    let mut shares = std::vec::Vec::new();
+    for _ in 0..REFERENCE_LIMIT - 2 {
+        let slot = place();
+        shares.push(
+            change(holding, slot, |held| {
+                holding.deliver(held, slot, DeliveryMode::Share)
+            })
+            .unwrap(),
+        );
+    }
+    assert!(matches!(
+        change(holding, original, |held| {
+            holding.prepare_use(held, target)?.retain(held)
+        }),
+        Err(Error::References)
+    ));
+    shares.pop().unwrap().release().unwrap();
+
+    let prepared = change(holding, original, |held| {
+        holding.prepare_use(held, target)?.retain(held)
+    })
+    .unwrap();
+    assert!(matches!(
+        change(holding, receiver, |held| {
+            holding.deliver(held, receiver, DeliveryMode::Share)
+        }),
+        Err(Error::References)
+    ));
+    drop(prepared);
+    let accepted = change(holding, original, |held| {
+        let prepared = holding.prepare_use(held, target)?.retain(held)?;
+        Ok(prepared.publish(held))
+    })
+    .unwrap();
+    let registration = accepted.locator();
+    assert_eq!(
+        holding.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    change(holding, original, |held| registration.unregister(held)).unwrap();
+    // Removing the edge is not itself the return of the resource's reference.
+    assert_eq!(
+        holding.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    drop(accepted);
+    holding.with_borrow(TurnMode::Slow, |_| ()).unwrap();
+    for share in shares {
+        share.release().unwrap();
+    }
+    holding.release().unwrap();
+    original.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
+}
+
+#[test]
 fn same_target_uses_unregister_only_the_original_registration() {
     use crate::metal::identity::treaty::Slot as IdentitySlot;
 
