@@ -3,8 +3,8 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-        Error, Rights, derive_access,
+        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error,
+        Rights, derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
 };
@@ -220,9 +220,7 @@ pub(super) fn check(tree: &Tree<'_>) {
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
-    let pending = PREPARATION
-        .prepare(physical, byte, request, Fast)
-        .unwrap();
+    let pending = PREPARATION.prepare(physical, byte, request, Fast).unwrap();
     OWNER
         .submit_prepared(&PREPARATION, pending, last, Operation::Write(0x44), Fast)
         .unwrap();

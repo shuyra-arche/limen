@@ -30,7 +30,10 @@ impl Eq for PreparationSource {}
 impl fmt::Debug for PreparationSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Origin(origin) => f.debug_tuple("Origin").field(&ptr::from_ref(origin)).finish(),
+            Self::Origin(origin) => f
+                .debug_tuple("Origin")
+                .field(&ptr::from_ref(origin))
+                .finish(),
             Self::Holding(holding) => f.debug_tuple("Holding").field(&holding.pend_id()).finish(),
         }
     }
@@ -94,9 +97,8 @@ impl AccessPreparation {
         Self(TurnLock::new(None))
     }
 
-    /// Prepare from an actual shared physical holding. This first migrated
-    /// consumer is the trusted direct byte request; projection admission
-    /// must also retain and settle the original Pend use before enabling it.
+    /// Prepare from the original shared physical holding. The receiver
+    /// records the precise audience; acceptance joins the actual consumer.
     pub fn prepare(
         &'static self,
         source: HoldingAccess<CellPermit>,
@@ -104,29 +106,50 @@ impl AccessPreparation {
         request: AccessRequest,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        if !matches!(request.audience, Some(Audience::Direct(_))) {
+        if request.audience.is_none() {
             return Err(Error::Access);
         }
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
         let mut plan = discovery.plan();
         source.plan(&mut plan)?;
-        let cell = plan.acquire(mode, |held| {
-            source.resolve(held).map(|permit| permit.cell)
-        })??;
+        let cell = plan.acquire(mode, |held| source.resolve(held).map(|permit| permit.cell))??;
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
-        source.plan(&mut plan)?;
-        cell.slot().plan(&mut plan);
+        self.plan_shared(&mut plan, cell, source)?;
+        plan.acquire(mode, |held| self.prepare_shared(held, cell, range, request, source))?
+    }
+
+    pub(in crate::basis) fn plan_shared(
+        &'static self,
+        plan: &mut TurnPlan<'_, '_>,
+        cell: CellRef,
+        source: HoldingAccess<CellPermit>,
+    ) -> Result<(), Error> {
+        cell.slot().plan(plan);
         plan.insert(&self.0).expect("original access receiver");
-        plan.acquire(mode, |held| {
-            self.prepare_locked(
-                held,
-                cell,
-                range,
-                request,
-                PreparationSource::Holding(source),
-            )
-        })?
+        Ok(source.plan(plan)?)
+    }
+
+    /// The caller's logical selection and the original physical holding
+    /// are protected in this same Turn.
+    pub(in crate::basis) fn prepare_shared(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        cell: CellRef,
+        range: ByteRange,
+        request: AccessRequest,
+        source: HoldingAccess<CellPermit>,
+    ) -> Result<AccessId, Error> {
+        if request.audience.is_none() {
+            return Err(Error::Access);
+        }
+        self.prepare_locked(
+            held,
+            cell,
+            range,
+            request,
+            PreparationSource::Holding(source),
+        )
     }
 
     /// The same physical preparation and receiver commit for all sources.

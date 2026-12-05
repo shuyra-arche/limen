@@ -50,11 +50,20 @@ impl Eq for Source {}
 struct Pending {
     access: AcceptedAccess,
     registration: Registration,
-    physical: Source,
+    origin: Option<&'static CellOrigin>,
     range: ByteRange,
     extent: PhysicalRange,
     rights: Rights,
     operation: Option<Operation>,
+}
+
+impl Pending {
+    fn physical(&self) -> Source {
+        match self.origin {
+            Some(origin) => Source::Prepared(origin),
+            None => Source::Registered(self.access.registration().expect("accepted shared access")),
+        }
+    }
 }
 
 enum Request {
@@ -120,7 +129,7 @@ impl ByteRequest {
         op: Operation,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let input = preparation.discover_direct(id)?;
+        let input = preparation.discover_access(id)?;
         let region = input.region();
         let required = match op {
             Operation::Read => Rights::READ,
@@ -134,7 +143,7 @@ impl ByteRequest {
         }
         let mut ws = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
-        input.plan_direct(&mut plan)?;
+        input.plan_access(&mut plan)?;
         plan.insert(&self.0).expect("byte request");
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -162,22 +171,16 @@ impl ByteRequest {
             }
             let target = Self::target(id);
             let use_edge = authority.prepare_use(held, target.0)?;
-            let physical_use = match input.source() {
-                PreparationSource::Origin(_) => None,
-                PreparationSource::Holding(source) => Some(source.prepare_use(held, target.0)?),
-            };
             let access = input.accept_direct(held, target, self)?;
             let registration = use_edge.publish(held);
-            let physical = match input.source() {
-                PreparationSource::Origin(source) => Source::Prepared(source),
-                PreparationSource::Holding(_) => Source::Registered(
-                    physical_use.expect("preflighted physical use").publish(held),
-                ),
+            let origin = match input.source() {
+                PreparationSource::Origin(source) => Some(source),
+                PreparationSource::Holding(_) => None,
             };
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                physical,
+                origin,
                 range: region.bytes,
                 extent: input.physical(),
                 rights: input.rights(),
@@ -275,13 +278,13 @@ impl ByteRequest {
                     .accesses
                     .publish_direct(id, range, required, target)
             };
-            let access = AcceptedAccess::direct(cell.slot(), access, audience);
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
+            let access = AcceptedAccess::direct(cell.slot(), access, audience, physical);
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                physical: Source::Registered(physical),
+                origin: None,
                 range,
                 extent,
                 rights: required,
@@ -312,7 +315,7 @@ impl ByteRequest {
         let info = self.0.acquire(|s| match &s.request {
             Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
             Request::Pending(p) if p.access.id() == id => {
-                Ok(Step::Pending(p.access.slot(), p.physical, p.registration))
+                Ok(Step::Pending(p.access.slot(), p.physical(), p.registration))
             }
             _ => Err(Error::Scope),
         })??;
@@ -345,7 +348,7 @@ impl ByteRequest {
                 Request::Pending(p)
                     if p.access.id() == id
                         && p.registration == registration
-                        && p.physical == physical => {}
+                        && p.physical() == physical => {}
                 _ => return Err(Error::Scope),
             }
             let live = match registration.check_admission(held) {
@@ -411,7 +414,7 @@ impl ByteRequest {
             pend::Discovery::Use(edge) => {
                 let id = self.0.acquire(|state| match &state.request {
                     Request::Pending(p)
-                        if p.registration == edge || p.physical == Source::Registered(edge) =>
+                        if p.registration == edge || p.physical() == Source::Registered(edge) =>
                     {
                         Some(p.access.id())
                     }

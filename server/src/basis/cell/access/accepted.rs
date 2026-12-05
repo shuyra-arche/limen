@@ -9,6 +9,7 @@ use super::super::{
     CellSlot, Error, OrdinaryMaterial, PreparationSource, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
+use crate::basis::pend::Registration;
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -32,15 +33,15 @@ pub(crate) struct PreparedAccess {
 
 impl AccessPreparation {
     pub(crate) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
-        let input = self.discover_direct(id)?;
-        if matches!(input.source, PreparationSource::Holding(_)) {
-            // Projection consumers do not yet own the shared Pend use edge.
+        let input = self.discover_access(id)?;
+        if input.shared() {
+            // This consumer has not yet migrated its complete admission plan.
             return Err(Error::Access);
         }
         Ok(input)
     }
 
-    pub(in crate::basis::cell) fn discover_direct(
+    pub(crate) fn discover_access(
         &'static self,
         id: AccessId,
     ) -> Result<PreparedAccess, Error> {
@@ -111,6 +112,10 @@ impl PreparedAccess {
     pub(in crate::basis::cell) fn source(&self) -> PreparationSource {
         self.source
     }
+
+    pub(crate) fn shared(&self) -> bool {
+        matches!(self.source, PreparationSource::Holding(_))
+    }
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
@@ -131,20 +136,19 @@ impl PreparedAccess {
     }
 
     pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        // discover() admits only the legacy projection source. The direct
-        // consumer uses the fallible plan with its full holding-path budget.
-        self.plan_direct(plan).expect("original projection source");
+        // discover() admits only the legacy source; migrated consumers
+        // plan the complete original holding path with plan_access().
+        self.plan_access(plan).expect("original projection source");
     }
 
-    pub(in crate::basis::cell) fn plan_direct<'a>(
+    pub(crate) fn plan_access<'a>(
         &'a self,
         plan: &mut TurnPlan<'a, '_>,
     ) -> Result<(), Error> {
-        self.source.plan(plan)?;
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
             .expect("original access receiver");
-        Ok(())
+        self.source.plan(plan)
     }
 
     pub(crate) fn check_prepared(
@@ -235,9 +239,6 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
-        if matches!(self.source, PreparationSource::Holding(_)) {
-            return Err(Error::Access);
-        }
         self.accept_for(held, owner, target, false)
     }
 
@@ -248,6 +249,10 @@ impl PreparedAccess {
         target: Audience,
         exclusive: bool,
     ) -> Result<AcceptedAccess, Error> {
+        let physical = match self.source {
+            PreparationSource::Origin(_) => None,
+            PreparationSource::Holding(source) => Some(source.prepare_use(held, owner.0)?),
+        };
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
@@ -256,6 +261,7 @@ impl PreparedAccess {
             access: original.access,
             audience,
             target,
+            physical: physical.map(|use_edge| use_edge.publish(held)),
         })
     }
 }
@@ -268,6 +274,7 @@ pub(crate) struct AcceptedAccess {
     // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
     target: Audience,
+    physical: Option<Registration>,
 }
 
 impl AcceptedAccess {
@@ -275,13 +282,21 @@ impl AcceptedAccess {
         slot: &'static CellSlot,
         access: CellAccess,
         audience: Audience,
+        physical: Registration,
     ) -> Self {
         Self {
             slot,
             access,
             audience,
             target: audience,
+            physical: Some(physical),
         }
+    }
+
+    /// The original physical use belongs to this accepted access revision.
+    /// A consumer must settle it only after the actual effect has ended.
+    pub(crate) fn registration(&self) -> Option<Registration> {
+        self.physical
     }
 
     pub(crate) fn audiences(&self) -> [Audience; 2] {

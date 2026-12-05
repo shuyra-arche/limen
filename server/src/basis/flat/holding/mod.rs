@@ -12,8 +12,8 @@ use super::{
 use crate::basis::{
     cage::Published,
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin, CellRef,
-        CellReturn,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin,
+        CellPermit, CellRef, CellReturn,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -331,6 +331,49 @@ impl Flat {
         let request = request.into();
         let original_plan = self.prepare_holding(expected)?;
         let cell = original_plan.reference();
+        let pages = self.selected_pages(expected, range)?;
+        // Flat, Cell, physical grant, access receiver, and the complete Holding path.
+        let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut plan = workspace.plan();
+        original_plan.plan(&mut plan);
+        select.plan(&mut plan)?;
+        authority.plan_access_preparation(&mut plan, cell, receiver);
+        plan.acquire(mode, |held| {
+            original_plan.cell(held)?;
+            self.check_selection(held, expected, pages, select)?;
+            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
+        })?
+    }
+
+    /// Select a physical range of the exact logical Holding using the
+    /// independently installed Cell permit. Neither grant substitutes for
+    /// the other, and a later Transfer cannot redirect the preparation.
+    pub fn select_shared(
+        &self,
+        expected: HeldAt,
+        select: HoldingAccess<FlatPermit>,
+        physical: HoldingAccess<CellPermit>,
+        range: ByteRange,
+        request: AccessRequest,
+        receiver: &'static AccessPreparation,
+        mode: TurnMode,
+    ) -> Result<AccessId, Error> {
+        let original = self.prepare_holding(expected)?;
+        let cell = original.reference();
+        let pages = self.selected_pages(expected, range)?;
+        let mut workspace = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
+        let mut plan = workspace.plan();
+        original.plan(&mut plan);
+        receiver.plan_shared(&mut plan, cell, physical)?;
+        select.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            original.cell(held)?;
+            self.check_selection(held, expected, pages, select)?;
+            Ok(receiver.prepare_shared(held, cell, range, request, physical)?)
+        })?
+    }
+
+    fn selected_pages(&self, expected: HeldAt, range: ByteRange) -> Result<PageRange, Error> {
         let logical_page = |offset: u64| {
             expected
                 .start
@@ -341,26 +384,24 @@ impl Flat {
         };
         let first = logical_page(range.start().get() / self.granule.get())?;
         let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
-        let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
-        // Flat, Cell, physical grant, access receiver, and the complete Holding path.
-        let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        original_plan.plan(&mut plan);
-        select.plan(&mut plan)?;
-        authority.plan_access_preparation(&mut plan, cell, receiver);
-        plan.acquire(mode, |held| {
-            original_plan.cell(held)?;
-            let state = self.locked(held)?;
-            state.check_ordinary()?;
-            let original = state.original(expected)?;
-            if !original.range.covers(pages) {
-                return Err(Error::Scope);
-            }
-            select
-                .resolve(held)?
-                .verify(expected, pages, FlatRight::Select)?;
-            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
-        })?
+        PageRange::new(first, end).ok_or(Error::Scope)
+    }
+
+    fn check_selection(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        pages: PageRange,
+        select: HoldingAccess<FlatPermit>,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        if !state.original(expected)?.range.covers(pages) {
+            return Err(Error::Scope);
+        }
+        select
+            .resolve(held)?
+            .verify(expected, pages, FlatRight::Select)
     }
 
     /// Permanently shut the physical admission and move the exact Cell to

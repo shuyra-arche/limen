@@ -200,7 +200,10 @@ pub(super) fn projection_input(
     receiver: &'static AccessPreparation,
     access: AccessId,
 ) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
-    let input = receiver.discover(access)?;
+    projection_leaf(receiver.discover(access)?)
+}
+
+fn projection_leaf(input: PreparedAccess) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
@@ -231,7 +234,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 5 + CHAIN_TURNS }>(
+            self.map_checked::<{ 5 + CHAIN_TURNS + HOLDING_TURNS }>(
                 placement.into(),
                 address,
                 receiver,
@@ -281,7 +284,13 @@ impl Editor<'_, '_, '_> {
         recoverable: bool,
         mode: TurnMode,
     ) -> Result<MapInput, Error> {
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let input = if recoverable {
+            receiver.discover(access)
+        } else {
+            receiver.discover_access(access)
+        }
+        .map_err(Error::Cell)?;
+        let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
         let range: limen_treaty::model::NestRange =
             address.range(physical.length()).ok_or(Error::Scope)?.into();
@@ -334,9 +343,14 @@ impl Editor<'_, '_, '_> {
         plan: &mut TurnPlan<'a, '_>,
         mode: TurnMode,
     ) -> Result<(), Error> {
+        // Recovery publication and other source-bound providers still use
+        // their original admission contract until their migration.
+        if source.is_some() && input.access.shared() {
+            return Err(Error::Cell(cell::Error::Access));
+        }
         plan.insert(self.binding.state()).expect("original Nest");
         input.qualification.plan(plan)?;
-        input.access.plan(plan);
+        input.access.plan_access(plan).map_err(Error::Cell)?;
         if let Some(source) = source {
             source.plan(plan)?;
         }
@@ -648,7 +662,7 @@ impl Editor<'_, '_, '_> {
             }
             return nest.finish_protect(id, qualification, mode, |original, cell| {
                 if original.projection.phase() != ProjectionPhase::Protecting {
-                    return Ok(ProjectionProgress::Pending);
+                    return Ok((ProjectionProgress::Pending, None));
                 }
                 let target = original.projection.target().ok_or(Error::State)?;
                 let translation = self.work.editing(ticket);
@@ -663,14 +677,14 @@ impl Editor<'_, '_, '_> {
                 {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                original.projection.apply_protection(
+                let retired = original.projection.apply_protection(
                     cell,
                     id,
                     translation.physical(),
                     rights(translation.access()),
                 )?;
                 self.work.complete();
-                Ok(ProjectionProgress::Active)
+                Ok((ProjectionProgress::Active, retired))
             });
         }
 

@@ -117,6 +117,8 @@ mod flat_conversion;
 pub(super) mod flat_recoverable;
 #[path = "mapping_target.rs"]
 mod mapping_target;
+#[path = "shared_access.rs"]
+mod shared_access;
 
 type Table = (&'static TableStore, TableId);
 
@@ -355,6 +357,9 @@ pub(super) unsafe fn check(
             links[0].2,
             |_| {},
         )
+    };
+    unsafe {
+        shared_access::check(owner, allowance, physical, mapped, slot, address, &load, &store)
     };
     assert_eq!(allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(

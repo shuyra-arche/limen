@@ -115,6 +115,7 @@ fn placement<const DELETE: bool>() {
         .unwrap();
     let (hold, _) = flat_grant(&left, &issuer, range, FlatRight::Hold);
     let (transfer, _) = flat_grant(&left, &issuer, range, FlatRight::Transfer);
+    let (select, _) = flat_grant(&left, &issuer, range, FlatRight::Select);
     let (target_hold, _) = flat_grant(&right, &right_issuer, range, FlatRight::Hold);
     let (release, _) = flat_grant(&right, &right_issuer, range, FlatRight::Release);
     let operation = |at, publication| HoldingOperation::HoldShared {
@@ -170,8 +171,16 @@ fn placement<const DELETE: bool>() {
         .issue_access(physical_grant, byte, access_request, Fast)
         .unwrap();
     let preparation = Box::leak(Box::new(AccessPreparation::new()));
-    let access = preparation
-        .prepare(physical_holding, byte, access_request, Fast)
+    let access = left
+        .select_shared(
+            held,
+            select,
+            physical_holding,
+            byte,
+            access_request,
+            preparation,
+            Fast,
+        )
         .unwrap();
 
     let movement = holding_request()
@@ -197,6 +206,20 @@ fn placement<const DELETE: bool>() {
         .unwrap();
 
     assert_eq!(preparation.observe(), Ok(Some(access)));
+    let stale = Box::leak(Box::new(AccessPreparation::new()));
+    assert!(
+        left.select_shared(
+            held,
+            select,
+            physical_holding,
+            byte,
+            access_request,
+            stale,
+            Fast,
+        )
+        .is_err()
+    );
+    assert_eq!(stale.observe(), Ok(None));
     physical_holding.release().unwrap();
     physical_grant
         .reclaim(physical_holding.pend_id(), Fast)
@@ -293,7 +316,7 @@ fn placement<const DELETE: bool>() {
     assert_eq!(refunded.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(before));
-    for holding in [hold, transfer, target_hold, release] {
+    for holding in [hold, transfer, select, target_hold, release] {
         holding.release().unwrap();
     }
 }

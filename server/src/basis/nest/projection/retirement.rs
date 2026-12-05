@@ -51,7 +51,7 @@ impl NestLocator {
                     state.projection_grants(id)?,
                 ))
             })??;
-        let mut workspace = TurnWorkspace::<7>::new();
+        let mut workspace = TurnWorkspace::<9>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
@@ -74,6 +74,9 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             let last = mapping.views.counts().1 == 1;
+            if state.projection_grants(id)? != grants {
+                return Err(Error::Busy);
+            }
             let custody = state.custody_position(id.context())?;
             let view = state.refresh_view(id)?;
             if custody != Some(view.projection.effect_position().custody)
@@ -114,6 +117,11 @@ impl NestLocator {
                     })
                 })
                 .transpose()?;
+            for grant in grants.into_iter().flatten() {
+                if !grant.registered(held).map_err(Error::Pend)? {
+                    return Err(Error::State);
+                }
+            }
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.refresh_view(id)?;
             finish(view.projection, &mut cell)?;

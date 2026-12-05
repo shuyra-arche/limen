@@ -120,9 +120,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let rights = Rights::READ;
     let first = store.prepare(cell, range, rights, &FIRST, SOURCE).unwrap();
-    let second = store
-        .prepare(cell, range, rights, &SECOND, SOURCE)
-        .unwrap();
+    let second = store.prepare(cell, range, rights, &SECOND, SOURCE).unwrap();
     assert_eq!(
         store.accept(&first, &FIRST, SOURCE, range, rights, consumer(), true),
         Err(Error::Occupied)
@@ -132,9 +130,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         store.accept(&first, &SECOND, SOURCE, range, rights, consumer(), true),
         Err(Error::Scope)
     );
-    let next = store
-        .prepare(cell, range, rights, &SECOND, SOURCE)
-        .unwrap();
+    let next = store.prepare(cell, range, rights, &SECOND, SOURCE).unwrap();
     store.cancel(&next, &SECOND).unwrap();
     store
         .accept(&first, &FIRST, SOURCE, range, rights, consumer(), true)
@@ -147,9 +143,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     ));
     store.settle(first.id);
     assert!(store.is_empty());
-    let next = store
-        .prepare(cell, range, rights, &SECOND, SOURCE)
-        .unwrap();
+    let next = store.prepare(cell, range, rights, &SECOND, SOURCE).unwrap();
     assert_ne!(first.id, next.id);
     assert!(matches!(store.cancel(&first, &FIRST), Err(Error::Scope)));
     store

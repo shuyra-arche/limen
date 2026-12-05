@@ -226,7 +226,7 @@ impl Projection {
         id: ProjectionId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<Registration>, Error> {
         if self.phase() != ProjectionPhase::Protecting {
             return Err(Error::State);
         }
@@ -251,11 +251,15 @@ impl Projection {
             _ => return Err(Error::State),
         }
         let target = self.complete_protection();
-        if let TargetAccess::Replace(replacement) = target.access {
+        let retired = if let TargetAccess::Replace(replacement) = target.access {
+            let original = self.current.access.registration();
             self.current.access = replacement;
-        }
+            original
+        } else {
+            None
+        };
         self.current.revision = target.revision;
         self.current.rights = target.rights;
-        Ok(())
+        Ok(retired)
     }
 }

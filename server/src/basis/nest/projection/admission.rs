@@ -76,6 +76,8 @@ impl Nest {
     }
 }
 
+// The migrated first Internal Map has at most Span and physical uses.
+// Additional shared Project and replacement admission are not yet enabled.
 pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * CHAIN_TURNS;
 
 impl NestLocator {
@@ -98,7 +100,10 @@ impl NestLocator {
         id: ProjectionId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
+        operation: impl FnOnce(
+            View<'_>,
+            &mut cell::CellTurn<'_>,
+        ) -> Result<(ProjectionProgress, Option<Registration>), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
         let completion = self.state().acquire(|state| {
@@ -120,7 +125,13 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             self.require_context(held, id.context())?;
-            let progress = admission.with_view(self, held, qualification, operation)?;
+            let (progress, retired) = admission.with_view(self, held, qualification, operation)?;
+            if let Some(original) = retired {
+                assert_eq!(progress, ProjectionProgress::Active);
+                original
+                    .unregister(held)
+                    .expect("original replaced physical registration");
+            }
             if progress == ProjectionProgress::Active
                 && let Some((ticket, receiver)) = completion
             {
@@ -170,7 +181,7 @@ impl NestLocator {
                     )
                 });
                 let grants = if phase == ProjectionPhase::Removing {
-                    [None, None]
+                    [None; 4]
                 } else {
                     state.projection_grants(id)?
                 };
@@ -213,7 +224,7 @@ impl NestLocator {
 pub(crate) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
-    grants: [Option<Registration>; 2],
+    grants: [Option<Registration>; 4],
     recovery: Option<&'static Nest>,
     revision: u64,
     access: AccessId,
