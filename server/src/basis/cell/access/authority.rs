@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    AccessId, AccessPreparation, AccessRequest, Admission, Audience, ByteRange, CellId,
-    CellOrigin, CellRef, Error, TurnAccess, TurnMode, TurnWorkspace,
+    AccessId, AccessPreparation, AccessRequest, Admission, Audience, ByteRange, CellId, CellOrigin,
+    CellRef, Error, TurnAccess, TurnMode, TurnWorkspace,
 };
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
 

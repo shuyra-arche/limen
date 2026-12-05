@@ -94,7 +94,13 @@ pub(super) unsafe fn check(
         .prepare_copy(fill.backing, flat, input, &FILL, Fast)
         .unwrap();
     fill.stage
-        .accept_copy(flat, accesses, [fill.backing.control, fill.control], &FILL, Fast)
+        .accept_copy(
+            flat,
+            accesses,
+            [fill.backing.control, fill.control],
+            &FILL,
+            Fast,
+        )
         .unwrap();
     physical.release().unwrap();
     let sweep = revoke.revoke().unwrap();
@@ -102,20 +108,33 @@ pub(super) unsafe fn check(
     let receiver = flat
         .maintenance_receiver(held, round, accesses[1], Fast)
         .unwrap();
-    assert_eq!(receiver.recover(accesses[1], Fast), Err(flat::Error::Acquire(
-        limen_server::metal::sync::treaty::TurnAcquireError::Busy
-    )));
+    assert_eq!(
+        receiver.recover(accesses[1], Fast),
+        Err(flat::Error::Acquire(
+            limen_server::metal::sync::treaty::TurnAcquireError::Busy
+        ))
+    );
     assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));
-    assert_eq!(FILL.receipt(accesses), Ok(Some(MaintenanceOutcome::Completed)));
+    assert_eq!(
+        FILL.receipt(accesses),
+        Ok(Some(MaintenanceOutcome::Completed))
+    );
     FILL.acknowledge(accesses).unwrap();
     FILL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
     for (flat, held, round, access) in [
-        (fill.stage, fill.backing.held, fill.backing.round, accesses[0]),
+        (
+            fill.stage,
+            fill.backing.held,
+            fill.backing.round,
+            accesses[0],
+        ),
         (flat, held, round, accesses[1]),
     ] {
         assert_eq!(
             unsafe { flat.advance_maintenance(held, round, Fast) },
-            Ok(MaintenancePhase::Quiescent { after: Some(access) })
+            Ok(MaintenancePhase::Quiescent {
+                after: Some(access)
+            })
         );
     }
     let boundary = ContentBoundary {

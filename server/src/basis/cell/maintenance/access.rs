@@ -8,7 +8,8 @@ use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase,
 use crate::{
     basis::cell::{
         AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellRef, Error, Generation,
-        Key, OrdinaryMaterial, OrdinarySlot, PreparationSource, Rights, Slot, TurnAccess, full_range,
+        Key, OrdinaryMaterial, OrdinarySlot, PreparationSource, Rights, Slot, TurnAccess,
+        full_range,
     },
     basis::pend::{PreparedUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
@@ -417,10 +418,8 @@ pub(in crate::basis) fn accept_all<const N: usize>(
         for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
             cell.check_acceptance(held, access.check())?;
             if let PreparationSource::Holding(source) = access.spec.authority {
-                uses[index] = Some(source.prepare_use(
-                    held,
-                    access.id().consumer::<AcceptedAccess>().0,
-                )?);
+                uses[index] =
+                    Some(source.prepare_use(held, access.id().consumer::<AcceptedAccess>().0)?);
             }
         }
         Ok(uses)

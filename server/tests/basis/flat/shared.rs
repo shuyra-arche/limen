@@ -2,8 +2,7 @@
 use super::{
     ATTRIBUTES, Alignment, Box, ByteLength, Fast, InitialPend, InitialSpend, LookupObservation,
     Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_flat_maintenance, begin_return,
-    flat_grant,
-    flat_retirement, flat_slot, holding_request, pages, source,
+    flat_grant, flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
@@ -382,14 +381,25 @@ fn check_maintenance(
         Err(flat::Error::Cell(CellError::Scope))
     );
     let input = Box::leak(Box::new(AccessPreparation::new()));
-    assert_eq!(input.prepare(grant, bytes, request, Fast), Err(CellError::Access));
+    assert_eq!(
+        input.prepare(grant, bytes, request, Fast),
+        Err(CellError::Access)
+    );
     assert_eq!(input.observe(), Ok(None));
     let access = flat.prepare_zero(slice(grant, None), zero, Fast).unwrap();
     revoke.revoke().unwrap();
-    assert!(flat.accept_zero(held, round, access, current, zero, Fast).is_err());
+    assert!(
+        flat.accept_zero(held, round, access, current, zero, Fast)
+            .is_err()
+    );
     assert_eq!(zero.observe(), Ok(Some(access)));
-    let original = flat.maintenance_receiver(held, round, access, Fast).unwrap();
-    assert_eq!(original.recover(access, Fast), Ok(MaintenanceOutcome::Cancelled));
+    let original = flat
+        .maintenance_receiver(held, round, access, Fast)
+        .unwrap();
+    assert_eq!(
+        original.recover(access, Fast),
+        Ok(MaintenanceOutcome::Cancelled)
+    );
     zero.acknowledge(access).unwrap();
     grant.release().unwrap();
     slot.reclaim(grant.pend_id(), Fast).unwrap();
@@ -397,26 +407,35 @@ fn check_maintenance(
     ordinary_slot.reclaim(ordinary.pend_id(), Fast).unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(access) })
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(access)
+        })
     );
 
     let (grant, revoke) = object.issue_access(slot, bytes, request, Fast).unwrap();
     let cleared = flat
         .prepare_zero(slice(grant, Some(access)), zero, Fast)
         .unwrap();
-    flat.accept_zero(held, round, cleared, current, zero, Fast).unwrap();
+    flat.accept_zero(held, round, cleared, current, zero, Fast)
+        .unwrap();
     grant.release().unwrap();
     let sweep = revoke.revoke().unwrap();
     assert!(slot.reclaim(grant.pend_id(), Fast).is_err());
     assert!((0..16).any(|_| unsafe { original.advance_revocation(&sweep, Fast) }.unwrap()));
-    assert_eq!(zero.receipt(cleared), Ok(Some(MaintenanceOutcome::Completed)));
+    assert_eq!(
+        zero.receipt(cleared),
+        Ok(Some(MaintenanceOutcome::Completed))
+    );
     zero.acknowledge(cleared).unwrap();
     slot.reclaim(grant.pend_id(), Fast).unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(cleared) })
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(cleared)
+        })
     );
-    flat.open_maintained(held, round, Some(cleared), ticket, current, Fast).unwrap();
+    flat.open_maintained(held, round, Some(cleared), ticket, current, Fast)
+        .unwrap();
     let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("original maintenance completion");
     };

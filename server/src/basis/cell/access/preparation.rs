@@ -118,7 +118,10 @@ impl AccessPreparation {
         request: AccessRequest,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        if !matches!(request.audience, Some(Audience::Direct(_) | Audience::Context(_))) {
+        if !matches!(
+            request.audience,
+            Some(Audience::Direct(_) | Audience::Context(_))
+        ) {
             return Err(Error::Access);
         }
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
@@ -154,7 +157,10 @@ impl AccessPreparation {
         request: AccessRequest,
         source: HoldingAccess<CellPermit>,
     ) -> Result<AccessId, Error> {
-        if !matches!(request.audience, Some(Audience::Direct(_) | Audience::Context(_))) {
+        if !matches!(
+            request.audience,
+            Some(Audience::Direct(_) | Audience::Context(_))
+        ) {
             return Err(Error::Access);
         }
         self.prepare_locked(
