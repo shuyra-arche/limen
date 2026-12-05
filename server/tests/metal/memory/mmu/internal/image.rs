@@ -96,8 +96,9 @@ impl Image {
         slot: &'static CellSlot,
         image: &[u8],
     ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
-        let (material, spending, closing) =
-            unsafe { allocation::allocate(allowance, physical, mapped, &self.spend, &self.allocation) };
+        let (material, spending, closing) = unsafe {
+            allocation::allocate(allowance, physical, mapped, &self.spend, &self.allocation)
+        };
         let allocation = material.id();
         let (material, error) = slot.create_private(spending, material, Fast).err().unwrap();
         assert_eq!(error, cell::Error::Scope);
