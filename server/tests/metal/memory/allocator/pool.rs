@@ -1822,14 +1822,8 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
         .unwrap();
     let cage = published.reference().unwrap();
-    let root = Box::leak(Box::new(DirectSlot::with_pool(
-        records_pool,
-        edges_pool,
-    )));
-    let child = Box::leak(Box::new(DirectSlot::with_pool(
-        records_pool,
-        edges_pool,
-    )));
+    let root = Box::leak(Box::new(DirectSlot::with_pool(records_pool, edges_pool)));
+    let child = Box::leak(Box::new(DirectSlot::with_pool(records_pool, edges_pool)));
     let (first, _) = published.issue_bind(root, Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);

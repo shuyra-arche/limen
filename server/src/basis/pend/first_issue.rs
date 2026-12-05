@@ -96,7 +96,9 @@ pub struct Offer<Source: 'static, Permit: 'static, const N: usize> {
     id: IssueId,
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize> Issuer<Source, Permit, N> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
+    Issuer<Source, Permit, N>
+{
     /// Resume the original offer or terminal decision from resident state.
     pub fn resume(&self) -> Result<Option<Offer<Source, Permit, N>>, Error> {
         Ok(self.0.0.acquire(|state| {
@@ -503,7 +505,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> FirstReceiver<Source, P
         plan.insert(self.0.state()).map_err(|_| Error::Protection)?;
         let origin = self.0.state().acquire(|slot| {
             (slot.placement.generation == Some(id.generation))
-                .then(|| slot.node().and_then(super::branch::Node::origin))
+                .then(|| slot.origin())
                 .flatten()
         })?;
         if let Some(origin) = origin {

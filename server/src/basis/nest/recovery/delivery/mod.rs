@@ -245,7 +245,7 @@ impl Owner {
     ) -> Result<(HoldingAccess<Pull>, BranchRevoker), Error> {
         self.issue(receiver, Pull { queue: self.queue }, mode)
     }
-    fn issue<P: Copy + Send + 'static>(
+    fn issue<P: Copy + Send + Sync + 'static>(
         &self,
         receiver: &'static DirectSlot<P>,
         permit: P,

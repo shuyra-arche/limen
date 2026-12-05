@@ -68,7 +68,10 @@ impl Nest {
         plan.insert(&queue.0).expect("original queue");
         if let Some(prior) = source.route {
             plan.insert(&prior.queue.0).expect("original queue");
-            prior.grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
+            prior
+                .grant
+                .plan_retirement(&mut plan)
+                .map_err(Error::Pend)?;
         }
         source.source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
@@ -189,7 +192,10 @@ impl Nest {
         let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&route.queue.0).expect("original queue");
-        route.grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
+        route
+            .grant
+            .plan_retirement(&mut plan)
+            .map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if held
                 .access(&self.state)

@@ -109,9 +109,7 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
             };
             let root = level + 1 == self.0.depth;
             match current.storage.ancestry(current.generation, probe) {
-                Ok(super::branch::AncestryLocator::Derived(parent)) if !root => {
-                    current = parent
-                }
+                Ok(super::branch::AncestryLocator::Derived(parent)) if !root => current = parent,
                 Ok(super::branch::AncestryLocator::Origin(origin)) if root => {
                     return origin.usable();
                 }
@@ -130,7 +128,12 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
 /// a locator nor a receipt contributes to this account.
 pub(super) enum PendRef {
     Resident(PendLocator),
-    Pooled(crate::metal::memory::allocator::treaty::pool::ProjectedReference<'static, dyn PendIdentity>),
+    Pooled(
+        crate::metal::memory::allocator::treaty::pool::ProjectedReference<
+            'static,
+            dyn PendIdentity,
+        >,
+    ),
 }
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
@@ -184,7 +187,10 @@ impl PendRef {
 impl Drop for PendRef {
     fn drop(&mut self) {
         if let Self::Resident(original) = self {
-            original.storage.references().fetch_sub(1, Ordering::Release);
+            original
+                .storage
+                .references()
+                .fetch_sub(1, Ordering::Release);
         }
     }
 }

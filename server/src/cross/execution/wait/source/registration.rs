@@ -319,7 +319,10 @@ impl Route<ShutObservationLocator, Registration> {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(in crate::cross::execution::wait) fn plan(
+        &self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
         self.source().plan(plan)
     }
 

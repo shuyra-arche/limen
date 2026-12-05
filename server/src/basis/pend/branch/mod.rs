@@ -309,7 +309,12 @@ impl<P: Copy + Send> HoldingAccess<P> {
         origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
-        assert!(root.storage.origin_held(held, root.generation).expect("just published root") == Some(origin));
+        assert!(
+            root.storage
+                .origin_held(held, root.generation)
+                .expect("just published root")
+                == Some(origin)
+        );
         root
     }
 }

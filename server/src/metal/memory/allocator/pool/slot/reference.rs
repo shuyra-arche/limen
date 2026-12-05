@@ -400,7 +400,8 @@ impl<'pool, U: Any + Sync> ProjectedReference<'pool, U> {
         // The projection was constructed from a complete Send + Sync
         // allocation. Transfer its one count; the pin returns it after
         // the planned queue has settled.
-        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count, 1, None) };
+        let pin =
+            unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count, 1, None) };
         core::mem::forget(self);
         pin
     }
