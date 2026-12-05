@@ -12,12 +12,13 @@ use group::{Chain, Group, Links};
 use group::GroupRecord;
 pub use group::{Geometry, Retirement, Supply};
 pub use growth::Growth;
-use slot::{Claim, Completion, SlotPosition, State};
+use slot::{Claim, Completion, Publication, SlotPosition, State};
 pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,
 };
 pub use slot::{
-    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner,
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableLocator,
+    StableOwner,
 };
 
 /// Largest value supported by this increment's by-value initializer.
@@ -125,6 +126,7 @@ pub(super) struct Directory<'storage, T> {
     pub(super) capacity: usize,
     pub(super) free: usize,
     next_completion: Completion,
+    next_publication: Publication,
     empty: Option<GroupId>,
     partial: Option<GroupId>,
 }
@@ -174,6 +176,7 @@ impl<'storage, T> Pool<'storage, T> {
                 capacity: 0,
                 free: 0,
                 next_completion: Completion::FIRST,
+                next_publication: Publication::FIRST,
                 empty: None,
                 partial: None,
             }),

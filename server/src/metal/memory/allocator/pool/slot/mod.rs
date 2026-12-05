@@ -2,7 +2,8 @@
 mod reference;
 
 pub use reference::{
-    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner,
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableLocator,
+    StableOwner,
 };
 
 use core::{
@@ -21,11 +22,31 @@ pub(super) enum State {
     Free(Option<usize>),
     Reserved,
     Occupied,
+    Published(Publication),
     Reclaiming,
     Destroyed(Completion),
 }
 
 const DESTROYED: usize = 1 << (usize::BITS - 1);
+const PUBLISHED: usize = DESTROYED >> 1;
+
+/// Non-reusing lookup identity within one actual Pool, including across groups.
+/// The two high bits of the slot word distinguish published and destroyed slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Publication(usize);
+
+impl Publication {
+    pub(super) const FIRST: Self = Self(1);
+
+    fn take(&mut self) -> Result<Self, Error> {
+        if self.0 == PUBLISHED {
+            return Err(SourceError::IdentityExhausted.into());
+        }
+        let issued = *self;
+        self.0 += 1;
+        Ok(issued)
+    }
+}
 
 /// A completion number issued once by the original Pool.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,11 +68,15 @@ impl Completion {
     }
 }
 
-/// The Pool Turn protects state transitions and the free chain. The unique
-/// destroyer publishes completion with Release outside the Pool Turn.
+/// The Pool Turn protects the free chain, lookup publication and reuse.
+/// A unique stable owner can withdraw lookup, and a unique destroyer can
+/// publish completion, with Release outside the Pool Turn.
 pub(super) struct SlotState(AtomicUsize);
 
 impl SlotState {
+    // A free link is an index plus four, disjoint from either high-bit tag.
+    pub(super) const MAX_SLOTS: usize = PUBLISHED - 4;
+
     pub(super) fn new(state: State) -> Self {
         Self(AtomicUsize::new(Self::encode(state)))
     }
@@ -61,10 +86,10 @@ impl SlotState {
             State::Free(None) => 0,
             State::Reserved => 1,
             State::Occupied => 2,
+            State::Published(publication) => PUBLISHED | publication.0,
             State::Reclaiming => 3,
             State::Destroyed(completion) => DESTROYED | completion.0,
-            // The validated array fits in isize and each slot holds an atomic
-            // word, so adding the phase offset leaves the top bit clear.
+            // Geometry bounds the index so adding four cannot enter either tag.
             State::Free(Some(next)) => next + 4,
         }
     }
@@ -78,12 +103,23 @@ impl SlotState {
             completed if completed & DESTROYED != 0 => {
                 State::Destroyed(Completion(completed & !DESTROYED))
             }
+            published if published & PUBLISHED != 0 => {
+                State::Published(Publication(published & !PUBLISHED))
+            }
             next => State::Free(Some(next - 4)),
         }
     }
 
     pub(super) fn set(&self, state: State) {
         self.0.store(Self::encode(state), Ordering::Relaxed);
+    }
+
+    fn withdraw_lookup(&self) {
+        match self.get() {
+            State::Published(_) => self.0.store(Self::encode(State::Occupied), Ordering::Release),
+            State::Occupied => {}
+            _ => unreachable!("original stable owner"),
+        }
     }
 
     pub(super) fn complete_destruction(&self, completion: Completion) {

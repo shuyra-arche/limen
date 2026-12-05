@@ -6,8 +6,8 @@ use core::{
 
 use crate::metal::sync::treaty::{TurnAccess, TurnLock};
 
-use super::super::{Error, SourceError};
-use super::{Claim, DestructionReceipt, Occupied, State};
+use super::super::{Error, GroupRecord, Pool, SourceError};
+use super::{Claim, DestructionReceipt, Occupied, Publication, State};
 
 /// Fixed admission cap on simultaneous owners of a stable object, including
 /// its base owner. It is independent of the Pool's supplied directory and slots.
@@ -39,6 +39,101 @@ pub struct Detached<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
 /// The only right to destroy this detached value.
 #[must_use]
 pub struct Reclamation<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
+
+/// Non-retaining lookup identity in the actual Pool directory. The Pool
+/// borrow keeps the directory alive, not the group mapping or object.
+/// The publication number never repeats within this Pool, even after a
+/// group and its slots are reused.
+pub struct StableLocator<'pool, 'storage, T> {
+    pool: &'pool Pool<'storage, Stable<T>>,
+    group: usize,
+    slot: usize,
+    publication: Publication,
+}
+
+impl<T> Copy for StableLocator<'_, '_, T> {}
+
+impl<T> Clone for StableLocator<'_, '_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> PartialEq for StableLocator<'_, '_, T> {
+    fn eq(&self, other: &Self) -> bool {
+        core::ptr::eq(self.pool, other.pool)
+            && self.group == other.group
+            && self.slot == other.slot
+            && self.publication == other.publication
+    }
+}
+
+impl<T> Eq for StableLocator<'_, '_, T> {}
+
+impl<'pool, T: Sync> StableLocator<'pool, '_, T> {
+    /// Resolve through the real directory before accessing any object bytes.
+    /// A successful lookup contributes exactly one stable reference. The
+    /// caller must still check the actual domain's admission.
+    pub fn resolve(self) -> Result<Reference<'pool, T>, Error> {
+        self.pool.state.acquire(|directory| {
+            let entry = directory.groups.get(self.group).ok_or(Error::Stale)?;
+            let Some(GroupRecord::Open(group)) = &entry.record else {
+                return Err(Error::Stale);
+            };
+            if self.slot >= group.geometry.slots {
+                return Err(Error::Stale);
+            }
+            // The Pool Turn keeps the current group mapped. Check its slot
+            // word before accessing a possibly uninitialized or reused value.
+            let slot = unsafe { group.slot(self.slot).as_ref() };
+            if slot.state.get() != State::Published(self.publication) {
+                return Err(Error::Stale);
+            }
+            // Publication requires the stable base owner. Its detach may
+            // withdraw lookup concurrently, but reclamation must take this
+            // same Pool Turn. A lookup that observed publication first can
+            // therefore retain before the unique base is reclaimed.
+            let stable = unsafe { NonNull::new_unchecked(slot.value.get().cast::<Stable<T>>()) };
+            Reference::retain(stable)
+        })?
+    }
+}
+
+impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
+    /// Publish lookup from the original durable stable owner under the Pool
+    /// and owner Turns. A repeated publication returns the same identity.
+    /// No new reference or allocation is created by publishing a locator.
+    pub fn publish_lookup_held<'pool, R>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        owner: &TurnLock<R>,
+        select: impl FnOnce(&R) -> Option<&StableOwner<'pool, 'storage, T>>,
+    ) -> Result<StableLocator<'pool, 'storage, T>, Error> {
+        let (directory, owner) = held
+            .access_pair(&self.state, owner)
+            .ok_or(SourceError::Protection)?;
+        let owner = select(owner).ok_or(Error::Receiver)?;
+        if !core::ptr::eq(self, owner.0.pool) {
+            return Err(Error::Receiver);
+        }
+        let slot = owner.0.state();
+        let publication = match slot.get() {
+            State::Published(publication) => publication,
+            State::Occupied => {
+                let publication = directory.next_publication.take()?;
+                slot.set(State::Published(publication));
+                publication
+            }
+            _ => unreachable!("original stable owner"),
+        };
+        Ok(StableLocator {
+            pool: self,
+            group: owner.0.position.group.0,
+            slot: owner.0.position.index,
+            publication,
+        })
+    }
+}
 
 /// One counted borrow of an object that cannot move or be reused.
 #[must_use]
@@ -110,6 +205,10 @@ impl<'pool, 'storage, T> StableOwner<'pool, 'storage, T> {
     /// The domain moves the base ownership out of its lookup position before
     /// handing it to retirement. Previously issued references remain valid.
     pub fn detach(self) -> Detached<'pool, 'storage, T> {
+        // This unique owner closes lookup at the slot's Release store. A
+        // resolver already observing publication under the Pool Turn can
+        // finish retaining; claim takes that Turn before checking the count.
+        self.0.state().withdraw_lookup();
         Detached(self.0)
     }
 }

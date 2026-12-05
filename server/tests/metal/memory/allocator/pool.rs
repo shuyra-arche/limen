@@ -641,6 +641,40 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         .unwrap();
 
     let original = TurnLock::new(occupied.take().map(|object| object.stabilize()));
+    let mut lookup_work = TurnWorkspace::<2>::new();
+    let mut plan = lookup_work.plan();
+    plan.insert(&original).unwrap();
+    let denied = plan
+        .acquire(Fast, |held| {
+            pool.publish_lookup_held(held, &original, Option::as_ref)
+        })
+        .unwrap();
+    assert_eq!(
+        denied.err(),
+        Some(Error::Source(
+            crate::metal::memory::allocator::treaty::Error::Protection
+        ))
+    );
+    let mut plan = lookup_work.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.insert(&original).unwrap();
+    let locator = plan
+        .acquire(Fast, |held| {
+            let locator = pool
+                .publish_lookup_held(held, &original, Option::as_ref)
+                .unwrap();
+            assert!(
+                locator
+                    == pool
+                        .publish_lookup_held(held, &original, Option::as_ref)
+                        .unwrap()
+            );
+            locator
+        })
+        .unwrap();
+    let found = retain(|| locator.resolve());
+    assert_eq!(found.get().1, [11, 13, 17, 19]);
+    drop(found);
     let reference = original
         .acquire(|original| {
             let owner = original.as_ref().unwrap();
@@ -661,12 +695,14 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         copies.push(retain(|| reference.try_retain()));
     }
     assert_eq!(reference.try_retain().err(), Some(Error::References));
+    assert_eq!(locator.resolve().err(), Some(Error::References));
     let projection = reference.project(|record| &record.1[1..]);
     assert_eq!(projection.try_retain().err(), Some(Error::References));
     copies.clear();
     let detached = original
         .acquire(|original| original.take().unwrap().detach())
         .unwrap();
+    assert_eq!(locator.resolve().err(), Some(Error::Stale));
 
     let recovery = TurnLock::new(None::<Reclamation<'_, '_, Record<'_>>>);
     let (release, wait) = sync_channel(0);
@@ -735,12 +771,29 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         .publish(&mut occupied)
         .ok()
         .unwrap();
-    let owner = occupied.take().unwrap().stabilize();
-    let reference = retain(|| owner.reference());
+    original
+        .acquire(|original| *original = occupied.take().map(|object| object.stabilize()))
+        .unwrap();
+    let mut plan = lookup_work.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.insert(&original).unwrap();
+    let current = plan
+        .acquire(Fast, |held| {
+            pool.publish_lookup_held(held, &original, Option::as_ref)
+        })
+        .unwrap()
+        .unwrap();
+    assert!(current != locator);
+    assert_eq!(locator.resolve().err(), Some(Error::Stale));
+    let reference = retain(|| current.resolve());
     assert_eq!(ptr::from_ref(reference.get()).addr(), address);
     drop(reference);
     let mut reclaim = None;
-    owner.detach().claim(&mut reclaim).ok().unwrap();
+    let detached = original
+        .acquire(|original| original.take().unwrap().detach())
+        .unwrap();
+    assert_eq!(current.resolve().err(), Some(Error::Stale));
+    detached.claim(&mut reclaim).ok().unwrap();
     reclaim
         .unwrap()
         .destroy()
