@@ -17,6 +17,7 @@ pub(super) fn check(
     flat: &Flat,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
     address: u64,
@@ -75,11 +76,11 @@ pub(super) fn check(
                 held,
                 publication,
                 access: flat
-                    .select_recoverable(
+                    .select_recoverable_shared(
                         held,
                         publication,
                         &select,
-                        &RECOVERED_CELL,
+                        grants.peer,
                         bytes,
                         cell::AccessRequest::for_admitted(
                             context,
@@ -136,6 +137,7 @@ pub(super) fn check(
         flat,
         held,
         publication,
+        grants,
         select,
         bytes,
         page,
@@ -155,6 +157,7 @@ fn check_publication(
     flat: &Flat,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
     page: u64,
@@ -183,11 +186,11 @@ fn check_publication(
     assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
     let qualification = owner.qualification().id();
     let prepare = |slot| {
-        flat.select_recoverable(
+        flat.select_recoverable_shared(
             held,
             publication,
             &select,
-            &RECOVERED_CELL,
+            grants.primary,
             bytes,
             cell::AccessRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
             slot,
@@ -237,11 +240,11 @@ fn check_publication(
             .unwrap();
         let peer_input = RecoveryInput {
             access: flat
-                .select_recoverable(
+                .select_recoverable_shared(
                     held,
                     publication,
                     &select,
-                    &RECOVERED_CELL,
+                    grants.peer,
                     bytes,
                     cell::AccessRequest::for_admitted(
                         context,
@@ -283,11 +286,11 @@ fn check_publication(
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         assert!(nest.recovery_ready(retry, Fast).unwrap());
         let replacement = flat
-            .select_recoverable(
+            .select_recoverable_shared(
                 held,
                 publication,
                 &select,
-                &RECOVERED_CELL,
+                grants.peer,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     context,
@@ -408,11 +411,11 @@ fn check_publication(
             .unwrap();
         let offered = RecoveryInput {
             access: flat
-                .select_recoverable(
+                .select_recoverable_shared(
                     held,
                     publication,
                     &select,
-                    &RECOVERED_CELL,
+                    grants.peer,
                     bytes,
                     cell::AccessRequest::for_admitted(
                         context,

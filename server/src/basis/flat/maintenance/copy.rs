@@ -91,7 +91,7 @@ impl Flat {
     /// Protect the two real Flat/Holding and Cell positions, and, when
     /// admitting a new effect, both independently held physical grants.
     /// A same-Flat operation uses the same actual Turn only once.
-    fn with_copy<R>(
+    fn with_copy<const TURNS: usize, R>(
         &self,
         destination: &Self,
         slices: [ObservedSlice; 2],
@@ -109,9 +109,9 @@ impl Flat {
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
             return Err(Error::Scope);
         }
-        // Two Flats, two Cells, one receiver and four independent full
-        // holding paths. Settlement instead needs only the original branches.
-        let mut workspace = TurnWorkspace::<{ 5 + 4 * HOLDING_TURNS }>::new();
+        // The caller budgets either four full admission paths or the two
+        // retained physical branches needed for independent settlement.
+        let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         source.plan(&mut plan);
         target.plan(&mut plan);
@@ -148,7 +148,7 @@ impl Flat {
         let (read, read_control) = read.observe_control();
         let (write, write_control) = write.observe_control();
         let controls = [read_control, write_control];
-        self.with_copy(
+        self.with_copy::<{ 5 + 4 * HOLDING_TURNS }, _>(
             destination,
             [read, write],
             receiver,
@@ -198,7 +198,7 @@ impl Flat {
         {
             return Err(Error::Scope);
         }
-        self.with_copy(
+        self.with_copy::<{ 5 + 4 * HOLDING_TURNS }, _>(
             destination,
             slices,
             receiver,
@@ -250,7 +250,7 @@ impl Flat {
         let attempt = (|| {
             let slices = receiver.slices(accesses)?;
             let registrations = receiver.0.registrations(accesses)?;
-            self.with_copy(
+            self.with_copy::<7, _>(
                 destination,
                 slices,
                 receiver,

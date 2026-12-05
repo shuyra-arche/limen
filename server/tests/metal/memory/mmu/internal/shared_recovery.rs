@@ -8,6 +8,24 @@ use limen_server::basis::{
     },
 };
 
+static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static RETURN: CellReturn = CellReturn::new();
+static REQUEST: MaintenanceRequest = MaintenanceRequest::new();
+
+// Carry only the actual retained publication and content decision between
+// phases. Debug guests need not keep construction, projection and retirement
+// temporaries in one active stack frame.
+struct Resident {
+    home: CageOwner,
+    object: Published<CellObject>,
+    held: HeldAt,
+    cell: CellId,
+    allocation: AllocationId,
+    publication: ContentPublication,
+    decision: flat::ContentDecision,
+    backing_after: AccessId,
+}
+
 #[inline(never)]
 pub(super) unsafe fn check(
     nest: &'static Nest,
@@ -22,20 +40,39 @@ pub(super) unsafe fn check(
     address: u64,
     load: &impl Fn(u64) -> u64,
 ) -> AccessId {
+    let before = fill.allowance.balance().unwrap();
+    let original = unsafe { restore(fill) };
+    let backing_after = original.backing_after;
+    unsafe {
+        exercise(
+            nest,
+            owner,
+            pager,
+            #[cfg(target_arch = "riscv64")]
+            peer,
+            reserve,
+            window,
+            fill,
+            &original,
+            address,
+            load,
+        )
+    };
+    unsafe { retire(fill, original, release, successor) };
+    assert_eq!(fill.allowance.balance(), Ok(before));
+    write(
+        "PASS shared-recovery original-publication=1 copy=1 observe-retains-preparation=1 protection=1 revoked-ready=1 refund=1\n",
+    );
+    backing_after
+}
+
+#[inline(never)]
+unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
-    static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
-    static RETURN: CellReturn = CellReturn::new();
-    static REQUEST: MaintenanceRequest = MaintenanceRequest::new();
-    static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
-    static WIDE: DirectSlot<CellPermit> = DirectSlot::new();
-    static INPUT: AccessPreparation = AccessPreparation::new();
-    static OBSERVE: AccessPreparation = AccessPreparation::new();
-    static FILL: MaintenanceCopy = MaintenanceCopy::new();
     static FILL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
 
-    let before = fill.allowance.balance().unwrap();
     let flat = fill.flat;
     let (spending, closing, allocation, material) = unsafe {
         candidate_input(
@@ -77,7 +114,7 @@ pub(super) unsafe fn check(
         .issue_access(
             &FILL_GRANT,
             fill.bytes,
-            FILL.access_request(round, Rights::WRITE),
+            COPY.access_request(round, Rights::WRITE),
             Fast,
         )
         .unwrap();
@@ -91,14 +128,14 @@ pub(super) unsafe fn check(
     };
     let accesses = fill
         .stage
-        .prepare_copy(fill.backing, flat, input, &FILL, Fast)
+        .prepare_copy(fill.backing, flat, input, &COPY, Fast)
         .unwrap();
     fill.stage
         .accept_copy(
             flat,
             accesses,
             [fill.backing.control, fill.control],
-            &FILL,
+            &COPY,
             Fast,
         )
         .unwrap();
@@ -116,10 +153,10 @@ pub(super) unsafe fn check(
     );
     assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));
     assert_eq!(
-        FILL.receipt(accesses),
+        COPY.receipt(accesses),
         Ok(Some(MaintenanceOutcome::Completed))
     );
-    FILL.acknowledge(accesses).unwrap();
+    COPY.acknowledge(accesses).unwrap();
     FILL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
     for (flat, held, round, access) in [
         (
@@ -169,7 +206,40 @@ pub(super) unsafe fn check(
         panic!("original restored Resident");
     };
     restored.release();
+    Resident {
+        home,
+        object,
+        held,
+        cell,
+        allocation,
+        publication,
+        decision: restored_decision,
+        backing_after: accesses[0],
+    }
+}
 
+#[inline(never)]
+unsafe fn exercise(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    pager: pend::HoldingAccess<ContextPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    reserve: pend::HoldingAccess<NestReserve>,
+    window: &flat::RecoveryWindow<'_>,
+    fill: &recovery_fill::Fill<'_>,
+    original: &Resident,
+    address: u64,
+    load: &impl Fn(u64) -> u64,
+) {
+    static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+    static WIDE: DirectSlot<CellPermit> = DirectSlot::new();
+    static INPUT: AccessPreparation = AccessPreparation::new();
+    static OBSERVE: AccessPreparation = AccessPreparation::new();
+
+    let flat = fill.flat;
+    let object = &original.object;
+    let held = original.held;
+    let publication = original.publication;
     let domain = range(address, address + 2 * PAGE);
     let target = address + PAGE;
     let bytes = fill.bytes;
@@ -375,7 +445,27 @@ pub(super) unsafe fn check(
     }
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
+}
 
+#[inline(never)]
+unsafe fn retire(
+    fill: &recovery_fill::Fill<'_>,
+    original: Resident,
+    release: RecoveryHolding,
+    successor: RecoveryHolding,
+) {
+    let Resident {
+        home,
+        object,
+        held,
+        cell,
+        allocation,
+        publication,
+        decision: restored_decision,
+        ..
+    } = original;
+    let flat = fill.flat;
+    let version = publication.version;
     // Original Root metadata may retire before the Resident's final
     // independent Preserve and physical refund.
     object.revoke(Fast).unwrap();
@@ -453,9 +543,4 @@ pub(super) unsafe fn check(
     assert_eq!(original.allocation, allocation);
     assert_eq!(original.physical, fill.candidate_ram);
     receipt.acknowledge().unwrap();
-    assert_eq!(fill.allowance.balance(), Ok(before));
-    write(
-        "PASS shared-recovery original-publication=1 copy=1 observe-retains-preparation=1 protection=1 revoked-ready=1 refund=1\n",
-    );
-    accesses[0]
 }
