@@ -79,7 +79,8 @@ pub(in crate::cross::execution::wait) enum Route<Pend, Grant> {
 pub(in crate::cross::execution::wait) type Link = Route<ShutObservation, RegisteredUse>;
 
 /// A discovery copy cannot retire the original route.
-pub(in crate::cross::execution::wait) type LinkLocator = Route<ShutObservationLocator, Registration>;
+pub(in crate::cross::execution::wait) type LinkLocator =
+    Route<ShutObservationLocator, Registration>;
 
 impl Source {
     pub(in crate::cross::execution::wait) fn reserve(

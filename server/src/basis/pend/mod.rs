@@ -13,7 +13,6 @@ mod reference;
 
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
-pub(crate) use branch::{RegisteredUse, Registration};
 pub(crate) use branch::UseTarget;
 pub(super) use branch::derive;
 pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
@@ -21,6 +20,7 @@ pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedRegistration, PreparedUs
 pub(crate) use branch::{
     PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
 };
+pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
 pub(crate) use holding::PreparedPosition;
