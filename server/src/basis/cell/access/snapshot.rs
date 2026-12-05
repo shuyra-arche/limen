@@ -1,0 +1,55 @@
+//! Bounded reads of an immutable Cell owned by a private payload Flat.
+use super::super::{
+    Admission, ByteRange, CellId, CellPermit, CellRef, Error, OrdinaryMaterial, Rights, TurnAccess,
+};
+
+impl CellPermit {
+    pub(in crate::basis) fn snapshot_window(mut self, range: ByteRange) -> Result<Self, Error> {
+        if self.rights != Rights::READ || !self.range.covers(range) {
+            return Err(Error::Scope);
+        }
+        self.range = range;
+        Ok(self)
+    }
+
+    pub(in crate::basis) fn check_snapshot(self, id: CellId, range: ByteRange) -> Result<(), Error> {
+        if self.cell.id() != id {
+            return Err(Error::Scope);
+        }
+        self.snapshot_window(range).map(|_| ())
+    }
+}
+
+impl CellRef {
+    /// The payload owner has checked its original private Holding and the
+    /// read authority in this same Turn. No borrowed storage escapes it.
+    pub(in crate::basis) fn read_snapshot(
+        self,
+        held: &mut TurnAccess<'_>,
+        permit: CellPermit,
+        range: ByteRange,
+        output: &mut [u8],
+    ) -> Result<(), Error> {
+        permit.check_snapshot(self.id(), range)?;
+        if range.length().as_usize() != Some(output.len()) {
+            return Err(Error::Scope);
+        }
+        let mut cell = self.slot().locked(held);
+        let record = self.state(&mut cell)?.ordinary()?.record()?;
+        if record.admission != Admission::Open {
+            return Err(Error::Shut);
+        }
+        let OrdinaryMaterial::Retained(storage) = &record.storage else {
+            return Err(Error::Access);
+        };
+        // The snapshot has only a READ ceiling, and the original private
+        // Flat and physical Cell remain protected throughout this effect.
+        unsafe {
+            storage
+                .bytes_in(range)
+                .ok_or(Error::Scope)?
+                .read_into(output)
+        };
+        Ok(())
+    }
+}

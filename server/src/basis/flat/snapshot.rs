@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CellOrigin, CellPermit, CellRef, CellSlot, InitializedCell},
+        cell::{CellPermit, CellRef, CellSlot, InitializedCell},
         pend::initial::Handle,
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -17,7 +17,6 @@ use super::{
 pub(in crate::basis) struct Placement {
     pub flat: &'static FlatSlot,
     pub cell: &'static CellSlot,
-    pub origin: &'static CellOrigin,
     pub retirement: &'static FlatRetirement,
 }
 
@@ -29,7 +28,6 @@ pub(in crate::basis) struct Snapshot {
     pub(in crate::basis) physical: CellPermit,
     pages: PageCount,
     granule: PageSize,
-    pub(in crate::basis) origin: &'static CellOrigin,
     pub(in crate::basis) cell: CellRef,
     pub(in crate::basis) range: ByteRange,
     pub(in crate::basis) delete: FlatDelete,
@@ -44,7 +42,8 @@ impl Placement {
         plan.insert(&self.flat.state)
             .expect("original private Flat");
         self.retirement.plan_publication(plan);
-        self.origin.plan_initial_cell(plan, self.cell, authority)?;
+        authority.plan_initial_access(plan)?;
+        self.cell.plan(plan);
         Ok(())
     }
 
@@ -73,11 +72,7 @@ impl Placement {
         let id = self
             .flat
             .next_identity(held.access(&self.flat.state).expect("original Flat"))?;
-        let initial = self
-            .origin
-            .preflight_initial_cell(held, self.cell, authority, prepared)?;
-        let (cell, physical) =
-            initial.publish_snapshot(held, initialized.take().expect("unpublished snapshot"));
+        let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
         let reference = cell.reference();
         let turn = super::FlatTurn::new(held);
         let state = held.access(&self.flat.state).expect("preflighted Flat");
@@ -104,7 +99,6 @@ impl Placement {
             physical: physical.snapshot_window(range).expect("initialized bounds"),
             pages,
             granule,
-            origin: self.origin,
             cell: reference,
             range,
             delete,
@@ -123,8 +117,8 @@ impl Snapshot {
     }
 
     pub(in crate::basis) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.slot.state).expect("original private Flat");
         self.cell.slot().plan(plan);
-        self.origin.plan_disposition(plan);
     }
 
     pub(in crate::basis) fn check_select(
@@ -146,8 +140,13 @@ impl Snapshot {
         range: ByteRange,
         output: &mut [u8],
     ) -> Result<(), Error> {
-        Ok(self
-            .origin
-            .read_snapshot(held, self.cell, permit, range, output)?)
+        let flat = self.flat();
+        let state = flat.locked(held)?;
+        state.check_open()?;
+        if state.original(self.held)?.cell.id() != self.cell.id() {
+            return Err(Error::Scope);
+        }
+        self.physical.check_snapshot(self.cell.id(), range)?;
+        Ok(self.cell.read_snapshot(held, permit, range, output)?)
     }
 }

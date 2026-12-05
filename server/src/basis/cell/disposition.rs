@@ -48,6 +48,16 @@ mod ordinary {
             }
             Ok(())
         }
+
+        /// Confirm that the original generation no longer owns physical
+        /// material. A later instance in the same slot is not this Cell.
+        pub(in crate::basis) fn check_retired(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+            let state = held.access(&self.slot.0).ok_or(Error::Scope)?;
+            if state.generation == Some(self.id.generation) && state.is_live() {
+                return Err(Error::Access);
+            }
+            Ok(())
+        }
     }
 
     impl Cell {

@@ -314,12 +314,7 @@ fn cancel_failed_copy(
     (read, write)
 }
 
-unsafe fn copy(
-    source: &Flat,
-    read: Maintained,
-    target: &Flat,
-    write: Maintained,
-) -> [AccessId; 2] {
+unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [AccessId; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
     let ids = source
@@ -439,7 +434,13 @@ unsafe fn publish_stage(
     slot: &'static CellSlot,
 ) -> (CellId, AllocationId, Published<CellObject>) {
     let (spending, closing, allocation, material) = unsafe {
-        candidate_input(&STAGE_SPENDING, &STAGE_ALLOCATION, allowance, physical, mapped)
+        candidate_input(
+            &STAGE_SPENDING,
+            &STAGE_ALLOCATION,
+            allowance,
+            physical,
+            mapped,
+        )
     };
     let private = slot.create_private(spending, material, Fast).ok().unwrap();
     let id = private.id();
@@ -584,7 +585,9 @@ pub(crate) unsafe fn check(
         .unwrap();
     unsafe { drain(owner, &stage, stage_held, stage_round, stage_view) };
     stage_physical.release().unwrap();
-    STAGE_NATIVE.reclaim(stage_physical.pend_id(), Fast).unwrap();
+    STAGE_NATIVE
+        .reclaim(stage_physical.pend_id(), Fast)
+        .unwrap();
     let (stage_bytes, _) = stage_object
         .issue_access(
             &STAGE_BYTES,
@@ -1314,9 +1317,14 @@ pub(crate) unsafe fn check(
         .unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage_physical.release().unwrap();
-    STAGE_NATIVE.reclaim(stage_physical.pend_id(), Fast).unwrap();
+    STAGE_NATIVE
+        .reclaim(stage_physical.pend_id(), Fast)
+        .unwrap();
     stage_object.revoke(Fast).unwrap();
-    assert_eq!(stage_object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    assert_eq!(
+        stage_object.advance(Fast).unwrap(),
+        ObjectProgress::Detached
+    );
     let returned = STAGE_CELL.returned().unwrap().unwrap();
     let custody = returned.take().unwrap();
     returned.retire(Fast).unwrap();

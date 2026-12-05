@@ -1,7 +1,7 @@
 //! Ordinary allocation disposition and its independently revocable physical grant.
 use super::{
     AccessId, AccessPreparation, AccessRequest, Admission, AllocationId, ByteRange, Cell, CellId,
-    CellPermit, CellRef, Error, LeafAuthorization, OrdinaryMaterial, PreparationSource, Retired,
+    CellPermit, CellRef, Error, LeafAuthorization, PreparationSource, Retired,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
 };
 
@@ -191,62 +191,5 @@ impl CellOrigin {
 impl Default for CellOrigin {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl super::CellPermit {
-    pub(in crate::basis) fn snapshot_window(mut self, range: ByteRange) -> Result<Self, Error> {
-        if self.rights != super::Rights::READ || !self.range.covers(range) {
-            return Err(Error::Scope);
-        }
-        self.range = range;
-        Ok(self)
-    }
-
-    pub(in crate::basis) fn check_snapshot(
-        self,
-        id: CellId,
-        range: ByteRange,
-    ) -> Result<(), Error> {
-        if self.cell.id() != id {
-            return Err(Error::Scope);
-        }
-        self.snapshot_window(range).map(|_| ())
-    }
-}
-
-impl CellOrigin {
-    pub(in crate::basis) fn read_snapshot(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        expected: CellRef,
-        permit: CellPermit,
-        range: ByteRange,
-        output: &mut [u8],
-    ) -> Result<(), Error> {
-        let id = expected.id();
-        permit.check_snapshot(id, range)?;
-        if range.length().as_usize() != Some(output.len()) {
-            return Err(Error::Scope);
-        }
-        let (source, mut cell) = expected.slot().together(held, &self.0);
-        let original = Self::original(source, id)?;
-        original.holding.resolve()?.check_snapshot(id, range)?;
-        let record = expected.state(&mut cell)?.ordinary()?.record()?;
-        if record.admission != Admission::Open {
-            return Err(Error::Shut);
-        }
-        let OrdinaryMaterial::Retained(storage) = &record.storage else {
-            return Err(Error::Access);
-        };
-        // Snapshot construction publishes only read rights. Both the first
-        // holding and the physical Cell remain protected through this read.
-        unsafe {
-            storage
-                .bytes_in(range)
-                .ok_or(Error::Scope)?
-                .read_into(output)
-        };
-        Ok(())
     }
 }

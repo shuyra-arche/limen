@@ -23,6 +23,26 @@ pub(super) struct OrdinaryPublication<'held> {
 }
 
 impl CellSlot {
+    /// Publish the initialized immutable material directly to its private
+    /// Flat. The caller preflights the Flat, Holding and return position
+    /// in this same Turn; no first physical holding is installed here.
+    pub(in crate::basis) fn publish_snapshot(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        issuer: Handle,
+        initialized: &mut Option<InitializedCell>,
+    ) -> Result<(Cell, CellPermit), Error> {
+        initialized
+            .as_ref()
+            .expect("unpublished snapshot")
+            .check_spending(issuer, held)?;
+        let publication = self.preflight_ordinary(held)?;
+        Ok(initialized
+            .take()
+            .expect("preflighted snapshot")
+            .install(self, held, publication, None, Rights::READ))
+    }
+
     /// The fixed slot category is checked separately by the original publisher.
     pub(super) fn publication_id(&self, state: &State) -> Result<CellId, Error> {
         if state.is_live() {
@@ -320,24 +340,6 @@ impl<'held> PreparedInitialCell<'held> {
             super::PrivateCell::new(cell, permit).into_construction(),
         );
         id
-    }
-
-    pub(in crate::basis) fn publish_snapshot(
-        self,
-        held: &mut TurnAccess<'held>,
-        initialized: InitializedCell,
-    ) -> (Cell, CellPermit) {
-        self.assert_material(&initialized);
-        let (cell, permit) = self.publish_material(held, initialized, None, Rights::READ);
-        self.publish_construction(
-            held,
-            Construction {
-                cell: cell.reference(),
-                disposition: None,
-                holding: LeafAuthorization::held(permit),
-            },
-        );
-        (cell, permit)
     }
 
     /// Publish the physical half of the exact Recoverable Candidate commit.

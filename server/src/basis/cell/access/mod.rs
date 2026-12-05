@@ -20,3 +20,4 @@ mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
 mod authority;
 pub use authority::{CellPermit, PhysicalGrant, Rights, derive_access};
+mod snapshot;

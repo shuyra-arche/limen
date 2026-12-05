@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{CageStorage, Error as CageError},
-        cell::{AccessStorage, CellOrigin, CellSlot},
+        cell::{AccessStorage, CellSlot},
         copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullOutcome, PullSlot, Rights},
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
         pend::{DirectSlot, initial::Handle},
@@ -30,7 +30,6 @@ static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static RECEIVER: CageStorage = CageStorage::new();
 static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
-static ORIGIN: CellOrigin = CellOrigin::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
 static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
@@ -44,7 +43,7 @@ pub(super) unsafe fn initialize() -> &'static PayloadSlot {
     let cell = unsafe {
         (&mut *(&raw mut CELL)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    unsafe { (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(flat, cell, &ORIGIN, &RETIREMENT)) }
+    unsafe { (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(flat, cell, &RETIREMENT)) }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -246,6 +245,9 @@ pub(super) unsafe fn check(
             );
             assert!(returned.is_none());
             source.release(result.read, Fast).unwrap();
+            let unchanged = output;
+            assert!(read_payload(source, result, 0, &mut output, Fast).is_err());
+            assert_eq!(output, unchanged);
         }
     }
     receiver.begin_close().unwrap();
