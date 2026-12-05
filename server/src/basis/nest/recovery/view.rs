@@ -43,7 +43,7 @@ impl Nest {
         join: impl FnOnce(&mut crate::metal::sync::treaty::TurnPlan<'object, '_>),
         commit: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
-        let r = self.state.acquire(|s| s.request(attempt).copied())??;
+        let r = self.state.acquire(|s| s.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             projection: id,
@@ -79,7 +79,7 @@ impl Nest {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.request(attempt)?;
-            if current.decision != r.decision || current.grant != Some(grant) {
+            if current.decision != r.decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(r.terms)?;
