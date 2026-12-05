@@ -936,14 +936,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Holding<Source, Permi
     ) -> Result<(), Error> {
         let state = self.position.protected(held)?;
         let (_, root) = self.original(state)?;
-        if !root.0.pend.get(held)?.can_reclaim() {
-            return Err(Error::References);
-        }
-        root.release_locked(held)?;
-        self.position
-            .0
-            .reclaim_resident_root(held, root.pend_id())
-            .expect("just exhausted original root");
+        self.position.0.release_resident_root(held, root)?;
         self.position.protected(held)?.record = ReceiveRecord::Vacant;
         Ok(())
     }

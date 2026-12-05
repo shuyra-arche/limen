@@ -210,3 +210,49 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     issuer.withdraw(next).unwrap();
     receiver.withdraw(renewed).unwrap();
 }
+
+#[test]
+fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
+    let issuer = Box::leak(Box::new(FirstIssue::new())).claim().unwrap();
+    let receiver = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
+    let sibling = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
+    let domain = TurnLock::new(None);
+    let offer = issuer.offer(SOURCE, PERMITS).unwrap();
+    let one = receiver
+        .consent(offer, 0, SOURCE, Permit::Content, TurnMode::Fast)
+        .unwrap();
+    let two = sibling
+        .consent(offer, 1, SOURCE, Permit::Recovery, TurnMode::Fast)
+        .unwrap();
+    let ids = issue_group(&issuer, offer, [one, two], &domain).unwrap();
+    let (holding, _) = receiver.read(ids[0]).unwrap().unwrap();
+    let (_, root) = receiver
+        .0
+        .acquire(|state| holding.original(state))
+        .unwrap()
+        .unwrap();
+
+    let retire = || {
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut plan = workspace.plan();
+        holding.plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            holding.release_and_acknowledge_locked(held)
+        })?
+    };
+
+    root.with_borrow(TurnMode::Fast, |_| {
+        assert_eq!(retire(), Err(Error::References));
+        assert!(receiver.read(ids[0]).unwrap().is_some());
+        assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
+    })
+    .unwrap();
+
+    retire().unwrap();
+    assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
+    let (other, _) = sibling.read(ids[1]).unwrap().unwrap();
+    assert_eq!(resolve(other, offer.id(), SOURCE), Ok(Permit::Recovery));
+    other.release().unwrap();
+    sibling.acknowledge(ids[1]).unwrap();
+    issuer.acknowledge(offer, ids).unwrap();
+}

@@ -553,6 +553,45 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.reclaim_resident(sequence, parent, mode)
     }
 
+    /// Consume the last installed root holding and settle its resident record
+    /// under the same Turn. Check all remaining obligations before consuming
+    /// the holding: failure must leave the original position and root intact.
+    pub(super) fn release_resident_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<Permit>,
+    ) -> Result<(), Error>
+    where
+        Permit: Send + Sync,
+    {
+        let original = holding.pend_id();
+        if self.pool.is_some() || original.scope != self.identity_scope() {
+            return Err(Error::Receiver);
+        }
+        holding.0.check_holding(held)?;
+        let state = held.access(&self.state).ok_or(Error::Protection)?;
+        let node = state.node_access(original.sequence)?;
+        if node.parent().is_some() {
+            return Err(Error::Receiver);
+        }
+        if node.holding_count() != 1
+            || self.references.load(Ordering::Acquire) != 1
+            || !node.can_reclaim()
+        {
+            return Err(Error::References);
+        }
+        if let Some(origin) = node.origin() {
+            origin.check_reclaim(held)?;
+        }
+
+        holding
+            .release_locked(held)
+            .expect("preflighted last holding");
+        self.reclaim_resident_root(held, original)
+            .expect("preflighted original root retirement");
+        Ok(())
+    }
+
     /// Settle a prepaid resident root under its enclosing object's Turn.
     pub(in crate::basis) fn reclaim_resident_root(
         &'static self,
