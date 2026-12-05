@@ -198,7 +198,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     let branch = watch.shut_branch().unwrap();
     let mut work = TurnWorkspace::<1>::new();
     let mut plan = work.plan();
-    branch.plan(&mut plan);
+    branch.plan(&mut plan).unwrap();
     let prepared = plan
         .acquire(TurnMode::Slow, |held| branch.prepare_registration(held))
         .unwrap()
@@ -516,7 +516,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     std::thread::spawn(move || {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
-        obsolete.plan_branch(&mut plan);
+        obsolete.plan_branch(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| obsolete.unregister(held))
             .unwrap()
             .unwrap();
@@ -543,7 +543,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         assert_eq!(candidate.target(), expected.target());
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
-        candidate.plan_branch(&mut plan);
+        candidate.plan_branch(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(candidate.check_handoff(held), Ok(true));
             candidate.acknowledge_handoff(held);

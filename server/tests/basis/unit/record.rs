@@ -185,7 +185,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     plan.insert(&pool.state).unwrap();
-    original.grant.plan_branch(&mut plan);
+    original.grant.plan_branch(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&pool.state).unwrap();
         let other = Member { index: 1, ..member };

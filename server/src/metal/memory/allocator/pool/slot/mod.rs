@@ -355,7 +355,7 @@ impl<'storage, T> Pool<'storage, T> {
     /// this operation; the final occupied owner is installed before returning.
     /// Missing protection, an occupied receiver, or exhausted supply returns
     /// the original value without changing either owner's state.
-    pub(crate) fn occupy_held<'pool, R>(
+    pub fn occupy_held<'pool, R>(
         &'pool self,
         held: &mut TurnAccess<'_>,
         receiver: &TurnLock<R>,

@@ -226,7 +226,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
                 };
                 assert!(original == registered);
                 let mut plan = work.plan();
-                registered.plan_branch(&mut plan);
+                registered.plan_branch(&mut plan).unwrap();
                 plan.acquire(Slow, |held| {
                     assert!(registered.check_handoff(held).unwrap());
                     registered.acknowledge_handoff(held);

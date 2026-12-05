@@ -143,8 +143,9 @@ impl MaintenanceReceiver {
                     unsafe { self.advance(access, mode) }?;
                 } else {
                     let mut workspace = TurnWorkspace::<1>::new();
-                    let mut plan = workspace.plan();
-                    edge.plan_branch(&mut plan);
+                    let mut pins = [const { None }; 1];
+                    let mut plan = workspace.plan_with_pins(&mut pins);
+                    edge.plan_branch(&mut plan)?;
                     if plan.acquire(mode, |held| edge.check_handoff(held))?? {
                         return Err(Error::Scope);
                     }
@@ -577,10 +578,11 @@ impl<const N: usize> Operation<N> {
         }
         let candidates = candidates.map(|candidate| candidate.expect("one original plan per side"));
         let mut work = TurnWorkspace::<TURNS>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; N];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         for registration in original.registrations.into_iter().flatten() {
-            registration.plan_retirement(&mut plan);
+            registration.plan_retirement(&mut plan)?;
         }
         for candidate in candidates {
             candidate.plan(&mut plan);
