@@ -116,7 +116,9 @@ impl SlotState {
 
     fn withdraw_lookup(&self) {
         match self.get() {
-            State::Published(_) => self.0.store(Self::encode(State::Occupied), Ordering::Release),
+            State::Published(_) => self
+                .0
+                .store(Self::encode(State::Occupied), Ordering::Release),
             State::Occupied => {}
             _ => unreachable!("original stable owner"),
         }

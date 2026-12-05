@@ -1093,7 +1093,7 @@ fn an_id_from_another_pool_cannot_close_a_same_index_group() {
 #[test]
 fn retired_group_history_is_independent_of_runtime_directory_reuse() {
     let ([mut first, mut second], allowance) = supply();
-    let mut directory = [GroupSlot::<u64>::EMPTY];
+    let mut directory = [GroupSlot::<Stable<u64>>::EMPTY];
     let mut first_page = Page([MaybeUninit::uninit(); PAGE]);
     let mut next_page = Page([MaybeUninit::uninit(); PAGE]);
     let pool = Pool::new(&mut directory).unwrap();
@@ -1101,11 +1101,54 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
     let mut next_receipt = None;
     let mut first = mapped(&mut first, &mut first_page.0);
     let original = unsafe { pool.install(&mut first, &mut first_receipt) }.unwrap();
+    let owner = TurnLock::new(None);
+    let publish = |value| {
+        let mut reserved = None;
+        pool.reserve(&mut reserved).unwrap();
+        let mut occupied = None;
+        reserved
+            .unwrap()
+            .initialize(Stable::new(value))
+            .publish(&mut occupied)
+            .ok()
+            .unwrap();
+        owner
+            .acquire(|owner| *owner = occupied.map(|object| object.stabilize()))
+            .unwrap();
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        pool.plan(&mut plan).unwrap();
+        plan.insert(&owner).unwrap();
+        plan.acquire(Fast, |held| {
+            pool.publish_lookup_held(held, &owner, Option::as_ref)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let retire = || {
+        let detached = owner
+            .acquire(|owner| owner.take().unwrap().detach())
+            .unwrap();
+        let mut reclaim = None;
+        detached.claim(&mut reclaim).ok().unwrap();
+        reclaim
+            .unwrap()
+            .destroy()
+            .ok()
+            .unwrap()
+            .release()
+            .ok()
+            .unwrap();
+    };
+    let old = publish(11);
+    assert_eq!(*retain(|| old.resolve()).get(), 11);
+    retire();
     let first_receipt = first_receipt.unwrap();
     assert_eq!(first_receipt.id(), original);
     assert_eq!(first_receipt.acknowledge(&pool), Err(Error::Busy));
     let mut next = mapped(&mut second, &mut next_page.0);
     pool.shut(original).unwrap();
+    assert_eq!(old.resolve().err(), Some(Error::Stale));
     unsafe { pool.begin_return(original, Fast) }.unwrap();
     let returned = pool.finish_return(original, Fast).unwrap();
     assert_eq!(pool.finish_return(original, Fast), Ok(returned));
@@ -1115,16 +1158,20 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
     );
     assert!(next.is_some() && next_receipt.is_none());
     first_receipt.acknowledge(&pool).unwrap();
+    assert_eq!(old.resolve().err(), Some(Error::Stale));
     assert_eq!(pool.finish_return(original, Fast), Err(Error::Stale));
     let successor = unsafe { pool.install(&mut next, &mut next_receipt) }.unwrap();
     assert_ne!(original, successor);
     assert_eq!(first_receipt.acknowledge(&pool), Err(Error::Stale));
     assert_eq!(pool.shut(original), Err(Error::Stale));
     assert_eq!(pool.capacity().unwrap().groups, 1);
-    let mut slot = None;
-    pool.reserve(&mut slot).unwrap();
+    let current = publish(23);
+    assert!(old != current);
+    assert_eq!(old.resolve().err(), Some(Error::Stale));
+    assert_eq!(*retain(|| current.resolve()).get(), 23);
     assert_eq!(pool.shut(successor), Err(Error::Busy));
-    slot.unwrap().cancel().ok().unwrap();
+    retire();
+    assert_eq!(current.resolve().err(), Some(Error::Stale));
     pool.shut(successor).unwrap();
     unsafe { pool.begin_return(successor, Fast) }.unwrap();
     pool.finish_return(successor, Fast).unwrap();
