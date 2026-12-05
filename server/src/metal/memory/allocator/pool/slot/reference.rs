@@ -223,9 +223,8 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             let slot = self.published_slot(directory, key)?;
             // The exact published value remains initialized until the same
             // directory Turn admits destruction or reuse.
-            let stable = unsafe {
-                NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>())
-            };
+            let stable =
+                unsafe { NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>()) };
             if unsafe { stable.as_ref().references.load(Ordering::Acquire) } & LOOKUP_CLOSED != 0 {
                 return Err(Error::Stale);
             }
@@ -403,9 +402,10 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         };
         // Reserve the retirement plan contribution at construction. An
         // ordinary-reference limit cannot later prevent typed retirement.
-        let (locator, owner, reference) = self.initialize_stable(directory, input, |input, key| {
-            Stable::with_turn(initialize(input, key))
-        })?;
+        let (locator, owner, reference) =
+            self.initialize_stable(directory, input, |input, key| {
+                Stable::with_turn(initialize(input, key))
+            })?;
         owner.transfer_to_pool();
         Ok((locator, reference))
     }
@@ -516,9 +516,8 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
             self.published_slot(directory, key)?
         };
-        let original = unsafe {
-            NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>())
-        };
+        let original =
+            unsafe { NonNull::new_unchecked(slot.as_ref().value.get().cast::<Stable<T>>()) };
         // Only the exact plan contribution can admit the domain's closing
         // transaction; another plan's pin is not sufficient.
         held.retained_source(NonNull::from(self).cast(), |material| {

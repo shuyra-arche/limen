@@ -1215,7 +1215,10 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
             pool.detach_managed_held(held, key),
             Err(Error::Source(SourceError::Protection))
         );
-        assert_eq!(pool.take_managed_held(held, key).err(), Some(Error::Receiver));
+        assert_eq!(
+            pool.take_managed_held(held, key).err(),
+            Some(Error::Receiver)
+        );
     })
     .unwrap();
 
@@ -1240,7 +1243,10 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
             pool.retain_planned(held, |_| true).err(),
             Some(Error::Stale)
         );
-        assert_eq!(pool.take_managed_held(held, key).err(), Some(Error::References));
+        assert_eq!(
+            pool.take_managed_held(held, key).err(),
+            Some(Error::References)
+        );
         let (state, _) = held
             .access_pinned(|view| {
                 let lock = view.downcast_ref::<TurnLock<u32>>()?;

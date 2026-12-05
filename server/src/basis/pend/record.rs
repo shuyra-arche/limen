@@ -791,7 +791,10 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     // The Node's actual Turn and its plan pin have both ended. Only now
     // may the original detached allocation be moved out for destruction.
     #[inline(never)]
-    fn return_pooled(&'static self, key: StableKey<'static>, mode: TurnMode) -> Result<(), Error> {
+    fn return_pooled(&'static self, key: StableKey<'static>, mode: TurnMode) -> Result<(), Error>
+    where
+        Permit: Send + Sync,
+    {
         let pool = self.pool.expect("original typed supply").records;
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
