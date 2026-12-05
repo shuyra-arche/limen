@@ -102,8 +102,8 @@ fn trace_storage() {
     let units = (&raw const STACKS).addr();
     let unit_end = units + size_of::<Stacks>();
     let dispatcher = (&raw const DISPATCHERS).addr();
-    let dispatcher_end = dispatcher
-        + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
+    let dispatcher_end =
+        dispatcher + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
     let anchor = run_lifecycle as *const () as usize;
     if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
         let _ = writeln!(

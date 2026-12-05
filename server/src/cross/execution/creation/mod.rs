@@ -496,9 +496,17 @@ fn with_creation<R>(
             .delegated
             .is_some_and(|permits| permits.cage.is_some() || permits.context.is_some())
     {
-        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
-            key, request, room, None, operation,
-        )
+        if request.issues.is_some() {
+            with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+                key, request, room, None, operation,
+            )
+        } else {
+            // Delegated admission of an existing Cage or supervisor does
+            // not also need the founding publication workspace.
+            with_workspace::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+                key, request, room, None, operation,
+            )
+        }
     } else if request.issues.is_some() {
         // The actual founding supply creates new records. No existing
         // authority needs to pin a dynamic lock for this joint publication.

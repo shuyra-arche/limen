@@ -59,8 +59,10 @@ fn creator(current: &mut Current) -> u64 {
             cage: Some(grant),
             context: None,
         };
+        super::trace_stack("delegated Cage prepare entered");
         let outcome = unsafe { current.prepare_delegated_child(key, request, permits) }.unwrap();
         assert!(matches!(outcome, Creation::Prepared(_)));
+        super::trace_stack("delegated Cage prepare returned");
         current.yield_now().unwrap();
     }
     83
@@ -112,7 +114,9 @@ pub(super) fn check() {
         handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
     };
 
+    super::trace_stack("delegated Cage first dispatch");
     yield_creator();
+    super::trace_stack("delegated Cage first leave settled");
     let key = REQUEST.key().unwrap();
     assert_eq!(space.counts(), Ok((0, 1)));
     roots[0].1.revoke().unwrap();
@@ -132,7 +136,9 @@ pub(super) fn check() {
     assert_eq!(units.member(creator), Ok(None));
     key.acknowledge().unwrap();
 
+    super::trace_stack("delegated Cage second dispatch");
     yield_creator();
+    super::trace_stack("delegated Cage second leave settled");
     let key = REQUEST.key().unwrap();
     let token = key.take_over().unwrap();
     let published = creation::publish_unit(token)
