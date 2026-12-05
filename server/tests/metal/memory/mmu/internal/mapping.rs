@@ -258,9 +258,8 @@ pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
 }
 
-#[path = "../../../../basis/ordinary_ram/mod.rs"]
-mod ordinary_ram;
-pub(super) use ordinary_ram::publish_data;
+#[path = "../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
 
 #[inline(never)]
 unsafe fn publish_shared(
@@ -275,7 +274,7 @@ unsafe fn publish_shared(
     returning: &'static CellReturn,
 ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
     let (material, spending, closing) = unsafe {
-        ordinary_ram::allocation::allocate(allowance, physical, mapped, spending, construction)
+        allocation::allocate(allowance, physical, mapped, spending, construction)
     };
     let allocation = material.id();
     let private = slot.create_private(spending, material, Fast).ok().unwrap();

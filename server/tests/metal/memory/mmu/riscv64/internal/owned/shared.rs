@@ -13,10 +13,6 @@ use limen_server::{
             self, AccessPreparation, AccessStorage, CellId, CellObject, CellPermit, CellReturn,
             Rights,
         },
-        flat::{
-            FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
-            HoldingResult, HoldingStorage, RetirementProgress,
-        },
         unit::End,
     },
     cross::execution::{self as handoff, Current},
@@ -26,10 +22,12 @@ use limen_server::{
         processor::treaty::RiscvCpus,
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageSize};
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
+#[path = "../../../../../../basis/ordinary_ram/closing.rs"]
+mod closing;
 
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -57,92 +55,6 @@ fn publish_cell(
         .ok()
         .unwrap();
     (home, object, cell, allocation)
-}
-
-// Close actual Cell disposition while its original Projection remains
-// accepted. Revoking the physical Pend instead would test a different gate.
-#[inline(never)]
-fn close_cell(object: &Published<CellObject>, cell: CellId) {
-    static HOME: CageStorage = CageStorage::new();
-    static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
-    static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
-    static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
-    static REQUEST: HoldingRequest = HoldingRequest::new();
-    static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
-    static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
-    let slot =
-        unsafe { (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
-    let home = HOME.create().unwrap();
-    let at = PageOffset::new(0);
-    let pages = PageCount::new(2);
-    let window = at.range(pages).unwrap();
-    let (flat, issuer, _) = slot
-        .publish_in(
-            home.directory(),
-            &OBJECT,
-            pages,
-            PageSize::new(PAGE).unwrap(),
-            Fast,
-        )
-        .unwrap();
-    let (hold, _) = issuer
-        .issue(&flat, &HOLD, window, FlatRight::Hold, Fast)
-        .unwrap();
-    let (release, _) = issuer
-        .issue(&flat, &RELEASE, window, FlatRight::Release, Fast)
-        .unwrap();
-    let ticket = REQUEST
-        .prepare(
-            HoldingOperation::HoldShared {
-                target: flat.id(),
-                at,
-                hold: hold.reference(),
-                publication: object.publication_id(),
-                cell,
-            },
-            Fast,
-        )
-        .unwrap();
-    let held = flat
-        .hold_shared(at, object, cell, hold, ticket, Fast)
-        .unwrap();
-    let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
-    ticket.acknowledge(receipt).unwrap();
-    let ticket = REQUEST
-        .prepare(
-            HoldingOperation::Release {
-                source: held,
-                release: release.reference(),
-                receiver: &RETURN,
-            },
-            Fast,
-        )
-        .unwrap();
-    flat.release(held, &RETURN, release, ticket, Fast).unwrap();
-    let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Released { held, cell });
-    ticket.acknowledge(receipt).unwrap();
-    assert_eq!(RETURN.reservation(), Ok(None));
-    assert_eq!(RETURN.observe(), Ok(Some(cell)));
-    hold.release().unwrap();
-    release.release().unwrap();
-    HOLD.reclaim(hold.pend_id(), Fast).unwrap();
-    RELEASE.reclaim(release.pend_id(), Fast).unwrap();
-    home.begin_close().unwrap();
-    assert!((0..32).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    let returned = OBJECT.returned().unwrap().unwrap();
-    let (original, delete) = returned.take().unwrap().into_parts();
-    assert_eq!(original.id(), flat.id());
-    returned.retire(Fast).unwrap();
-    original.begin_delete(delete, Fast).unwrap();
-    assert_eq!(
-        flat.advance_retirement(delete, Fast),
-        Ok(RetirementProgress::Retired)
-    );
-    delete
-        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
-        .unwrap();
 }
 
 #[inline(never)]
@@ -557,7 +469,13 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     );
 
     let closing = map(owner, Placement::Standalone);
-    close_cell(&object, cell);
+    closing::close_shared(
+        &object,
+        cell,
+        &RETURN,
+        PageCount::new(2),
+        PageSize::new(PAGE).unwrap(),
+    );
     assert_eq!(
         owner.nest().observe_projection(closing).unwrap().phase,
         nest::ProjectionPhase::Active
