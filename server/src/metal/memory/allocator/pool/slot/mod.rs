@@ -38,10 +38,15 @@ pub(super) struct Publication(usize);
 impl Publication {
     pub(super) const FIRST: Self = Self(1);
 
-    fn take(&mut self) -> Result<Self, Error> {
-        if self.0 == PUBLISHED {
+    fn check(&self, count: usize) -> Result<(), Error> {
+        if count > PUBLISHED - self.0 {
             return Err(SourceError::IdentityExhausted.into());
         }
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<Self, Error> {
+        self.check(1)?;
         let issued = *self;
         self.0 += 1;
         Ok(issued)

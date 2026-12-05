@@ -100,6 +100,76 @@ impl<'pool, T: Sync> StableLocator<'pool, '_, T> {
 }
 
 impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
+    /// Preflight all new stable objects from this Pool in the same joint
+    /// Turn. Account for both actual free slots and non-reusing publications.
+    /// The caller must retain the Turn and count the whole operation.
+    pub fn check_publications_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        count: usize,
+    ) -> Result<(), Error> {
+        let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
+        directory.check_slots(count)?;
+        directory.next_publication.check(count)
+    }
+
+    /// Allocate one stable object, install the base owner in its actual
+    /// receiver, and publish the locator and first counted reference together.
+    /// All ordinary failures precede allocation. The caller must install the
+    /// returned reference in the same joint commit if it backs a durable
+    /// relationship, and must preflight every other participant first.
+    pub fn occupy_stable_held<'pool, R>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        receiver: &TurnLock<R>,
+        select: impl FnOnce(&mut R) -> &mut Option<StableOwner<'pool, 'storage, T>>,
+        value: T,
+    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (T, Error)> {
+        let Some((directory, receiver)) = held.access_pair(&self.state, receiver) else {
+            return Err((value, SourceError::Protection.into()));
+        };
+        let position = select(receiver);
+        if position.is_some() {
+            return Err((value, Error::Receiver));
+        }
+        if let Err(error) = directory
+            .check_slots(1)
+            .and_then(|()| directory.next_publication.check(1))
+        {
+            return Err((value, error));
+        }
+        let mut reservation = None;
+        if let Err(error) = self.reserve_to(directory, &mut reservation) {
+            return Err((value, error));
+        }
+        // Nothing can consume the checked publication while this Turn holds.
+        let publication = directory.next_publication.take().expect("checked publication");
+        // The base and the first reference are established together before
+        // lookup can begin. No fallible retain is needed after allocation.
+        let owner = reservation
+            .expect("original reservation")
+            .initialize(Stable {
+                references: AtomicUsize::new(2),
+                value,
+            })
+            .occupy()
+            .stabilize();
+        let stable = unsafe { NonNull::new_unchecked(owner.0.value()) };
+        let reference = Reference {
+            stable,
+            lifetime: PhantomData,
+        };
+        let locator = StableLocator {
+            pool: self,
+            group: owner.0.position.group.0,
+            slot: owner.0.position.index,
+            publication,
+        };
+        owner.0.state().set(State::Published(publication));
+        *position = Some(owner);
+        Ok((locator, reference))
+    }
+
     /// Publish lookup from the original durable stable owner under the Pool
     /// and owner Turns. A repeated publication returns the same identity.
     /// No new reference or allocation is created by publishing a locator.

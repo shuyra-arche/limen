@@ -25,6 +25,19 @@ impl<'storage, T> Pool<'storage, T> {
         plan.insert(&self.state)
     }
 
+    /// Preflight the total new slot demand of this operation under the
+    /// original Pool Turn. This is not a reservation; the caller must count
+    /// every allocation from this Pool and retain the same Turn until commit.
+    pub fn check_slots_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        count: usize,
+    ) -> Result<(), Error> {
+        held.access(&self.state)
+            .ok_or(SourceError::Protection)?
+            .check_slots(count)
+    }
+
     /// The caller supplies the original, exclusively borrowed preparation
     /// position. Use reserve_held when that position requires a Turn.
     pub fn reserve<'pool>(

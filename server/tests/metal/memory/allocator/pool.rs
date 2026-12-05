@@ -607,6 +607,93 @@ fn all_unique_handles_transfer_a_send_value_between_workers() {
 }
 
 #[test]
+fn stable_group_admission_checks_shared_supply_before_any_publication() {
+    use crate::metal::memory::allocator::treaty::Error as SourceError;
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Stable<u64>>::EMPTY];
+    let mut page = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let mut receipt = None;
+    unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    let slots = pool.capacity().unwrap().free;
+    assert!(slots > 1);
+    let mut reservations = Vec::new();
+    for _ in 0..slots - 1 {
+        let mut reserved = None;
+        pool.reserve(&mut reserved).unwrap();
+        reservations.push(reserved.unwrap());
+    }
+
+    let receivers = TurnLock::new([const { None }; 2]);
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    plan.insert(&receivers).unwrap();
+    plan.acquire(Fast, |held| {
+        assert_eq!(
+            pool.check_slots_held(held, 1),
+            Err(Error::Source(SourceError::Protection))
+        );
+        let (value, error) = pool
+            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 7)
+            .err()
+            .unwrap();
+        assert_eq!((value, error), (7, Error::Source(SourceError::Protection)));
+    })
+    .unwrap();
+
+    let mut plan = work.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.insert(&receivers).unwrap();
+    let (original, first) = plan
+        .acquire(Fast, |held| {
+            assert_eq!(pool.check_slots_held(held, 2), Err(Error::Full));
+            assert_eq!(pool.check_publications_held(held, 2), Err(Error::Full));
+            assert!(held.access(&receivers).unwrap().iter().all(Option::is_none));
+            pool.check_publications_held(held, 1).unwrap();
+            let first = pool
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 11)
+                .unwrap();
+            let (value, error) = pool
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 13)
+                .err()
+                .unwrap();
+            assert_eq!((value, error), (13, Error::Receiver));
+            let (value, error) = pool
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], 17)
+                .err()
+                .unwrap();
+            assert_eq!((value, error), (17, Error::Full));
+            assert!(held.access(&receivers).unwrap()[1].is_none());
+            first
+        })
+        .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    assert_eq!(*first.get(), 11);
+    let detached = receivers
+        .acquire(|slots| slots[0].take().unwrap().detach())
+        .unwrap();
+    assert_eq!(original.resolve().err(), Some(Error::Stale));
+    let mut reclamation = None;
+    let (detached, error) = detached.claim(&mut reclamation).err().unwrap();
+    assert_eq!(error, Error::References);
+    drop(first);
+    detached.claim(&mut reclamation).ok().unwrap();
+    reclamation
+        .unwrap()
+        .destroy()
+        .ok()
+        .unwrap()
+        .release()
+        .ok()
+        .unwrap();
+    for reservation in reservations {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(pool.capacity().unwrap().free, slots);
+}
+
+#[test]
 fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles() {
     use crate::metal::memory::allocator::treaty::pool::Reclamation;
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};

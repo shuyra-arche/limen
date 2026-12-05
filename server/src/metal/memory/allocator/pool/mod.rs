@@ -317,6 +317,13 @@ impl<'storage, T> Pool<'storage, T> {
 }
 
 impl<'storage, T> Directory<'storage, T> {
+    pub(super) fn check_slots(&self, count: usize) -> Result<(), Error> {
+        if self.free < count {
+            return Err(Error::Full);
+        }
+        Ok(())
+    }
+
     fn release(&mut self, position: SlotPosition, expected: State) -> Result<(), Error> {
         let SlotPosition { group: id, index } = position;
         let GroupRecord::Open(group) = self.entry(id)? else {
