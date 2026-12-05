@@ -104,7 +104,7 @@ impl NestLocator {
         operation: impl FnOnce(
             View<'_>,
             &mut cell::CellTurn<'_>,
-        ) -> Result<(ProjectionProgress, Option<Registration>), Error>,
+        ) -> Result<(ProjectionProgress, Option<AcceptedAccess>), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
         let completion = self.state().acquire(|state| {
@@ -130,6 +130,7 @@ impl NestLocator {
             if let Some(original) = retired {
                 assert_eq!(progress, ProjectionProgress::Active);
                 original
+                    .registration()
                     .unregister(held)
                     .expect("original replaced physical registration");
             }

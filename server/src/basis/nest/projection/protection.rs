@@ -229,7 +229,7 @@ impl Projection {
         id: ProjectionId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<Option<Registration>, Error> {
+    ) -> Result<Option<AcceptedAccess>, Error> {
         if self.phase() != ProjectionPhase::Protecting {
             return Err(Error::State);
         }
@@ -255,9 +255,7 @@ impl Projection {
         }
         let target = self.complete_protection();
         let retired = if let TargetAccess::Replace(replacement) = target.access {
-            let original = self.current.access.registration();
-            self.current.access = replacement;
-            Some(original)
+            Some(core::mem::replace(&mut self.current.access, replacement))
         } else {
             None
         };

@@ -129,7 +129,7 @@ impl super::super::State {
         range: NestRange,
         target: cell::CellRegion,
         projection: Projection,
-        span: Option<crate::basis::pend::Registration>,
+        span: Option<crate::basis::pend::RegisteredUse>,
     ) {
         self.address.mappings.publish(
             position,

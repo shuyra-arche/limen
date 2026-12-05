@@ -125,15 +125,17 @@ impl NestLocator {
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.refresh_view(id)?;
             finish(view.projection, &mut cell)?;
-            state.unlink_projection(id);
-            if last {
-                state.settle_mapping_origin(mapping_id);
-                state.address.mappings.settle(mapping_id);
-            }
+            // Keep the original accepted registrations until their edges settle.
             for grant in grants.into_iter().flatten() {
                 grant
                     .unregister(held)
                     .expect("original Projection registration");
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            state.unlink_projection(id);
+            if last {
+                state.settle_mapping_origin(mapping_id);
+                state.address.mappings.settle(mapping_id);
             }
             if let Some((ticket, receiver)) = protect_result {
                 receiver.complete(held, ticket, ProtectOutcome::Withdrawn(ticket));

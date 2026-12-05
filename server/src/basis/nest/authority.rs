@@ -134,8 +134,10 @@ impl ContextRef {
         let (position, id) = state.address.spans.prepare(binding.id(), range)?;
         let registration = reserve
             .prepare_use(held, NestId::use_target::<SpanId>(id.0))
+            .map_err(Error::Pend)?
+            .retain(held)
             .map_err(Error::Pend)?;
-        let source = publish_source(held, id, &registration)?;
+        let source = publish_source(held, id, registration.edge())?;
         let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")

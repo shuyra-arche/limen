@@ -5,7 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
-    basis::pend::Registration,
+    basis::pend::{RegisteredUse, Registration},
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -37,7 +37,7 @@ struct Span {
     // The owning Nest serializes this local gate. Shared authorization
     // dependencies are registered separately against the actual source Pend.
     phase: SpanPhase,
-    authorization: Option<Registration>,
+    authorization: Option<RegisteredUse>,
 }
 
 pub struct SpanStorage<const CAPACITY: usize> {
@@ -123,7 +123,7 @@ impl SpanIndex {
         position: Insertion,
         id: SpanId,
         range: NestRange,
-        authorization: Option<Registration>,
+        authorization: Option<RegisteredUse>,
     ) {
         let reservation = self.entries.reserve().expect("preflighted Span");
         let key = reservation.key();
@@ -168,7 +168,11 @@ impl SpanIndex {
     }
 
     pub(crate) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
-        Ok(self.original(id)?.authorization)
+        Ok(self
+            .original(id)?
+            .authorization
+            .as_ref()
+            .map(RegisteredUse::locator))
     }
 
     pub(crate) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {

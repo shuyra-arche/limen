@@ -16,7 +16,7 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
-        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
+        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
     metal::{
         identity::treaty::{Key, Slot},
@@ -238,7 +238,7 @@ pub(crate) struct Projection {
     current: RevisionAccess,
     stage: ProjectionStage<Protection>,
     pub(crate) retirement: Option<&'static ProjectionRetirement>,
-    pub(crate) authorization: Option<Registration>,
+    authorization: Option<RegisteredUse>,
     pub(crate) qualification: &'static Qualification,
     // The owning Context supplies the custody position and the Projection supplies the generation.
     effect: EffectPosition,
@@ -248,7 +248,7 @@ impl Projection {
     fn installing(
         rights: Rights,
         access: AcceptedAccess,
-        authorization: Option<Registration>,
+        authorization: Option<RegisteredUse>,
         effect: EffectPosition,
         qualification: &'static Qualification,
     ) -> Self {
@@ -276,7 +276,7 @@ impl Projection {
         custody: CustodyPosition,
         effect: Option<Slot>,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
-    ) -> Result<(Self, Option<Registration>), Error> {
+    ) -> Result<(Self, Option<RegisteredUse>), Error> {
         if custody.context() != id.context() {
             return Err(Error::Scope);
         }
@@ -289,11 +289,11 @@ impl Projection {
             return Err(Error::Scope);
         }
         let span = span
-            .map(|original| original.prepare_use(held, id.target()))
+            .map(|original| original.prepare_use(held, id.target())?.retain(held))
             .transpose()
             .map_err(Error::Pend)?;
         let context = permit
-            .map(|original| original.prepare_use(held, id.target()))
+            .map(|original| original.prepare_use(held, id.target())?.retain(held))
             .transpose()
             .map_err(Error::Pend)?;
         let access = input
@@ -301,7 +301,10 @@ impl Projection {
                 held,
                 id.consumer(),
                 audience,
-                &[span.as_ref(), context.as_ref()],
+                &[
+                    span.as_ref().map(|entry| entry.edge()),
+                    context.as_ref().map(|entry| entry.edge()),
+                ],
             )
             .map_err(Error::Cell)?;
         let span = span.map(|prepared| prepared.publish(held));

@@ -3,7 +3,7 @@ use super::{Error, MappingId, Projection, ProjectionId};
 use crate::{
     basis::{
         nest::{ContextId, NestId, State},
-        pend::{Registration, UseTarget},
+        pend::{RegisteredUse, Registration, UseTarget},
     },
     metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
@@ -11,7 +11,7 @@ use crate::{
 pub(super) struct ProjectionRecord {
     pub(super) id: ProjectionId,
     pub(super) projection: Projection,
-    span: Option<Registration>,
+    span: Option<RegisteredUse>,
     previous: Option<ProjectionId>,
     pub(super) next: Option<ProjectionId>,
     context_previous: Option<ProjectionId>,
@@ -102,8 +102,8 @@ impl State {
         let record = self.projection_index.original(id)?;
         let projection = &record.projection;
         Ok([
-            projection.authorization,
-            record.span,
+            projection.authorization.as_ref().map(RegisteredUse::locator),
+            record.span.as_ref().map(RegisteredUse::locator),
             Some(projection.current.access.registration()),
             projection
                 .target()
@@ -141,7 +141,7 @@ impl State {
         &mut self,
         id: ProjectionId,
         projection: Projection,
-        span: Option<Registration>,
+        span: Option<RegisteredUse>,
     ) {
         let mapping = self
             .address
