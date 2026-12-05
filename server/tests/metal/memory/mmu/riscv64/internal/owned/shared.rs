@@ -22,7 +22,8 @@ use limen_server::{
     cross::execution::{self as handoff, Current},
     metal::{
         memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
-        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::RiscvCpus,
     },
 };
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
@@ -69,9 +70,8 @@ fn close_cell(object: &Published<CellObject>, cell: CellId) {
     static REQUEST: HoldingRequest = HoldingRequest::new();
     static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
     static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
-    let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap())
-    };
+    let slot =
+        unsafe { (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let pages = PageCount::new(2);
@@ -85,7 +85,9 @@ fn close_cell(object: &Published<CellObject>, cell: CellId) {
             Fast,
         )
         .unwrap();
-    let (hold, _) = issuer.issue(&flat, &HOLD, window, FlatRight::Hold, Fast).unwrap();
+    let (hold, _) = issuer
+        .issue(&flat, &HOLD, window, FlatRight::Hold, Fast)
+        .unwrap();
     let (release, _) = issuer
         .issue(&flat, &RELEASE, window, FlatRight::Release, Fast)
         .unwrap();
@@ -101,7 +103,9 @@ fn close_cell(object: &Published<CellObject>, cell: CellId) {
             Fast,
         )
         .unwrap();
-    let held = flat.hold_shared(at, object, cell, hold, ticket, Fast).unwrap();
+    let held = flat
+        .hold_shared(at, object, cell, hold, ticket, Fast)
+        .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
@@ -132,7 +136,10 @@ fn close_cell(object: &Published<CellObject>, cell: CellId) {
     assert_eq!(original.id(), flat.id());
     returned.retire(Fast).unwrap();
     original.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();

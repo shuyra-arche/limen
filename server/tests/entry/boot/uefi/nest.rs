@@ -9,7 +9,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::{ContextClose, ContextPermit, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
@@ -28,21 +28,21 @@ use limen_server::{
             self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
             SpanStorage,
         },
-        pend::{self, DirectSlot, PendId},
+        pend::{self, DirectSlot, HoldingAccess, PendId},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
         memory::mmu::{
-            internal::x86_64::{context::Controls, installation::admit_root},
+            internal::x86_64::{context::Controls, format::Format, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         processor::treaty::Dispatchers,
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use uefi::Status;
 
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
@@ -91,6 +91,17 @@ static WITNESS: Witness = Witness([0x528c_4242_ace0_1234; 512]);
 
 pub fn prepare() -> Result<(), Status> {
     WINDOW.prepare()
+}
+
+struct Installed {
+    owner: Custody<'static, 'static>,
+    tree: Tree,
+    original: Controls,
+    format: Format,
+    pager: HoldingAccess<ContextPermit>,
+    physical: PhysicalRange,
+    base: u64,
+    alias: u64,
 }
 
 struct Prepared {
@@ -528,7 +539,9 @@ fn continuation(current: &mut Current) -> u64 {
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    let prepared = construct(&boot);
+    let installed = construct(&boot);
+    uefi_fixture::check_major_guard();
+    let prepared = check_memory(installed);
     uefi_fixture::check_major_guard();
     execute(boot, prepared, complete)
 }
@@ -547,10 +560,11 @@ unsafe fn prepare_borrowed<'control, 'scope>(
     prepared
 }
 
-// Finish the native memory scenario before reserving the large Debug stack
-// frame needed to establish execution and its resident runtime receiver.
+// Finish construction before entering any of the native memory scenarios.
+// In particular, rejected construction and table-custody temporaries must
+// not remain on the stack while the original mappings are exercised.
 #[inline(never)]
-fn construct(boot: &Boot<'_>) -> Prepared {
+fn construct(boot: &Boot<'_>) -> Installed {
     uefi_fixture::check_handoff(boot, None);
     let physical = WINDOW.inspect(boot);
     let mut evidence = Retirement::new(physical);
@@ -569,7 +583,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let slot = (1..256)
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
-    let mut tree =
+    let tree =
         unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 6) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
@@ -713,6 +727,32 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     owner.finish_release_span(replacement).unwrap();
     owner.nest().begin_release_span(second).unwrap();
     owner.finish_release_span(second).unwrap();
+    Installed {
+        owner,
+        tree,
+        original,
+        format,
+        pager,
+        physical,
+        base,
+        alias,
+    }
+}
+
+// The live installed owner and real table material move here only after
+// construction returns. Keep the large setup and effect frames disjoint.
+#[inline(never)]
+fn check_memory(installed: Installed) -> Prepared {
+    let Installed {
+        mut owner,
+        mut tree,
+        original,
+        format,
+        pager,
+        physical,
+        base,
+        alias,
+    } = installed;
     // A new private subtree covers two adjacent leaf-table prefixes.
     // Supply all three actual table pages before accepting the range.
     let spare_start = physical.start().get() + 6 * 4096;
@@ -769,6 +809,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             },
         )
     };
+    uefi_fixture::check_major_guard();
     unsafe {
         mapping::check_pruning(
             &mut owner,

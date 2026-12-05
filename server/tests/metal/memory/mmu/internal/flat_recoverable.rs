@@ -471,7 +471,12 @@ unsafe fn initialize_slots() -> (
     let stage_cell_slot = stage_cell_slot.write(CellSlot::for_ordinary(stage_access).unwrap());
     let candidate_cell_slot =
         candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
-    (stage_slot, recovery_slot, stage_cell_slot, candidate_cell_slot)
+    (
+        stage_slot,
+        recovery_slot,
+        stage_cell_slot,
+        candidate_cell_slot,
+    )
 }
 
 struct Stage {
