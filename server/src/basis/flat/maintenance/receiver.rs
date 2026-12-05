@@ -575,8 +575,7 @@ impl<const N: usize> Operation<N> {
         for (candidate, side) in candidates.iter_mut().zip(original.sides) {
             *candidate = Some(side.holding.discover()?);
         }
-        let candidates =
-            candidates.map(|candidate| candidate.expect("one original plan per side"));
+        let candidates = candidates.map(|candidate| candidate.expect("one original plan per side"));
         let mut work = TurnWorkspace::<TURNS>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
