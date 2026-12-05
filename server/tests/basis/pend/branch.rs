@@ -150,8 +150,10 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
         })
         .unwrap();
     let source = shares[0];
-    let (child, _) =
-        change(source, child_slot, |held| child_slot.derive(held, source, 3)).unwrap();
+    let (child, _) = change(source, child_slot, |held| {
+        child_slot.derive(held, source, 3)
+    })
+    .unwrap();
     assert_eq!(
         source.with_borrow(TurnMode::Slow, |_| ()),
         Err(Error::References)
