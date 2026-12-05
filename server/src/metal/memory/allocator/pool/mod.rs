@@ -12,7 +12,6 @@ use group::{Chain, Group, Links};
 use group::GroupRecord;
 pub use group::{Geometry, Retirement, Supply};
 pub use growth::Growth;
-pub(crate) use slot::{ManagedCursor, ManagedDiscovery, StablePhase};
 use slot::{Claim, Completion, Publication, SlotPosition, State};
 pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,
@@ -21,6 +20,7 @@ pub use slot::{
     Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
     StableLocator, StableOwner,
 };
+pub(crate) use slot::{ManagedCursor, ManagedDiscovery, StablePhase};
 
 /// Largest value supported by this increment's by-value initializer.
 pub const VALUE_BYTES: usize = 512;

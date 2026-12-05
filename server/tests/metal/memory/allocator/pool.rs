@@ -2170,7 +2170,10 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     // The old supplying position acknowledges the exact retired issue
     // without returning another slot or touching a new publication.
     child.reclaim(second.pend_id(), Fast).unwrap();
-    assert_eq!(child.reclaim(second.pend_id(), Fast), Err(pend::Error::Receiver));
+    assert_eq!(
+        child.reclaim(second.pend_id(), Fast),
+        Err(pend::Error::Receiver)
+    );
     assert_eq!(records_pool.capacity().unwrap().free, 1);
     root.reclaim(first.pend_id(), Fast).unwrap();
     for reservation in reserved {

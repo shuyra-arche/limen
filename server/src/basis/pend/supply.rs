@@ -6,8 +6,8 @@ use crate::metal::{
 };
 
 use super::{
-    BranchRevoker, Error, HoldingAccess, PendId, PendLocator, PendPool, PreparedPosition, RecordSlot,
-    Sweep,
+    BranchRevoker, Error, HoldingAccess, PendId, PendLocator, PendPool, PreparedPosition,
+    RecordSlot, Sweep,
     branch::{self, Ancestry},
     location::lookup_error,
     record::Pend,
@@ -145,10 +145,9 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             })
             .map_err(lookup_error)?;
         Ok(match discovered {
-            ManagedDiscovery::Found(key) => ChildDiscovery::Found(ChildRecord {
-                supply: self,
-                key,
-            }),
+            ManagedDiscovery::Found(key) => {
+                ChildDiscovery::Found(ChildRecord { supply: self, key })
+            }
             ManagedDiscovery::More => ChildDiscovery::More,
             ManagedDiscovery::End => ChildDiscovery::End,
         })
