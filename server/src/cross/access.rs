@@ -182,7 +182,7 @@ impl Command {
         if !matches!(state.request, Request::Free) {
             return Err(Error::Occupied);
         }
-        let input = receiver.discover(id)?;
+        let input = receiver.discover_access(id)?;
         let extent = input.physical();
         let addr = state.path.locate(extent)?;
         let required = match direction {
@@ -201,9 +201,9 @@ impl Command {
         if state.function.enabled().map_err(|_| Error::Access)? || !state.driver.drained() {
             return Err(Error::Occupied);
         }
-        let mut ws = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 2 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
-        input.plan(&mut plan);
+        input.plan_access(&mut plan)?;
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let owner = ptr::from_ref(self).addr();
@@ -251,11 +251,20 @@ impl Command {
             unreachable!()
         };
         let slot = work.access.slot();
-        let mut ws = TurnWorkspace::<2>::new();
+        let mut ws = TurnWorkspace::<3>::new();
         let mut plan = ws.plan();
         work.grant.plan_branch(&mut plan);
+        let physical = work.access.registration();
+        if let Some(original) = physical {
+            original.plan_branch(&mut plan);
+        }
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
+            if !work.grant.registered(held)?
+                || physical.map(|edge| edge.registered(held)).transpose()? == Some(false)
+            {
+                return Err(Error::Scope);
+            }
             let mut cell = slot.locked(held);
             work.access.finish_locked(
                 &mut cell,
@@ -266,7 +275,12 @@ impl Command {
             )?;
             work.grant
                 .unregister(held)
-                .expect("original DMA registration");
+                .expect("original DMA control registration");
+            if let Some(original) = physical {
+                original
+                    .unregister(held)
+                    .expect("original DMA physical registration");
+            }
             Ok::<_, Error>(())
         })??;
         let outcome = if work.confirmed {
@@ -278,7 +292,7 @@ impl Command {
         Ok(outcome)
     }
 
-    /// The original control branch may outlive the submitter. A revoke
+    /// Either original branch may outlive the submitter. A revoke
     /// prevents new submissions. A command already issued retains its full
     /// physical use until the independent device owner confirms drain.
     pub fn advance_revocation(&self, sweep: &pend::Sweep, mode: TurnMode) -> Result<bool, Error> {
@@ -287,7 +301,11 @@ impl Command {
             pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
             pend::Discovery::Use(edge) => {
                 let id = match &self.controller()?.request {
-                    Request::Active(work) if work.grant == edge => Some(work.access.id()),
+                    Request::Active(work)
+                        if work.grant == edge || work.access.registration() == Some(edge) =>
+                    {
+                        Some(work.access.id())
+                    }
                     _ => None,
                 };
                 if let Some(id) = id {

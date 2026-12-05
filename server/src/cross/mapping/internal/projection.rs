@@ -1027,8 +1027,7 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding.locator();
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
-        let mut workspace =
-            TurnWorkspace::<{ 13 + 2 * HOLDING_TURNS + 5 * CHAIN_TURNS }>::new();
+        let mut workspace = TurnWorkspace::<{ 13 + 2 * HOLDING_TURNS + 5 * CHAIN_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -1107,7 +1106,9 @@ impl Editor<'_, '_, '_> {
         let (source, extent) = binding
             .state()
             .acquire(|s| s.checked_recovery_extent(original.terms))??;
-        let prepared = receiver.discover_access(input.access).map_err(Error::Cell)?;
+        let prepared = receiver
+            .discover_access(input.access)
+            .map_err(Error::Cell)?;
         let existing = binding
             .state()
             .acquire(|state| state.mapping_at(extent.range.start()))?;

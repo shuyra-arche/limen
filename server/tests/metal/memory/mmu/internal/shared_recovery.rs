@@ -3,7 +3,9 @@ use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
     cell::{AccessRequest, CellObject, CellPermit, CellReturn},
-    nest::{self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput},
+    nest::{
+        self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput,
+    },
 };
 
 #[inline(never)]
@@ -316,13 +318,7 @@ pub(super) unsafe fn check(
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let ticket = flat
-        .prepare_resident_maintenance(
-            held,
-            &fill.current,
-            successor.reference(),
-            &REQUEST,
-            Fast,
-        )
+        .prepare_resident_maintenance(held, &fill.current, successor.reference(), &REQUEST, Fast)
         .unwrap();
     flat.accept_resident_maintenance(held, ticket, &successor, Fast)
         .unwrap();
