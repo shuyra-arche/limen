@@ -99,16 +99,6 @@ pub(super) struct Node {
 }
 
 impl Node {
-    const OPEN: Self = Self {
-        holdings: Some(NonZeroUsize::MIN),
-        admission: Admission::Open,
-        ancestry: Ancestry::Private,
-        retained_children: 0,
-        children: Index::new(false),
-        uses: Index::new(false),
-        schedule: revocation::Schedule::NEW,
-    };
-
     pub(super) fn check_open(&self) -> Result<(), Error> {
         self.admission.check_open()
     }
@@ -131,10 +121,13 @@ impl Node {
 
     pub(super) fn with_parent(parent: Option<Parent>, supplied_edges: bool) -> Self {
         Self {
+            holdings: Some(NonZeroUsize::MIN),
+            admission: Admission::Open,
             ancestry: parent.map_or(Ancestry::Private, Ancestry::Derived),
+            retained_children: 0,
             children: Index::new(supplied_edges),
             uses: Index::new(supplied_edges),
-            ..Self::OPEN
+            schedule: revocation::Schedule::NEW,
         }
     }
 

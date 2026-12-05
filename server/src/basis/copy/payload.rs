@@ -340,31 +340,56 @@ impl PayloadRef {
         held: &mut TurnAccess<'_>,
         positions: [pend::PreparedPosition; 2],
     ) -> Result<(), Error> {
+        let grants = self.issue_delivery_grants(held, positions)?;
+        self.finish_delivery(held, grants);
+        Ok(())
+    }
+
+    // Only the two actual authorizations are carried into root issuance.
+    // The completed Payload state is constructed after that issuance returns,
+    // not in the same large Debug frame.
+    #[inline(never)]
+    fn issue_delivery_grants(
+        self,
+        held: &mut TurnAccess<'_>,
+        positions: [pend::PreparedPosition; 2],
+    ) -> Result<PublishedGrants, Error> {
         let [select, read] = positions;
-        let snapshot = self.queued(held)?;
+        let (logical, physical) = match held
+            .access(&self.slot.state)
+            .expect("original Payload slot")
+        {
+            State::Queued(found, snapshot) if *found == self => (snapshot.logical, snapshot.physical),
+            _ => return Err(Error::Gone),
+        };
         self.slot.select.resident_root_generation(held)?;
         self.slot.read.resident_root_generation(held)?;
         let (_, select) = self
             .slot
             .select
-            .issue_root(held, select, snapshot.logical)
+            .issue_root(held, select, logical)
             .expect("prepaid Flat grant");
         let (_, read) = self
             .slot
             .read
-            .issue_root(held, read, snapshot.physical)
+            .issue_root(held, read, physical)
             .expect("prepaid Cell grant");
-        *held
+        Ok(PublishedGrants {
+            select: Some(select.pend_id()),
+            read: Some(read.pend_id()),
+        })
+    }
+
+    #[inline(never)]
+    fn finish_delivery(self, held: &mut TurnAccess<'_>, grants: PublishedGrants) {
+        let state = held
             .access(&self.slot.state)
-            .expect("original Payload slot") = State::Delivered(
-            self,
-            snapshot,
-            PublishedGrants {
-                select: Some(select.pend_id()),
-                read: Some(read.pend_id()),
-            },
-        );
-        Ok(())
+            .expect("original Payload slot");
+        let State::Queued(found, snapshot) = *state else {
+            unreachable!("preflighted Payload");
+        };
+        assert!(found == self);
+        *state = State::Delivered(self, snapshot, grants);
     }
 
     pub(crate) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {

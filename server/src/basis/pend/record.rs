@@ -46,10 +46,10 @@ pub struct Pend<Permit> {
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    fn new(permit: Permit, parent: Option<branch::Parent>, supplied_edges: bool) -> Self {
+    fn new(permit: &Permit, parent: Option<branch::Parent>, supplied_edges: bool) -> Self {
         Self {
             node: Node::with_parent(parent, supplied_edges),
-            permit,
+            permit: *permit,
         }
     }
 
@@ -353,6 +353,22 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         self.ledger.get_mut().ok_or(Error::Receiver)
     }
 
+    // Keep the resident construction's large value temporary out of the
+    // pooled publication frame. In particular a Copy delivery must not pay
+    // for both mutually exclusive constructions on its dispatcher stack.
+    #[inline(never)]
+    fn install_resident(
+        &mut self,
+        permit: &Permit,
+        parent: Option<branch::Parent>,
+        supplied_edges: bool,
+    ) {
+        let Ledger::Resident(record) = &mut self.ledger else {
+            unreachable!("original resident ledger");
+        };
+        *record = Some(Pend::new(permit, parent, supplied_edges));
+    }
+
     fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
         let node = &self.pend(generation)?.node;
         if node.holding_count() != 0 {
@@ -506,32 +522,41 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
         let generation = slot.next_record(self.borrows.load(Ordering::Acquire))?;
         if let Some(pool) = self.pool {
-            pool.occupy_held(
-                held,
-                &self.state,
-                |slot| {
-                    let Ledger::Pooled(record) = &mut slot.ledger else {
-                        unreachable!("original pooled ledger");
-                    };
-                    record
-                },
-                Pend::new(permit, parent, self.edges.is_some()),
-            )
-            .map_err(|(_, error)| Error::Pool(error))?;
+            self.install_pooled(held, pool, &permit, parent)?;
+        } else {
+            slot.install_resident(&permit, parent, self.edges.is_some());
         }
         let slot = held.access(&self.state).expect("protected record");
-        match &mut slot.ledger {
-            Ledger::Resident(record) => {
-                *record = Some(Pend::new(permit, parent, self.edges.is_some()))
-            }
-            Ledger::Pooled(_) => {}
-        }
         slot.generation = Some(generation);
         Ok(PendLocator {
             storage: self,
             generation,
             depth: slot.node().expect("published Pend").depth(),
         })
+    }
+
+    // Separate the by-value Pool initializer and its error value from
+    // resident publication; neither alternative retains the other's temporaries.
+    #[inline(never)]
+    fn install_pooled(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        pool: &'static Pool<'static, Pend<Permit>>,
+        permit: &Permit,
+        parent: Option<branch::Parent>,
+    ) -> Result<(), Error> {
+        pool.occupy_held(
+            held,
+            &self.state,
+            |slot| {
+                let Ledger::Pooled(record) = &mut slot.ledger else {
+                    unreachable!("original pooled ledger");
+                };
+                record
+            },
+            Pend::new(permit, parent, self.edges.is_some()),
+        )
+        .map_err(|(_, error)| Error::Pool(error))
     }
 
     /// Reclaim the supplied record. A co-located receiver can be serving a
