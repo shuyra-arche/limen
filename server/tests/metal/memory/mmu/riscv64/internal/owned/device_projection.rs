@@ -777,15 +777,13 @@ pub(super) fn check(
     let (original_grant, _) = object
         .issue_access(&QUALIFIED_PHYSICAL, full, qualified, Fast)
         .unwrap();
-    let (frozen, _) = derive_access(
-        original_grant,
-        &FROZEN_PHYSICAL,
-        bytes,
-        closed,
-        Fast,
-    )
-    .unwrap();
-    for (range, request) in [(full, selected), (bytes, qualified), (bytes, Rights::READ.into())] {
+    let (frozen, _) =
+        derive_access(original_grant, &FROZEN_PHYSICAL, bytes, closed, Fast).unwrap();
+    for (range, request) in [
+        (full, selected),
+        (bytes, qualified),
+        (bytes, Rights::READ.into()),
+    ] {
         assert!(matches!(
             derive_access(frozen, &CHILD_PHYSICAL, range, request, Fast),
             Err(cell::Error::Scope)
@@ -948,7 +946,10 @@ pub(super) fn check(
         position.reclaim(holding.pend_id(), Fast).unwrap();
     }
     let custody = return_object(home, object, cell);
-    assert!(core::ptr::eq(custody.placed_return().unwrap(), &CELL_RETURN));
+    assert!(core::ptr::eq(
+        custody.placed_return().unwrap(),
+        &CELL_RETURN
+    ));
     refund_cell(cell, allocation, range);
     assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
     // A logical reservation may coexist with the old native exclusion.
@@ -1047,7 +1048,10 @@ pub(super) fn check(
     );
     physical.release().unwrap();
     REOPEN_PHYSICAL.reclaim(physical.pend_id(), Fast).unwrap();
-    return_object(home, object, next_cell).release(Fast).ok().unwrap();
+    return_object(home, object, next_cell)
+        .release(Fast)
+        .ok()
+        .unwrap();
     refund_cell(next_cell, next_allocation, range);
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();

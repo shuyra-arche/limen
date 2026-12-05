@@ -273,9 +273,8 @@ unsafe fn publish_shared(
     position: &'static ObjectSlot<CellObject>,
     returning: &'static CellReturn,
 ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
-    let (material, spending, closing) = unsafe {
-        allocation::allocate(allowance, physical, mapped, spending, construction)
-    };
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(allowance, physical, mapped, spending, construction) };
     let allocation = material.id();
     let private = slot.create_private(spending, material, Fast).ok().unwrap();
     let cell = private.id();

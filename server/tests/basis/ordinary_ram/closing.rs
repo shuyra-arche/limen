@@ -15,8 +15,8 @@ use limen_server::{
 };
 use limen_treaty::model::{PageCount, PageOffset, PageSize};
 
-// Close actual Cell disposition while its original Projection remains
-// accepted. Revoking the physical Pend instead would test a different gate.
+// Close the actual disposition while the original physical grants remain
+// live. Revoking those Pends instead would test a different gate.
 #[inline(never)]
 pub(crate) fn close_shared(
     object: &Published<CellObject>,
@@ -38,13 +38,7 @@ pub(crate) fn close_shared(
     let at = PageOffset::new(0);
     let window = at.range(pages).unwrap();
     let (flat, issuer, _) = slot
-        .publish_in(
-            home.directory(),
-            &OBJECT,
-            pages,
-            granule,
-            Fast,
-        )
+        .publish_in(home.directory(), &OBJECT, pages, granule, Fast)
         .unwrap();
     let (hold, _) = issuer
         .issue(&flat, &HOLD, window, FlatRight::Hold, Fast)
