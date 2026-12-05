@@ -482,8 +482,7 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             Ok(Inspection::Live)
         );
         let target = peer.reserve().unwrap();
-        let shared =
-            share_permit_to_cage(&units, (source, original), &peer, target, Slow).unwrap();
+        let shared = share_permit_to_cage(&units, (source, original), &peer, target, Slow).unwrap();
         assert_eq!(material.capacity().unwrap().free, capacity - 1);
         assert_eq!(
             inspect_with_permit(&units, (peer_source, shared), Slow),
@@ -494,7 +493,9 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
         for (source, handle) in [(source, original), (peer_source, shared)] {
             assert_eq!(
                 inspect_with_permit(&units, (source, handle), Slow),
-                Err(execution::Error::Source(SourceError::Pend(pend::Error::Revoked)))
+                Err(execution::Error::Source(SourceError::Pend(
+                    pend::Error::Revoked
+                )))
             );
             source.release(handle, Slow).unwrap();
         }
@@ -525,8 +526,9 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
         assert!(detached);
         let returned = object.returned().unwrap().unwrap();
         assert_eq!(returned.take().unwrap().reap(&units), Ok(End::Cancelled));
-        let RecordDiscovery::Found(record) =
-            returned.discover_root(supply, &mut RecordCursor::default(), 64).unwrap()
+        let RecordDiscovery::Found(record) = returned
+            .discover_root(supply, &mut RecordCursor::default(), 64)
+            .unwrap()
         else {
             panic!("the exact retired root remains in the actual pool");
         };
