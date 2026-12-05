@@ -187,7 +187,10 @@ impl CellObject {
         let mut plan = workspace.plan();
         self.returning.plan(&mut plan);
         let result = plan.acquire(mode, |held| self.returning.cancel_reserved(held, self.id()));
-        match result.map_err(Error::from).and_then(core::convert::identity) {
+        match result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+        {
             Ok(()) => Ok(self.private),
             Err(error) => Err((self, error)),
         }

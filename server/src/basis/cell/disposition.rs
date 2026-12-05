@@ -228,7 +228,11 @@ mod ordinary {
             Ok(())
         }
 
-        pub(in crate::basis::cell) fn receive_reserved(&self, held: &mut TurnAccess<'_>, cell: Cell) {
+        pub(in crate::basis::cell) fn receive_reserved(
+            &self,
+            held: &mut TurnAccess<'_>,
+            cell: Cell,
+        ) {
             self.check_reserved(held, cell.id())
                 .expect("preflighted original return reservation");
             *held.access(&self.0).expect("original return receiver") = ReturnState::Received(cell);
