@@ -253,7 +253,9 @@ fn reserve_members(
     }
     crate::basis::pend::PreparedUse::check_group(
         held,
-        candidates.iter().filter_map(|candidate| candidate.grant.as_ref()),
+        candidates
+            .iter()
+            .filter_map(|candidate| candidate.grant.as_ref()),
     )?;
     Ok(())
 }

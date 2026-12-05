@@ -5,7 +5,8 @@ use super::{
     TurnLock, TurnMode, TurnWorkspace, pend, ptr,
 };
 use crate::basis::pend::{
-    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedUse, Registration, UseTarget,
+    BranchRevoker, CHAIN_TURNS, DirectSlot, HOLDING_TURNS, HoldingAccess, PreparedUse,
+    Registration, UseTarget,
 };
 use limen_treaty::model::ByteLength;
 

@@ -3240,12 +3240,16 @@ fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient()
         .unwrap();
 }
 
+// This fixture supplies resident grants, not the optional shared edge pool.
+// Four Pend Turns, the Root and a distinct holding are the exact deep path.
+const RESIDENT_HOLDING_TURNS: usize = MAX_DEPTH + 2;
+
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<{ 5 + 4 * HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 5 + 4 * RESIDENT_HOLDING_TURNS }, true>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ 4 + 4 * HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 4 + 4 * RESIDENT_HOLDING_TURNS }, true>)
         .join()
         .unwrap();
 }
@@ -3497,7 +3501,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     // Each shallow grant has its own Root and co-located DirectSlot.
     // Each deep grant has four branch locks, a Root and a moved holding.
     let required = if DEEP {
-        5 + 4 * HOLDING_TURNS
+        5 + 4 * RESIDENT_HOLDING_TURNS
     } else {
         5 + 4 * 2
     };
