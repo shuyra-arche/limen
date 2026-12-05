@@ -26,13 +26,38 @@ impl CellSlot {
         material: MappedStorage<'static>,
         mode: TurnMode,
     ) -> Result<PrivateCell, (MappedStorage<'static>, Error)> {
+        self.create_initialized(issuer, material, None, mode)
+    }
+
+    /// Construct private executable RAM with the exact original spending
+    /// ceiling. The image and its zeroed tail never acquire a write grant.
+    pub fn create_private_image(
+        &'static self,
+        issuer: Handle,
+        material: MappedStorage<'static>,
+        image: &[u8],
+        mode: TurnMode,
+    ) -> Result<PrivateCell, (MappedStorage<'static>, Error)> {
+        self.create_initialized(issuer, material, Some(image), mode)
+    }
+
+    fn create_initialized(
+        &'static self,
+        issuer: Handle,
+        material: MappedStorage<'static>,
+        image: Option<&[u8]>,
+        mode: TurnMode,
+    ) -> Result<PrivateCell, (MappedStorage<'static>, Error)> {
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         if let Err(error) = issuer.plan_initial_access(&mut plan) {
             return Err((material, error.into()));
         }
         self.plan(&mut plan);
-        let mut material = Some(InitializedCell::cleared(material));
+        let mut material = Some(match image {
+            Some(image) => InitializedCell::image(material, image)?,
+            None => InitializedCell::cleared(material),
+        });
         let result = plan.acquire(mode, |held| {
             material
                 .as_ref()
@@ -40,7 +65,8 @@ impl CellSlot {
                 .check_spending(issuer, held)?;
             let publication = self.preflight_ordinary(held)?;
             let input = material.take().expect("preflighted allocation");
-            let (cell, permit) = input.install(self, held, publication, None, Rights::READ_WRITE);
+            let rights = input.rights();
+            let (cell, permit) = input.install(self, held, publication, None, rights);
             Ok(PrivateCell { cell, permit })
         });
         result

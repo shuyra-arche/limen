@@ -245,7 +245,6 @@ pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
 #[path = "../../../../basis/ordinary_ram/mod.rs"]
 mod ordinary_ram;
 pub(super) use ordinary_ram::publish_data;
-use ordinary_ram::publish_initialized;
 
 #[inline(never)]
 unsafe fn check_denied_audience(

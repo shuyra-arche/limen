@@ -136,6 +136,23 @@ impl InitializedCell {
         Ok(Self(material, InitialAccess::ReadWrite))
     }
 
+    pub(super) fn image(
+        mut material: MappedStorage<'static>,
+        image: &[u8],
+    ) -> Result<Self, (MappedStorage<'static>, Error)> {
+        if material.initialize_image(image).is_err() {
+            return Err((material, Error::Scope));
+        }
+        Ok(Self(material, InitialAccess::ReadExecute))
+    }
+
+    pub(super) fn rights(&self) -> Rights {
+        match self.1 {
+            InitialAccess::ReadWrite => Rights::READ_WRITE,
+            InitialAccess::ReadExecute => Rights::READ_EXECUTE,
+        }
+    }
+
     pub(in crate::basis) fn physical(&self) -> PhysicalRange {
         self.0.physical()
     }
@@ -213,19 +230,11 @@ impl CellOrigin {
         &'static self,
         slot: &'static CellSlot,
         issuer: Handle,
-        mut material: MappedStorage<'static>,
+        material: MappedStorage<'static>,
         image: &[u8],
         mode: TurnMode,
     ) -> Result<CellId, (MappedStorage<'static>, Error)> {
-        if material.initialize_image(image).is_err() {
-            return Err((material, Error::Scope));
-        }
-        self.publish_initialized(
-            slot,
-            issuer,
-            InitializedCell(material, InitialAccess::ReadExecute),
-            mode,
-        )
+        self.publish_initialized(slot, issuer, InitializedCell::image(material, image)?, mode)
     }
 
     fn publish_initialized(
@@ -321,13 +330,6 @@ impl<'held> PreparedInitialCell<'held> {
         initialized.install(self.slot, held, self.publication, maintenance, rights)
     }
 
-    fn initial_rights(initialized: &InitializedCell) -> Rights {
-        match initialized.1 {
-            InitialAccess::ReadWrite => Rights::READ_WRITE,
-            InitialAccess::ReadExecute => Rights::READ_EXECUTE,
-        }
-    }
-
     fn assert_material(&self, initialized: &InitializedCell) {
         assert_eq!(initialized.0.id(), self.allocation);
         assert_eq!(initialized.physical(), self.physical);
@@ -335,7 +337,7 @@ impl<'held> PreparedInitialCell<'held> {
 
     fn publish_open(self, held: &mut TurnAccess<'held>, initialized: InitializedCell) -> CellId {
         self.assert_material(&initialized);
-        let rights = Self::initial_rights(&initialized);
+        let rights = initialized.rights();
         let (cell, permit) = self.publish_material(held, initialized, None, rights);
         let id = cell.id();
         self.publish_construction(
@@ -359,7 +361,7 @@ impl<'held> PreparedInitialCell<'held> {
         self.assert_material(&initialized);
         let maintenance = Maintenance::initial(self.id(), control);
         let id = maintenance.id;
-        let rights = Self::initial_rights(&initialized);
+        let rights = initialized.rights();
         let (cell, permit) = self.publish_material(held, initialized, Some(maintenance), rights);
         self.publish_construction(
             held,

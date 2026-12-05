@@ -550,11 +550,7 @@ impl<const N: usize> Operation<N> {
     // returns in separate frames. The AArch64 Debug cancellation chain
     // exceeded its resident dispatcher stack when both were in settle.
     #[inline(never)]
-    fn cancel_prepared(
-        &self,
-        held: &mut TurnAccess<'_>,
-        cells: [CellRef; N],
-    ) -> Result<(), Error> {
+    fn cancel_prepared(&self, held: &mut TurnAccess<'_>, cells: [CellRef; N]) -> Result<(), Error> {
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted prepared receiver");
         };
