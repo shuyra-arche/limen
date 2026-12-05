@@ -154,15 +154,21 @@ fn accepted_completion_retains_record_after_last_external_grant() {
                 .prepare_observation(id)
                 .unwrap();
             let target = UseTarget::new::<Member>(19, Generation::FIRST, slot, Generation::FIRST);
-            let prepared = grant.prepare_use(held, target).unwrap().retain(held).unwrap();
+            let prepared = grant
+                .prepare_use(held, target)
+                .unwrap()
+                .retain(held)
+                .unwrap();
             let grant = prepared.publish(held);
             let locator = ObservationLocator {
                 member,
                 grant: grant.locator(),
             };
-            held.access(&pool.state)
-                .unwrap()
-                .install_observation(id, slot, Observation { member, grant });
+            held.access(&pool.state).unwrap().install_observation(
+                id,
+                slot,
+                Observation { member, grant },
+            );
             (slot, locator)
         })
         .unwrap();
