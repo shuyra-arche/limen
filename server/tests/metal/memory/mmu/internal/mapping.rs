@@ -1329,8 +1329,12 @@ unsafe fn check_cell_closure(
     let (authority, _) = object
         .issue_access(&DATA_PHYSICAL, bytes, request, Fast)
         .unwrap();
-    let read = FIRST_ACCESS.prepare(authority, bytes, request, Fast).unwrap();
-    let write = SECOND_ACCESS.prepare(authority, bytes, request, Fast).unwrap();
+    let read = FIRST_ACCESS
+        .prepare(authority, bytes, request, Fast)
+        .unwrap();
+    let write = SECOND_ACCESS
+        .prepare(authority, bytes, request, Fast)
+        .unwrap();
     let at = InternalAddress::new(address);
     assert_eq!(
         unsafe { owner.map(nest::Placement::Standalone, at, &FIRST_ACCESS, read, Fast) },
@@ -1479,13 +1483,7 @@ unsafe fn check_cell_closure(
     assert_eq!(observed.range.length(), PageCount::new(2));
     assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
     assert_eq!(
-        hold(
-            right,
-            PageOffset::new(0),
-            &object,
-            cell,
-            right_hold
-        ),
+        hold(right, PageOffset::new(0), &object, cell, right_hold),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(DATA_RETURN.reservation(), Ok(Some(cell)));
@@ -2582,9 +2580,13 @@ unsafe fn check_effects(
 
     // Keep the original zero regression and the stage's accepted content.
     source_authority.release().unwrap();
-    DATA_EFFECT.reclaim(source_authority.pend_id(), Fast).unwrap();
+    DATA_EFFECT
+        .reclaim(source_authority.pend_id(), Fast)
+        .unwrap();
     stage_authority.release().unwrap();
-    STAGING_EFFECT.reclaim(stage_authority.pend_id(), Fast).unwrap();
+    STAGING_EFFECT
+        .reclaim(stage_authority.pend_id(), Fast)
+        .unwrap();
 
     let zero = &MAINTENANCE_ZERO;
     let (zero_authority, _) = object
@@ -2688,9 +2690,13 @@ unsafe fn check_effects(
     );
 
     restore_authority.release().unwrap();
-    DATA_EFFECT.reclaim(restore_authority.pend_id(), Fast).unwrap();
+    DATA_EFFECT
+        .reclaim(restore_authority.pend_id(), Fast)
+        .unwrap();
     read_authority.release().unwrap();
-    STAGING_EFFECT.reclaim(read_authority.pend_id(), Fast).unwrap();
+    STAGING_EFFECT
+        .reclaim(read_authority.pend_id(), Fast)
+        .unwrap();
 
     restored
 }
@@ -2770,23 +2776,10 @@ unsafe fn check_flat_reuse(
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
     let new_grant = ordinary_grant(&flat, &issuer, &REISSUE_HOLD, window, FlatRight::Hold);
     assert_eq!(
-        hold(
-            &flat,
-            old_held.start,
-            &object,
-            cell,
-            original.hold
-        ),
+        hold(&flat, old_held.start, &object, cell, original.hold),
         Err(flat::Error::Scope)
     );
-    let held = hold(
-        &flat,
-        old_held.start,
-        &object,
-        cell,
-        new_grant,
-    )
-    .unwrap();
+    let held = hold(&flat, old_held.start, &object, cell, new_grant).unwrap();
     original.hold.release().unwrap();
     new_grant.release().unwrap();
     assert_ne!(held, old_held);
