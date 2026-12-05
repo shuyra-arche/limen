@@ -156,6 +156,7 @@ impl Drop for TurnPlan<'_, '_> {
 pub(super) fn acquire<R>(
     queues: &[Option<QueueAddress<'_>>],
     mode: TurnMode,
+    queue_first: bool,
     operation: impl FnOnce() -> R,
 ) -> Result<R, TurnAcquireError> {
     let local = local::begin_turn(queues.len()).map_err(|error| match error {
@@ -180,7 +181,7 @@ pub(super) fn acquire<R>(
     for (index, queue) in queues.iter().enumerate() {
         let queue = member(queue);
         let node = held.local.node(index);
-        if index == 0 || mode == TurnMode::Slow {
+        if mode == TurnMode::Slow || (index == 0 && queue_first) {
             queue.acquire(node);
         } else if !queue.attempt(node) {
             return Err(TurnAcquireError::Busy);

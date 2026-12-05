@@ -5,9 +5,9 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPin, TurnPlan};
+use crate::metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPin, TurnPlan};
 
-use super::super::{Error, GroupRecord, Pool, SourceError};
+use super::super::{Directory, Error, GroupRecord, Pool, SourceError};
 use super::{Claim, DestructionReceipt, Occupied, Publication, State};
 
 /// Fixed admission cap on simultaneous owners of a stable object, including
@@ -146,7 +146,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         &'pool self,
         key: StableKey<'pool>,
     ) -> Result<Reference<'pool, T>, Error> {
-        self.with_published(key, Reference::retain)
+        self.with_published(key, true, Reference::retain)
     }
 
     // Both ordinary and reserved lookup qualify the actual publication
@@ -155,12 +155,13 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     fn with_published<R>(
         &self,
         key: StableKey<'_>,
+        wait: bool,
         resolve: impl FnOnce(NonNull<Stable<T>>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         if key.pool != core::ptr::from_ref(self).addr() {
             return Err(Error::Stale);
         }
-        self.state.acquire(|directory| {
+        let lookup = |directory: &mut Directory<'storage, Stable<T>>| {
             let entry = directory.groups.get(key.group).ok_or(Error::Stale)?;
             let Some(GroupRecord::Open(group)) = &entry.record else {
                 return Err(Error::Stale);
@@ -180,13 +181,22 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             // therefore retain before the unique base is reclaimed.
             let stable = unsafe { NonNull::new_unchecked(slot.value.get().cast::<Stable<T>>()) };
             resolve(stable)
-        })?
+        };
+        if wait {
+            self.state.acquire(lookup)?
+        } else {
+            self.state.attempt(lookup).map_err(|error| match error {
+                TurnAcquireError::Busy => Error::Busy,
+                other => other.into(),
+            })?
+        }
     }
 
     /// Join the exact published object's actual Turn through its reserved
-    /// contribution. Ordinary reference saturation cannot refuse this
-    /// admission. The caller must abandon the partial plan on any failure.
-    /// Repeated selection of the same lock and view in one plan is free.
+    /// contribution. Directory contention and a competing plan return Busy;
+    /// ordinary reference saturation cannot refuse this admission. The caller
+    /// must abandon the partial plan on any failure. Repeated selection of
+    /// the same lock and view in one plan consumes no additional count.
     pub fn plan_key<'pool, U: Any + Sync, S>(
         &'pool self,
         key: StableKey<'pool>,
@@ -196,7 +206,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     where
         T: Send,
     {
-        self.with_published(key, |original| {
+        self.with_published(key, false, |original| {
             // The directory keeps the checked publication mapped until the
             // new contribution has been established.
             unsafe { self.plan_original(original, plan, select) }

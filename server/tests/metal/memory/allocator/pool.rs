@@ -1052,6 +1052,42 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
     assert_eq!(original.try_retain().err(), Some(Error::References));
     assert_eq!(pool.resolve_key(key).err(), Some(Error::References));
 
+    // A weak plan must return Busy while the real directory remains held
+    // by a peer. Release the peer even if a regressed lookup queues instead.
+    std::thread::scope(|scope| {
+        use std::{sync::mpsc::sync_channel, time::Duration};
+
+        let pool = &pool;
+        let (entered, ready) = sync_channel(0);
+        let (release, leave) = sync_channel(0);
+        let holder = scope.spawn(move || {
+            let mut work = TurnWorkspace::<1>::new();
+            let mut plan = work.plan();
+            pool.plan(&mut plan).unwrap();
+            plan.acquire(Fast, |_| {
+                entered.send(()).unwrap();
+                leave.recv().unwrap();
+            })
+            .unwrap();
+        });
+        ready.recv().unwrap();
+        let (report, observed) = sync_channel(1);
+        let lookup = scope.spawn(move || {
+            let mut work = TurnWorkspace::<1>::new();
+            let mut pins = [const { None }; 1];
+            let mut plan = work.plan_with_pins(&mut pins);
+            let result = pool.plan_key(key, &mut plan, |state| (state, state));
+            drop(plan);
+            assert!(pins[0].is_none());
+            report.send(result).unwrap();
+        });
+        let result = observed.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        lookup.join().unwrap();
+        assert_eq!(result, Ok(Err(Error::Busy)));
+    });
+
     let mut pins = [const { None }; 1];
     let mut plan = work.plan_with_pins(&mut pins);
     pool.plan_key(key, &mut plan, |state| (state, state))

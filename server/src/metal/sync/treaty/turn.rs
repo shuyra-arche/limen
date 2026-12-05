@@ -23,8 +23,26 @@ impl<T> TurnLock<T> {
         acquire(
             &[Some(QueueAddress::borrowed(&self.queue))],
             TurnMode::Fast,
+            true,
             || {
                 // The queue is exclusively held until the scoped callback ends.
+                operation(unsafe { &mut *self.value.get() })
+            },
+        )
+    }
+
+    /// Borrow an uncontended lock without joining its queue. A failed attempt
+    /// returns Busy and restores the original local synchronization state.
+    pub(in crate::metal) fn attempt<R>(
+        &self,
+        operation: impl for<'held> FnOnce(&'held mut T) -> R,
+    ) -> Result<R, TurnAcquireError> {
+        acquire(
+            &[Some(QueueAddress::borrowed(&self.queue))],
+            TurnMode::Fast,
+            false,
+            || {
+                // The same exclusive Turn protection applies on success.
                 operation(unsafe { &mut *self.value.get() })
             },
         )
@@ -145,7 +163,7 @@ impl<'object> TurnPlan<'object, '_> {
                     .addr()
             });
         }
-        acquire(queues, mode, || {
+        acquire(queues, mode, true, || {
             operation(&mut TurnAccess {
                 queues,
                 pins: &*self.pins,
