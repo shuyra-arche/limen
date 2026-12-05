@@ -14,7 +14,7 @@ use crate::{
             Allocation, Allowance, Config, Initial, MappedStorage,
             pool::{
                 Capacity, Error, Geometry, GroupSlot, Pool, REFERENCE_LIMIT, ReleaseCursor,
-                ReleaseProgress, Retirement, Stable,
+                ReleaseProgress, Retirement, Stable, StableKey, StableLocator,
             },
         },
         sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
@@ -236,6 +236,38 @@ fn the_layout_counts_alignment_state_and_zero_sized_values() {
     assert!(geometry.stride > 0);
     assert_eq!(geometry.slots * geometry.stride + geometry.tail, PAGE);
     assert_eq!(Geometry::of::<()>(geometry.stride - 1), Err(Error::Layout));
+}
+
+#[test]
+fn stable_lookup_coordinates_are_compact_and_checked_at_group_admission() {
+    // The same compact position is used by typed and erased lookups, without
+    // a separate tag for an absent key. The publication still has one word.
+    assert_eq!(
+        size_of::<StableKey<'static>>(),
+        size_of::<(usize, u32, u32, usize)>()
+    );
+    assert_eq!(
+        size_of::<Option<StableKey<'static>>>(),
+        size_of::<StableKey<'static>>()
+    );
+    assert_eq!(
+        size_of::<StableLocator<'static, 'static, u8>>(),
+        size_of::<StableKey<'static>>()
+    );
+    assert_eq!(
+        size_of::<Option<StableLocator<'static, 'static, u8>>>(),
+        size_of::<StableKey<'static>>()
+    );
+
+    // Geometry is pure arithmetic: no large mapping or directory is needed
+    // to check the last encodable slot and rejection of the next slot.
+    if usize::BITS > 32 {
+        let slots = usize::try_from(u64::from(u32::MAX) + 1).unwrap();
+        let stride = Geometry::of::<()>(PAGE).unwrap().stride;
+        let bytes = slots.checked_mul(stride).unwrap();
+        assert_eq!(Geometry::of::<()>(bytes).unwrap().slots, slots);
+        assert_eq!(Geometry::of::<()>(bytes + stride), Err(Error::Layout));
+    }
 }
 
 #[test]

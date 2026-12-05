@@ -31,7 +31,7 @@ impl Geometry {
         let slot = Layout::new::<Slot<T>>();
         let stride = slot.pad_to_align().size();
         let slots = bytes / stride; // The slot state gives even a ZST a nonzero stride.
-        if slots == 0 || slots > SlotState::MAX_SLOTS {
+        if slots == 0 || slots > SlotState::MAX_SLOTS || u32::try_from(slots - 1).is_err() {
             return Err(Error::Layout);
         }
         let layout = Layout::array::<Slot<T>>(slots).map_err(|_| Error::Layout)?;

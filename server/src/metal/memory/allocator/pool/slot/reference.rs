@@ -1,6 +1,7 @@
 use core::{
     any::Any,
     marker::PhantomData,
+    num::NonZeroUsize,
     ptr::NonNull,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -65,22 +66,39 @@ pub struct Detached<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
 #[must_use]
 pub struct Reclamation<'pool, 'storage, T>(Claim<'pool, 'storage, Stable<T>>);
 
+/// One published position in an actual Pool. Directory and group admission
+/// bound both coordinates; neither takes bits from the publication sequence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PublishedSlot {
+    group: u32,
+    slot: u32,
+    publication: Publication,
+}
+
+impl PublishedSlot {
+    fn new(group: usize, slot: usize, publication: Publication) -> Self {
+        Self {
+            group: u32::try_from(group).expect("admitted directory index"),
+            slot: u32::try_from(slot).expect("admitted group index"),
+            publication,
+        }
+    }
+}
+
 /// A non-retaining lookup key with its original Pool scope, independent of
 /// the value type. The lifetime keeps that Pool borrowed even after the
 /// typed locator has been erased. No object address or reference is retained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StableKey<'pool> {
-    pool: usize,
-    group: usize,
-    slot: usize,
-    publication: Publication,
+    pool: NonZeroUsize,
+    position: PublishedSlot,
     lifetime: PhantomData<&'pool ()>,
 }
 
 impl StableKey<'_> {
     /// The non-reusing publication number within this exact Pool.
     pub(crate) fn publication(self) -> core::num::NonZeroU64 {
-        core::num::NonZeroU64::new(self.publication.0 as u64)
+        core::num::NonZeroU64::new(self.position.publication.0 as u64)
             .expect("issued publication is nonzero")
     }
 }
@@ -91,9 +109,7 @@ impl StableKey<'_> {
 /// group and its slots are reused.
 pub struct StableLocator<'pool, 'storage, T> {
     pool: &'pool Pool<'storage, Stable<T>>,
-    group: usize,
-    slot: usize,
-    publication: Publication,
+    position: PublishedSlot,
 }
 
 impl<T> Copy for StableLocator<'_, '_, T> {}
@@ -106,10 +122,7 @@ impl<T> Clone for StableLocator<'_, '_, T> {
 
 impl<T> PartialEq for StableLocator<'_, '_, T> {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.pool, other.pool)
-            && self.group == other.group
-            && self.slot == other.slot
-            && self.publication == other.publication
+        core::ptr::eq(self.pool, other.pool) && self.position == other.position
     }
 }
 
@@ -119,10 +132,9 @@ impl<'pool, T> StableLocator<'pool, '_, T> {
     /// Erase only the value type, not the original lookup scope or identity.
     pub fn key(self) -> StableKey<'pool> {
         StableKey {
-            pool: core::ptr::from_ref(self.pool).addr(),
-            group: self.group,
-            slot: self.slot,
-            publication: self.publication,
+            pool: NonZeroUsize::new(core::ptr::from_ref(self.pool).addr())
+                .expect("borrowed Pool"),
+            position: self.position,
             lifetime: PhantomData,
         }
     }
@@ -158,21 +170,25 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         wait: bool,
         resolve: impl FnOnce(NonNull<Stable<T>>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        if key.pool != core::ptr::from_ref(self).addr() {
+        if key.pool.get() != core::ptr::from_ref(self).addr() {
             return Err(Error::Stale);
         }
         let lookup = |directory: &mut Directory<'storage, Stable<T>>| {
-            let entry = directory.groups.get(key.group).ok_or(Error::Stale)?;
+            let position = key.position;
+            let entry = directory
+                .groups
+                .get(position.group as usize)
+                .ok_or(Error::Stale)?;
             let Some(GroupRecord::Open(group)) = &entry.record else {
                 return Err(Error::Stale);
             };
-            if key.slot >= group.geometry.slots {
+            if position.slot as usize >= group.geometry.slots {
                 return Err(Error::Stale);
             }
             // The Pool Turn keeps the current group mapped. Check its slot
             // word before accessing a possibly uninitialized or reused value.
-            let slot = unsafe { group.slot(key.slot).as_ref() };
-            if slot.state.get() != State::Published(key.publication) {
+            let slot = unsafe { group.slot(position.slot as usize).as_ref() };
+            if slot.state.get() != State::Published(position.publication) {
                 return Err(Error::Stale);
             }
             // Publication requires the stable base owner. Its detach may
@@ -326,9 +342,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             .expect("checked publication");
         let locator = StableLocator {
             pool: self,
-            group: group.0,
-            slot,
-            publication,
+            position: PublishedSlot::new(group.0, slot, publication),
         };
         let mut value = initialize(input, locator.key());
         // Construction has no access to either held participant. The
@@ -349,8 +363,8 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             stable,
             lifetime: PhantomData,
         };
-        debug_assert_eq!(owner.0.position.group.0, locator.group);
-        debug_assert_eq!(owner.0.position.index, locator.slot);
+        debug_assert_eq!(owner.0.position.group.0, locator.position.group as usize);
+        debug_assert_eq!(owner.0.position.index, locator.position.slot as usize);
         owner.0.state().set(State::Published(publication));
         *position = Some(owner);
         Ok((locator, reference))
@@ -384,9 +398,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         };
         Ok(StableLocator {
             pool: self,
-            group: owner.0.position.group.0,
-            slot: owner.0.position.index,
-            publication,
+            position: PublishedSlot::new(owner.0.position.group.0, owner.0.position.index, publication),
         })
     }
 }

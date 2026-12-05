@@ -148,11 +148,13 @@ impl<'storage, T> Pool<'storage, T> {
     }
 
     /// Bound open, retiring, and preparing material by one shared byte ceiling.
+    /// Every admitted directory position must fit a stable lookup coordinate.
     pub fn bounded(
         groups: &'storage mut [GroupSlot<'storage, T>],
         limit: usize,
     ) -> Result<Self, Error> {
         if groups.is_empty()
+            || u32::try_from(groups.len() - 1).is_err()
             || groups.iter().any(|entry| {
                 entry.record.is_some() || entry.growth.is_some() || entry.next.is_some()
             })
