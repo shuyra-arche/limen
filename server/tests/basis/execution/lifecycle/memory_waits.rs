@@ -224,13 +224,17 @@ fn publish_cell(
     (shared, id, allocation)
 }
 
+struct Fixture {
+    flat: Flat,
+    object: Published<CellObject>,
+    cell: CellId,
+    allocation: AllocationId,
+    grants: [HoldingAccess<FlatPermit>; 4],
+}
+
+// Keep slot construction and grant publication off the resident wait frames.
 #[inline(never)]
-pub(super) fn check(
-    runtime: &'static Resident,
-    allowance: &Allowance,
-    physical: PhysicalRange,
-    home: &CageOwner,
-) {
+fn publish_fixture(allowance: &Allowance, physical: PhysicalRange, home: &CageOwner) -> Fixture {
     let (slot, cell) = unsafe {
         (
             (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
@@ -238,7 +242,6 @@ pub(super) fn check(
                 .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
-    let before = allowance.balance().unwrap();
     let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
@@ -258,31 +261,43 @@ pub(super) fn check(
         FlatRight::Maintain,
         FlatRight::Release,
     ];
-    let [hold, current, successor, release] = core::array::from_fn(|index| {
+    let grants = core::array::from_fn(|index| {
         issuer
             .issue(&flat, &GRANTS[index], range, rights[index], Fast)
             .unwrap()
             .0
     });
-    let held = check_holding(runtime, &flat, at, &object, cell, hold);
-    check_maintenance(runtime, &flat, &object, held, current, successor);
-    let custody = retire_publication(&object, cell);
+    Fixture {
+        flat,
+        object,
+        cell,
+        allocation,
+        grants,
+    }
+}
+
+#[inline(never)]
+fn return_cell(fixture: &Fixture, held: HeldAt, physical: PhysicalRange) {
+    let custody = retire_publication(&fixture.object, fixture.cell);
     let returning = custody.placed_return().unwrap();
-    release_holding(&flat, held, release, returning);
+    release_holding(&fixture.flat, held, fixture.grants[3], returning);
     assert_eq!(returning.reservation(), Ok(None));
-    assert_eq!(returning.observe(), Ok(Some(cell)));
+    assert_eq!(returning.observe(), Ok(Some(fixture.cell)));
     let mut retired = None;
-    unsafe { returning.retire(cell, &mut retired, Fast) }.unwrap();
+    unsafe { returning.retire(fixture.cell, &mut retired, Fast) }.unwrap();
     let mut returned = None;
     unsafe { retired.unwrap().begin_return(&mut returned) }
         .ok()
         .unwrap();
     let returned = returned.unwrap();
     let original = returned.finish(Fast).unwrap();
-    assert_eq!(original.allocation, allocation);
+    assert_eq!(original.allocation, fixture.allocation);
     assert_eq!(original.physical, physical);
     returned.acknowledge().unwrap();
-    assert_eq!(allowance.balance(), Ok(before));
+}
+
+#[inline(never)]
+fn close_flat(fixture: &Fixture, home: &CageOwner) {
     home.begin_close().unwrap();
     for _ in 0..32 {
         if home.advance_close(Fast).unwrap() == CloseProgress::Retired {
@@ -291,20 +306,51 @@ pub(super) fn check(
     }
     let returned = OBJECT.returned().unwrap().unwrap();
     let (original, delete) = returned.take().unwrap().into_parts();
-    assert_eq!(original.id(), flat.id());
-    for (slot, grant) in GRANTS.iter().zip([hold, current, successor, release]) {
+    assert_eq!(original.id(), fixture.flat.id());
+    for (slot, grant) in GRANTS.iter().zip(fixture.grants) {
         grant.release().unwrap();
         slot.reclaim(grant.pend_id(), Fast).unwrap();
     }
     returned.retire(Fast).unwrap();
     original.begin_delete(delete, Fast).unwrap();
     assert_eq!(
-        flat.advance_retirement(delete, Fast),
+        fixture.flat.advance_retirement(delete, Fast),
         Ok(flat::RetirementProgress::Retired)
     );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+}
+
+#[inline(never)]
+pub(super) fn check(
+    runtime: &'static Resident,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+) {
+    let before = allowance.balance().unwrap();
+    let fixture = publish_fixture(allowance, physical, home);
+    let [hold, current, successor, _] = fixture.grants;
+    let held = check_holding(
+        runtime,
+        &fixture.flat,
+        PageOffset::new(0),
+        &fixture.object,
+        fixture.cell,
+        hold,
+    );
+    check_maintenance(
+        runtime,
+        &fixture.flat,
+        &fixture.object,
+        held,
+        current,
+        successor,
+    );
+    return_cell(&fixture, held, physical);
+    assert_eq!(allowance.balance(), Ok(before));
+    close_flat(&fixture, home);
     write(
         "PASS sign-flat-cell receipt=1 cancellation=1 reuse=1 quiescence=2 after=1 loser=1 refund=1\n",
     );

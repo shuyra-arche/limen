@@ -134,6 +134,10 @@ impl PreparedAccess {
     pub(in crate::basis) fn spec(&self) -> AccessSpec {
         self.spec
     }
+
+    pub(in crate::basis) fn round(&self) -> MaintenanceId {
+        self.spec.round
+    }
 }
 
 impl AcceptedAccess {
@@ -147,6 +151,10 @@ impl AcceptedAccess {
 
     pub(in crate::basis) fn spec(&self) -> AccessSpec {
         self.prepared.spec()
+    }
+
+    pub(in crate::basis) fn round(&self) -> MaintenanceId {
+        self.prepared.round()
     }
 
     pub(in crate::basis) fn registration(&self) -> Option<Registration> {

@@ -86,14 +86,6 @@ impl Side {
             range: self.physical.range,
         }
     }
-
-    fn history(self, access: AccessId) -> History {
-        History {
-            held: self.holding.at,
-            round: self.physical.round,
-            access,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -246,6 +238,30 @@ impl<const N: usize> Position<N> {
                     physical: work.accesses[index].spec(),
                 }),
                 work.accesses.each_ref().map(AcceptedAccess::id),
+            )),
+            _ => None,
+        }
+    }
+
+    // Settlement does not retain the full admission specifications or
+    // physical authority snapshots on the path that returns material.
+    fn settlement(&self) -> Option<([HoldingRef; N], [History; N])> {
+        match self {
+            Self::Prepared(work) => Some((
+                work.holdings,
+                array::from_fn(|index| History {
+                    held: work.holdings[index].at,
+                    round: work.accesses[index].round(),
+                    access: work.accesses[index].id(),
+                }),
+            )),
+            Self::Accepted(work) => Some((
+                work.holdings,
+                array::from_fn(|index| History {
+                    held: work.holdings[index].at,
+                    round: work.accesses[index].round(),
+                    access: work.accesses[index].id(),
+                }),
             )),
             _ => None,
         }
@@ -514,8 +530,8 @@ impl<const N: usize> Operation<N> {
                 Err(Error::Conflict)
             };
         }
-        let (sides, ids) = position.active().ok_or(Error::Gone)?;
-        if ids != accesses {
+        let (holdings, history) = position.settlement().ok_or(Error::Gone)?;
+        if history.map(|side| side.access) != accesses {
             return Err(Error::Scope);
         }
         if position.registrations() != registrations {
@@ -526,18 +542,17 @@ impl<const N: usize> Operation<N> {
             Position::Accepted(_) if !cancel && self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
-        for (side, cell) in sides.into_iter().zip(cells) {
-            side.holding.check_receiver(held, cell, Some(receiver))?;
+        for (holding, cell) in holdings.into_iter().zip(cells) {
+            holding.check_receiver(held, cell, Some(receiver))?;
         }
-        let history = array::from_fn(|index| sides[index].history(accesses[index]));
         if cancel {
             self.cancel_prepared(held, cells)?;
         } else {
             // The matching resident effect published actual completion.
             unsafe { self.finish_accepted(held, cells) }?;
         }
-        for side in sides {
-            side.holding.detach_receiver(held, receiver);
+        for holding in holdings {
+            holding.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Settled(Receipt {
             sides: history,
