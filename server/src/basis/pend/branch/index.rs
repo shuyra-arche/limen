@@ -303,7 +303,11 @@ impl Children {
         }
     }
 
-    pub(super) fn remove_exact(&mut self, ordinal: u64, child: PendLocator) -> Option<RemovedChild> {
+    pub(super) fn remove_exact(
+        &mut self,
+        ordinal: u64,
+        child: PendLocator,
+    ) -> Option<RemovedChild> {
         match self {
             Self::Resident(index) => index
                 .remove_exact(ordinal, child)

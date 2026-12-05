@@ -99,7 +99,11 @@ impl PendLocator {
         }
     }
 
-    pub(super) fn check_child_supply(self, held: &mut TurnAccess<'_>, count: usize) -> Result<(), Error> {
+    pub(super) fn check_child_supply(
+        self,
+        held: &mut TurnAccess<'_>,
+        count: usize,
+    ) -> Result<(), Error> {
         if let Some(pool) = self.storage.child_pool() {
             pool.check_slots_held(held, count).map_err(Error::Pool)?;
         }
@@ -517,7 +521,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
         let slot = held.access(&self.state).expect("protected record");
         match &mut slot.ledger {
-            Ledger::Resident(record) => *record = Some(Pend::new(permit, parent, self.children.is_some())),
+            Ledger::Resident(record) => {
+                *record = Some(Pend::new(permit, parent, self.children.is_some()))
+            }
             Ledger::Pooled(_) => {}
         }
         slot.generation = Some(generation);
@@ -613,7 +619,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     where
         Permit: Send,
     {
-        let mut work = TurnWorkspace::<4>::new();
+        // In this migration the record pool and supplied child pool are
+        // mutually exclusive. Root or parent occupies one other Turn.
+        let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         if let Ancestry::Origin(origin) = self.ancestry(generation, Probe::Topology)? {

@@ -1279,8 +1279,8 @@ fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
     let page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let pool = &*Box::leak(Box::new(Pool::new(directory).unwrap()));
     let mut receipt = None;
-    let group = unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }
-        .unwrap();
+    let group =
+        unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
     let capacity = pool.capacity().unwrap().free;
     assert!(capacity > 1);
     let mut reservations = Vec::new();
@@ -1329,9 +1329,10 @@ fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
     assert!(settled);
     // Sweep returns the edge independently of the child's old holding.
     assert_eq!(pool.capacity().unwrap().free, 1);
+    second.release().unwrap();
     assert_eq!(
         right.reclaim(second.pend_id(), Fast),
-        Err(pend::Error::Installed)
+        Err(pend::Error::References)
     );
     derived.release().unwrap();
     other.reclaim(derived.pend_id(), Fast).unwrap();
@@ -1339,10 +1340,12 @@ fn cage_derivation_charges_actual_shared_child_edges_and_returns_them() {
 
     first.release().unwrap();
     left.reclaim(first.pend_id(), Fast).unwrap();
-    second.release().unwrap();
     right.reclaim(second.pend_id(), Fast).unwrap();
     subject.revoke(Fast).unwrap();
-    assert!(matches!(subject.advance(Fast), Ok(ObjectProgress::Detached)));
+    assert!(matches!(
+        subject.advance(Fast),
+        Ok(ObjectProgress::Detached)
+    ));
     let returned = object.returned().unwrap().unwrap();
     let _owner = returned.take().unwrap();
     returned.retire(Fast).unwrap();
