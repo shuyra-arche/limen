@@ -41,28 +41,14 @@ impl Admission {
 /// One typed authorization record. Its common node and domain authority are
 /// constructed and reclaimed together in the original supplier's storage.
 pub struct Pend<Permit> {
-    locator: PendLocator,
     node: Node,
     permit: Permit,
-}
-
-/// The counted common view can recover the exact original identity
-/// without depending on the type of its authority.
-pub(super) trait PendIdentity: Sync {
-    fn locator(&self) -> PendLocator;
-}
-
-impl<Permit: Send + Sync> PendIdentity for Pend<Permit> {
-    fn locator(&self) -> PendLocator {
-        self.locator
-    }
 }
 
 impl<Permit: Copy> Pend<Permit> {
     fn new(locator: PendLocator, permit: &Permit, ancestry: Ancestry) -> Self {
         Self {
-            locator,
-            node: Node::new(ancestry),
+            node: Node::new(locator, ancestry),
             permit: *permit,
         }
     }
@@ -175,7 +161,7 @@ pub(super) trait PendStorage: Any + Sync {
         probe: Probe,
     ) -> Result<AncestryLocator, Error>;
     fn references(&self) -> &AtomicUsize;
-    fn observe(&'static self, generation: Generation) -> Result<RecordObservation, Error>;
+    fn observe_resident(&'static self, generation: Generation) -> Result<RecordObservation, Error>;
     fn permit_type(&self) -> TypeId;
     fn authority<'a>(
         &'static self,
@@ -238,16 +224,14 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
     ) -> Result<PendRef, Error> {
         if let Some(pool) = self.pool {
             let reference = pool
-                .retain_planned(held, |record| record.locator == original)
+                .retain_planned(held, |record| record.node.locator == original)
                 .map_err(|error| match error {
                     crate::metal::memory::allocator::treaty::pool::Error::References => {
                         Error::References
                     }
                     other => Error::Pool(other),
                 })?;
-            Ok(PendRef::Pooled(
-                reference.project(|record| record as &dyn PendIdentity),
-            ))
+            Ok(PendRef::Pooled(reference.project(|record| &record.node)))
         } else {
             PendRef::retain_resident(original)
         }
@@ -304,13 +288,14 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         &self.references
     }
 
-    fn observe(&'static self, generation: Generation) -> Result<RecordObservation, Error> {
-        self.inspect_node(generation, |node| {
+    fn observe_resident(&'static self, generation: Generation) -> Result<RecordObservation, Error> {
+        self.state.acquire(|slot| {
+            let node = slot.node_access(generation)?;
             Ok(RecordObservation {
                 holdings: node.holding_count(),
                 revoked: node.check_open() == Err(Error::Revoked),
             })
-        })
+        })?
     }
 
     fn permit_type(&self) -> TypeId {
@@ -346,7 +331,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
 
 impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     fn matches(&self, record: &Pend<Permit>, generation: Generation) -> bool {
-        record.locator.id()
+        record.node.locator.id()
             == PendId {
                 position: ptr::from_ref(self).addr(),
                 generation,
@@ -737,9 +722,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 Stable::with_turn(Pend::new(locator, permit, ancestry)),
             )
             .map_err(|(_, error)| Error::Pool(error))?;
-        Ok(PendRef::Pooled(
-            reference.project(|record| record as &dyn PendIdentity),
-        ))
+        Ok(PendRef::Pooled(reference.project(|record| &record.node)))
     }
 
     /// Reclaim the supplied record. A co-located receiver can be serving a
@@ -777,7 +760,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             if record.node.ancestry.origin().is_none() {
                 return Err(Error::Receiver);
             }
-            Ok::<_, Error>(record.locator.id())
+            Ok::<_, Error>(record.node.locator.id())
         })??;
         self.reclaim(original, mode)
     }
@@ -818,10 +801,10 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                         .node
                         .ancestry
                         .parent()
-                        .map(|_| (record.locator, true)),
+                        .map(|_| (record.node.locator, true)),
                 );
             }
-            Ok(slot.ledger.get().map(|record| (record.locator, false)))
+            Ok(slot.ledger.get().map(|record| (record.node.locator, false)))
         })??;
         let Some((original, returning)) = pending else {
             return Ok(false);
@@ -873,7 +856,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     {
         let state = held.access(&self.state).ok_or(Error::Protection)?;
         state.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
-        let target = state.pend(generation)?.locator;
+        let target = state.pend(generation)?.node.locator;
         let node = state.node_access(generation)?;
         if node.parent() != parent {
             return Err(Error::Receiver);
@@ -918,7 +901,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 Ledger::Pooled(Some(owner)) => {
                     let record = owner.get();
                     Ok(Some((
-                        record.locator,
+                        record.node.locator,
                         record.node.ancestry.parent(),
                         record.node.ancestry.origin(),
                     )))
@@ -1118,7 +1101,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit
     pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {
         let original = self
             .state
-            .acquire(|slot| slot.ledger.get().map(|record| record.locator))?;
+            .acquire(|slot| slot.ledger.get().map(|record| record.node.locator))?;
         let Some(original) = original else {
             return Ok(None);
         };

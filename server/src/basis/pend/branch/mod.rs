@@ -30,7 +30,7 @@ use super::{holding::DeliveryMode, record::DirectSlot};
 use super::{
     holding::{HeldPend, HoldingAccess, PreparedPosition},
     record::RecordStorage,
-    reference::PendRef,
+    reference::{PendRef, RecordObservation},
 };
 
 /// Maximum number of branch records in an admission chain.
@@ -147,6 +147,7 @@ impl Ancestry {
 
 /// The stable record owns its actual common state protection.
 pub(super) struct Node {
+    pub(super) locator: PendLocator,
     pub(super) ancestry: Ancestry,
     pub(super) state: TurnLock<State>,
 }
@@ -164,9 +165,10 @@ pub(super) struct State {
 }
 
 impl Node {
-    pub(super) fn new(ancestry: Ancestry) -> Self {
+    pub(super) fn new(locator: PendLocator, ancestry: Ancestry) -> Self {
         let parent_indexed = matches!(&ancestry, Ancestry::Derived(_));
         Self {
+            locator,
             ancestry,
             state: TurnLock::new(State {
                 holdings: Some(NonZeroUsize::MIN),
@@ -178,6 +180,14 @@ impl Node {
                 schedule: revocation::Schedule::NEW,
             }),
         }
+    }
+
+    /// Observe the actual retained Node without rediscovering its supplier.
+    pub(super) fn observe(&self) -> Result<RecordObservation, Error> {
+        Ok(self.state.acquire(|state| RecordObservation {
+            holdings: state.holding_count(),
+            revoked: state.admission.check_open() == Err(Error::Revoked),
+        })?)
     }
 }
 

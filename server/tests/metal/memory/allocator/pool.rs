@@ -1844,7 +1844,31 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert_eq!(records_pool.capacity().unwrap().free, 0);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity - 1);
 
-    first.release().unwrap();
+    // A counted common view can observe the actual Node even when the
+    // original Pool has no ordinary object capacity left.
+    first
+        .with_borrow(Fast, |borrow| {
+            assert_eq!(
+                borrow.observe(),
+                Ok(pend::RecordObservation {
+                    holdings: 1,
+                    revoked: false,
+                })
+            );
+            first.release().unwrap();
+            assert_eq!(
+                borrow.observe(),
+                Ok(pend::RecordObservation {
+                    holdings: 0,
+                    revoked: false,
+                })
+            );
+            assert_eq!(
+                root.reclaim(first.pend_id(), Fast),
+                Err(pend::Error::References)
+            );
+        })
+        .unwrap();
     assert_eq!(
         root.reclaim(first.pend_id(), Fast),
         Err(pend::Error::References)

@@ -7,8 +7,9 @@ use crate::metal::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
 use super::{
     Error,
+    branch::Node,
     holding::PositionRef,
-    record::{PendId, PendIdentity, PendLocator},
+    record::{PendId, PendLocator},
 };
 
 /// An exact observation of a position, its generation and its installed
@@ -128,12 +129,7 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
 /// a locator nor a receipt contributes to this account.
 pub(super) enum PendRef {
     Resident(PendLocator),
-    Pooled(
-        crate::metal::memory::allocator::treaty::pool::ProjectedReference<
-            'static,
-            dyn PendIdentity,
-        >,
-    ),
+    Pooled(crate::metal::memory::allocator::treaty::pool::ProjectedReference<'static, Node>),
 }
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
@@ -163,7 +159,7 @@ impl PendRef {
     pub(super) fn locator(&self) -> PendLocator {
         match self {
             Self::Resident(original) => *original,
-            Self::Pooled(original) => original.get().locator(),
+            Self::Pooled(original) => original.get().locator,
         }
     }
 
@@ -201,7 +197,9 @@ impl StorageBorrow {
     }
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
-        let original = self.0.locator();
-        original.storage.observe(original.generation)
+        match &self.0 {
+            PendRef::Resident(original) => original.storage.observe_resident(original.generation),
+            PendRef::Pooled(original) => original.get().observe(),
+        }
     }
 }
