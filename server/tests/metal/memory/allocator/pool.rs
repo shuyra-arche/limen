@@ -1287,7 +1287,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         assert_eq!(
-            pool.detach_managed_held(held, key),
+            pool.detach_managed_held::<()>(held, key, None),
             Err(Error::Source(SourceError::Protection))
         );
         assert_eq!(
@@ -1303,7 +1303,10 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        assert_eq!(pool.detach_managed_held(held, key), Err(Error::References));
+        assert_eq!(
+            pool.detach_managed_held::<()>(held, key, None),
+            Err(Error::References)
+        );
     })
     .unwrap();
     drop(reference);
@@ -1313,7 +1316,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        pool.detach_managed_held(held, key).unwrap();
+        pool.detach_managed_held::<()>(held, key, None).unwrap();
         assert_eq!(
             pool.retain_planned(held, |_| true).err(),
             Some(Error::Stale)
@@ -1368,7 +1371,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan(&mut plan).unwrap();
     pool.plan_key(next.key(), &mut plan, |state| (state, state))
         .unwrap();
-    plan.acquire(Fast, |held| pool.detach_managed_held(held, next.key()))
+    plan.acquire(Fast, |held| pool.detach_managed_held::<()>(held, next.key(), None))
         .unwrap()
         .unwrap();
     let mut plan = work.plan();
@@ -1377,6 +1380,102 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         .acquire(Fast, |held| pool.take_managed_held(held, next.key()))
         .unwrap()
         .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free);
+    pool.shut(group).unwrap();
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    pool.finish_return(group, Fast).unwrap();
+    receipt.unwrap().acknowledge(&pool).unwrap();
+}
+
+#[test]
+fn managed_detachment_accepts_only_the_exact_last_reference() {
+    use crate::metal::memory::allocator::treaty::pool::StablePhase;
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
+    let mut page = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let mut receipt = None;
+    let group =
+        unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    let free = pool.capacity().unwrap().free;
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    pool.plan(&mut plan).unwrap();
+    let ((first, reference), (second, other)) = plan
+        .acquire(Fast, |held| {
+            (
+                pool.occupy_managed_held(held, 7, |value, _| TurnLock::new(value))
+                    .ok()
+                    .unwrap(),
+                pool.occupy_managed_held(held, 13, |value, _| TurnLock::new(value))
+                    .ok()
+                    .unwrap(),
+            )
+        })
+        .unwrap();
+    let key = first.key();
+    let reference = reference.project(|state| state);
+    let other = other.project(|state| state);
+    let extra = reference.try_retain().unwrap();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
+    pool.plan(&mut plan).unwrap();
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    plan.acquire(Fast, |held| {
+        assert_eq!(
+            pool.detach_managed_held(held, key, Some(&other)),
+            Err(Error::Receiver)
+        );
+        assert_eq!(
+            pool.detach_managed_held(held, key, Some(&reference)),
+            Err(Error::References)
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        pool.inspect_managed(key, |_, phase| phase),
+        Ok(StablePhase::Published)
+    );
+    drop(extra);
+
+    let mut plan = work.plan_with_pins(&mut pins);
+    pool.plan(&mut plan).unwrap();
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    plan.acquire(Fast, |held| {
+        pool.detach_managed_held(held, key, Some(&reference)).unwrap();
+        assert_eq!(reference.try_retain().err(), Some(Error::Stale));
+        assert_eq!(
+            pool.take_managed_held(held, key).err(),
+            Some(Error::References)
+        );
+        drop(reference);
+        assert_eq!(
+            pool.take_managed_held(held, key).err(),
+            Some(Error::References)
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        pool.inspect_managed(key, |_, phase| phase),
+        Ok(StablePhase::Detached)
+    );
+    assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
+    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 7);
+
+    let key = second.key();
+    let mut plan = work.plan_with_pins(&mut pins);
+    pool.plan(&mut plan).unwrap();
+    pool.plan_key(key, &mut plan, |state| (state, state))
+        .unwrap();
+    plan.acquire(Fast, |held| {
+        pool.detach_managed_held(held, key, Some(&other)).unwrap();
+        drop(other);
+    })
+    .unwrap();
+    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 13);
     assert_eq!(pool.capacity().unwrap().free, free);
     pool.shut(group).unwrap();
     unsafe { pool.begin_return(group, Fast) }.unwrap();

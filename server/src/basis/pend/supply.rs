@@ -349,7 +349,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
                 origin.check_reclaim(held)?;
             }
             self.records
-                .detach_managed_held(held, key)
+                .detach_managed_held::<()>(held, key, None)
                 .map_err(lookup_error)?;
             if let Some(parent) = parent {
                 parent.finish_reclaim(held, target);

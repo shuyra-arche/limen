@@ -578,10 +578,16 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     /// After the domain has preflighted its exact retirement under this
     /// joint Turn, close lookup without losing the original typed ownership
     /// or publication identity. The original plan pin must still be held.
-    pub(crate) fn detach_managed_held(
+    ///
+    /// An operation settling its last held relationship may present that
+    /// exact counted reference. It must end the relationship in the same
+    /// Turn after successful detachment. Physical return still requires
+    /// both that reference and the plan pin to leave.
+    pub(crate) fn detach_managed_held<U: ?Sized>(
         &self,
         held: &mut TurnAccess<'_>,
         key: StableKey<'_>,
+        retiring: Option<&ProjectedReference<'_, U>>,
     ) -> Result<(), Error>
     where
         T: Send,
@@ -603,16 +609,31 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         if account & POOL_OWNED == 0 || account & LOOKUP_CLOSED != 0 {
             return Err(Error::Receiver);
         }
-        if account & COUNT_MASK != 1 {
-            return Err(Error::References);
-        }
         if account & PLAN_ACTIVE == 0 {
             return Err(SourceError::Protection.into());
         }
-        // No ordinary owner can retain from the sole base. The held pin
-        // cannot leave before this commit, and all new lookups need this
-        // same directory Turn. Retain the publication for typed recovery.
-        references.fetch_or(LOOKUP_CLOSED, Ordering::Release);
+        let count = if let Some(reference) = retiring {
+            if reference.count != NonNull::from(references) {
+                return Err(Error::Receiver);
+            }
+            2
+        } else {
+            1
+        };
+        if account & COUNT_MASK != count {
+            return Err(Error::References);
+        }
+        // Retaining from an existing ordinary reference does not acquire
+        // the directory Turn. Close lookup against the exact account so a
+        // concurrent retain cannot slip between the check and detachment.
+        references
+            .compare_exchange(
+                account,
+                account | LOOKUP_CLOSED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map_err(|_| Error::Busy)?;
         Ok(())
     }
 
