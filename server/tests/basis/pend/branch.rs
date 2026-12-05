@@ -103,7 +103,8 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
 
     let original = place();
     let destination = place();
-    let (first, _) = issue(original).unwrap();
+    let (first, revoker) = issue(original).unwrap();
+    let child_slot = place();
     let mut shares = std::vec::Vec::new();
     // One base owner, one original holding, and the remaining external
     // contributions exhaust the actual stable reference admission limit.
@@ -127,6 +128,11 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
         Err(Error::References)
     ));
 
+    assert!(matches!(
+        change(first, child_slot, |held| child_slot.derive(held, first, 3)),
+        Err(Error::References)
+    ));
+
     let moved = change(first, destination, |held| {
         first.deliver(held, destination, DeliveryMode::Transfer)
     })
@@ -143,6 +149,36 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
             assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 2);
         })
         .unwrap();
+    let source = shares[0];
+    let (child, _) =
+        change(source, child_slot, |held| child_slot.derive(held, source, 3)).unwrap();
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    let sweep = revoker.revoke().unwrap();
+    let mut settled = false;
+    for _ in 0..12 {
+        if sweep.advance(TurnMode::Slow).unwrap() == SweepProgress::Settled {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+    // The indexed edge is gone, but the child still owns the parent's
+    // reference. Neither sweep completion nor child Release returns it.
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    child.release().unwrap();
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    child_slot.reclaim(child.pend_id(), TurnMode::Slow).unwrap();
+    source.with_borrow(TurnMode::Slow, |_| ()).unwrap();
+
     for share in shares {
         share.release().unwrap();
     }

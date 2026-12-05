@@ -34,6 +34,7 @@ use super::{holding::DeliveryMode, record::DirectSlot};
 use super::{
     holding::{HeldPend, HoldingAccess, PreparedPosition},
     record::RecordStorage,
+    reference::PendRef,
 };
 
 /// Maximum number of branch records in an admission chain.
@@ -45,14 +46,34 @@ pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 2;
 const CHILDREN: usize = 4;
 const USES: usize = 4;
 
-#[derive(Clone, Copy)]
+/// A child owns this reference until its original parent relation settles,
+/// even after revocation has detached the parent's discovery edge.
 pub(super) struct Parent {
-    pub(super) branch: PendLocator,
+    reference: PendRef,
     ordinal: u64,
     indexed: bool,
 }
 
 impl Parent {
+    fn locator(&self) -> ParentLocator {
+        ParentLocator {
+            branch: self.reference.locator(),
+            ordinal: self.ordinal,
+            indexed: self.indexed,
+        }
+    }
+}
+
+/// Discovery and revalidation of an exact parent relation. Copying it
+/// never adds a retained child or a storage reference.
+#[derive(Clone, Copy)]
+pub(super) struct ParentLocator {
+    pub(super) branch: PendLocator,
+    ordinal: u64,
+    indexed: bool,
+}
+
+impl ParentLocator {
     pub(super) fn check_reclaim(
         self,
         held: &mut TurnAccess<'_>,
@@ -85,11 +106,17 @@ impl Parent {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum Ancestry {
     Private,
     Origin(super::RootRef),
     Derived(Parent),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum AncestryLocator {
+    Private,
+    Origin(super::RootRef),
+    Derived(ParentLocator),
 }
 
 pub(super) struct Node {
@@ -149,9 +176,17 @@ impl Node {
         self.retained_children == 0 && self.is_settled()
     }
 
-    pub(super) fn retirement_parent(&self) -> Option<Parent> {
-        match self.ancestry {
-            Ancestry::Derived(parent) => Some(parent),
+    pub(super) fn ancestry(&self) -> AncestryLocator {
+        match &self.ancestry {
+            Ancestry::Private => AncestryLocator::Private,
+            Ancestry::Origin(origin) => AncestryLocator::Origin(*origin),
+            Ancestry::Derived(parent) => AncestryLocator::Derived(parent.locator()),
+        }
+    }
+
+    pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
+        match &self.ancestry {
+            Ancestry::Derived(parent) => Some(parent.locator()),
             _ => None,
         }
     }
@@ -283,12 +318,12 @@ impl PendLocator {
                 .storage
                 .ancestry(current.generation, super::record::Probe::Topology)?
             {
-                Ancestry::Derived(parent) if level < self.depth => current = parent.branch,
-                Ancestry::Origin(origin) if level == self.depth => {
+                AncestryLocator::Derived(parent) if level < self.depth => current = parent.branch,
+                AncestryLocator::Origin(origin) if level == self.depth => {
                     origin.plan(plan);
                     return Ok(());
                 }
-                Ancestry::Private if level == self.depth => return Ok(()),
+                AncestryLocator::Private if level == self.depth => return Ok(()),
                 _ => return Err(Error::Receiver),
             }
         }
@@ -347,7 +382,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     let index = parent.get(held)?.children().prepare()?;
     parent.check_edge_supply(held, 1)?;
     let parent_edge = Parent {
-        branch: parent,
+        reference: PendRef::retain(parent, held)?,
         ordinal: index.ordinal,
         indexed: true,
     };

@@ -109,9 +109,9 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
             };
             let root = level + 1 == self.0.depth;
             match current.storage.ancestry(current.generation, probe) {
-                Ok(super::branch::Ancestry::Derived(parent)) if !root => current = parent.branch,
-                Ok(super::branch::Ancestry::Origin(origin)) if root => return origin.usable(),
-                Ok(super::branch::Ancestry::Private) if root => return Ok(true),
+                Ok(super::branch::AncestryLocator::Derived(parent)) if !root => current = parent.branch,
+                Ok(super::branch::AncestryLocator::Origin(origin)) if root => return origin.usable(),
+                Ok(super::branch::AncestryLocator::Private) if root => return Ok(true),
                 Ok(_) => return Err(Error::Protection),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),

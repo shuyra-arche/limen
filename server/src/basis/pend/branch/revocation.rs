@@ -373,7 +373,7 @@ impl Sweep {
                     let super::Ancestry::Derived(original_parent) = &mut record.ancestry else {
                         return Err(Error::Receiver);
                     };
-                    if original_parent.branch != parent
+                    if original_parent.reference.locator() != parent
                         || original_parent.ordinal != edge.ordinal
                         || !original_parent.indexed
                     {

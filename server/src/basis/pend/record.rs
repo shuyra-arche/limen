@@ -15,7 +15,7 @@ use crate::metal::{
 
 use super::{
     Error,
-    branch::{Ancestry, EdgeMaterial, Node, NodeAccess, ResidentEdges},
+    branch::{AncestryLocator, EdgeMaterial, Node, NodeAccess, ResidentEdges},
     holding::{HoldingOwner, HoldingPosition},
     reference::{PendRef, RecordObservation},
 };
@@ -145,7 +145,7 @@ pub(super) trait PendStorage: Any + Sync {
         generation: Generation,
     ) -> Result<NodeAccess<'a>, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
-    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error>;
+    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error>;
     fn references(&self) -> &AtomicUsize;
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
     fn permit_type(&self) -> TypeId;
@@ -181,7 +181,7 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
             .acquire(|slot| Ok(slot.pend(generation)?.node.check_open().is_err()))?
     }
 
-    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<Ancestry, Error> {
+    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error> {
         self.state.acquire(|slot| {
             let ledger = slot.pend(generation)?;
             if let Probe::Grant { require_holding } = probe {
@@ -190,7 +190,7 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
                     return Err(Error::Exhausted);
                 }
             }
-            Ok(ledger.node.ancestry)
+            Ok(ledger.node.ancestry())
         })?
     }
 
@@ -668,7 +668,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
-        if let Ancestry::Origin(origin) = self.ancestry(generation, Probe::Topology)? {
+        if let AncestryLocator::Origin(origin) = self.ancestry(generation, Probe::Topology)? {
             origin.plan(&mut plan);
         }
         if let Some(pool) = self.pool {
@@ -713,17 +713,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let slot = held.access(&self.state).expect("original protected record");
         match &mut slot.ledger {
             Ledger::Resident(record) => *record = None,
-            Ledger::Pooled(record) => {
-                let original = record.take().expect("checked pooled ledger");
-                if let Err((original, error)) = original.release_trivial_held(held) {
-                    let slot = held.access(&self.state).expect("protected pooled ledger");
-                    let Ledger::Pooled(record) = &mut slot.ledger else {
-                        unreachable!("original pooled ledger");
-                    };
-                    *record = Some(original);
-                    return Err(Error::Pool(error));
-                }
-            }
+            Ledger::Pooled(_) => self.return_pooled(held)?,
         }
         if let Some(parent) = parent {
             parent.finish_reclaim(held, target);
@@ -732,6 +722,32 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             origin.release_root(held, target);
         }
         Ok(())
+    }
+
+    // A settled Pend has no remaining edges or external holdings. Its only
+    // possible destructor is the bounded atomic return of its parent
+    // reference. Keep the moved value out of the resident retirement frame.
+    #[inline(never)]
+    fn return_pooled(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let slot = held.access(&self.state).expect("protected pooled ledger");
+        let Ledger::Pooled(record) = &mut slot.ledger else {
+            unreachable!("original pooled ledger");
+        };
+        let original = record.take().expect("checked pooled ledger");
+        match original.take_held(held) {
+            Ok(record) => {
+                drop(record);
+                Ok(())
+            }
+            Err((original, error)) => {
+                let slot = held.access(&self.state).expect("protected pooled ledger");
+                let Ledger::Pooled(record) = &mut slot.ledger else {
+                    unreachable!("original pooled ledger");
+                };
+                *record = Some(original);
+                Err(Error::Pool(error))
+            }
+        }
     }
 }
 
