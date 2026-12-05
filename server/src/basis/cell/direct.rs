@@ -278,13 +278,11 @@ impl ByteRequest {
     pub fn advance(&self, id: AccessId, mode: TurnMode) -> Result<Outcome, Error> {
         let info = self.0.acquire(|s| match &s.request {
             Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
-            Request::Pending(p) if p.access.id() == id => {
-                Ok(Step::Pending(
-                    p.access.slot(),
-                    p.access.registration(),
-                    p.registration,
-                ))
-            }
+            Request::Pending(p) if p.access.id() == id => Ok(Step::Pending(
+                p.access.slot(),
+                p.access.registration(),
+                p.registration,
+            )),
             _ => Err(Error::Scope),
         })??;
         let (slot, physical, registration) = match info {

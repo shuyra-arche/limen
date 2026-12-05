@@ -20,8 +20,7 @@ use crate::{
         cage::{Directory, ObjectSlot, Published},
         cell::{
             AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
-            CellRef, CellReturn, CellSlot, MaintenanceId,
-            construction::InitializedCell,
+            CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
         },
         pend::{HOLDING_TURNS, HoldingAccess, initial::Handle},
     },

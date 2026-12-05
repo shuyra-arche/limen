@@ -269,7 +269,10 @@ impl<const N: usize> Position<N> {
 
     fn registrations(&self) -> [Option<Registration>; N] {
         match self {
-            Self::Accepted(work) => work.accesses.each_ref().map(|access| Some(access.registration())),
+            Self::Accepted(work) => work
+                .accesses
+                .each_ref()
+                .map(|access| Some(access.registration())),
             _ => [None; N],
         }
     }

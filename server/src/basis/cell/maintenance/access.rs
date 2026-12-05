@@ -7,9 +7,8 @@ use limen_treaty::model::ByteRange;
 use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_progress};
 use crate::{
     basis::cell::{
-        AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellPermit, CellRef,
-        Error, Generation, Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess,
-        full_range,
+        AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellPermit, CellRef, Error,
+        Generation, Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess, full_range,
     },
     basis::pend::{HoldingAccess, PreparedUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},

@@ -10,7 +10,7 @@ use crate::metal::{
     identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     memory::{
         access::treaty::ram::{MappedRange, RetainedRange},
-        allocator::treaty::{Allocation, AllocationId, MappedStorage, Retired},
+        allocator::treaty::{Allocation, AllocationId, MappedStorage},
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -255,8 +255,8 @@ pub(crate) use access::Audience;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;
-pub use publication::{CellObject, CellPublicationId, PrivateCell};
 use construction::OrdinaryPublication;
+pub use publication::{CellObject, CellPublicationId, PrivateCell};
 pub mod direct;
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 

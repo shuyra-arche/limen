@@ -93,7 +93,9 @@ impl Flat {
             mode,
             |plan| {
                 control.plan(plan)?;
-                authority.plan(plan).map_err(crate::basis::cell::Error::from)?;
+                authority
+                    .plan(plan)
+                    .map_err(crate::basis::cell::Error::from)?;
                 receiver.plan(plan);
                 Ok(())
             },

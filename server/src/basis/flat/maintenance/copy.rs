@@ -120,7 +120,8 @@ impl Flat {
             read.authority
                 .plan(&mut plan)
                 .map_err(crate::basis::cell::Error::from)?;
-            write.authority
+            write
+                .authority
                 .plan(&mut plan)
                 .map_err(crate::basis::cell::Error::from)?;
             read_control.plan(&mut plan)?;
