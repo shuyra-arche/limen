@@ -321,7 +321,7 @@ impl<P: Copy + Send> HoldingAccess<P> {
         let root = self.0.pend;
         assert!(
             root.storage
-                .origin_held(held, root.generation)
+                .origin_held(held, root.sequence)
                 .expect("just published root")
                 == Some(origin)
         );
@@ -344,7 +344,7 @@ impl PendLocator {
     }
 
     pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<NodeAccess<'a>, Error> {
-        self.storage.branch(held, self.generation)
+        self.storage.branch(held, self.sequence)
     }
 
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -354,7 +354,7 @@ impl PendLocator {
             current.plan(plan)?;
             match current
                 .storage
-                .ancestry(current.generation, super::record::Probe::Topology)?
+                .ancestry(current.sequence, super::record::Probe::Topology)?
             {
                 AncestryLocator::Derived(parent) if level < self.depth => current = parent,
                 AncestryLocator::Origin(origin) if level == self.depth => {
@@ -480,7 +480,7 @@ impl BranchRevoker {
     }
 
     pub fn revoke(&self) -> Result<Sweep, Error> {
-        if self.target.storage.is_shut(self.target.generation)? {
+        if self.target.storage.is_shut(self.target.sequence)? {
             return Ok(Sweep(self.target));
         }
         let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();

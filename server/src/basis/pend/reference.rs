@@ -109,7 +109,7 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
                 require_holding: level == 0,
             };
             let root = level + 1 == self.0.depth;
-            match current.storage.ancestry(current.generation, probe) {
+            match current.storage.ancestry(current.sequence, probe) {
                 Ok(super::branch::AncestryLocator::Derived(parent)) if !root => current = parent,
                 Ok(super::branch::AncestryLocator::Origin(origin)) if root => {
                     return origin.usable();
@@ -198,7 +198,7 @@ impl StorageBorrow {
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
         match &self.0 {
-            PendRef::Resident(original) => original.storage.observe_resident(original.generation),
+            PendRef::Resident(original) => original.storage.observe_resident(original.sequence),
             PendRef::Pooled(original) => original.get().observe(),
         }
     }

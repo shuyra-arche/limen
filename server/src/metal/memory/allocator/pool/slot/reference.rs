@@ -77,6 +77,13 @@ pub struct StableKey<'pool> {
     lifetime: PhantomData<&'pool ()>,
 }
 
+impl StableKey<'_> {
+    /// The non-reusing publication number within this exact Pool.
+    pub(crate) fn publication(self) -> u64 {
+        self.publication.0 as u64
+    }
+}
+
 /// Non-retaining lookup identity in the actual Pool directory. The Pool
 /// borrow keeps the directory alive, not the group mapping or object.
 /// The publication number never repeats within this Pool, even after a
@@ -267,38 +274,57 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
 
     /// Allocate one stable object, install the base owner in its actual
     /// receiver, and publish the locator and first counted reference together.
-    /// All ordinary failures precede allocation. The caller must install the
-    /// returned reference in the same joint commit if it backs a durable
-    /// relationship, and must preflight every other participant first.
-    pub fn occupy_stable_held<'pool, R>(
+    /// All ordinary failures precede initialization and return the original
+    /// input. The constructor receives the exact new key, after consuming its
+    /// publication number but before reserving the slot. It must perform only
+    /// local, infallible construction, without acquiring Turns or publishing
+    /// the key. The caller must preflight every other participant and install
+    /// the returned reference in the same commit for a durable relationship.
+    pub fn occupy_stable_held<'pool, R, I>(
         &'pool self,
         held: &mut TurnAccess<'_>,
         receiver: &TurnLock<R>,
         select: impl FnOnce(&mut R) -> &mut Option<StableOwner<'pool, 'storage, T>>,
-        mut value: Stable<T>,
-    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (Stable<T>, Error)> {
+        input: I,
+        initialize: impl FnOnce(I, StableKey<'pool>) -> Stable<T>,
+    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (I, Error)> {
         let Some((directory, receiver)) = held.access_pair(&self.state, receiver) else {
-            return Err((value, SourceError::Protection.into()));
+            return Err((input, SourceError::Protection.into()));
         };
         let position = select(receiver);
         if position.is_some() {
-            return Err((value, Error::Receiver));
+            return Err((input, Error::Receiver));
         }
         if let Err(error) = directory
             .check_slots(1)
             .and_then(|()| directory.next_publication.check(1))
         {
-            return Err((value, error));
+            return Err((input, error));
         }
-        let mut reservation = None;
-        if let Err(error) = self.reserve_to(directory, &mut reservation) {
-            return Err((value, error));
-        }
-        // Nothing can consume the checked publication while this Turn holds.
+        // The protected free-chain head is the exact next slot. Consume the
+        // publication before calling the constructor so even an abandoned
+        // construction cannot expose a key that a later object will reuse.
+        let group = directory
+            .partial
+            .or(directory.empty)
+            .expect("checked free slot");
+        let slot = directory.group(group).head.expect("checked free slot");
         let publication = directory
             .next_publication
             .take()
             .expect("checked publication");
+        let locator = StableLocator {
+            pool: self,
+            group: group.0,
+            slot,
+            publication,
+        };
+        let mut value = initialize(input, locator.key());
+        // Construction has no access to either held participant. The
+        // preflighted free slot is still available and no failure remains.
+        let mut reservation = None;
+        self.reserve_to(directory, &mut reservation)
+            .expect("checked free slot");
         // The base and the first reference are established together before
         // lookup can begin. No fallible retain is needed after allocation.
         *value.references.get_mut() += 1;
@@ -312,12 +338,8 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             stable,
             lifetime: PhantomData,
         };
-        let locator = StableLocator {
-            pool: self,
-            group: owner.0.position.group.0,
-            slot: owner.0.position.index,
-            publication,
-        };
+        debug_assert_eq!(owner.0.position.group.0, locator.group);
+        debug_assert_eq!(owner.0.position.index, locator.slot);
         owner.0.state().set(State::Published(publication));
         *position = Some(owner);
         Ok((locator, reference))

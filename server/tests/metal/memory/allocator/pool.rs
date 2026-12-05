@@ -626,6 +626,7 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
     }
 
     let receivers = TurnLock::new([const { None }; 2]);
+    let initialized_key = Cell::new(None);
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     plan.insert(&receivers).unwrap();
@@ -635,11 +636,13 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             Err(Error::Source(SourceError::Protection))
         );
         let (value, error) = pool
-            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(7))
+            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 7, |_, _| {
+                panic!("rejected construction must not run")
+            })
             .err()
             .unwrap();
         assert_eq!(
-            (value.into_inner(), error),
+            (value, error),
             (7, Error::Source(SourceError::Protection))
         );
     })
@@ -655,24 +658,32 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             assert!(held.access(&receivers).unwrap().iter().all(Option::is_none));
             pool.check_publications_held(held, 1).unwrap();
             let first = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(11))
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 11, |value, key| {
+                    initialized_key.set(Some(key));
+                    Stable::new(value)
+                })
                 .unwrap();
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], Stable::new(13))
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 13, |_, _| {
+                    panic!("occupied receiver must not construct")
+                })
                 .err()
                 .unwrap();
-            assert_eq!((value.into_inner(), error), (13, Error::Receiver));
+            assert_eq!((value, error), (13, Error::Receiver));
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], Stable::new(17))
+                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], 17, |_, _| {
+                    panic!("exhausted pool must not construct")
+                })
                 .err()
                 .unwrap();
-            assert_eq!((value.into_inner(), error), (17, Error::Full));
+            assert_eq!((value, error), (17, Error::Full));
             assert!(held.access(&receivers).unwrap()[1].is_none());
             first
         })
         .unwrap();
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert_eq!(*first.get(), 11);
+    assert_eq!(initialized_key.get(), Some(original.key()));
     let detached = receivers
         .acquire(|slots| slots[0].take().unwrap().detach())
         .unwrap();
@@ -931,10 +942,14 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
     let (left_key, right_key) = plan
         .acquire(Fast, |held| {
             let (left_locator, left_ref) = left
-                .occupy_stable_held(held, &left_owner, |slot| slot, Stable::new(7))
+                .occupy_stable_held(held, &left_owner, |slot| slot, 7, |value, _| {
+                    Stable::new(value)
+                })
                 .unwrap();
             let (right_locator, right_ref) = right
-                .occupy_stable_held(held, &right_owner, |slot| slot, Stable::new(11))
+                .occupy_stable_held(held, &right_owner, |slot| slot, 11, |value, _| {
+                    Stable::new(value)
+                })
                 .unwrap();
             assert_eq!(*left_ref.get(), 7);
             assert_eq!(*right_ref.get(), 11);
@@ -999,7 +1014,8 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
                 held,
                 &owner,
                 |slot| slot,
-                Stable::with_turn(TurnLock::new(7)),
+                7,
+                |value, _| Stable::with_turn(TurnLock::new(value)),
             )
             .ok()
             .unwrap()
@@ -1098,10 +1114,13 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
                 held,
                 &owner,
                 |slot| slot,
-                Stable::new(Record {
-                    state: TurnLock::new(7),
-                    authority: 11,
-                }),
+                (),
+                |(), _| {
+                    Stable::new(Record {
+                        state: TurnLock::new(7),
+                        authority: 11,
+                    })
+                },
             )
             .ok()
             .unwrap()
@@ -1843,6 +1862,17 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     let (second, _) = cage.derive_bind(first, child, Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, 0);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity - 1);
+    // Both branches use the same actual identity scope, but their
+    // publication numbers differ and neither supplier owns the other.
+    assert_ne!(first.pend_id(), second.pend_id());
+    assert_eq!(
+        root.reclaim(second.pend_id(), Fast),
+        Err(pend::Error::Receiver)
+    );
+    assert_eq!(
+        child.reclaim(first.pend_id(), Fast),
+        Err(pend::Error::Receiver)
+    );
 
     // A counted common view can observe the actual Node even when the
     // original Pool has no ordinary object capacity left.
