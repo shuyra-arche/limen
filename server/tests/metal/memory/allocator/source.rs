@@ -530,6 +530,22 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
                     Fast,
                 )
                 .unwrap();
+            let mut duplicate_spending = None;
+            let mut duplicate_closing = None;
+            assert_eq!(
+                space.publish_initial(
+                    &allowance,
+                    ByteLength::new(PAGE),
+                    Alignment::new(PAGE).unwrap(),
+                    InitialPend {
+                        spending: &mut duplicate_spending,
+                        closing: &mut duplicate_closing,
+                    },
+                    Fast,
+                ),
+                Err(PendError::Installed)
+            );
+            assert!(duplicate_spending.is_none() && duplicate_closing.is_none());
             assert_eq!(
                 other.publish_initial(
                     &allowance,
