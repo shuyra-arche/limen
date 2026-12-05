@@ -85,7 +85,13 @@ fn order_request() {
     if let Some(closing) = closing {
         closing
             .flat
-            .release(closing.held, &CELL_RETURN, closing.release, closing.ticket, Fast)
+            .release(
+                closing.held,
+                &CELL_RETURN,
+                closing.release,
+                closing.ticket,
+                Fast,
+            )
             .unwrap();
         let receipt = closing.ticket.receipt().unwrap().unwrap();
         assert_eq!(
@@ -130,7 +136,7 @@ fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> Closing
             Fast,
         )
         .unwrap();
-    let flat = &*unsafe { (&mut *(&raw mut FLAT)).write(flat) };
+    let flat: &'static Flat = unsafe { (&mut *(&raw mut FLAT)).write(flat) };
     let (hold, _) = issuer
         .issue(flat, &HOLD, window, FlatRight::Hold, Fast)
         .unwrap();
@@ -149,13 +155,20 @@ fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> Closing
             Fast,
         )
         .unwrap();
-    let held = flat.hold_shared(at, object, cell, hold, ticket, Fast).unwrap();
+    let held = flat
+        .hold_shared(at, object, cell, hold, ticket, Fast)
+        .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
     hold.release().unwrap();
     HOLD.reclaim(hold.pend_id(), Fast).unwrap();
-    ClosingFlat { home, flat, held, release }
+    ClosingFlat {
+        home,
+        flat,
+        held,
+        release,
+    }
 }
 
 impl ClosingFlat {
@@ -172,13 +185,16 @@ impl ClosingFlat {
             .unwrap();
         CLOSE_BEFORE_ENABLE
             .acquire(|slot| {
-                assert!(slot.replace(CloseBeforeEnable {
-                    flat: self.flat,
-                    held: self.held,
-                    cell,
-                    release: self.release,
-                    ticket,
-                }).is_none());
+                assert!(
+                    slot.replace(CloseBeforeEnable {
+                        flat: self.flat,
+                        held: self.held,
+                        cell,
+                        release: self.release,
+                        ticket,
+                    })
+                    .is_none()
+                );
             })
             .unwrap();
     }
@@ -189,7 +205,9 @@ impl ClosingFlat {
         self.release.release().unwrap();
         RELEASE.reclaim(self.release.pend_id(), Fast).unwrap();
         self.home.begin_close().unwrap();
-        assert!((0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        assert!(
+            (0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired)
+        );
         let returned = FLAT_OBJECT.returned().unwrap().unwrap();
         let (original, delete) = returned.take().unwrap().into_parts();
         assert_eq!(original.id(), self.flat.id());
@@ -331,7 +349,12 @@ fn cpu_word(
             .range(ByteLength::new(1))
             .unwrap();
         let access = INPUT
-            .prepare(physical, at, AccessRequest::for_direct_bytes(&CPU, rights), Fast)
+            .prepare(
+                physical,
+                at,
+                AccessRequest::for_direct_bytes(&CPU, rights),
+                Fast,
+            )
             .unwrap();
         CPU.submit_prepared(&INPUT, access, permit, operation, Fast)
             .unwrap();
@@ -424,7 +447,12 @@ pub(super) fn check(boot: &Boot<'_>) {
         )
         .unwrap();
     let (dma_physical, _) = object
-        .issue_access(&DMA_PHYSICAL, extent, owner.access_request(Rights::READ_WRITE), Fast)
+        .issue_access(
+            &DMA_PHYSICAL,
+            extent,
+            owner.access_request(Rights::READ_WRITE),
+            Fast,
+        )
         .unwrap();
     let (permit, revoke) = admin.issue(&CONTROL, Fast).unwrap();
     let prepare = |byte, rights| {
@@ -518,7 +546,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     cpu.release().unwrap();
     CPU.shut().unwrap();
     cpu_physical.release().unwrap();
-    CPU_PHYSICAL.reclaim(cpu_physical.pend_id(), Fast).unwrap();
+    CPU_PHYSICAL
+        .reclaim(cpu_physical.pend_id(), Fast)
+        .unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
@@ -588,7 +618,9 @@ pub(super) fn check(boot: &Boot<'_>) {
         AccessDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
-    DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).unwrap();
+    DMA_PHYSICAL
+        .reclaim(dma_physical.pend_id(), Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();

@@ -2,22 +2,22 @@
 #[path = "../../../../../../basis/nest/retirement_owner.rs"]
 mod retirement_owner;
 use super::*;
-use limen_server::basis::cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published};
 use limen_server::basis::nest::{ContextClose, ContextPublication, ProjectionStorage};
 use limen_server::basis::{
+    cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
     cell::{
         AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
         CellReturn, Rights,
     },
-    pend::HoldingAccess,
     nest::{Placement, ProjectionId, ProjectionProgress},
+    pend::HoldingAccess,
 };
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::metal::sync::treaty::TurnLock;
+use limen_treaty::model::{ByteOffset, ByteRange};
 
 #[path = "../../../../../../basis/ordinary_ram/mod.rs"]
 mod ordinary_ram;
-use limen_treaty::model::{ByteOffset, ByteRange};
 
 const ADDRESS: u64 = ALIAS + PAGE;
 const MAJOR_WORD: u64 = 0xabc0_0171;
@@ -54,6 +54,7 @@ impl Data {
         }
     }
 
+    #[inline(never)]
     fn publish<const N: usize>(
         &'static self,
         tree: &Tree<'_>,
@@ -78,7 +79,13 @@ impl Data {
                 None,
             )
         };
-        PublishedData { home, object, cell, allocation, physical }
+        PublishedData {
+            home,
+            object,
+            cell,
+            allocation,
+            physical,
+        }
     }
 
     fn grant(
@@ -87,16 +94,19 @@ impl Data {
         data: &PublishedData,
     ) -> HoldingAccess<CellPermit> {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-        data.object.issue_access(
-            &self.physical,
-            bytes,
-            AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            Fast,
-        ).unwrap().0
+        data.object
+            .issue_access(
+                &self.physical,
+                bytes,
+                AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
+                Fast,
+            )
+            .unwrap()
+            .0
     }
 
     fn map(
@@ -468,9 +478,7 @@ pub(super) fn map_peer(test: Peer) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
     assert_ne!(owner.id(), test.major.mapping().nest());
     let authority = PEER.grant(owner, &test.data);
-    let ids = [0, 1, 2].map(|i| {
-        PEER.map(owner, test.data.cell, authority, ADDRESS + i * PAGE)
-    });
+    let ids = [0, 1, 2].map(|i| PEER.map(owner, test.data.cell, authority, ADDRESS + i * PAGE));
     for (i, id) in ids.iter().enumerate() {
         let at = InternalAddress::new(ADDRESS + i as u64 * PAGE);
         assert_eq!(
