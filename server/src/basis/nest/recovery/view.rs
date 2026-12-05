@@ -5,7 +5,7 @@ use super::super::{
     recovery::RecoveryExtent,
 };
 use super::super::{MappingId, Placement};
-use crate::basis::pend::MAX_DEPTH;
+use crate::basis::{nest::projection::PROJECTION_TURNS, pend::CHAIN_TURNS};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
 impl Nest {
@@ -25,7 +25,12 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ 6 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
+            .with_recovery_ready::<{ PROJECTION_TURNS + 1 + CHAIN_TURNS }, _>(
+                attempt,
+                mode,
+                |_| (),
+                |_| (),
+            )?
             .is_some())
     }
 

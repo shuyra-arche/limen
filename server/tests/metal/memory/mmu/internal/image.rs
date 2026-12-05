@@ -1,6 +1,15 @@
 //! Execute a fixed position-independent native function from an ordinary image Cell.
 use super::*;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::{
+    basis::{
+        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
+        cell::{CellObject, CellPermit},
+    },
+    cross::mapping::internal::Custody,
+};
+
+#[path = "../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
 
 #[cfg(target_arch = "riscv64")]
 #[path = "../riscv64/internal/image_fault.rs"]
@@ -58,7 +67,10 @@ unsafe extern "C" {
 pub(crate) struct Image {
     spend: InitialSpend,
     allocation: AllocationConstruction,
-    source: CellOrigin,
+    home: CageStorage,
+    object: ObjectSlot<CellObject>,
+    returning: CellReturn,
+    grant: DirectSlot<CellPermit>,
     access: AccessPreparation,
 }
 
@@ -67,9 +79,42 @@ impl Image {
         Self {
             spend: InitialSpend::for_executable_cells(),
             allocation: AllocationConstruction::new(),
-            source: CellOrigin::new(),
+            home: CageStorage::new(),
+            object: ObjectSlot::new(),
+            returning: CellReturn::new(),
+            grant: DirectSlot::new(),
             access: AccessPreparation::new(),
         }
+    }
+
+    #[inline(never)]
+    unsafe fn publish(
+        &'static self,
+        allowance: &Allowance,
+        physical: PhysicalRange,
+        mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+        slot: &'static CellSlot,
+        image: &[u8],
+    ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
+        let (material, spending, closing) = unsafe {
+            allocation::allocate(allowance, physical, mapped, &self.spend, &self.allocation)
+        };
+        let allocation = material.id();
+        let (material, error) = slot.create_private(spending, material, Fast).err().unwrap();
+        assert_eq!(error, cell::Error::Scope);
+        let private = slot
+            .create_private_image(spending, material, image, Fast)
+            .ok()
+            .unwrap();
+        let cell = private.id();
+        closing.revoke().unwrap();
+        spending.release().unwrap();
+        let home = self.home.create().unwrap();
+        let object = private
+            .publish_in(home.directory(), &self.object, &self.returning, Fast)
+            .ok()
+            .unwrap();
+        (home, object, cell, allocation)
     }
 }
 
@@ -89,30 +134,23 @@ pub(crate) unsafe fn check(
     let length = (&raw const limen_rx_witness_end).addr() - start.addr();
     let image = unsafe { core::slice::from_raw_parts(start, length) };
     let balance = allowance.balance().unwrap();
-    let (cell, allocation) = unsafe {
-        publish_initialized(
-            allowance,
-            physical,
-            mapped,
-            slot,
-            &fixture.spend,
-            &fixture.allocation,
-            &fixture.source,
-            Some(image),
-        )
-    };
+    let (home, object, cell, allocation) =
+        unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let grant = |rights| {
-        fixture.source.prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(owner.context(), owner.qualification().id(), rights),
-            &fixture.access,
-            Fast,
-        )
+    let request = |rights| {
+        cell::AccessRequest::for_admitted(owner.context(), owner.qualification().id(), rights)
     };
-    assert_eq!(grant(Rights::READ_WRITE), Err(cell::Error::Scope));
-    let access = grant(Rights::READ_EXECUTE).unwrap();
+    assert_eq!(
+        object
+            .issue_access(&fixture.grant, bytes, request(Rights::READ_WRITE), Fast)
+            .err(),
+        Some(cell::Error::Scope)
+    );
+    let request = request(Rights::READ_EXECUTE);
+    let (grant, _) = object
+        .issue_access(&fixture.grant, bytes, request, Fast)
+        .unwrap();
+    let access = fixture.access.prepare(grant, bytes, request, Fast).unwrap();
     let id = unsafe {
         owner.map(
             nest::Placement::Standalone,
@@ -158,20 +196,7 @@ pub(crate) unsafe fn check(
             .begin_protect(id, second, Rights::READ_EXECUTE, None, Fast)
             .is_err()
     );
-    let replacement = fixture
-        .source
-        .prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_EXECUTE,
-            ),
-            &fixture.access,
-            Fast,
-        )
-        .unwrap();
+    let replacement = fixture.access.prepare(grant, bytes, request, Fast).unwrap();
     owner
         .begin_protect(
             id,
@@ -197,10 +222,15 @@ pub(crate) unsafe fn check(
     unsafe {
         uefi_fetch::expect_fetch_fault(address, false);
     }
-    fixture.source.shut(cell, Fast).unwrap();
-    fixture.source.release_grant(cell).unwrap();
+    grant.release().unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = fixture.object.returned().unwrap().unwrap();
+    returned.take().unwrap().release(Fast).ok().unwrap();
+    fixture.grant.reclaim(grant.pend_id(), Fast).unwrap();
+    returned.retire(Fast).unwrap();
     let mut retired = None;
-    unsafe { fixture.source.retire(cell, &mut retired, Fast) }.unwrap();
+    unsafe { fixture.returning.retire(cell, &mut retired, Fast) }.unwrap();
     let mut receipt = None;
     unsafe { retired.unwrap().begin_return(&mut receipt) }
         .ok()
@@ -209,6 +239,8 @@ pub(crate) unsafe fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n",
     );

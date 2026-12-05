@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::DirectSlot,
@@ -283,8 +284,10 @@ fn stop_pure(runtime: &'static Resident) {
     let other = LocalSign::new(clock);
     for already_left in [false, true] {
         let unit = unsafe { execution::create_stoppable(units, parked) }.unwrap();
-        let (grant, role) = units
-            .issue_permit(unit, UnitRights::STOP, &STOP, Slow)
+        static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+        let (_home, unit_object) = UNIT_HOME[usize::from(already_left)].publish(units, unit);
+        let (grant, role) = unit_object
+            .issue_permit(units, UnitRights::STOP, &STOP, Slow)
             .unwrap();
         execution::submit(units, room, unit).unwrap();
         let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
@@ -313,8 +316,8 @@ fn stop_pure(runtime: &'static Resident) {
             execution::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         execution::finish_end(units, room, unit).unwrap();
-        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         grant.release().unwrap();
-        STOP.reclaim(role.branch_id(), Slow).unwrap();
+        STOP.reclaim(role.pend_id(), Slow).unwrap();
     }
 }

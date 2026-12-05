@@ -1,18 +1,17 @@
-//! Join the original initialized RAM, Cell slot and first holding at publication.
+//! Initialize original RAM and install its exact physical Cell instance.
 
 use core::marker::PhantomData;
 
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, Allocation, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellRef, CellSlot,
-    Construction, Error, Generation, Handle, LeafAuthorization, MappedStorage, OrdinaryMaterial,
-    OrdinaryRecord, RetainedRange, Rights, Role, SlotBody, State, TurnAccess, TurnMode, TurnPlan,
-    TurnWorkspace, full_range,
+    Admission, Allocation, Cell, CellId, CellPermit, CellRef, CellSlot, Error, Generation, Handle,
+    MappedStorage, OrdinaryMaterial, OrdinaryRecord, RetainedRange, Rights, SlotBody, State,
+    TurnAccess, full_range,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
-use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
+use super::maintenance::Maintenance;
 
 /// Candidate identity in the original, still protected ordinary slot.
 /// Preflight consumes neither an instance generation nor physical material.
@@ -23,6 +22,29 @@ pub(super) struct OrdinaryPublication<'held> {
 }
 
 impl CellSlot {
+    /// Publish the initialized immutable material directly to its private
+    /// Flat. The caller preflights the Flat, Holding and return position
+    /// in this same Turn; no first physical holding is installed here.
+    pub(in crate::basis) fn publish_snapshot(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        issuer: Handle,
+        initialized: &mut Option<InitializedCell>,
+    ) -> Result<(Cell, CellPermit), Error> {
+        initialized
+            .as_ref()
+            .expect("unpublished snapshot")
+            .check_spending(issuer, held)?;
+        let publication = self.preflight_ordinary(held)?;
+        Ok(initialized.take().expect("preflighted snapshot").install(
+            self,
+            held,
+            publication,
+            None,
+            Rights::READ,
+        ))
+    }
+
     /// The fixed slot category is checked separately by the original publisher.
     pub(super) fn publication_id(&self, state: &State) -> Result<CellId, Error> {
         if state.is_live() {
@@ -88,7 +110,7 @@ impl CellSlot {
             last_maintenance: maintenance.map(|_| Generation::FIRST),
         });
         state.generation = Some(id.generation);
-        Cell(reference)
+        Cell::new(reference)
     }
 }
 
@@ -113,249 +135,65 @@ impl InitializedCell {
         Ok(Self(material, InitialAccess::ReadWrite))
     }
 
-    pub(in crate::basis) fn physical(&self) -> PhysicalRange {
-        self.0.physical()
-    }
-
-    /// Hand back complete, unpublished material after failed admission.
-    pub(in crate::basis) fn into_material(self) -> MappedStorage<'static> {
-        self.0
-    }
-}
-
-/// Checked original material, receiving position and fresh exact CellId,
-/// all protected by the same joint Turn until publication.
-pub(in crate::basis) struct PreparedInitialCell<'held> {
-    construction: &'static CellOrigin,
-    slot: &'static CellSlot,
-    publication: OrdinaryPublication<'held>,
-    allocation: AllocationId,
-    physical: PhysicalRange,
-    turn: PhantomData<&'held mut ()>,
-}
-
-impl CellOrigin {
-    /// Publish the original cleared RAM and an independent first Read/Write
-    /// holding. Failure returns the same original unpublished material.
-    pub fn publish(
-        &'static self,
-        slot: &'static CellSlot,
-        issuer: Handle,
-        material: MappedStorage<'static>,
-        mode: TurnMode,
-    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
-        self.publish_initialized(slot, issuer, InitializedCell::cleared(material), mode)
-    }
-
-    /// Publish an initialized ordinary image with an original Read/Execute
-    /// holding. Remaining bytes are zero. The issuing spending position must
-    /// also have the executable ceiling for this exact allocation.
-    pub fn publish_image(
-        &'static self,
-        slot: &'static CellSlot,
-        issuer: Handle,
+    pub(super) fn image(
         mut material: MappedStorage<'static>,
         image: &[u8],
-        mode: TurnMode,
-    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
+    ) -> Result<Self, (MappedStorage<'static>, Error)> {
         if material.initialize_image(image).is_err() {
             return Err((material, Error::Scope));
         }
-        self.publish_initialized(
-            slot,
-            issuer,
-            InitializedCell(material, InitialAccess::ReadExecute),
-            mode,
-        )
+        Ok(Self(material, InitialAccess::ReadExecute))
     }
 
-    fn publish_initialized(
-        &'static self,
-        slot: &'static CellSlot,
-        issuer: Handle,
-        input: InitializedCell,
-        mode: TurnMode,
-    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
-        let mut initialized = Some(input);
-        let mut workspace = TurnWorkspace::<4>::new();
-        let mut plan = workspace.plan();
-        if let Err(error) = self.plan_initial_cell(&mut plan, slot, issuer) {
-            return Err((
-                initialized.expect("unpublished material").into_material(),
-                error,
-            ));
-        }
-        let publication = plan.acquire(mode, |held| {
-            let ready = self.preflight_initial_cell(
-                held,
-                slot,
-                issuer,
-                initialized.as_ref().expect("unpublished material"),
-            )?;
-            Ok(ready.publish_open(held, initialized.take().expect("unpublished material")))
-        });
-        publication
-            .map_err(Error::from)
-            .and_then(core::convert::identity)
-            .map_err(|error| {
-                (
-                    initialized.expect("unpublished material").into_material(),
-                    error,
-                )
-            })
-    }
-
-    /// Plan the original issuing root, actual Allowance and both Cell
-    /// owners. The caller may join the real receiving Flat to this Turn.
-    pub(in crate::basis) fn plan_initial_cell(
-        &'static self,
-        plan: &mut TurnPlan<'_, '_>,
-        slot: &'static CellSlot,
-        issuer: Handle,
-    ) -> Result<(), Error> {
-        issuer.plan_initial_access(plan)?;
-        slot.plan(plan);
-        plan.insert(&self.0).expect("original construction");
-        Ok(())
-    }
-
-    /// Check the live original spending holding and its actual RAM limit,
-    /// the exact initialized allocation, and both prepaid receiving positions.
-    /// Nothing moves or becomes accessible in this check.
-    pub(in crate::basis) fn preflight_initial_cell<'held>(
-        &'static self,
-        held: &mut TurnAccess<'held>,
-        slot: &'static CellSlot,
-        issuer: Handle,
-        initialized: &InitializedCell,
-    ) -> Result<PreparedInitialCell<'held>, Error> {
-        if issuer.initial_access(held, &initialized.0, RamPurpose::Cell)? != initialized.1 {
-            return Err(Error::Scope);
-        }
-        if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
-            return Err(Error::Occupied);
-        }
-        let publication = slot.preflight_ordinary(held)?;
-        Ok(PreparedInitialCell {
-            construction: self,
-            slot,
-            publication,
-            allocation: initialized.0.id(),
-            physical: initialized.physical(),
-            turn: PhantomData,
-        })
-    }
-}
-
-impl<'held> PreparedInitialCell<'held> {
-    /// Exact planned identity, available to the actual receiving owner for
-    /// joint request admission without exposing an uncommitted Cell.
-    pub(in crate::basis) fn id(&self) -> CellId {
-        self.publication.id
-    }
-
-    fn publish_material(
-        &self,
-        held: &mut TurnAccess<'held>,
-        initialized: InitializedCell,
-        maintenance: Option<Maintenance>,
-        rights: Rights,
-    ) -> (Cell, CellPermit) {
-        let (allocation, mapping) = initialized.into_material().into_parts();
-        let cell = self.slot.install_ordinary(
-            held,
-            self.publication,
-            allocation,
-            mapping.into_retained(),
-            maintenance,
-        );
-        let permit = CellPermit {
-            cell: cell.id(),
-            role: Role::Ordinary,
-            range: full_range(cell.physical()),
-            rights,
-        };
-        (cell, permit)
-    }
-
-    fn initial_rights(initialized: &InitializedCell) -> Rights {
-        match initialized.1 {
+    pub(super) fn rights(&self) -> Rights {
+        match self.1 {
             InitialAccess::ReadWrite => Rights::READ_WRITE,
             InitialAccess::ReadExecute => Rights::READ_EXECUTE,
         }
     }
 
-    fn assert_material(&self, initialized: &InitializedCell) {
-        assert_eq!(initialized.0.id(), self.allocation);
-        assert_eq!(initialized.physical(), self.physical);
+    pub(in crate::basis) fn physical(&self) -> PhysicalRange {
+        self.0.physical()
     }
 
-    fn publish_open(self, held: &mut TurnAccess<'held>, initialized: InitializedCell) -> CellId {
-        self.assert_material(&initialized);
-        let rights = Self::initial_rights(&initialized);
-        let (cell, permit) = self.publish_material(held, initialized, None, rights);
-        let original = cell.0;
-        self.publish_construction(
-            held,
-            Construction {
-                cell: original,
-                disposition: Some(cell),
-                holding: LeafAuthorization::held(permit),
-            },
-        );
-        original.id()
+    pub(super) fn check_spending(
+        &self,
+        issuer: Handle,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        if issuer.initial_access(held, &self.0, RamPurpose::Cell)? != self.1 {
+            return Err(Error::Scope);
+        }
+        Ok(())
     }
 
-    pub(in crate::basis) fn publish_snapshot(
+    pub(super) fn install<'held>(
         self,
+        slot: &'static CellSlot,
         held: &mut TurnAccess<'held>,
-        initialized: InitializedCell,
+        publication: OrdinaryPublication<'held>,
+        maintenance: Option<Maintenance>,
+        rights: Rights,
     ) -> (Cell, CellPermit) {
-        self.assert_material(&initialized);
-        let (cell, permit) = self.publish_material(held, initialized, None, Rights::READ);
-        self.publish_construction(
+        let (allocation, mapping) = self.into_material().into_parts();
+        let cell = slot.install_ordinary(
             held,
-            Construction {
-                cell: cell.0,
-                disposition: None,
-                holding: LeafAuthorization::held(permit),
-            },
+            publication,
+            allocation,
+            mapping.into_retained(),
+            maintenance,
         );
+        let permit = CellPermit {
+            cell: cell.reference(),
+            range: full_range(cell.physical()),
+            rights,
+            audience: None,
+        };
         (cell, permit)
     }
 
-    /// Publish the physical half of the exact Recoverable Candidate commit.
-    /// The owning Flat must already have checked its candidate placement and
-    /// independent withdrawal, and must take this disposition in this Turn.
-    /// The first direct byte holding is recorded but ordinary Cell admission
-    /// starts closed at the initial synchronized maintenance boundary.
-    pub(in crate::basis) fn publish_candidate(
-        self,
-        held: &mut TurnAccess<'held>,
-        initialized: InitializedCell,
-        control: ControlRef,
-    ) -> (Cell, MaintenanceId) {
-        self.assert_material(&initialized);
-        let maintenance = Maintenance::initial(self.id(), control);
-        let id = maintenance.id;
-        let rights = Self::initial_rights(&initialized);
-        let (cell, permit) = self.publish_material(held, initialized, Some(maintenance), rights);
-        self.publish_construction(
-            held,
-            Construction {
-                cell: cell.0,
-                disposition: None,
-                holding: LeafAuthorization::held(permit),
-            },
-        );
-        (cell, id)
-    }
-
-    fn publish_construction(&self, held: &mut TurnAccess<'held>, value: Construction) {
-        let position = held
-            .access(&self.construction.0)
-            .expect("preflighted construction");
-        assert!(position.is_none());
-        *position = Some(value);
+    /// Hand back complete, unpublished material after failed admission.
+    pub(in crate::basis) fn into_material(self) -> MappedStorage<'static> {
+        self.0
     }
 }

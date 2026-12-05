@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -24,6 +25,12 @@ use super::LocalSign;
 
 static SET: WaitSet<1, 4> = WaitSet::new();
 static TICK: Tick<1> = Tick::new();
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
@@ -142,14 +149,21 @@ pub(super) fn check<T>(
             queued_bytes: 1,
         })
         .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let id = owner.id();
     let (grant, _) = owner
         .issue(Rights::PULL.union(Rights::DELETE), &ROOT, Slow)
         .unwrap();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
-    let (inspect, revoke) = units
-        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Slow)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let (inspect, revoke) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Slow)
         .unwrap();
     let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     INPUT
@@ -196,14 +210,14 @@ pub(super) fn check<T>(
     execution::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(
-        INSPECT.reclaim(inspect.branch_id(), Slow),
+        INSPECT.reclaim(inspect.pend_id(), Slow),
         Err(pend::Error::References)
     );
     assert_eq!(service(timer), DeadlineProgress::Recheck);
-    INSPECT.reclaim(inspect.branch_id(), Slow).unwrap();
+    INSPECT.reclaim(inspect.pend_id(), Slow).unwrap();
     watch.release().unwrap();
     execution::finish_end(units, room, subject).unwrap();
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     vacate(original);

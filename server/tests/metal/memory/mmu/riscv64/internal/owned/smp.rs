@@ -55,9 +55,10 @@ use super::{
 type CagePool = Pool<'static, Segment>;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-// Reserved Project may join four Nest/Cell Turns, a five-Turn Context holding
-// and four Turns on the independently revocable reservation ancestry.
-static MINOR_LOCAL: LocalStorage<17> = LocalStorage::new(Supply::new());
+// The native scenarios already fund 17 nodes for reserved Project and
+// recovery admission. Shared fault Wake/Resume additionally plan the actual
+// physical DirectSlot and its original CellObject Root (two distinct locks).
+static MINOR_LOCAL: LocalStorage<{ 17 + 2 }> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -864,10 +865,10 @@ pub(super) fn check_unit_commit(
     }
     for (slot, holding) in PATH.iter().zip(chain).rev() {
         holding.release().unwrap();
-        slot.reclaim(holding.branch_id(), Fast).unwrap();
+        slot.reclaim(holding.pend_id(), Fast).unwrap();
     }
     root.release().unwrap();
-    ROOT.reclaim(root.branch_id(), Fast).unwrap();
+    ROOT.reclaim(root.pend_id(), Fast).unwrap();
     source.begin_close().unwrap();
     target.begin_close().unwrap();
     retire(&SOURCE, 8);

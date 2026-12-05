@@ -2,6 +2,8 @@
 
 mod observation;
 mod payload;
+mod publication;
+pub use publication::PublishedQueue;
 mod queue;
 mod receive;
 
@@ -61,6 +63,7 @@ impl Permit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Acquisition(TurnAcquireError),
+    Cage(crate::basis::cage::Error),
     Cell(crate::basis::cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
@@ -71,6 +74,12 @@ pub enum Error {
     Gone,
     Scope,
     Shutting,
+}
+
+impl From<crate::basis::cage::Error> for Error {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<TurnAcquireError> for Error {

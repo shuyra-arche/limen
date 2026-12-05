@@ -471,6 +471,82 @@ fn reserve_and_publish_commit_into_the_held_consumer_record() {
 }
 
 #[test]
+fn immediate_occupation_returns_unaccepted_values_and_charges_once() {
+    use crate::metal::memory::allocator::treaty::Error as SourceError;
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Cell<u64>>::EMPTY];
+    let mut bytes = Page([MaybeUninit::uninit(); PAGE]);
+    let pool = Pool::new(&mut directory).unwrap();
+    let record = TurnLock::new(None);
+    let mut work = TurnWorkspace::<2>::new();
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    plan.acquire(Fast, |held| {
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(11))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 11);
+        assert_eq!(error, Error::Source(SourceError::Protection));
+        assert!(held.access(&record).unwrap().is_none());
+    })
+    .unwrap();
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    pool.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(13))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 13);
+        assert_eq!(error, Error::Full);
+        assert!(held.access(&record).unwrap().is_none());
+    })
+    .unwrap();
+
+    let mut receipt = None;
+    unsafe {
+        pool.install(
+            &mut mapped(&mut material, bytes.0.as_mut_slice()),
+            &mut receipt,
+        )
+    }
+    .unwrap();
+    let free = pool.capacity().unwrap().free;
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    pool.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        pool.occupy_held(held, &record, |record| record, Cell::new(17))
+            .unwrap();
+        let (value, error) = pool
+            .occupy_held(held, &record, |record| record, Cell::new(19))
+            .err()
+            .unwrap();
+        assert_eq!(value.get(), 19);
+        assert_eq!(error, Error::Receiver);
+        assert_eq!(
+            held.access(&record).unwrap().as_ref().unwrap().get().get(),
+            17
+        );
+    })
+    .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free - 1);
+
+    let mut plan = work.plan();
+    plan.insert(&record).unwrap();
+    let original = plan
+        .acquire(Fast, |held| held.access(&record).unwrap().take().unwrap())
+        .unwrap();
+    original.destroy().ok().unwrap().release().ok().unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free);
+}
+
+#[test]
 fn all_unique_handles_transfer_a_send_value_between_workers() {
     use std::{sync::mpsc::sync_channel, thread};
 
@@ -536,7 +612,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::{sync::mpsc::sync_channel, thread};
 
-    struct Record<'a>(&'a AtomicUsize);
+    struct Record<'a>(&'a AtomicUsize, [u32; 4]);
     impl Drop for Record<'_> {
         fn drop(&mut self) {
             let lock = TurnLock::new(());
@@ -559,7 +635,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     reserved
         .take()
         .unwrap()
-        .initialize(Stable::new(Record(&drops)))
+        .initialize(Stable::new(Record(&drops, [11, 13, 17, 19])))
         .publish(&mut occupied)
         .ok()
         .unwrap();
@@ -572,11 +648,21 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         })
         .unwrap();
     let address = ptr::from_ref(reference.get()).addr();
+    let field_address = reference.get().1[1..].as_ptr().addr();
+    let erased = retain(|| reference.try_retain())
+        .project(|record| &record.1 as &(dyn core::any::Any + Send + Sync));
+    assert!(erased.get().downcast_ref::<u64>().is_none());
+    assert_eq!(erased.get().downcast_ref::<[u32; 4]>().unwrap()[0], 11);
+    drop(erased);
+    let failed = retain(|| reference.try_retain());
+    assert!(std::panic::catch_unwind(|| failed.project::<[u32]>(|_| panic!("no view"))).is_err());
     let mut copies = Vec::new();
     for _ in 0..REFERENCE_LIMIT - 2 {
         copies.push(retain(|| reference.try_retain()));
     }
     assert_eq!(reference.try_retain().err(), Some(Error::References));
+    let projection = reference.project(|record| &record.1[1..]);
+    assert_eq!(projection.try_retain().err(), Some(Error::References));
     copies.clear();
     let detached = original
         .acquire(|original| original.take().unwrap().detach())
@@ -587,8 +673,9 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     thread::scope(|scope| {
         let old = scope.spawn(move || {
             // A holder can still retain while the base is detached.
-            let old = retain(|| reference.try_retain());
-            assert_eq!(ptr::from_ref(old.get()).addr(), address);
+            let old = retain(|| projection.try_retain());
+            assert_eq!(old.get().as_ptr().addr(), field_address);
+            assert_eq!(old.get(), &[13, 17, 19]);
             wait.recv().unwrap();
         });
         let mut work = TurnWorkspace::<2>::new();
@@ -644,7 +731,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     reserved
         .take()
         .unwrap()
-        .initialize(Stable::new(Record(&drops)))
+        .initialize(Stable::new(Record(&drops, [11, 13, 17, 19])))
         .publish(&mut occupied)
         .ok()
         .unwrap();

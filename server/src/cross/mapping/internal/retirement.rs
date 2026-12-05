@@ -156,11 +156,14 @@ impl Custody<'_, '_> {
         let qualification = self.qualification();
         let locator = self.locator();
         let mut original = Some(root);
-        let mut space = TurnWorkspace::<5>::new();
+        let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(locator.state()).expect("Nest");
         if let Err(error) = qualification.plan(&mut plan) {
             return Err((original.take().unwrap(), error));
+        }
+        if let Err(error) = self.nest().plan_origin(&mut plan) {
+            return Err((original.take().expect("original root"), error));
         }
         initial.plan(&mut plan);
         let result = plan
@@ -170,7 +173,8 @@ impl Custody<'_, '_> {
                     .access(locator.state())
                     .expect("Nest")
                     .prepare_context(locator.id())?;
-                let (grant, revoker) = initial.publish(held, ContextPermit { id, rights })?;
+                let (grant, revoker) =
+                    initial.publish(self.nest(), held, ContextPermit { id, rights })?;
                 let position = Slot::new(0).expect("one original root");
                 held.access(locator.state())
                     .expect("Nest")

@@ -13,7 +13,7 @@ use crate::{
         cage::{self, CageBind, CageTarget},
         nest::{
             self, ContextPermit,
-            projection::{ContextViews, UNIT_VIEW_LIMIT},
+            projection::{ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
         },
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
@@ -33,8 +33,7 @@ use materials::Materials;
 use state::Stage;
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
 
-pub(super) const UNIT_PROJECTION_TURNS: usize =
-    1 + UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::MAX_DEPTH);
+pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.
@@ -366,44 +365,53 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
             };
             let id = materials.unit.id;
             request.validate(held, views, id)?;
-            let accepted = held
+            let commit = |held: &mut TurnAccess<'_>| {
+                let accepted = held
+                    .access(&key.slot.0)
+                    .expect("request")
+                    .accepted
+                    .as_mut()
+                    .expect("accepted request");
+                let Stage::Prepared {
+                    materials, worker, ..
+                } = mem::replace(&mut accepted.stage, Stage::Cancelled)
+                else {
+                    unreachable!("validated private preparation");
+                };
+                let mut binding = ordinary_binding(request.entry.entry, Some(request.processor));
+                binding.stoppable = request.entry.stoppable;
+                binding.cage = match materials.bind_cage(held) {
+                    Ok(cage) => cage,
+                    Err(error) => {
+                        held.access(&key.slot.0)
+                            .expect("request")
+                            .accepted
+                            .as_mut()
+                            .expect("accepted request")
+                            .stage = Stage::Prepared { worker, materials };
+                        return Err(error);
+                    }
+                };
+                Ok::<_, Error>(materials.publish(
+                    held,
+                    request.units,
+                    binding,
+                    request.memory,
+                    request.origin,
+                ))
+            };
+            let (unit, fresh_owner, object) = if let Some(issues) = &request.issues {
+                let (unit, fresh_owner, publication) =
+                    issues.publish_with(held, request.units, commit)?;
+                (unit, fresh_owner, Some(publication))
+            } else {
+                let (unit, fresh_owner) = commit(held)?;
+                (unit, fresh_owner, None)
+            };
+            Ok(held
                 .access(&key.slot.0)
                 .expect("request")
-                .accepted
-                .as_mut()
-                .expect("accepted request");
-            let Stage::Prepared {
-                materials, worker, ..
-            } = mem::replace(&mut accepted.stage, Stage::Cancelled)
-            else {
-                unreachable!("validated private preparation");
-            };
-            let mut binding = ordinary_binding(request.entry.entry, Some(request.processor));
-            binding.stoppable = request.entry.stoppable;
-            binding.cage = match materials.bind_cage(held) {
-                Ok(cage) => cage,
-                Err(error) => {
-                    held.access(&key.slot.0)
-                        .expect("request")
-                        .accepted
-                        .as_mut()
-                        .expect("accepted request")
-                        .stage = Stage::Prepared { worker, materials };
-                    return Err(error);
-                }
-            };
-            let receipt =
-                materials.publish(held, request.units, binding, request.memory, request.origin);
-            if let Some(issues) = &request.issues {
-                issues.publish(held, request.units, receipt.unit);
-            }
-            held.access(&key.slot.0)
-                .expect("request")
-                .accepted
-                .as_mut()
-                .expect("accepted request")
-                .stage = Stage::Published(receipt.repeat());
-            Ok(receipt)
+                .publish(unit, fresh_owner, object))
         })
     };
     publish().map_err(|error| (error, prepared))

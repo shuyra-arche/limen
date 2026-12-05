@@ -98,9 +98,18 @@ impl State {
     pub(crate) fn projection_grants(
         &mut self,
         id: ProjectionId,
-    ) -> Result<[Option<Registration>; 2], Error> {
+    ) -> Result<[Option<Registration>; 4], Error> {
         let record = self.projection_index.original(id)?;
-        Ok([record.projection.authorization, record.span])
+        let projection = &record.projection;
+        Ok([
+            projection.authorization,
+            record.span,
+            Some(projection.current.access.registration()),
+            projection
+                .target()
+                .and_then(|target| target.replacement())
+                .map(|access| access.registration()),
+        ])
     }
     pub(crate) fn projection_target(
         &self,

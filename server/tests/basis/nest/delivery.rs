@@ -28,7 +28,7 @@ use crate::{
 };
 use limen_treaty::model::InternalAddress;
 
-const TURNS: usize = 10 + 3 * pend::MAX_DEPTH;
+const TURNS: usize = 10 + 3 * pend::CHAIN_TURNS;
 const DEADLINE: u64 = 0x1122_3344_5566_7788;
 
 struct DescriptionSample {

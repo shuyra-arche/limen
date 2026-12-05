@@ -209,8 +209,19 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
         limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let (mut owner, initial, _) = nest
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
+    let (mut owner, initial, _, _object) = nest
         .publish(
+            destination,
             active,
             effects,
             &PROCESSOR_SOURCE,

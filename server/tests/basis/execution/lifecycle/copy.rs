@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{CageStorage, Error as CageError},
-        cell::{AccessStorage, CellOrigin, CellSlot},
+        cell::{AccessStorage, CellSlot},
         copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullOutcome, PullSlot, Rights},
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
         pend::{DirectSlot, initial::Handle},
@@ -19,12 +19,17 @@ use limen_server::{
     },
 };
 
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static RECEIVER: CageStorage = CageStorage::new();
 static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
-static ORIGIN: CellOrigin = CellOrigin::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
 static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
@@ -38,7 +43,7 @@ pub(super) unsafe fn initialize() -> &'static PayloadSlot {
     let cell = unsafe {
         (&mut *(&raw mut CELL)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    unsafe { (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(flat, cell, &ORIGIN, &RETIREMENT)) }
+    unsafe { (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(flat, cell, &RETIREMENT)) }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -64,6 +69,11 @@ pub(super) unsafe fn check(
             message_bytes: 128,
             queued_bytes: 130,
         })
+        .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .map_err(|(_, error)| error)
         .unwrap();
     let queue = owner.id();
     let (authority_queue, _) = owner.issue(Rights::ALL, &ROOT, Fast).unwrap();
@@ -235,6 +245,9 @@ pub(super) unsafe fn check(
             );
             assert!(returned.is_none());
             source.release(result.read, Fast).unwrap();
+            let unchanged = output;
+            assert!(read_payload(source, result, 0, &mut output, Fast).is_err());
+            assert_eq!(output, unchanged);
         }
     }
     receiver.begin_close().unwrap();
@@ -252,7 +265,12 @@ pub(super) unsafe fn check(
             let original = receipt.finish(Fast).unwrap();
             receipt.acknowledge().unwrap();
             authority_queue.release().unwrap();
-            ROOT.reclaim(authority_queue.branch_id(), Fast).unwrap();
+            ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
+            home.begin_close().unwrap();
+            close(&home);
+            let returned = OBJECT.returned().unwrap().unwrap();
+            assert_eq!(returned.take().unwrap().id(), queue);
+            returned.retire(Fast).unwrap();
             write("PASS copy lifecycle and physical return\n");
             return original;
         }

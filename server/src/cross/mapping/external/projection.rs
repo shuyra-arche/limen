@@ -10,7 +10,7 @@ use crate::basis::{
         ProjectionProgress, Qualification, RequesterSlotId, State,
         projection::{ProjectPosition, RequesterAudience},
     },
-    pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+    pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::metal::{
     memory::mmu::external::table::LeafAccess,
@@ -126,7 +126,7 @@ impl Custody {
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let native = match input.rights() {
             Rights::READ => LeafAccess::Read,
             Rights::READ_WRITE => LeafAccess::ReadWrite,
@@ -174,12 +174,12 @@ impl Custody {
                     )
                     .map_err(Error::Table)?;
                 let native_range = prepared.range();
-                let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS + MAX_DEPTH }>::new();
+                let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
                 let mut plan = workspace.plan();
                 plan.insert(binding.state()).expect("original Nest");
                 qualification.plan(&mut plan)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan(&mut plan);
+                input.plan_access(&mut plan).map_err(Error::Cell)?;
                 prepared.plan(&mut plan);
                 if let Some(span) = span {
                     span.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -344,7 +344,7 @@ impl Custody {
         if context.nest() != binding.id() || reservation.source() != source.id() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let physical = input.physical();
         let rights = input.rights();
         let native = match rights {
@@ -377,13 +377,13 @@ impl Custody {
                 let range = NestAddress::new(native_range.start().get())
                     .range(native_range.length())
                     .expect("checked device interval");
-                let mut space = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS }>::new();
+                let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
                 let mut plan = space.plan();
                 plan.insert(binding.state()).expect("original Nest");
                 source.qualification().plan(&mut plan)?;
                 management.plan(&mut plan).map_err(Error::Pend)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan(&mut plan);
+                input.plan_access(&mut plan).map_err(Error::Cell)?;
                 prepared.plan(&mut plan);
                 plan.acquire(mode, |held| {
                     source.qualification().check_open(held)?;

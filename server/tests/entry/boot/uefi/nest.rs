@@ -9,7 +9,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::{ContextClose, ContextPermit, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
@@ -28,21 +28,21 @@ use limen_server::{
             self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
             SpanStorage,
         },
-        pend::{self, BranchId, DirectSlot},
+        pend::{self, DirectSlot, HoldingAccess, PendId},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
         memory::mmu::{
-            internal::x86_64::{context::Controls, installation::admit_root},
+            internal::x86_64::{context::Controls, format::Format, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         processor::treaty::Dispatchers,
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use uefi::Status;
 
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
@@ -93,6 +93,17 @@ pub fn prepare() -> Result<(), Status> {
     WINDOW.prepare()
 }
 
+struct Installed {
+    owner: Custody<'static, 'static>,
+    tree: Tree,
+    original: Controls,
+    format: Format,
+    pager: HoldingAccess<ContextPermit>,
+    physical: PhysicalRange,
+    base: u64,
+    alias: u64,
+}
+
 struct Prepared {
     owner: Custody<'static, 'static>,
     tree: Tree,
@@ -120,7 +131,7 @@ struct CloseProbe {
     pending: LocalReceive,
     handles: [LocalHandle; 3],
     peer_receive: LocalReceive,
-    branch: BranchId,
+    branch: PendId,
 }
 
 fn close_probe() -> &'static CloseProbe {
@@ -130,14 +141,21 @@ fn close_probe() -> &'static CloseProbe {
 fn use_closing_space(current: &mut Current) -> u64 {
     let probe = close_probe();
     let source = current.cage_source().unwrap().unwrap();
-    transfer_reserve_to_cage(
+    let transfer = transfer_reserve_to_cage(
         &probe.owner.borrow().reserve_issuer(),
         (source, probe.handles[0]),
         &probe.peer,
         probe.peer_receive,
         Fast,
-    )
-    .unwrap();
+    );
+    assert_eq!(
+        transfer,
+        Err(DeliveryError::Cage(cage::Error::Pend(
+            pend::Error::DistributionClosed
+        )))
+    );
+    assert_eq!(probe.peer.receipts().result(probe.peer_receive), Ok(None));
+    source.release(probe.handles[0], Fast).unwrap();
     source.release(probe.handles[1], Fast).unwrap();
     assert_eq!(
         source.release(probe.handles[1], Fast),
@@ -328,17 +346,15 @@ fn check_open_receipt_retirement(
     assert_eq!(owner.cancel(receiving), Ok(Cancel::Cancelled));
     owner.forget(receiving).unwrap();
     child.release().unwrap();
-    OPEN_RECEIPT_CHILD.reclaim(child.branch_id(), Fast).unwrap();
-    assert_eq!(sweep.branch_id(), holding.branch_id());
+    OPEN_RECEIPT_CHILD.reclaim(child.pend_id(), Fast).unwrap();
+    assert_eq!(sweep.pend_id(), holding.pend_id());
 
     assert_eq!(cage.counts(), Ok((0, 0)));
     assert_eq!(cage.advance_receive_retirement(), Ok(false));
     owner.forget(kept).unwrap();
     source.release(kept_handle, Fast).unwrap();
     holding.release().unwrap();
-    OPEN_RECEIPT_ROOT
-        .reclaim(holding.branch_id(), Fast)
-        .unwrap();
+    OPEN_RECEIPT_ROOT.reclaim(holding.pend_id(), Fast).unwrap();
     space.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
@@ -422,7 +438,7 @@ fn check_receipt_retirement(execution: &'static Resident, owner: &Custody<'_, '_
             execution.units.reap(observer),
             Ok(End::Returned { value: 18 })
         );
-        (space.receipts(), kept, kept_handle, revoker.branch_id())
+        (space.receipts(), kept, kept_handle, revoker.pend_id())
     };
 
     // Recover from the resident space. The worker has no Unit-owned token.
@@ -523,7 +539,9 @@ fn continuation(current: &mut Current) -> u64 {
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    let prepared = construct(&boot);
+    let installed = construct(&boot);
+    uefi_fixture::check_major_guard();
+    let prepared = check_memory(installed);
     uefi_fixture::check_major_guard();
     execute(boot, prepared, complete)
 }
@@ -542,10 +560,11 @@ unsafe fn prepare_borrowed<'control, 'scope>(
     prepared
 }
 
-// Finish the native memory scenario before reserving the large Debug stack
-// frame needed to establish execution and its resident runtime receiver.
+// Finish construction before entering any of the native memory scenarios.
+// In particular, rejected construction and table-custody temporaries must
+// not remain on the stack while the original mappings are exercised.
 #[inline(never)]
-fn construct(boot: &Boot<'_>) -> Prepared {
+fn construct(boot: &Boot<'_>) -> Installed {
     uefi_fixture::check_handoff(boot, None);
     let physical = WINDOW.inspect(boot);
     let mut evidence = Retirement::new(physical);
@@ -564,7 +583,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let slot = (1..256)
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
-    let mut tree =
+    let tree =
         unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 6) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
@@ -618,8 +637,19 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
         limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
     let (mut prepared, effects, failure) = nest()
         .publish(
+            destination,
             prepared,
             effects,
             &PROCESSOR_SOURCE,
@@ -633,8 +663,9 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let (mut owner, pager, _) = nest()
+    let (mut owner, pager, _, _object) = nest()
         .publish(
+            destination,
             prepared,
             effects,
             &PROCESSOR_SOURCE,
@@ -696,6 +727,32 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     owner.finish_release_span(replacement).unwrap();
     owner.nest().begin_release_span(second).unwrap();
     owner.finish_release_span(second).unwrap();
+    Installed {
+        owner,
+        tree,
+        original,
+        format,
+        pager,
+        physical,
+        base,
+        alias,
+    }
+}
+
+// The live installed owner and real table material move here only after
+// construction returns. Keep the large setup and effect frames disjoint.
+#[inline(never)]
+fn check_memory(installed: Installed) -> Prepared {
+    let Installed {
+        mut owner,
+        mut tree,
+        original,
+        format,
+        pager,
+        physical,
+        base,
+        alias,
+    } = installed;
     // A new private subtree covers two adjacent leaf-table prefixes.
     // Supply all three actual table pages before accepting the range.
     let spare_start = physical.start().get() + 6 * 4096;
@@ -752,6 +809,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             },
         )
     };
+    uefi_fixture::check_major_guard();
     unsafe {
         mapping::check_pruning(
             &mut owner,
@@ -871,7 +929,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
             pending,
             handles,
             peer_receive,
-            branch: revoker.branch_id(),
+            branch: revoker.pend_id(),
         })
     };
     handoff::submit(&execution.units, &execution.room, probe).unwrap();
@@ -1189,23 +1247,13 @@ fn exercise_members(initial: &Initial) {
         fixture.space.advance_close(Fast),
         Ok(CloseProgress::Retired)
     );
-    let moved = fixture
-        .peer
-        .receipts()
-        .result(fixture.peer_receive)
-        .unwrap()
-        .unwrap();
-    CageSource::from_owner(&fixture.peer)
-        .release(moved, Fast)
-        .unwrap();
-    fixture
-        .peer
-        .receipts()
-        .forget(fixture.peer_receive)
-        .unwrap();
+    let peer = fixture.peer.receipts();
+    assert_eq!(peer.result(fixture.peer_receive), Ok(None));
+    peer.cancel(fixture.peer_receive).unwrap();
+    peer.forget(fixture.peer_receive).unwrap();
     PROBE_ROOT.reclaim(fixture.branch, Fast).unwrap();
     limen_server::metal::platform::boot::treaty::write(
-        "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
+        "PASS pendspace-shutting bound-source=1 transfer-refused=1 release=1 last-binding=1 receipts=1\n",
     );
 }
 

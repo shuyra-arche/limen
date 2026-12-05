@@ -1,8 +1,10 @@
 //! Exercise both maximum-fanout transactions on one target-owned allocation.
+#[path = "native_destination.rs"]
+mod flat_home;
 use core::{fmt::Write, mem::MaybeUninit};
 use limen_server::{
     basis::{
-        cell::{AccessStorage, CellOrigin, CellSlot},
+        cell::{AccessStorage, CellSlot},
         flat::{
             self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit,
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingResult,
@@ -19,10 +21,10 @@ use limen_server::{
 };
 use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
+#[path = "../ordinary_ram/allocation.rs"]
+mod allocation;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../ordinary_ram.rs"]
-mod ordinary_ram;
 #[path = "../../../benches/metal/machine/stack.rs"]
 mod stack;
 #[cfg(target_os = "uefi")]
@@ -36,7 +38,6 @@ const SLOTS: usize = PARTS + 2;
 static mut ALLOWANCE: Option<Allowance> = None;
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CONSTRUCTION: CellOrigin = CellOrigin::new();
 static mut ACCESS_STORES: [AccessStorage<1>; SLOTS] = [const { AccessStorage::new() }; SLOTS];
 static mut CELLS: [MaybeUninit<CellSlot>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
 static mut HOLDINGS: HoldingStorage<PARTS> = HoldingStorage::new();
@@ -118,21 +119,24 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let (allowance, physical) = material(boot);
     let before = allowance.balance().unwrap();
     let slots = unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
-    let (original, _) = unsafe {
-        ordinary_ram::publish_data(
-            allowance,
-            physical,
-            memory::mapped,
-            slots[0],
-            &SPENDING,
-            &ALLOCATION,
-            &CONSTRUCTION,
-        )
+    let (material, spending, closing) = unsafe {
+        allocation::allocate(allowance, physical, memory::mapped, &SPENDING, &ALLOCATION)
     };
+    let private = slots[0]
+        .create_private(spending, material, Fast)
+        .ok()
+        .unwrap();
+    let original = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let mut private = Some(private);
     let slot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
-    let (flat, issuer, delete) = slot
-        .publish(
+    let (home, position) = flat_home::supply!(5);
+    let (flat, issuer, _, delete) = slot
+        .publish_supervised(
+            home.directory(),
+            position,
             PageCount::new(PARTS as u64),
             PageSize::new(PAGE).unwrap(),
             &RETIREMENT,
@@ -158,19 +162,19 @@ pub(crate) fn check(boot: &Boot<'_>) {
     });
     let hold_request = HOLD_REQUEST
         .prepare(
-            HoldingOperation::Hold {
+            HoldingOperation::HoldPrivate {
                 target: flat.id(),
                 at: start,
                 hold: hold.reference(),
-                construction: &CONSTRUCTION,
                 cell: original,
             },
             Fast,
         )
         .unwrap();
     let held = flat
-        .hold(start, &CONSTRUCTION, original, hold, hold_request, Fast)
+        .hold_private(start, &mut private, original, hold, hold_request, Fast)
         .unwrap();
+    assert!(private.is_none());
     let receipt = hold_request.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     hold_request.acknowledge(receipt).unwrap();
@@ -206,7 +210,6 @@ pub(crate) fn check(boot: &Boot<'_>) {
     };
     assert_eq!(replaced, held);
     converted(source, true);
-    CONSTRUCTION.forget_retired(original, Fast).unwrap();
     let inputs = core::array::from_fn(|i| {
         let part = parts[i];
         let address = physical.start().get() + i as u64 * PAGE;
@@ -244,7 +247,10 @@ pub(crate) fn check(boot: &Boot<'_>) {
     SPLIT.acknowledge(split_receipt).unwrap();
     MERGE.acknowledge(merged).unwrap();
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::LocalReturn(output.cell))
+    );
     let mut returned = None;
     unsafe { delete.receiver().retire(output.cell, &mut returned, Fast) }.unwrap();
     let mut receipt = None;
@@ -254,7 +260,10 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().physical, physical);
     receipt.acknowledge().unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
@@ -288,8 +297,8 @@ pub(crate) fn check(boot: &Boot<'_>) {
         FlatConversion<32>,
         ConversionReceipt<32>,
         [ConversionSource; 32],
-        TurnWorkspace<48>,
-        TurnWorkspace<234>
+        TurnWorkspace<50>,
+        TurnWorkspace<267>
     );
     writeln!(
         out,

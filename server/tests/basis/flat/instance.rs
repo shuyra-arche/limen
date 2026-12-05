@@ -1,6 +1,34 @@
 use super::*;
 use std::boxed::Box;
 
+impl FlatSlot {
+    pub(crate) fn recovery_home<const N: usize>() -> (
+        crate::basis::cage::CageOwner,
+        &'static crate::basis::cage::ObjectSlot<crate::basis::flat::RecoverableObject>,
+    ) {
+        use crate::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
+        let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let index = Box::leak(Box::new(ObjectRoots::<N>::new()));
+        (home, Box::leak(Box::new(ObjectSlot::with_roots(index))))
+    }
+
+    /// Physical test supply for an ordinary Flat with an independently appointed DELETE position.
+    pub(crate) fn publish_test_flat<const ROOTS: usize>(
+        &'static self,
+        pages: PageCount,
+        granule: PageSize,
+        retirement: &'static FlatRetirement,
+        mode: TurnMode,
+    ) -> Result<(Flat, FlatIssuer, FlatDelete), Error> {
+        use crate::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
+        let home = Box::leak(Box::new(CageStorage::new())).create()?;
+        let index = Box::leak(Box::new(ObjectRoots::<ROOTS>::new()));
+        let position = Box::leak(Box::new(ObjectSlot::with_roots(index)));
+        self.publish_supervised(home.directory(), position, pages, granule, retirement, mode)
+            .map(|(flat, issuer, _, delete)| (flat, issuer, delete))
+    }
+}
+
 #[test]
 fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     std::thread::spawn(|| {
@@ -14,8 +42,11 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         let granule = PageSize::new(4096).unwrap();
 
         // A prepared construction is a candidate, not an issued instance.
+        let (home, object) = FlatSlot::recovery_home::<10>();
         let candidate = slot
             .prepare_recoverable(
+                home.directory(),
+                object,
                 pages,
                 granule,
                 false,
@@ -29,10 +60,13 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
                 .unwrap()
         );
 
-        let (original, _, delete) = slot.publish(pages, granule, first, TurnMode::Fast).unwrap();
+        let (original, delete) = slot
+            .create_private(pages, granule, first, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
         assert_eq!(candidate.id(), original.id());
         assert!(matches!(
-            slot.publish(pages, granule, second, TurnMode::Fast),
+            slot.create_private(pages, granule, second, TurnMode::Fast),
             Err(Error::Conflict)
         ));
         assert_eq!(original.phase(), Ok(Phase::Open));
@@ -40,15 +74,16 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(original.phase(), Ok(Phase::Shutting));
         assert_eq!(
             original.advance_retirement(delete, TurnMode::Fast),
-            Ok(None)
+            Ok(RetirementProgress::Retired)
         );
         assert_eq!(original.phase(), Ok(Phase::Retired));
         let receipt = delete.receipt().unwrap().unwrap();
 
         // A new instance does not consume the old independent receipt.
-        let (next, _, next_delete) = slot
-            .publish(pages, granule, second, TurnMode::Fast)
-            .unwrap();
+        let (next, next_delete) = slot
+            .create_private(pages, granule, second, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
         assert_ne!(next.id(), original.id());
         assert_eq!(
             next.id().generation,
@@ -61,7 +96,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
             next.advance_retirement(next_delete, TurnMode::Fast),
-            Ok(None)
+            Ok(RetirementProgress::Retired)
         );
         next_delete
             .acknowledge(next_delete.receipt().unwrap().unwrap(), TurnMode::Fast)

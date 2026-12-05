@@ -57,6 +57,7 @@ impl From<GrantError> for Error {
         match error {
             GrantError::Tick(error) => error.into(),
             GrantError::Pend(error) => error.into(),
+            GrantError::Cage(error) => error.into(),
             GrantError::Rights => Self::Rights,
         }
     }

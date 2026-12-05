@@ -14,7 +14,8 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // The mixed wait also checks the distinct original Copy and Unit roots.
+    major: (32 * 1024, 12),
     test: |boot| {
         native::check(boot, None, guest::finish)
     },

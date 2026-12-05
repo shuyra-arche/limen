@@ -16,7 +16,7 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget},
+        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     },
     metal::{
         identity::treaty::{Key, Slot},
@@ -25,7 +25,8 @@ use crate::{
 };
 pub use admission::ProjectRequest;
 pub(crate) use admission::{
-    ContextViews, PROJECTION_TURNS, ProjectPosition, ProjectionAdmission, UNIT_VIEW_LIMIT,
+    ACTIVE_VIEW_TURNS, ContextViews, PROJECTION_TURNS, ProjectPosition, ProjectionAdmission,
+    UNIT_VIEW_LIMIT,
 };
 use core::ptr;
 pub(super) use index::ProjectionIndex;

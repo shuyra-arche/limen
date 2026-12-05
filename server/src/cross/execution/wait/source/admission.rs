@@ -74,9 +74,9 @@ fn prepare_grant<'a, Permit: Copy>(
     earlier: impl Iterator<Item = &'a PreparedUse>,
     destination: &mut Option<PreparedUse>,
 ) -> Result<(), pend::Error> {
-    let branch = holding.branch_id();
+    let branch = holding.pend_id();
     let count = earlier
-        .filter(|use_record| use_record.branch_id() == branch)
+        .filter(|use_record| use_record.pend_id() == branch)
         .count();
     *destination = Some(holding.prepare_use_after(held, target, count)?);
     Ok(())

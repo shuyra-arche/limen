@@ -1,7 +1,7 @@
 use core::ptr;
 
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess},
+    basis::pend::{HOLDING_TURNS, HoldingAccess},
     metal::{
         identity::treaty::{Generation, Key, Slot as Index},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
@@ -98,8 +98,8 @@ pub struct Queue<const N: usize, D>(pub(super) TurnLock<State<N, D>>);
 
 /// Trusted lifecycle authority for the original resident queue.
 pub struct QueueOwner<const N: usize, D: 'static> {
-    queue: &'static Queue<N, D>,
-    id: QueueId,
+    pub(super) queue: &'static Queue<N, D>,
+    pub(super) id: QueueId,
 }
 
 impl<const N: usize, D: Copy> Queue<N, D> {
@@ -354,25 +354,13 @@ impl<const N: usize, D: Copy> QueueOwner<N, D> {
         self.id
     }
 
-    pub fn issue(
-        &self,
-        rights: Rights,
-        target: &'static DirectSlot<Permit>,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
-        plan.insert(&self.queue.0).expect("original Copy queue");
-        target.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            self.queue.locked(held, self.id)?.open()?;
-            Ok(target.publish(
-                held,
-                Permit {
-                    queue: self.id,
-                    rights,
-                },
-            )?)
+    /// The private or returned owner can start shutdown even after every
+    /// external DELETE grant has been revoked.
+    pub fn begin_close(&self) -> Result<(), Error> {
+        self.queue.0.acquire(|state| {
+            self.queue.check(state, self.id)?;
+            state.close();
+            Ok(())
         })?
     }
 }

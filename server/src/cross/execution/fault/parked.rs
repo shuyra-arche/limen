@@ -91,7 +91,7 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .prepare_fault_retry(self.wait.notice)?;
-        let mut space = TurnWorkspace::<{ 11 + 3 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 11 + 3 * pend::CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
         plan.insert(&self.units.state).expect("Unit");
@@ -132,7 +132,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 12 + 3 * pend::MAX_DEPTH }, _>(
+            .with_recovery_ready::<{ 13 + 5 * pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -226,7 +226,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 10 + 3 * pend::MAX_DEPTH }, _>(
+            .with_recovery_ready::<{ 11 + 5 * pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {

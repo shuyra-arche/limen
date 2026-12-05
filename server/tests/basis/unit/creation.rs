@@ -18,7 +18,10 @@ use limen_server::{
     metal::{processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow},
 };
 
+static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
+    limen_server::basis::cage::ObjectSlot::new();
 static SLOT: CreateSlot = CreateSlot::new();
+static OTHER_SLOT: CreateSlot = CreateSlot::new();
 static FRESH: CageStorage = CageStorage::new();
 static EXISTING: CageStorage = CageStorage::new();
 static RECEIVER: CageStorage = CageStorage::new();
@@ -177,19 +180,45 @@ fn publish_fresh(input: &CreateInput) {
         .map_err(|(e, _)| e)
         .unwrap();
     let child = receipt.unit;
-    let owner = receipt.fresh_cage.unwrap();
-    assert!(units.cage(child).unwrap() == Some(owner.reference()));
+    let fresh = receipt.fresh_cage.unwrap();
+    assert_eq!(units.cage(child).unwrap().unwrap().id(), fresh);
+    assert!(matches!(OTHER_SLOT.take_fresh_cage(key), Err(Error::Gone)));
     handoff::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 21);
     assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
-    close(&owner);
     let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap()
     else {
         panic!("the reaped child did not retain its creation receipt");
     };
     assert_eq!(original.unit, child);
-    assert!(original.fresh_cage.unwrap().reference() == owner.reference());
+    assert_eq!(original, receipt);
+    assert!(matches!(key.recall(), Ok(CreateStatus::Published(copy)) if copy == receipt));
     key.acknowledge().unwrap();
+    let next = SLOT.key().unwrap();
+    assert!(SLOT.take_fresh_cage(next).unwrap().is_none());
+    assert!(matches!(
+        unsafe { creation::prepare_unit(next, input) },
+        Err(Error::Capacity)
+    ));
+    assert!(matches!(next.recall(), Ok(CreateStatus::Vacant)));
+    let independent = prepared(CreateInput {
+        cage: None,
+        ..input
+    });
+    creation::cancel_unit(independent)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    next.acknowledge().unwrap();
+    let next = SLOT.key().unwrap();
+    let owner = SLOT.take_fresh_cage(key).unwrap().unwrap();
+    assert_eq!(owner.reference().id(), fresh);
+    assert!(SLOT.take_fresh_cage(key).unwrap().is_none());
+    close(&owner);
+    let token = prepared(input);
+    creation::cancel_unit(token)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    next.acknowledge().unwrap();
 }
 fn reject_closed(input: &CreateInput) {
     let input = *input;
@@ -219,14 +248,23 @@ fn first_issue(input: CreateInput) {
     let other = UnitGrant::new(&OTHER_SUBMIT_ROOT, &owner, submit, 1).unwrap();
     let stop_grant = UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
     assert!(matches!(
-        UnitIssues::new([grant, stop_grant]),
+        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, stop_grant]),
         Err(IssueError::Incomplete)
     ));
     assert!(matches!(
         failed_offer.take(),
         Err(IssueError::ReceiptUnavailable)
     ));
-    let group = UnitIssues::new([grant, other, stop_grant]).unwrap();
+    assert!(matches!(
+        UnitIssues::supervised(&owner, &OBJECT, [grant, other, stop_grant]),
+        Err(IssueError::IndependentStop)
+    ));
+    let (revocable_stop, _) = UnitGrant::revocable(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
+    assert!(matches!(
+        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, revocable_stop]),
+        Err(IssueError::IndependentStop)
+    ));
+    let group = UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
@@ -247,11 +285,15 @@ fn first_issue(input: CreateInput) {
         Err(cage::Error::StaleReceive)
     );
     let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
-    let group = UnitIssues::new([
-        grant,
-        other,
-        UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
-    ])
+    let group = UnitIssues::supervised(
+        &stop_owner,
+        &OBJECT,
+        [
+            grant,
+            other,
+            UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
+        ],
+    )
     .unwrap();
     let input = CreateInput {
         issues: Some(group),
@@ -313,6 +355,13 @@ fn first_issue(input: CreateInput) {
             limen_server::basis::pend::Error::Revoked
         )))
     );
+    assert!(SLOT.take_unit_object(key).unwrap().is_none());
+    assert!(
+        SLOT.take_supervised_unit_object(key, &owner)
+            .unwrap()
+            .is_none()
+    );
+    close(&owner);
     assert_eq!(
         handoff::stop_with_permit(
             input.units,
@@ -323,9 +372,29 @@ fn first_issue(input: CreateInput) {
         Ok(handoff::Stop::Selected)
     );
     handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
-    assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
-    close(&owner);
+    assert_eq!(
+        input.units.reap(receipt.unit),
+        Err(limen_server::basis::unit::Error::Custody)
+    );
+    let object = SLOT
+        .take_supervised_unit_object(key, &stop_owner)
+        .unwrap()
+        .unwrap();
+    assert!(
+        SLOT.take_supervised_unit_object(key, &stop_owner)
+            .unwrap()
+            .is_none()
+    );
+    object.revoke(Slow).unwrap();
     close(&stop_owner);
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.unit(), receipt.unit);
+    assert_eq!(custody.reap(input.units), Ok(End::Cancelled));
+    for root in [&SUBMIT_ROOT, &OTHER_SUBMIT_ROOT, &STOP_ROOT] {
+        root.reclaim(Slow).unwrap();
+    }
+    returned.retire(Slow).unwrap();
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {

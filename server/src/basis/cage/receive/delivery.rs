@@ -2,7 +2,7 @@
 
 use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
 use crate::{
-    basis::pend::{DeliveryMode, HoldingAccess, Installation},
+    basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
@@ -67,7 +67,10 @@ impl Delivery {
         self.reference.plan(plan);
     }
 
-    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+    pub(in crate::basis) fn check(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
@@ -125,6 +128,10 @@ pub(crate) struct InitialDelivery {
 }
 
 impl InitialDelivery {
+    pub(in crate::basis) fn belongs_to(self, owner: &CageOwner) -> bool {
+        self.reference == owner.reference()
+    }
+
     pub(crate) fn receive(self) -> InitialReceive {
         self.receive
     }
@@ -148,7 +155,10 @@ impl InitialDelivery {
         }
     }
 
-    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+    pub(in crate::basis) fn check(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let handle = self.group(state)?.as_slice()[self.index];
         Ok(self

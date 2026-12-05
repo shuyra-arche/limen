@@ -49,7 +49,7 @@ guest::entry! {
     // Retain the full joint-operation Turn supply and dispatcher stack.
     major: (
         if cfg!(target_os = "uefi") { 128 * 1024 } else { 32 * 1024 },
-        if cfg!(target_os = "uefi") { 14 } else { 5 }
+        if cfg!(target_os = "uefi") { 17 } else { 5 }
     ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]

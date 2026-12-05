@@ -464,6 +464,17 @@ pub struct PreparedSharedOffer<const P: usize, const U: usize> {
     members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
 }
 
+impl<const P: usize, const U: usize> PreparedSharedOffer<P, U> {
+    /// Prepaid workspace bound for independent projection and access paths.
+    /// Physical overlap can reduce the executor nodes used by the final plan.
+    pub const fn turn_bound() -> Option<usize> {
+        let Some(paths) = P.checked_mul(crate::basis::nest::projection::ACTIVE_VIEW_TURNS) else {
+            return None;
+        };
+        paths.checked_add(3)
+    }
+}
+
 impl super::Custody<'_, '_> {
     /// Capture the retained projection, source and Unit membership for one offer.
     pub fn prepare_shared_offer<const P: usize, const U: usize>(
@@ -499,11 +510,8 @@ impl super::Custody<'_, '_> {
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
         // One Nest, one qualification, and the existing bounded recovery,
-        // Cell and two continuous grant paths per retained projection.
-        let needed = P
-            .checked_mul(4 + 2 * crate::basis::pend::MAX_DEPTH)
-            .and_then(|count| count.checked_add(3))
-            .ok_or(Error::Capacity)?;
+        // Cell and three continuous grant paths per stable projection.
+        let needed = PreparedSharedOffer::<P, U>::turn_bound().ok_or(Error::Capacity)?;
         if TURNS < needed {
             return Err(Error::Capacity);
         }

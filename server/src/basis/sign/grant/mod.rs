@@ -1,6 +1,6 @@
 //! Held authority and bounded external-grant discovery for a reusable Tick.
 
-use core::num::NonZeroU64;
+use core::{mem::MaybeUninit, num::NonZeroU64};
 
 use super::{
     Tick, TickError, TickId,
@@ -8,12 +8,14 @@ use super::{
 };
 use crate::{
     basis::pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
-    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
 };
 
 mod index;
+mod publication;
 use index::GrantIndex;
 pub use index::TickGrants;
+pub use publication::{TickOwner, TickPublication, TickSupply};
 
 /// Operations on the exact Tick named in a held Sign permit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +58,14 @@ impl SignPermit {
 pub enum GrantError {
     Tick(TickError),
     Pend(pend::Error),
+    Cage(crate::basis::cage::Error),
     Rights,
+}
+
+impl From<crate::basis::cage::Error> for GrantError {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<TickError> for GrantError {
@@ -175,47 +184,18 @@ impl<const N: usize> Observations<N> {
 impl<const N: usize> Tick<N> {
     /// Supply reusable Tick storage and its prepaid, source-owned grant
     /// entries. The first external holding is published by `create_tick`.
-    pub fn with_grants<const G: usize>(storage: &'static mut TickGrants<G>) -> Self {
+    pub fn with_grants<const G: usize>(
+        position: &'static mut MaybeUninit<Self>,
+        storage: &'static mut TickGrants<G>,
+    ) -> TickSupply<N> {
         let mut state = Observations::new();
         state.source = Source::Managed(Grants {
             instance: Instance::Vacant { previous: None },
             index: storage.index(),
         });
-        Self {
+        TickSupply(position.write(Self {
             state: TurnLock::new(state),
-        }
-    }
-
-    /// Create a new Tick and publish its first exact grant and external
-    /// holding together. Failed admission preserves the candidate generation.
-    pub fn create_tick(
-        &'static self,
-        rights: SignRights,
-        receiver: &'static DirectSlot<SignPermit>,
-        mode: TurnMode,
-    ) -> Result<(TickId, HoldingAccess<SignPermit>, BranchRevoker), GrantError> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("Tick owner");
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let state = held.access(&self.state).expect("Tick owner");
-            let grants = state.grants()?;
-            let generation = grants.next()?;
-            if !grants.index.has_capacity() {
-                return Err(TickError::Capacity.into());
-            }
-            let tick = state.identity_for(generation);
-            let (holding, revoker) = receiver.publish(held, SignPermit { tick, rights })?;
-            let state = held.access(&self.state).expect("Tick owner");
-            let grants = state.grants_mut().expect("managed source");
-            grants.index.track(holding);
-            grants.instance = Instance::Published {
-                generation,
-                level: Level::Quiet,
-            };
-            Ok((tick, holding, revoker))
-        })?
+        }))
     }
 
     /// The caller resolved `original` from `source` and checked this exact
@@ -309,7 +289,7 @@ impl<const N: usize> Tick<N> {
 
     /// Return the original Tick slot after its last external grant and every
     /// accepted wait, including a resolved wait awaiting machine leave, settle.
-    pub fn retire_tick(&self, id: TickId) -> Result<(), GrantError> {
+    fn retire_tick(&self, id: TickId) -> Result<(), GrantError> {
         self.state.acquire(|state| {
             let grants = state.check_instance(id)?;
             if grants.level()? != Level::Shutting || state.has_waits() {

@@ -1,11 +1,12 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
 use super::super::FlatTurn;
-use limen_treaty::model::{ByteRange, PageCount, PageOffset};
+use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange};
 
 use super::super::{
-    Error, Flat, FlatDelete, FlatRetirement, HeldAt, MaintenanceControl, MaintenanceRequest,
-    MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
+    Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingInsertion, MaintenanceControl,
+    MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess,
+    TurnMode, TurnWorkspace,
     maintenance::{Settlement, request::Control},
 };
 use super::{
@@ -16,11 +17,12 @@ use super::{
 };
 use crate::{
     basis::{
+        cage::{Directory, ObjectSlot, Published},
         cell::{
-            AccessId, AccessPreparation, AccessRequest, CellOrigin, CellSlot, MaintenanceId,
-            construction::InitializedCell,
+            AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
+            CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
         },
-        pend::initial::Handle,
+        pend::{HOLDING_TURNS, HoldingAccess, initial::Handle},
     },
     metal::memory::allocator::treaty::MappedStorage,
 };
@@ -101,14 +103,15 @@ impl Flat {
         }
     }
 
-    /// Prepare cleared bytes outside ordinary Turns and jointly create the
-    /// actual closed Cell and exact Candidate without an Open aperture.
-    /// The independently preaccepted withdrawal uses the retained Flat
-    /// retirement owner if the creating actor disappears.
-    pub fn create_candidate(
+    /// Construct a closed Candidate directly in its original shared
+    /// publication. The Flat takes the unique disposition; the Cage retains
+    /// its actual placed custody and independently funded return.
+    pub fn create_shared_candidate(
         &self,
         page: PageOffset,
-        construction: &'static CellOrigin,
+        home: Directory<'_>,
+        object: &'static ObjectSlot<CellObject>,
+        returning: &'static CellReturn,
         slot: &'static CellSlot,
         spending: Handle,
         material: MappedStorage<'static>,
@@ -118,83 +121,47 @@ impl Flat {
         withdrawal: RecoveryReference,
         request: &'static MaintenanceRequest,
         mode: TurnMode,
-    ) -> Result<(HeldAt, MaintenanceId, MaintenanceRequestId), (MappedStorage<'static>, Error)>
-    {
-        let Some(range) = page.range(PageCount::new(1)) else {
-            return Err((material, Error::Scope));
+    ) -> Result<
+        (
+            Published<CellObject>,
+            (HeldAt, MaintenanceId, MaintenanceRequestId),
+        ),
+        (MappedStorage<'static>, Error),
+    > {
+        let range = match self.candidate_range(page, &material) {
+            Ok(range) => range,
+            Err(error) => return Err((material, error)),
         };
-        if !self.recovery_extent().covers(range)
-            || material.physical().length().get() != self.granule.get()
-            || !material
-                .physical()
-                .start()
-                .get()
-                .is_multiple_of(self.granule.get())
-        {
-            return Err((material, Error::Scope));
-        }
         let mut cleared = Some(InitializedCell::cleared(material));
         let result = (|| -> Result<_, Error> {
-            let mut workspace = TurnWorkspace::<10>::new();
+            let mut workspace = TurnWorkspace::<18>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("original Flat");
-            construction.plan_initial_cell(&mut plan, slot, spending)?;
+            spending.plan_initial_access(&mut plan)?;
+            slot.plan(&mut plan);
+            object.plan_publication(home, &mut plan);
+            returning.plan(&mut plan);
             hold.plan(&mut plan)?;
             content.plan(&mut plan)?;
             current.plan(&mut plan)?;
             withdrawal.plan(&mut plan)?;
             request.plan(&mut plan);
             plan.acquire(mode, |held| {
-                self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
-                self.check_recovery_role_locked(
-                    held,
-                    content,
-                    RecoveryRole::ContentAuthority { discard: false },
-                    range,
+                let (placement, current, ticket) = self.preflight_candidate(
+                    held, range, hold, content, current, withdrawal, request,
                 )?;
-                let issue = self.check_recovery_role_locked(
+                let (published, (cell, round)) = slot.publish_shared_candidate(
                     held,
-                    current,
-                    RecoveryRole::CurrentMaintain,
-                    range,
-                )?;
-                withdrawal.validate_permit(
-                    held,
-                    issue,
-                    self.id,
-                    RecoveryPermit::for_settlement_release(self.id, self.recovery_extent()),
-                )?;
-                let turn = super::super::FlatTurn::new(held);
-                let state = self.locked(held)?;
-                state.recovery_return()?;
-                let placement = state.prepare_interval(turn, range)?;
-                let at = placement.at();
-                let candidate = construction.preflight_initial_cell(
-                    held,
-                    slot,
                     spending,
-                    cleared.as_ref().expect("unpublished original bytes"),
-                )?;
-                let current = MaintenanceControl::recovery(*current, issue);
-                let ticket = request.preflight(held)?;
-                let original_cell = candidate.id();
-
-                let (cell, round) = candidate.publish_candidate(
-                    held,
-                    cleared.take().expect("preflighted original bytes"),
+                    &mut cleared,
+                    home,
+                    object,
+                    returning,
                     current.reference().physical(),
-                );
-                let state = self.locked(held).expect("preflighted original Flat");
-                let published = state.publish_candidate(turn, placement, cell, ticket);
-                assert_eq!(published, at);
-                ticket.start_independent(
-                    held,
-                    at,
-                    original_cell,
-                    round,
-                    Control::Candidate(current.reference()),
-                );
-                Ok((at, round, ticket))
+                )?;
+                let candidate =
+                    self.commit_candidate(held, placement, cell, round, ticket, current);
+                Ok((published, candidate))
             })?
         })();
         result.map_err(|error| {
@@ -207,40 +174,130 @@ impl Flat {
         })
     }
 
-    /// Ordinary byte access is possible only for the exact currently
-    /// published Resident, under independent SELECT and Cell byte rights.
-    pub fn select_recoverable(
+    fn candidate_range(
+        &self,
+        page: PageOffset,
+        material: &MappedStorage<'static>,
+    ) -> Result<PageRange, Error> {
+        let range = page.range(PageCount::new(1)).ok_or(Error::Scope)?;
+        if !self.recovery_extent().covers(range)
+            || material.physical().length().get() != self.granule.get()
+            || !material
+                .physical()
+                .start()
+                .get()
+                .is_multiple_of(self.granule.get())
+        {
+            return Err(Error::Scope);
+        }
+        Ok(range)
+    }
+
+    fn preflight_candidate<'turn>(
+        &self,
+        held: &mut TurnAccess<'turn>,
+        range: PageRange,
+        hold: &RecoveryHolding,
+        content: &RecoveryHolding,
+        current: &RecoveryHolding,
+        withdrawal: RecoveryReference,
+        request: &'static MaintenanceRequest,
+    ) -> Result<
+        (
+            HoldingInsertion<'turn>,
+            MaintenanceControl,
+            MaintenanceRequestId,
+        ),
+        Error,
+    > {
+        self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
+        self.check_recovery_role_locked(
+            held,
+            content,
+            RecoveryRole::ContentAuthority { discard: false },
+            range,
+        )?;
+        let issue =
+            self.check_recovery_role_locked(held, current, RecoveryRole::CurrentMaintain, range)?;
+        withdrawal.validate_permit(
+            held,
+            issue,
+            self.id,
+            RecoveryPermit::for_settlement_release(self.id, self.recovery_extent()),
+        )?;
+        let turn = FlatTurn::new(held);
+        let state = self.locked(held)?;
+        state.recovery_return()?;
+        let placement = state.prepare_interval(turn, range)?;
+        let current = MaintenanceControl::recovery(*current, issue);
+        let ticket = request.preflight(held)?;
+        Ok((placement, current, ticket))
+    }
+
+    fn commit_candidate<'turn>(
+        &self,
+        held: &mut TurnAccess<'turn>,
+        placement: HoldingInsertion<'turn>,
+        cell: Cell,
+        round: MaintenanceId,
+        ticket: MaintenanceRequestId,
+        current: MaintenanceControl,
+    ) -> (HeldAt, MaintenanceId, MaintenanceRequestId) {
+        let turn = FlatTurn::new(held);
+        let at = placement.at();
+        let id = cell.id();
+        let state = self.locked(held).expect("preflighted original Flat");
+        let published = state.publish_candidate(turn, placement, cell, ticket);
+        assert_eq!(published, at);
+        ticket.start_independent(held, at, id, round, Control::Candidate(current.reference()));
+        (at, round, ticket)
+    }
+
+    /// The content publication is a logical gate, not physical authority.
+    /// Both this exact Resident and the original Cell Pend must admit SELECT.
+    pub fn select_recoverable_shared(
         &self,
         at: HeldAt,
         publication: ContentPublication,
         select: &RecoveryHolding,
-        authority: &'static CellOrigin,
+        physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: impl Into<AccessRequest>,
+        request: AccessRequest,
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        let request = request.into();
         let cell = self.reference(at)?;
-        let mut workspace = TurnWorkspace::<5>::new();
+        let mut workspace = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         select.plan(&mut plan)?;
-        authority.plan_access_preparation(&mut plan, cell, receiver);
+        receiver.plan_shared(&mut plan, cell, physical)?;
         plan.acquire(mode, |held| {
-            let state = self.locked(held)?;
-            state.check_open()?;
-            let holding = state.original(at)?;
-            if holding.cell.id() != cell.id()
-                || holding.content.as_ref().map(ContentHolding::disposition)
-                    != Some(ContentDisposition::Resident(publication))
-            {
-                return Err(Error::Scope);
-            }
-            let extent = holding.range;
-            self.check_recovery_role_locked(held, select, RecoveryRole::Select, extent)?;
-            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
+            self.check_resident_selection(held, at, cell, publication, select)?;
+            Ok(receiver.prepare_shared(held, cell, range, request, physical)?)
         })?
+    }
+
+    fn check_resident_selection(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        publication: ContentPublication,
+        select: &RecoveryHolding,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        state.check_open()?;
+        let holding = state.original(at)?;
+        if holding.cell.id() != cell.id()
+            || holding.content.as_ref().map(ContentHolding::disposition)
+                != Some(ContentDisposition::Resident(publication))
+        {
+            return Err(Error::Scope);
+        }
+        let extent = holding.range;
+        self.check_recovery_role_locked(held, select, RecoveryRole::Select, extent)?;
+        Ok(())
     }
 
     fn recovery_control(
@@ -263,13 +320,13 @@ impl Flat {
         evidence: &ContentEvidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<7, _>(
             boundary.held,
             mode,
             |plan| {
                 ticket.plan(plan);
                 current.plan(plan)?;
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 Ok(())
             },
             |held, cell| {
@@ -325,16 +382,15 @@ impl Flat {
         evidence: &ContentEvidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let owner = self.recovery_return_owner()?;
-        let returning = owner.recovery_returns();
-        self.with_holding_plan::<7, _>(
+        let (_, returning) = self.recovery_exit(boundary.held)?;
+        self.with_holding_plan::<10, _>(
             boundary.held,
             mode,
             |plan| {
                 ticket.plan(plan);
                 current.plan(plan)?;
                 release.plan(plan)?;
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 returning.plan(plan);
                 Ok(())
             },
@@ -354,7 +410,7 @@ impl Flat {
                     return Err(Error::Scope);
                 }
                 self.check_recovery_role_locked(held, release, role, extent)?;
-                returning.check_empty(held)?;
+                self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
                 let binding = state.content_index()?.evidence(decision, state.phase())?;
@@ -385,7 +441,7 @@ impl Flat {
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_content_release(turn, boundary.held, commit);
                 let disposition = state.remove(boundary.held);
-                returning.receive(held, disposition);
+                returning.receive_disposition(held, disposition);
                 Ok(())
             },
         )
@@ -404,15 +460,14 @@ impl Flat {
         evidence: &ContentEvidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let owner = self.recovery_return_owner()?;
-        let returning = owner.recovery_returns();
-        self.with_holding_plan::<6, _>(
+        let (owner, returning) = self.recovery_exit(boundary.held)?;
+        self.with_holding_plan::<7, _>(
             boundary.held,
             mode,
             |plan| {
                 delete.plan(plan);
                 ticket.plan(plan);
-                evidence.plan(plan).expect("prepaid content evidence Turn");
+                evidence.plan(plan)?;
                 returning.plan(plan);
                 Ok(())
             },
@@ -420,7 +475,7 @@ impl Flat {
                 delete.check_accepted(held, self.id)?;
                 delete.check_recovery_withdrawal(held, self.id, owner)?;
                 let extent = self.locked(held)?.check_retirement_cursor(boundary.held)?;
-                returning.check_empty(held)?;
+                self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
                 let binding = state.content_index()?.evidence(decision, state.phase())?;
@@ -453,7 +508,7 @@ impl Flat {
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_content_release(turn, boundary.held, commit);
                 let disposition = state.settle_retirement_holding(boundary.held, extent);
-                returning.receive(held, disposition);
+                returning.receive_disposition(held, disposition);
                 Ok(())
             },
         )
@@ -469,8 +524,7 @@ impl Flat {
         delete: FlatDelete,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let owner = self.recovery_return_owner()?;
-        let returning = owner.recovery_returns();
+        let (owner, returning) = self.recovery_exit(boundary.held)?;
         self.with_holding_plan::<5, _>(
             boundary.held,
             mode,
@@ -482,7 +536,7 @@ impl Flat {
             },
             |held, cell| {
                 delete.check_recovery_withdrawal(held, self.id, owner)?;
-                returning.check_empty(held)?;
+                self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -503,16 +557,43 @@ impl Flat {
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_candidate_withdrawal(turn, boundary.held, cancellation);
                 let disposition = state.remove(boundary.held);
-                returning.receive(held, disposition);
+                returning.receive_disposition(held, disposition);
                 Ok(())
             },
         )
     }
 
-    fn recovery_return_owner(&self) -> Result<&'static FlatRetirement, Error> {
+    // Discovery chooses the actual linear disposition's receiver. The
+    // final Turn revalidates it before any content or maintenance commit.
+    fn recovery_exit(
+        &self,
+        at: HeldAt,
+    ) -> Result<(&'static FlatRetirement, &'static CellReturn), Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            state.recovery_return()
+            let owner = state.recovery_return()?;
+            let prepaid = state.original(at)?.cell.prepaid_return();
+            Ok((owner, prepaid.unwrap_or(owner.recovery_returns())))
         })?
+    }
+
+    fn check_recovery_exit(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        id: CellId,
+        returning: &'static CellReturn,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        let original = state.original(at)?;
+        if original.cell.id() != id {
+            return Err(Error::Scope);
+        }
+        let expected = original.cell.prepaid_return();
+        let receiver = expected.unwrap_or(state.recovery_return()?.recovery_returns());
+        if !core::ptr::eq(receiver, returning) {
+            return Err(Error::Scope);
+        }
+        Ok(returning.check_disposition(held, id, expected)?)
     }
 }

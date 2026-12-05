@@ -14,6 +14,7 @@ pub struct Record<Binding, Material> {
     pub(super) generation: Option<NonZeroU64>,
     pub(super) state: State<Bound<Binding, Material>>,
     pub(super) origin: Origin,
+    pub(super) hosted: bool,
     pub(super) members: Members,
     pub(super) inspection: Inspection,
 }
@@ -26,6 +27,7 @@ impl<Binding, Material> Record<Binding, Material> {
             creator: None,
             supervisor: None,
         },
+        hosted: false,
         members: Members::Inline(None),
         inspection: Inspection::EMPTY,
     };
@@ -96,13 +98,40 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     }
 
     pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
-        match self.state.acquire(|units| units.reap(unit))? {
+        self.reap_with_custody(unit, false)
+    }
+
+    fn reap_with_custody(&self, unit: UnitId, returned: bool) -> Result<End, Error> {
+        let reap = |units: &mut Records<Binding, Material, Supply>| {
+            let record = units.record(unit)?;
+            if !matches!(record.state, State::Ended(_)) {
+                return Err(Error::NotEnded);
+            }
+            if record.hosted != returned {
+                return Err(Error::Custody);
+            }
+            units.reap(unit)
+        };
+        match self.state.acquire(reap)? {
             Err(Error::Inspected) => {
                 self.collect_inspect(unit)?;
-                self.state.acquire(|units| units.reap(unit))?
+                self.state.acquire(reap)?
             }
             result => result,
         }
+    }
+}
+
+/// Original custody of one hosted Unit generation. A live Unit retains its binding.
+pub struct UnitCustody(pub(super) UnitId);
+
+impl UnitCustody {
+    pub fn unit(&self) -> UnitId {
+        self.0
+    }
+
+    pub fn reap<B: 'static, M: 'static, S>(&self, pool: &Pool<B, M, S>) -> Result<End, Error> {
+        pool.reap_with_custody(self.0, true)
     }
 }
 
@@ -222,6 +251,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         let record = &mut self.records[id.slot()];
         record.generation = Some(id.generation);
         record.state = State::Live(Bound { binding, material });
+        record.hosted = false;
         record.origin = origin;
         id
     }

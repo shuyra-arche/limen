@@ -2,6 +2,7 @@
 
 use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -67,8 +68,10 @@ pub(super) fn check() {
     let execution = execution();
     let (units, room) = (&execution.units, &execution.room);
     let unit = unsafe { handoff::create_stoppable(units, stopped) }.unwrap();
-    let (root, role) = units
-        .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+    static RUNNING_HOME: UnitHome = UnitHome::new();
+    let (_home, unit_object) = RUNNING_HOME.publish(units, unit);
+    let (root, role) = unit_object
+        .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
         .unwrap();
     let (view, view_role) = units
         .derive_permit(root, &VIEW, UnitRights::INSPECT, Slow)
@@ -124,25 +127,27 @@ pub(super) fn check() {
         handoff::stop_with_permit(units, room, submitter, Slow),
         Ok(Stop::Ended)
     );
-    assert_eq!(units.reap(unit), Err(UnitError::Inspected));
+    assert_eq!(unit_object.reap(units, Slow), Err(UnitError::Inspected));
     role.revoke().unwrap();
     assert_eq!(
         handoff::inspect_with_permit(units, observer, Slow),
         Err(Error::Source(SourceError::Pend(pend::Error::Revoked)))
     );
-    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+    assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     submitter.0.release(submitter.1, Slow).unwrap();
     observer.0.release(observer.1, Slow).unwrap();
     assert!(handoff::inspect_with_permit(units, observer, Slow).is_err());
     root.release().unwrap();
-    VIEW.reclaim(view_role.branch_id(), Slow).unwrap();
-    ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    VIEW.reclaim(view_role.pend_id(), Slow).unwrap();
+    ROOT.reclaim(role.pend_id(), Slow).unwrap();
 
     // Stop may select an already parked stack only with the original wait
     // owner. Its dispatcher receipt is still required to release the Room.
     let unit = unsafe { handoff::create_stoppable(units, parked) }.unwrap();
-    let (root, role) = units
-        .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+    static PARKED_HOME: UnitHome = UnitHome::new();
+    let (_home, unit_object) = PARKED_HOME.publish(units, unit);
+    let (root, role) = unit_object
+        .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
         .unwrap();
     handoff::submit_with_permit(units, room, root, Slow).unwrap();
     let occupancy = dispatch(unit);
@@ -166,8 +171,8 @@ pub(super) fn check() {
     .unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     root.release().unwrap();
-    assert_eq!(units.reap(unit), Ok(End::Cancelled));
-    ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
+    ROOT.reclaim(role.pend_id(), Slow).unwrap();
     check_withdrawn();
 }
 
@@ -183,8 +188,10 @@ fn check_withdrawn() {
             unsafe { handoff::create(units, owes_cleanup) }
         }
         .unwrap();
-        let (controller, role) = units
-            .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+        static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+        let (_home, unit_object) = UNIT_HOME[usize::from(stoppable)].publish(units, unit);
+        let (controller, role) = unit_object
+            .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
             .unwrap();
         let admission = handoff::submit_with_permit(units, room, controller, Slow).unwrap();
         let occupancy = dispatch(unit);
@@ -214,7 +221,7 @@ fn check_withdrawn() {
             End::Returned { value: 73 }
         };
         controller.release().unwrap();
-        assert_eq!(units.reap(unit), Ok(end));
-        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+        assert_eq!(unit_object.reap(units, Slow), Ok(end));
+        ROOT.reclaim(role.pend_id(), Slow).unwrap();
     }
 }

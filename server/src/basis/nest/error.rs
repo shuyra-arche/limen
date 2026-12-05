@@ -35,6 +35,7 @@ impl From<TurnAcquireError> for DeliveryError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
+    Cage(crate::basis::cage::Error),
     Delivery(DeliveryError),
     Acquire(TurnAcquireError),
     Table(TableError),
@@ -51,6 +52,12 @@ pub enum Error {
     Scope,
     State,
     Exhausted,
+}
+
+impl From<crate::basis::cage::Error> for Error {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<ExternalError> for Error {

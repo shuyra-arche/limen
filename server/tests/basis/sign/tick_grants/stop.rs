@@ -1,7 +1,12 @@
 //! A Park keeps its accepted LISTEN use through withdrawal, STOP and native Vacate.
-use super::{dispatch, finish, service, vacate};
+use super::limen_server::basis::{
+    cage::{CageStorage, ObjectSlot},
+    sign::{TickOwner, TickPublication},
+};
+use super::{dispatch, service, vacate};
 use core::mem::MaybeUninit;
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
@@ -12,6 +17,8 @@ use limen_server::{
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+static HOME: CageStorage = CageStorage::new();
+static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static SET: WaitSet<1, 1> = WaitSet::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
@@ -47,7 +54,7 @@ fn listen(current: &mut Current) -> u64 {
 
 fn retained(role: &BranchRevoker) {
     assert_eq!(
-        LISTEN.reclaim(role.branch_id(), Slow),
+        LISTEN.reclaim(role.pend_id(), Slow),
         Err(pend::Error::References)
     );
 }
@@ -62,8 +69,11 @@ fn run(
 ) {
     let (units, room) = (&runtime.units, &runtime.room);
     let unit = unsafe { execution::create_stoppable(units, listen) }.unwrap();
-    let (controller, control_role) = units
-        .issue_permit(unit, UnitRights::STOP, &STOP, Slow)
+    static UNIT_HOME: [UnitHome; 4] = [const { UnitHome::new() }; 4];
+    let (_home, unit_object) =
+        UNIT_HOME[2 * usize::from(stop) + usize::from(already_left)].publish(units, unit);
+    let (controller, control_role) = unit_object
+        .issue_permit(units, UnitRights::STOP, &STOP, Slow)
         .unwrap();
     SOURCE.acquire(|slot| *slot = Some(source)).unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
@@ -114,25 +124,39 @@ fn run(
     retained(&role);
     assert_eq!(service(runtime, &SET), 1);
     assert_eq!(service(runtime, &SET), 0);
-    LISTEN.reclaim(role.branch_id(), Slow).unwrap();
+    LISTEN.reclaim(role.pend_id(), Slow).unwrap();
     if stop {
         execution::finish_end(units, room, unit).unwrap();
-        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     } else {
         assert_eq!(execution::stop_dormant(units, room, unit), Err(Error::Busy));
         let next = execution::submit(units, room, unit).unwrap();
         assert_ne!(next, admission);
         let expected = if already_left { 1 } else { 2 };
-        finish(runtime, unit, expected);
+        let occupancy = dispatch(runtime, unit);
+        vacate(runtime, occupancy);
+        execution::finish_end(units, room, unit).unwrap();
+        assert_eq!(
+            unit_object.reap(units, Slow),
+            Ok(End::Returned { value: expected })
+        );
     }
     controller.release().unwrap();
-    STOP.reclaim(control_role.branch_id(), Slow).unwrap();
+    STOP.reclaim(control_role.pend_id(), Slow).unwrap();
 }
 
 pub(super) fn check(runtime: &'static Resident) {
     // Install the original two-position grant inventory before dispatching a listener.
-    unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
-    let (id, producer, original) = tick().create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
+    let home = HOME.create().unwrap();
+    let TickPublication {
+        object,
+        id,
+        holding: producer,
+        revoker: original,
+    } = supply
+        .create_tick(home.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .unwrap();
     for stop in [false, true] {
         for already_left in [false, true] {
             let (listen, role) = tick()
@@ -144,6 +168,10 @@ pub(super) fn check(runtime: &'static Resident) {
     }
     producer.release().unwrap();
     tick().collect_grants(id, 2).unwrap();
-    tick().retire_tick(id).unwrap();
-    ROOT.reclaim(original.branch_id(), Slow).unwrap();
+    super::publication::detach(&object, &SLOT)
+        .take()
+        .unwrap()
+        .retire()
+        .unwrap();
+    ROOT.reclaim(original.pend_id(), Slow).unwrap();
 }

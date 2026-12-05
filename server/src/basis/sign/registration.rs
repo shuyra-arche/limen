@@ -121,9 +121,10 @@ impl<const N: usize> Registrations<N> {
     }
 
     pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
-        UseTarget::source_observation(
-            ptr::from_ref(&self.records[local.slot]).addr(),
+        UseTarget::new::<RegistrationId>(
+            ptr::from_ref(self).addr(),
             self.source.expect("reserved source").generation,
+            local.slot,
             local.generation,
         )
     }

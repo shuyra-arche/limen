@@ -22,6 +22,12 @@ use limen_server::{
 
 use super::{dispatch, finish, vacate};
 
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static GRANT: DirectSlot<Permit> = DirectSlot::new();
 static PRODUCER: DirectSlot<Permit> = DirectSlot::new();
@@ -108,6 +114,11 @@ fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId 
 
 pub(super) fn check(runtime: &'static Resident) {
     let owner = QUEUE.create(LIMITS).unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let id = owner.id();
     let (both, revoke) = owner
         .issue(Rights::PULL.union(Rights::PUSH), &GRANT, Slow)
@@ -149,7 +160,7 @@ pub(super) fn check(runtime: &'static Resident) {
     revoke.revoke().unwrap();
     assert!(service().recheck);
     both.release().unwrap();
-    GRANT.reclaim(revoke.branch_id(), Slow).unwrap();
+    GRANT.reclaim(revoke.pend_id(), Slow).unwrap();
     vacate(runtime, leave);
     assert_eq!(service().settled, 1);
     finish(runtime, unit, 72);

@@ -6,7 +6,7 @@ use limen_treaty::model::PageOffset;
 
 use crate::{
     basis::{
-        cell::{CellId, CellOrigin, CellReturn},
+        cell::{CellId, CellPublicationId, CellReturn},
         pend::HoldingLocator,
     },
     metal::{
@@ -22,11 +22,17 @@ use super::super::{Error, FlatId, FlatPermit, HeldAt};
 /// verify live authority and exact inputs with all affected owners protected.
 #[derive(Clone, Copy)]
 pub enum HoldingOperation {
-    Hold {
+    HoldPrivate {
         target: FlatId,
         at: PageOffset,
         hold: HoldingLocator<FlatPermit>,
-        construction: &'static CellOrigin,
+        cell: CellId,
+    },
+    HoldShared {
+        target: FlatId,
+        at: PageOffset,
+        hold: HoldingLocator<FlatPermit>,
+        publication: CellPublicationId,
         cell: CellId,
     },
     Transfer {
@@ -47,25 +53,41 @@ impl PartialEq for HoldingOperation {
     fn eq(&self, other: &Self) -> bool {
         match (*self, *other) {
             (
-                Self::Hold {
+                Self::HoldPrivate {
                     target,
                     at,
                     hold,
-                    construction,
                     cell,
                 },
-                Self::Hold {
+                Self::HoldPrivate {
                     target: target_other,
                     at: at_other,
                     hold: hold_other,
-                    construction: construction_other,
+                    cell: cell_other,
+                },
+            ) => {
+                target == target_other && at == at_other && hold == hold_other && cell == cell_other
+            }
+            (
+                Self::HoldShared {
+                    target,
+                    at,
+                    hold,
+                    publication,
+                    cell,
+                },
+                Self::HoldShared {
+                    target: target_other,
+                    at: at_other,
+                    hold: hold_other,
+                    publication: publication_other,
                     cell: cell_other,
                 },
             ) => {
                 target == target_other
                     && at == at_other
                     && hold == hold_other
-                    && ptr::eq(construction, construction_other)
+                    && publication == publication_other
                     && cell == cell_other
             }
             (
@@ -125,7 +147,8 @@ pub enum HoldingResult {
 impl HoldingOperation {
     fn matches(self, result: HoldingResult) -> bool {
         match (self, result) {
-            (Self::Hold { target, at, .. }, HoldingResult::Held(held))
+            (Self::HoldPrivate { target, at, .. }, HoldingResult::Held(held))
+            | (Self::HoldShared { target, at, .. }, HoldingResult::Held(held))
             | (Self::Transfer { target, at, .. }, HoldingResult::Transferred(held)) => {
                 held.flat == target && held.start == at
             }

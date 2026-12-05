@@ -52,6 +52,43 @@ pub struct Reference<'pool, T> {
 unsafe impl<T: Send + Sync> Send for Reference<'_, T> {}
 unsafe impl<T: Send + Sync> Sync for Reference<'_, T> {}
 
+/// A shared view of one stable value. Both the count and the view originate
+/// from a live Reference. The original complete type remains with its owner.
+#[must_use]
+pub struct ProjectedReference<'pool, U: ?Sized> {
+    count: NonNull<AtomicUsize>,
+    view: NonNull<U>,
+    lifetime: PhantomData<&'pool U>,
+}
+
+// The sole public constructor checks the complete allocation is Send + Sync
+// before erasure. This handle exposes only shared access to its projected U.
+unsafe impl<U: ?Sized + Sync> Send for ProjectedReference<'_, U> {}
+unsafe impl<U: ?Sized + Sync> Sync for ProjectedReference<'_, U> {}
+
+impl<U: ?Sized> ProjectedReference<'_, U> {
+    pub fn get(&self) -> &U {
+        // This count keeps the original value and the shared view live.
+        unsafe { self.view.as_ref() }
+    }
+
+    pub fn try_retain(&self) -> Result<Self, Error> {
+        retain_count(unsafe { self.count.as_ref() })?;
+        Ok(Self {
+            count: self.count,
+            view: self.view,
+            lifetime: PhantomData,
+        })
+    }
+}
+
+impl<U: ?Sized> Drop for ProjectedReference<'_, U> {
+    fn drop(&mut self) {
+        // The typed owner may reclaim immediately after the final decrement.
+        unsafe { self.count.as_ref() }.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl<'pool, 'storage, T> Occupied<'pool, 'storage, Stable<T>> {
     /// Enable counted references and keep the unique base ownership.
     pub fn stabilize(self) -> StableOwner<'pool, 'storage, T> {
@@ -88,25 +125,52 @@ impl<'pool, T> Reference<'pool, T> {
         Self::retain(self.stable)
     }
 
+    /// Transfer this existing count into a shareable projection. A projection
+    /// may erase the concrete type, so this boundary checks the whole T.
+    pub fn project<U: ?Sized + Sync>(
+        self,
+        project: impl for<'a> FnOnce(&'a T) -> &'a U,
+    ) -> ProjectedReference<'pool, U>
+    where
+        T: Send + Sync,
+    {
+        // The counted slot cannot move. Construct the view before moving its
+        // count so unwinding the callback releases the original Reference.
+        let stable = unsafe { self.stable.as_ref() };
+        let view = project(&stable.value);
+        let projected = ProjectedReference {
+            count: NonNull::from(&stable.references),
+            view: NonNull::from(view),
+            lifetime: PhantomData,
+        };
+        core::mem::forget(self);
+        projected
+    }
+
     fn retain(stable: NonNull<Stable<T>>) -> Result<Self, Error> {
         // The caller still holds the base owner or a counted reference.
         let references = unsafe { &stable.as_ref().references };
-        let current = references.load(Ordering::Relaxed);
-        if current == 0 {
-            return Err(Error::Stale);
-        }
-        if current >= REFERENCE_LIMIT {
-            return Err(Error::References);
-        }
-        // Make one attempt. Contention or spurious failure is retryable by the caller.
-        references
-            .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
-            .map_err(|_| Error::Busy)?;
+        retain_count(references)?;
         Ok(Self {
             stable,
             lifetime: PhantomData,
         })
     }
+}
+
+fn retain_count(references: &AtomicUsize) -> Result<(), Error> {
+    let current = references.load(Ordering::Relaxed);
+    if current == 0 {
+        return Err(Error::Stale);
+    }
+    if current >= REFERENCE_LIMIT {
+        return Err(Error::References);
+    }
+    // Make one attempt. Contention or spurious failure is retryable by the caller.
+    references
+        .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
+        .map_err(|_| Error::Busy)?;
+    Ok(())
 }
 
 impl<T> Drop for Reference<'_, T> {

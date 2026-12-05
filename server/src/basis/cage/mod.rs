@@ -31,6 +31,10 @@ pub use supply::Segment;
 mod binding;
 mod construction;
 mod handle;
+mod object;
+pub use super::pend::RootIndex as ObjectRoots;
+pub(super) use object::DirectoryAppointment;
+pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
 mod permit;
 mod receive;
 mod retirement;
@@ -124,6 +128,8 @@ struct State {
     supplied: Option<Occupied<'static, 'static, Segment>>,
     preparing: Option<Reservation<'static, 'static, Segment>>,
     closing_at: usize,
+    objects: [Option<object::Entry>; object::OBJECTS],
+    next_object: usize,
 }
 
 impl State {
@@ -135,6 +141,8 @@ impl State {
         supplied: None,
         preparing: None,
         closing_at: 0,
+        objects: [None; object::OBJECTS],
+        next_object: 0,
     };
 
     fn check_open(&self) -> Result<(), Error> {
@@ -150,6 +158,7 @@ impl State {
 /// Caller-owned resident storage. Only the trusted constructor can create a
 /// fresh generation; all four receive and handle slots are prepaid here.
 pub struct CageStorage {
+    distribution: pend::DistributionGate,
     borrows: AtomicUsize,
     state: TurnLock<State>,
 }
@@ -157,14 +166,22 @@ pub struct CageStorage {
 impl CageStorage {
     pub const fn new() -> Self {
         Self {
+            distribution: pend::DistributionGate::new(),
             borrows: AtomicUsize::new(0),
             state: TurnLock::new(State::EMPTY),
         }
     }
 
     pub fn create(&'static self) -> Result<CageOwner, Error> {
-        self.state
-            .acquire(|state| self.initialize(state, Phase::Open).map(CageOwner))?
+        self.prepare_private().map(PrivateCage::into_owner)
+    }
+
+    pub fn prepare_private(&'static self) -> Result<PrivateCage, Error> {
+        self.state.acquire(|state| {
+            self.initialize(state, Phase::Open)
+                .map(CageOwner)
+                .map(PrivateCage)
+        })?
     }
 
     fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageRef, Error> {
@@ -175,6 +192,9 @@ impl CageStorage {
         *state = State::EMPTY;
         state.generation = Some(generation);
         state.phase = phase;
+        if phase == Phase::Open {
+            self.distribution.open(generation);
+        }
         Ok(CageRef {
             storage: self,
             generation,
@@ -277,10 +297,6 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
-    pub(crate) fn duplicate(&self) -> Self {
-        Self(self.0)
-    }
-
     pub fn reference(&self) -> CageRef {
         self.0
     }

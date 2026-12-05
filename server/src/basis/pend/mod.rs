@@ -4,24 +4,26 @@ mod branch;
 pub mod first_issue;
 mod holding;
 pub mod initial;
-mod leaf;
+mod root;
+pub(super) use record::PendLocator;
+pub use root::RootIndex;
+pub(super) use root::{DistributionGate, Root, RootRef};
 mod record;
 mod reference;
 
+#[cfg(test)]
+pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::Registration;
 pub(crate) use branch::UseTarget;
 pub(super) use branch::derive;
-pub use branch::{BranchId, BranchRevoker, Sweep};
-pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
+pub use branch::{BranchRevoker, Sweep};
+pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
 pub(crate) use branch::{ShutBranch, ShutObservation};
 pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
-pub(crate) use holding::Installation;
+pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
-pub(super) use holding::{ErasedHoldingRef, HoldingPosition, PositionAccess, PositionRef};
-pub(crate) use leaf::LeafAuthorization;
-use leaf::LeafSlot;
-use record::Admission;
+pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
 pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
 pub(super) use reference::HoldingIdentity;
@@ -35,6 +37,7 @@ pub enum Error {
     Receiver,
     Installed,
     Revoked,
+    DistributionClosed,
     Exhausted,
     Capacity,
     References,

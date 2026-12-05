@@ -7,7 +7,11 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{AccessStorage, CellOrigin, CellSlot, MaintenanceMode, MaintenancePhase},
+        cage::{CageStorage, ObjectSlot},
+        cell::{
+            AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, MaintenanceMode,
+            MaintenancePhase,
+        },
         flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
@@ -144,11 +148,17 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let construction = Box::leak(Box::new(CellOrigin::new()));
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
     let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
-    let cell = construction
-        .publish(slot, spending, storage, Fast)
+    let private = slot.create_private(spending, storage, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.unwrap().revoke().unwrap();
+    spending.release().unwrap();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let position = Box::leak(Box::new(ObjectSlot::<CellObject>::new()));
+    let returning = Box::leak(Box::new(CellReturn::new()));
+    let object = private
+        .publish_in(home.directory(), position, returning, Fast)
         .ok()
         .unwrap();
 
@@ -156,7 +166,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, _) = slot
-        .publish(
+        .publish_test_flat::<4>(
             PageCount::new(1),
             PageSize::new(PAGE).unwrap(),
             retirement,
@@ -177,18 +187,18 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let at = PageOffset::new(0);
     let hold_request = request
         .prepare(
-            HoldingOperation::Hold {
+            HoldingOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
-                construction,
+                publication: object.publication_id(),
                 cell,
             },
             Fast,
         )
         .unwrap();
     let held = flat
-        .hold(at, construction, cell, hold, hold_request, Fast)
+        .hold_shared(at, &object, cell, hold, hold_request, Fast)
         .unwrap();
     let control = || {
         let receiver = Box::leak(Box::new(DirectSlot::new()));
@@ -227,6 +237,11 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         after: None,
     };
     let receiver = Box::leak(Box::new(MaintenanceZero::new()));
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
+    let physical = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+    let (authority, _) = object
+        .issue_access(physical, bytes, receiver.access_request(maintenance), Fast)
+        .unwrap();
     let access = flat
         .prepare_zero(
             MaintenanceSlice {
@@ -234,8 +249,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
                 round: maintenance,
                 after: None,
                 control: current,
-                authority: construction,
-                range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap(),
+                authority,
+                range: bytes,
             },
             receiver,
             Fast,
@@ -243,6 +258,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .unwrap();
     flat.cancel_zero(held, maintenance, access, receiver, Fast)
         .unwrap();
+    authority.release().unwrap();
+    physical.reclaim(authority.pend_id(), Fast).unwrap();
     let after = ContentBoundary {
         after: Some(access),
         ..before
@@ -257,7 +274,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<6>();
+        crate::metal::processor::executor::local::supply::<8>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
@@ -572,7 +589,8 @@ fn issue(
             issuer
                 .preflight(held, offer, source, [permit], [consent])
                 .unwrap()
-                .publish(commit)
+                .publish(|held, id, _| commit(held, id))
+                .0
         })
         .unwrap();
     receiver.read(receipt).unwrap().unwrap()

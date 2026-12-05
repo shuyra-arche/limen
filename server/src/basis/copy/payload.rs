@@ -4,12 +4,12 @@ use core::ptr;
 
 use crate::{
     basis::{
-        cell::{CellOrigin, CellPermit, CellSlot, InitializedCell},
+        cell::{CellPermit, CellSlot, InitializedCell},
         flat::{
             FlatPermit, FlatRetirement, FlatSlot, Phase,
             snapshot::{Placement, Snapshot},
         },
-        pend::{self, BranchId, RecordSlot, initial::Handle},
+        pend::{self, PendId, RecordSlot, initial::Handle},
     },
     metal::{
         memory::allocator::treaty::{MappedStorage, Retired},
@@ -57,15 +57,14 @@ enum State {
 
 #[derive(Clone, Copy)]
 struct PublishedGrants {
-    select: Option<BranchId>,
-    read: Option<BranchId>,
+    select: Option<PendId>,
+    read: Option<PendId>,
 }
 
 impl PayloadSlot {
     pub const fn new(
         flat: &'static FlatSlot,
         cell: &'static CellSlot,
-        origin: &'static CellOrigin,
         retirement: &'static FlatRetirement,
     ) -> Self {
         Self {
@@ -73,7 +72,6 @@ impl PayloadSlot {
             placement: Placement {
                 flat,
                 cell,
-                origin,
                 retirement,
             },
             select: RecordSlot::resident(()),
@@ -144,18 +142,17 @@ impl PayloadSlot {
             }
             Phase::Retired => {
                 let receipt = snapshot.delete.receipt()?.ok_or(Error::Conflict)?;
-                let mut work = TurnWorkspace::<5>::new();
+                let mut work = TurnWorkspace::<4>::new();
                 let mut plan = work.plan();
                 original.plan(&mut plan);
-                snapshot.plan_read(&mut plan);
+                snapshot.cell.slot().plan(&mut plan);
                 snapshot.delete.plan_acknowledgement(&mut plan);
                 plan.acquire(mode, |held| {
                     if !matches!(*held.access(&self.state).expect("original Payload slot"), State::Retiring(found, _) if found == original) {
                         return Err(Error::Gone);
                     }
                     snapshot.delete.check_acknowledgement(held, receipt)?;
-                    snapshot.origin.check_retired(held, snapshot.cell.slot(), snapshot.cell.id())?;
-                    snapshot.origin.finish_retired(held);
+                    snapshot.cell.check_retired(held)?;
                     snapshot.delete.finish_acknowledgement(held);
                     *held.access(&self.state).expect("original Payload slot") = State::Vacant;
                     Ok::<_, Error>(())
@@ -187,7 +184,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let mut pending = Some(snapshot);
         let result = (|| {
             let key = reservation.0;
-            let mut work = TurnWorkspace::<{ 8 + HOLDING_TURNS }>::new();
+            let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
             let mut plan = work.plan();
             plan.insert(&self.0).expect("original Copy queue");
             plan.insert(&target.state).expect("original Payload slot");
@@ -247,7 +244,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 .map_err(|(material, error)| (material, error.into()))?,
         );
         let result = (|| {
-            let mut work = TurnWorkspace::<{ 8 + HOLDING_TURNS }>::new();
+            let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
             let mut plan = work.plan();
             plan.insert(&self.0).expect("original Copy queue");
             plan.insert(&target.state).expect("original Payload slot");
@@ -341,7 +338,7 @@ impl PayloadRef {
     pub(crate) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
-        positions: [pend::Installation; 2],
+        positions: [pend::PreparedPosition; 2],
     ) -> Result<(), Error> {
         let [select, read] = positions;
         let snapshot = self.queued(held)?;
@@ -363,8 +360,8 @@ impl PayloadRef {
             self,
             snapshot,
             PublishedGrants {
-                select: Some(select.branch_id()),
-                read: Some(read.branch_id()),
+                select: Some(select.pend_id()),
+                read: Some(read.pend_id()),
             },
         );
         Ok(())

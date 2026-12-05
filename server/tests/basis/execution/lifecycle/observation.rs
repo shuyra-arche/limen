@@ -2,6 +2,7 @@
 
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::{DirectSlot, HoldingAccess},
@@ -94,9 +95,11 @@ fn close_observer(terminal: bool) {
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-    let (inspect, _) = units
+    static SUBJECT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+    let (_home, subject_object) = SUBJECT_HOME[usize::from(terminal)].publish(units, subject);
+    let (inspect, _) = subject_object
         .issue_permit(
-            subject,
+            units,
             UnitRights::INSPECT,
             &INSPECT[usize::from(terminal)],
             Fast,
@@ -105,13 +108,10 @@ fn close_observer(terminal: bool) {
     supply_source(subject, inspect);
     // This listener holds only resident locators and no owed stack cleanup.
     let observer = unsafe { handoff::create_stoppable(units, listener) }.unwrap();
-    let (stop, _) = units
-        .issue_permit(
-            observer,
-            UnitRights::STOP,
-            &STOP[usize::from(terminal)],
-            Fast,
-        )
+    static OBSERVER_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+    let (_home, observer_object) = OBSERVER_HOME[usize::from(terminal)].publish(units, observer);
+    let (stop, _) = observer_object
+        .issue_permit(units, UnitRights::STOP, &STOP[usize::from(terminal)], Fast)
         .unwrap();
     let admission = handoff::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
@@ -140,17 +140,20 @@ fn close_observer(terminal: bool) {
         assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
         handoff::finish_end(units, room, observer).unwrap();
         assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ended));
-        assert_eq!(units.reap(observer), Ok(End::Cancelled));
+        assert_eq!(observer_object.reap(units, Fast), Ok(End::Cancelled));
     } else {
         handoff::submit(units, room, observer).unwrap();
         finish(observer, dispatch(observer), 2);
-        assert_eq!(units.reap(observer), Ok(End::Returned { value: 2 }));
+        assert_eq!(
+            observer_object.reap(units, Fast),
+            Ok(End::Returned { value: 2 })
+        );
     }
     stop.release().unwrap();
     inspect.release().unwrap();
     handoff::stop_dormant(units, room, subject).unwrap();
     handoff::finish_end(units, room, subject).unwrap();
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
 }
 
 fn wait_on_self(current: &mut Current) -> u64 {
@@ -171,11 +174,13 @@ fn simultaneous_observers() {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, wait_on_self) }.unwrap();
     let peer = unsafe { handoff::create(units, listener) }.unwrap();
-    let (own, revoke) = units
-        .issue_permit(subject, UnitRights::INSPECT, &OWN, Fast)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let (own, revoke) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &OWN, Fast)
         .unwrap();
-    let (other, _) = units
-        .issue_permit(subject, UnitRights::INSPECT, &PEER_GRANT, Fast)
+    let (other, _) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &PEER_GRANT, Fast)
         .unwrap();
     for (unit, inspect) in [(subject, own), (peer, other)] {
         supply_source(subject, inspect);
@@ -192,9 +197,12 @@ fn simultaneous_observers() {
     assert_eq!(service(&PEER), QUIET);
     assert_eq!(service(&SOURCE), QUIET);
     finish(subject, dispatch(subject), 20);
-    assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+    assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
     assert_eq!(service(&SOURCE), SETTLED);
-    assert_eq!(units.reap(subject), Ok(End::Returned { value: 20 }));
+    assert_eq!(
+        subject_object.reap(units, Fast),
+        Ok(End::Returned { value: 20 })
+    );
     finish(peer, dispatch(peer), 1);
     assert_eq!(units.reap(peer), Ok(End::Returned { value: 1 }));
 }
@@ -204,8 +212,10 @@ fn already_ended() {
     let runtime = execution();
     let (units, room) = (&runtime.units, &runtime.room);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-    let (grant, _) = units
-        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Fast)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let (grant, _) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Fast)
         .unwrap();
     handoff::stop_dormant(units, room, subject).unwrap();
     handoff::finish_end(units, room, subject).unwrap();
@@ -221,7 +231,7 @@ fn already_ended() {
         Ok(handoff::Inspection::Ended(handoff::ObservedEnd::Stopped))
     );
     grant.release().unwrap();
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
 }
 
 pub(super) fn check() {
@@ -242,16 +252,18 @@ pub(super) fn check() {
         .enumerate()
     {
         let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-        let (root, revoker) = units
-            .issue_permit(subject, UnitRights::INSPECT, &ROOT[i], Fast)
+        static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+        let (_home, subject_object) = UNIT_HOME[i].publish(units, subject);
+        let (root, revoker) = subject_object
+            .issue_permit(units, UnitRights::INSPECT, &ROOT[i], Fast)
             .unwrap();
         let (child, _) = units
             .derive_permit(root, &CHILD[i], UnitRights::INSPECT, Fast)
             .unwrap();
 
         if i == 0 {
-            let (no_inspect, _) = units
-                .issue_permit(subject, UnitRights::STOP, &DENIED, Fast)
+            let (no_inspect, _) = subject_object
+                .issue_permit(units, UnitRights::STOP, &DENIED, Fast)
                 .unwrap();
             supply_source(subject, no_inspect);
             let refused = unsafe { handoff::create(units, listener) }.unwrap();
@@ -277,7 +289,7 @@ pub(super) fn check() {
             revoker.revoke().unwrap();
         }
         handoff::finish_end(units, room, subject).unwrap();
-        assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+        assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
         if expected == WaitOutcome::Event {
             // Revocation after Resolve cannot replace the original Event.
@@ -285,7 +297,7 @@ pub(super) fn check() {
         }
         // Source settlement has closed its own registration. The winning
         // result still waits for the observer's original native receipt.
-        assert_eq!(units.reap(subject), Ok(End::Cancelled));
+        assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
         let replacement = unsafe { handoff::create(units, dormant) }.unwrap();
         assert_ne!(replacement, subject);
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
@@ -323,8 +335,10 @@ fn losing_completion() {
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-    let (grant, _) = units
-        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Fast)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let (grant, _) = subject_object
+        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Fast)
         .unwrap();
     supply_source(subject, grant);
     let observer = unsafe { handoff::create(units, wait_for_tick) }.unwrap();
@@ -338,9 +352,9 @@ fn losing_completion() {
     grant.release().unwrap();
     handoff::stop_dormant(units, room, subject).unwrap();
     handoff::finish_end(units, room, subject).unwrap();
-    assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+    assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
     assert_eq!(progress(), AWAIT_LEAVE);
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
     handoff::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(progress(), SETTLED);
     finish(observer, dispatch(observer), 23);

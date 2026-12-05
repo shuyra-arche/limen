@@ -7,12 +7,17 @@ use core::{
 use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::{
     basis::{
+        cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
-            CellSlot, Error, Rights,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject,
+            CellPermit, CellReturn, CellSlot, Error, Rights,
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
         },
-        pend::{DirectSlot, initial::InitialSpend},
+        flat::{
+            Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, RetirementProgress,
+        },
+        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
     entry::boot::Boot,
@@ -22,11 +27,12 @@ use limen_server::{
             allocator::treaty::{AllocationConstruction, Config},
         },
         platform::pci::EcamBusMaster,
-        sync::treaty::TurnMode::Fast,
+        sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{
-    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalRange,
+    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PageCount, PageOffset, PageSize,
+    PhysicalRange,
 };
 #[path = "../../../verify/guest/pci/aperture.rs"]
 mod aperture;
@@ -34,7 +40,7 @@ mod aperture;
 mod edu;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../../basis/ordinary_ram.rs"]
+#[path = "../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
@@ -51,14 +57,167 @@ fn order() {
     unsafe { asm!("fence iorw, iorw", options(nostack)) };
 }
 
-static CELL: CellOrigin = CellOrigin::new();
-static CLOSE_BEFORE_ENABLE: limen_server::metal::sync::treaty::TurnLock<Option<CellId>> =
-    limen_server::metal::sync::treaty::TurnLock::new(None);
+static CELL_HOME: CageStorage = CageStorage::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static CELL_RETURN: CellReturn = CellReturn::new();
+static CPU_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static DMA_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static FLAT_OBJECT: FlatObjectSlot = FlatObjectSlot::new();
+static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+static CLOSE_REQUEST: HoldingRequest = HoldingRequest::new();
+
+struct CloseBeforeEnable {
+    flat: &'static Flat,
+    held: HeldAt,
+    cell: CellId,
+    release: HoldingAccess<FlatPermit>,
+    ticket: HoldingRequestId,
+}
+
+static CLOSE_BEFORE_ENABLE: TurnLock<Option<CloseBeforeEnable>> = TurnLock::new(None);
 
 fn order_request() {
     order();
-    if let Some(cell) = CLOSE_BEFORE_ENABLE.acquire(Option::take).unwrap() {
-        CELL.shut(cell, Fast).unwrap();
+    // The original controller has published its accepted request but has
+    // not enabled bus mastering. Withdraw the actual physical disposition
+    // without acquiring the controller or retaining the receiver's Turn.
+    let closing = CLOSE_BEFORE_ENABLE.acquire(Option::take).unwrap();
+    if let Some(closing) = closing {
+        closing
+            .flat
+            .release(
+                closing.held,
+                &CELL_RETURN,
+                closing.release,
+                closing.ticket,
+                Fast,
+            )
+            .unwrap();
+        let receipt = closing.ticket.receipt().unwrap().unwrap();
+        assert_eq!(
+            receipt.result,
+            HoldingResult::Released {
+                held: closing.held,
+                cell: closing.cell,
+            }
+        );
+        closing.ticket.acknowledge(receipt).unwrap();
+        assert_eq!(CELL_RETURN.observe(), Ok(Some(closing.cell)));
+    }
+}
+
+struct ClosingFlat {
+    home: CageOwner,
+    flat: &'static Flat,
+    held: HeldAt,
+    release: HoldingAccess<FlatPermit>,
+}
+
+#[inline(never)]
+fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> ClosingFlat {
+    static HOME: CageStorage = CageStorage::new();
+    static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+    static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
+    static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+    static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+    static mut FLAT: MaybeUninit<Flat> = MaybeUninit::uninit();
+    let slot =
+        unsafe { (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let home = HOME.create().unwrap();
+    let at = PageOffset::new(0);
+    let pages = PageCount::new(1);
+    let window = at.range(pages).unwrap();
+    let (flat, issuer, _) = slot
+        .publish_in(
+            home.directory(),
+            &FLAT_OBJECT,
+            pages,
+            PageSize::new(PAGE).unwrap(),
+            Fast,
+        )
+        .unwrap();
+    let flat: &'static Flat = unsafe { (&mut *(&raw mut FLAT)).write(flat) };
+    let (hold, _) = issuer
+        .issue(flat, &HOLD, window, FlatRight::Hold, Fast)
+        .unwrap();
+    let (release, _) = issuer
+        .issue(flat, &RELEASE, window, FlatRight::Release, Fast)
+        .unwrap();
+    let ticket = HOLD_REQUEST
+        .prepare(
+            HoldingOperation::HoldShared {
+                target: flat.id(),
+                at,
+                hold: hold.reference(),
+                publication: object.publication_id(),
+                cell,
+            },
+            Fast,
+        )
+        .unwrap();
+    let held = flat
+        .hold_shared(at, object, cell, hold, ticket, Fast)
+        .unwrap();
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Held(held));
+    ticket.acknowledge(receipt).unwrap();
+    hold.release().unwrap();
+    HOLD.reclaim(hold.pend_id(), Fast).unwrap();
+    ClosingFlat {
+        home,
+        flat,
+        held,
+        release,
+    }
+}
+
+impl ClosingFlat {
+    fn arm(&self, cell: CellId) {
+        let ticket = CLOSE_REQUEST
+            .prepare(
+                HoldingOperation::Release {
+                    source: self.held,
+                    release: self.release.reference(),
+                    receiver: &CELL_RETURN,
+                },
+                Fast,
+            )
+            .unwrap();
+        CLOSE_BEFORE_ENABLE
+            .acquire(|slot| {
+                assert!(
+                    slot.replace(CloseBeforeEnable {
+                        flat: self.flat,
+                        held: self.held,
+                        cell,
+                        release: self.release,
+                        ticket,
+                    })
+                    .is_none()
+                );
+            })
+            .unwrap();
+    }
+
+    #[inline(never)]
+    fn finish(self) {
+        assert_eq!(self.flat.inspect(self.held.start), Ok(None));
+        self.release.release().unwrap();
+        RELEASE.reclaim(self.release.pend_id(), Fast).unwrap();
+        self.home.begin_close().unwrap();
+        assert!((0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        let returned = FLAT_OBJECT.returned().unwrap().unwrap();
+        let (original, delete) = returned.take().unwrap().into_parts();
+        assert_eq!(original.id(), self.flat.id());
+        returned.retire(Fast).unwrap();
+        original.begin_delete(delete, Fast).unwrap();
+        assert_eq!(
+            self.flat.advance_retirement(delete, Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        delete
+            .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+            .unwrap();
     }
 }
 
@@ -166,8 +325,7 @@ fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
 /// Exercise the original resident RAM through four independent CPU byte
 /// grants while the coherent device has no pending command.
 fn cpu_word(
-    cell: &'static CellOrigin,
-    id: CellId,
+    physical: HoldingAccess<CellPermit>,
     offset: u64,
     write: Option<u32>,
     permit: limen_server::basis::pend::HoldingAccess<CpuPermit>,
@@ -188,16 +346,16 @@ fn cpu_word(
         let at = ByteOffset::new(offset + i as u64)
             .range(ByteLength::new(1))
             .unwrap();
-        let access = cell
+        let access = INPUT
             .prepare(
-                id,
+                physical,
                 at,
                 AccessRequest::for_direct_bytes(&CPU, rights),
-                &INPUT,
                 Fast,
             )
             .unwrap();
-        CPU.submit(&INPUT, access, permit, operation, Fast).unwrap();
+        CPU.submit_prepared(&INPUT, access, permit, operation, Fast)
+            .unwrap();
         match (operation, CPU.advance(access, Fast).unwrap()) {
             (Operation::Write(_), CpuOutcome::Written) => (),
             (Operation::Read, CpuOutcome::Read(value)) => *byte = value,
@@ -261,33 +419,55 @@ pub(super) fn check(boot: &Boot<'_>) {
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    let (cell, allocation) = unsafe {
-        ordinary_ram::publish_data(
+    let home = CELL_HOME.create().unwrap();
+    let (object, cell, allocation) = unsafe {
+        ordinary_ram::publish_shared(
             allowance,
             memory::extent(DATA, DATA + PAGE),
             memory::mapped,
             slot,
             &SPEND,
             &ALLOCATION,
-            &CELL,
+            &home,
+            &CELL_OBJECT,
+            &CELL_RETURN,
+            None,
         )
     };
-    let (permit, revoke) = admin.issue(&CONTROL, Fast).unwrap();
-    let prepare = |byte, rights| {
-        CELL.prepare(
-            cell,
-            ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
-            owner.access_request(rights),
-            &INPUT,
+    let closing = prepare_closing_flat(&object, cell);
+    let extent = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
+    let (cpu_physical, _) = object
+        .issue_access(
+            &CPU_PHYSICAL,
+            extent,
+            AccessRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
             Fast,
         )
-        .unwrap()
+        .unwrap();
+    let (dma_physical, _) = object
+        .issue_access(
+            &DMA_PHYSICAL,
+            extent,
+            owner.access_request(Rights::READ_WRITE),
+            Fast,
+        )
+        .unwrap();
+    let (permit, revoke) = admin.issue(&CONTROL, Fast).unwrap();
+    let prepare = |byte, rights| {
+        INPUT
+            .prepare(
+                dma_physical,
+                ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
+                owner.access_request(rights),
+                Fast,
+            )
+            .unwrap()
     };
     static CPU_CONTROL: DirectSlot<CpuPermit> = DirectSlot::new();
     let (cpu, _) = unsafe { CPU.issue(&CPU_CONTROL, Fast) }.unwrap();
     const WORD: u32 = 0x1db4_915e;
-    cpu_word(&CELL, cell, 8, Some(WORD), cpu);
-    assert_eq!(cpu_word(&CELL, cell, 16, None, cpu), 0);
+    cpu_word(cpu_physical, 8, Some(WORD), cpu);
+    assert_eq!(cpu_word(cpu_physical, 16, None, cpu), 0);
     let outside = prepare(24, Rights::READ);
     assert_eq!(
         owner.submit(&INPUT, outside, permit, Direction::ReadMemory, Fast),
@@ -302,12 +482,11 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     INPUT.cancel(unaligned, Fast).unwrap();
     // The controller grant alone cannot consume a CPU-issued physical audience.
-    let other_audience = CELL
+    let other_audience = INPUT
         .prepare(
-            cell,
+            cpu_physical,
             ByteOffset::new(8).range(ByteLength::new(4)).unwrap(),
             AccessRequest::for_direct_bytes(&CPU, Rights::READ),
-            &INPUT,
             Fast,
         )
         .unwrap();
@@ -361,15 +540,15 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     assert_eq!(wait(copy), Outcome::Drained);
     admin.forget(copy).unwrap();
-    assert_eq!(cpu_word(&CELL, cell, 16, None, cpu), WORD);
-    assert_eq!(cpu_word(&CELL, cell, 20, None, cpu), 0);
+    assert_eq!(cpu_word(cpu_physical, 16, None, cpu), WORD);
+    assert_eq!(cpu_word(cpu_physical, 20, None, cpu), 0);
     cpu.release().unwrap();
     CPU.shut().unwrap();
+    cpu_physical.release().unwrap();
+    CPU_PHYSICAL.reclaim(cpu_physical.pend_id(), Fast).unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
-    CLOSE_BEFORE_ENABLE
-        .acquire(|slot| *slot = Some(cell))
-        .unwrap();
+    closing.arm(cell);
     LOSE_ACK.store(true, Ordering::Release);
     assert_eq!(
         owner.submit(&INPUT, write, permit, Direction::WriteMemory, Fast),
@@ -379,23 +558,25 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(owner.original(), Ok(Some(write)));
     assert_eq!(owner.bus_master_enabled(), Ok(true));
     assert!(owner.advance(read, Fast).is_err());
-    assert!(
-        CELL.prepare(
-            cell,
+    assert_eq!(
+        OTHER.prepare(
+            dma_physical,
             ByteOffset::new(24).range(ByteLength::new(4)).unwrap(),
             owner.access_request(Rights::READ),
-            &OTHER,
-            Fast
-        )
-        .is_err()
+            Fast,
+        ),
+        Err(Error::Shut)
     );
+    assert_eq!(OTHER.observe(), Ok(None));
     permit.release().unwrap();
     let sweep = revoke.revoke().unwrap();
     admin.shut().unwrap();
     assert!(admin.detach().is_err());
     assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
-    CELL.release_grant(cell).unwrap();
-    let mut cursor = CELL.closed_accesses(cell).unwrap();
+    closing.finish();
+    dma_physical.release().unwrap();
+    assert!(DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).is_err());
+    let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         AccessDiscovery::More => None,
         AccessDiscovery::Accepted { consumer, access } => Some((consumer, access)),
@@ -411,7 +592,11 @@ pub(super) fn check(boot: &Boot<'_>) {
     }
     assert_eq!(owner.original(), Ok(Some(write)));
     let mut material = None;
-    assert!(unsafe { CELL.retire(cell, &mut material, Fast) }.is_err());
+    assert_eq!(
+        unsafe { CELL_RETURN.retire(cell, &mut material, Fast) },
+        Err(Error::Access)
+    );
+    assert!(material.is_none());
     // Hold only delays the drain witness. The EDU driver still reads the
     // real command register, and only RUN clearing can complete its transfer.
     HOLD.store(false, Ordering::Release);
@@ -430,13 +615,28 @@ pub(super) fn check(boot: &Boot<'_>) {
         AccessDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
-    unsafe { CELL.retire(cell, &mut material, Fast) }.unwrap();
+    DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    assert!(core::ptr::eq(
+        custody.placed_return().unwrap(),
+        &CELL_RETURN
+    ));
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    unsafe { CELL_RETURN.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;
     unsafe { material.unwrap().begin_return(&mut receipt) }
         .ok()
         .unwrap();
     let receipt = receipt.unwrap();
-    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+    let refunded = receipt.finish(Fast).unwrap();
+    assert_eq!(refunded.allocation, allocation);
+    assert_eq!(refunded.physical, memory::extent(DATA, DATA + PAGE));
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(original));
     // Retire the unconsumed result before returning the original controls.

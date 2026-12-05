@@ -69,6 +69,7 @@ pub(super) fn start(
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     domain: InternalRange,
     address: u64,
 ) -> (Eviction, NativeView) {
@@ -122,13 +123,20 @@ pub(super) fn start(
         limen_server::basis::unit::FaultReason::SourceShut,
     )));
     let qualification = owner.qualification().id();
+    let primary_context = owner.context();
     let select = |context, receiver| {
+        let physical = if context == primary_context {
+            grants.primary
+        } else {
+            assert_eq!(context, peer.0);
+            grants.peer
+        };
         fill.flat
-            .select_recoverable(
+            .select_recoverable_shared(
                 held,
                 publication,
                 &fill.select,
-                &RECOVERED_CELL,
+                physical,
                 fill.bytes,
                 cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
                 receiver,
@@ -250,7 +258,7 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    INSPECT.reclaim(revoke.branch_id(), Fast).unwrap();
+    INSPECT.reclaim(revoke.pend_id(), Fast).unwrap();
 
     arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
     let decision = nest.cancel_recovery(retry, Fast).unwrap();
@@ -447,11 +455,11 @@ fn publish(
 ) -> ProjectionId {
     let access = fill
         .flat
-        .select_recoverable(
-            page.input.held,
+        .select_recoverable_shared(
+            page.held,
             page.publication,
             &fill.select,
-            &RECOVERED_CELL,
+            page.grants.peer,
             fill.bytes,
             cell::AccessRequest::for_admitted(route.context, route.qualification, Rights::READ),
             &RESTORED,
@@ -459,7 +467,7 @@ fn publish(
         )
         .unwrap();
     let input = RecoveryInput {
-        held: page.input.held,
+        held: page.held,
         publication: page.publication,
         access,
     };

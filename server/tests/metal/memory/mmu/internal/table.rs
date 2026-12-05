@@ -191,10 +191,17 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             assert_eq!(table.locate(old_allocation), Ok(None));
             assert_eq!(table.accept(old_node, Fast), Err(TableError::Scope));
             table.shut(node).unwrap();
+            table.shut(node).unwrap();
+            assert_eq!(
+                table.prepare(node, Fast),
+                Err(TableError::Material(MaterialError::Cell(
+                    limen_server::basis::cell::Error::Shut
+                )))
+            );
             assert_eq!(
                 table.accept(node, Fast),
-                Err(TableError::Material(MaterialError::Pend(
-                    pend::Error::Revoked
+                Err(TableError::Material(MaterialError::Cell(
+                    limen_server::basis::cell::Error::Shut
                 )))
             );
             assert_eq!(table.material(node), Ok((cell, range)));

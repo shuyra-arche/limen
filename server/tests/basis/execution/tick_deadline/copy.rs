@@ -22,6 +22,12 @@ use limen_server::{
 use super::LocalSign;
 
 static SET: WaitSet<1, 1> = WaitSet::new();
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
@@ -95,6 +101,11 @@ pub(super) fn check<T>(
             message_bytes: 1,
             queued_bytes: 1,
         })
+        .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
         .unwrap();
     let id = owner.id();
     let rights = Rights::PULL.union(Rights::PUSH).union(Rights::DELETE);

@@ -6,7 +6,7 @@ use limen_server::{
     basis::{
         pend::{self, DirectSlot, HoldingAccess, ShutPermit, Sweep, SweepProgress},
         sign::{Tick, WaitOutcome, WaitResult},
-        unit::{End, UnitId, UnitPermit, UnitRights},
+        unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
     },
     cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
@@ -105,15 +105,14 @@ fn finish_sweep(sweep: &Sweep) {
     panic!("branch sweep remained pending");
 }
 
-fn inherited_close(runtime: &'static Resident, subject: UnitId) {
+fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
     static PARENT: DirectSlot<UnitPermit> = DirectSlot::new();
     static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
     static ORIGINAL: DirectSlot<ShutPermit> = DirectSlot::new();
     static REPLACEMENT: DirectSlot<ShutPermit> = DirectSlot::new();
 
-    let (parent, revoker) = runtime
-        .units
-        .issue_permit(subject, UnitRights::STOP, &PARENT, Slow)
+    let (parent, revoker) = object
+        .issue_permit(&runtime.units, UnitRights::STOP, &PARENT, Slow)
         .unwrap();
     let (target, target_revoker) = runtime
         .units
@@ -135,18 +134,17 @@ fn inherited_close(runtime: &'static Resident, subject: UnitId) {
     target.release().unwrap();
     finish_sweep(&sweep);
     assert_eq!(
-        TARGET.reclaim(target.branch_id(), Slow),
+        TARGET.reclaim(target.pend_id(), Slow),
         Err(pend::Error::References)
     );
 
     // Finish the source duty while the waiter still owes its actual Vacate.
     assert_eq!(service(runtime, &SINGLE), AWAIT_LEAVE);
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
-    let (replacement, replacement_revoker) = runtime
-        .units
-        .issue_permit(subject, UnitRights::STOP, &TARGET, Slow)
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
+    let (replacement, replacement_revoker) = object
+        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
         .unwrap();
-    assert_ne!(replacement.branch_id(), target.branch_id());
+    assert_ne!(replacement.pend_id(), target.pend_id());
     let (fresh, _) = replacement_revoker
         .issue_shut_observer(&REPLACEMENT, Slow)
         .unwrap();
@@ -169,19 +167,18 @@ fn inherited_close(runtime: &'static Resident, subject: UnitId) {
     original.release().unwrap();
     fresh.release().unwrap();
     replacement.release().unwrap();
-    TARGET.reclaim(replacement.branch_id(), Slow).unwrap();
+    TARGET.reclaim(replacement.pend_id(), Slow).unwrap();
     parent.release().unwrap();
-    PARENT.reclaim(parent.branch_id(), Slow).unwrap();
+    PARENT.reclaim(parent.pend_id(), Slow).unwrap();
 }
 
-fn observer_revocation(runtime: &'static Resident, subject: UnitId) {
+fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
     static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
     static ROOT: DirectSlot<ShutPermit> = DirectSlot::new();
     static CHILD: DirectSlot<ShutPermit> = DirectSlot::new();
 
-    let (target, target_revoker) = runtime
-        .units
-        .issue_permit(subject, UnitRights::STOP, &TARGET, Slow)
+    let (target, target_revoker) = object
+        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
         .unwrap();
     let (root, revoke) = target_revoker.issue_shut_observer(&ROOT, Slow).unwrap();
     let (watch, _) = root.derive_shut_observer(&CHILD, Slow).unwrap();
@@ -199,22 +196,21 @@ fn observer_revocation(runtime: &'static Resident, subject: UnitId) {
     watch.release().unwrap();
     root.release().unwrap();
     finish_sweep(&observer_sweep);
-    CHILD.reclaim(watch.branch_id(), Slow).unwrap();
-    ROOT.reclaim(root.branch_id(), Slow).unwrap();
+    CHILD.reclaim(watch.pend_id(), Slow).unwrap();
+    ROOT.reclaim(root.pend_id(), Slow).unwrap();
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &SINGLE), SETTLED);
     finish(runtime, listener, 41);
     target.release().unwrap();
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
 }
 
-fn losing_branch(runtime: &'static Resident, subject: UnitId) {
+fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
     static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
     static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
-    let (target, revoke) = runtime
-        .units
-        .issue_permit(subject, UnitRights::STOP, &TARGET, Slow)
+    let (target, revoke) = object
+        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
         .unwrap();
     let (permit, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     give(permit);
@@ -228,11 +224,11 @@ fn losing_branch(runtime: &'static Resident, subject: UnitId) {
     finish_sweep(&sweep);
     target.release().unwrap();
     assert_eq!(
-        TARGET.reclaim(target.branch_id(), Slow),
+        TARGET.reclaim(target.pend_id(), Slow),
         Err(pend::Error::References)
     );
     assert_eq!(service(runtime, &MIXED), AWAIT_LEAVE);
-    TARGET.reclaim(target.branch_id(), Slow).unwrap();
+    TARGET.reclaim(target.pend_id(), Slow).unwrap();
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &MIXED), SETTLED);
@@ -244,11 +240,13 @@ pub(super) fn check(runtime: &'static Resident) {
     let subject =
         unsafe { execution::create(&runtime.units, |_| panic!("authority subject dispatched")) }
             .unwrap();
-    inherited_close(runtime, subject);
-    observer_revocation(runtime, subject);
-    losing_branch(runtime, subject);
+    static HOME: guest::execution::UnitHome = guest::execution::UnitHome::new();
+    let (_home, object) = HOME.publish(&runtime.units, subject);
+    inherited_close(runtime, &object);
+    observer_revocation(runtime, &object);
+    losing_branch(runtime, &object);
     execution::stop_dormant(&runtime.units, &runtime.room, subject).unwrap();
     execution::finish_end(&runtime.units, &runtime.room, subject).unwrap();
-    assert_eq!(runtime.units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(object.reap(&runtime.units, Slow), Ok(End::Cancelled));
     write("PASS sign-pend inherited=1 independent=1 immediate=1 loser=1 reuse=1\n");
 }

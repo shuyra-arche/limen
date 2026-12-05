@@ -237,7 +237,8 @@ impl Flat {
                 let state = self.locked(held)?;
                 state.check_ordinary()?;
                 self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                receiver.check_empty(held)?;
+                let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                receiver.check_disposition(held, cell.id(), prepaid)?;
                 self.finish_controlled_exit(
                     held,
                     expected,
@@ -250,7 +251,7 @@ impl Flat {
                 )?;
                 let state = self.locked(held)?;
                 let disposition = state.remove(expected);
-                receiver.receive(held, disposition);
+                receiver.receive_disposition(held, disposition);
                 Ok(())
             },
         )

@@ -10,6 +10,7 @@ use super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CloseProgress {
     Pending,
+    AwaitUse(crate::basis::pend::Sweep),
     Retired,
 }
 
@@ -35,11 +36,7 @@ impl CageStorage {
 
 impl CageOwner {
     pub fn begin_close(&self) -> Result<(), Error> {
-        self.0.storage.state.acquire(|state| {
-            self.0.check(state)?;
-            state.phase = Phase::Shutting;
-            Ok(())
-        })?
+        self.close_distribution()
     }
 
     pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
@@ -54,6 +51,14 @@ impl CageClose {
     /// Process one handle, one receive record, or final reclamation. Busy
     /// leaves the original cursor and actual holdings available to a successor.
     pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
+        let sweep = self.0.advance_object(mode)?;
+        match (sweep, self.advance_tables(mode)?) {
+            (Some(original), CloseProgress::Pending) => Ok(CloseProgress::AwaitUse(original)),
+            (_, progress) => Ok(progress),
+        }
+    }
+
+    fn advance_tables(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
         let reference = self.0;
         let pending = reference.storage.state.acquire(|state| {
             reference.check(state)?;
@@ -96,6 +101,9 @@ impl CageClose {
                     .receive_positions()
                     .any(|entry| !matches!(entry.state, ReceiveState::Vacant))
                 {
+                    return Ok(CloseStep::Pending);
+                }
+                if state.objects.iter().any(Option::is_some) {
                     return Ok(CloseStep::Pending);
                 }
                 if let Some(segment) = state.supplied.as_ref() {

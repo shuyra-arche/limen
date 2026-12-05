@@ -1,9 +1,12 @@
 //! Initial Unit rights delivered together to their exact, reserved Cage slots.
 
-use super::{Pool, UnitId, UnitPermit, UnitRights};
+use super::{Pool, UnitCustody, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
-        cage::{self, CageOwner, INITIAL_LIMIT, InitialDelivery, InitialReceive},
+        cage::{
+            self, CageOwner, Directory, DirectoryAppointment, INITIAL_LIMIT, InitialDelivery,
+            InitialReceive, ObjectSlot, Published,
+        },
         pend::{self, BranchRevoker, RecordStorage},
     },
     metal::{
@@ -22,6 +25,11 @@ struct Issuer {
 }
 
 impl UnitGrantRoot {
+    /// Return this exact founding position after its last holding and reference settle.
+    pub fn reclaim(&'static self, mode: TurnMode) -> Result<(), IssueError> {
+        Ok(self.0.reclaim_origin_root(mode)?)
+    }
+
     pub const fn new() -> Self {
         Self(RecordStorage::resident(Issuer {
             last: None,
@@ -42,6 +50,7 @@ pub enum IssueError {
     Conflict,
     Incomplete,
     MissingStop,
+    IndependentStop,
     ReceiptUnavailable,
     Pend(pend::Error),
     Cage(cage::Error),
@@ -203,16 +212,65 @@ impl UnitRevocationReceipt {
 /// bounds the request and its Turn workspace independently of result retention.
 const INITIAL_GRANTS: usize = INITIAL_LIMIT;
 
-/// At most one distinct Cage and resident Pend Turn per promised receiver.
-pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS;
+/// Each grant needs its target Cage and Pend. Publication adds its home, optional
+/// parent Origin, custody and original Origin.
+pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS + 4;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct UnitIssues {
+    home: DirectoryAppointment,
+    supervised: bool,
+    object: &'static ObjectSlot<UnitCustody>,
     grants: [Option<UnitGrant>; INITIAL_GRANTS],
 }
 
+impl PartialEq for UnitIssues {
+    fn eq(&self, other: &Self) -> bool {
+        self.home == other.home
+            && self.supervised == other.supervised
+            && ptr::eq(self.object, other.object)
+            && self.grants == other.grants
+    }
+}
+impl Eq for UnitIssues {}
+
+/// The original request holds this handoff until the designated manager collects it.
+pub(crate) struct UnitPublication {
+    pub(crate) object: Published<UnitCustody>,
+    supervised: bool,
+}
+
+impl UnitPublication {
+    pub(crate) fn collectible(&self, manager: Option<&CageOwner>) -> bool {
+        !self.supervised || manager.is_some_and(|owner| self.object.owned_by(owner))
+    }
+}
+
 impl UnitIssues {
-    pub fn new<const N: usize>(grants: [UnitGrant; N]) -> Result<Self, IssueError> {
+    /// The STOP supervisor provides the original home. Submitting audiences can
+    /// close their own Cages or revoke their grants without losing this STOP.
+    pub fn supervised<const N: usize>(
+        supervisor: &CageOwner,
+        object: &'static ObjectSlot<UnitCustody>,
+        grants: [UnitGrant; N],
+    ) -> Result<Self, IssueError> {
+        let mut issues = Self::new(supervisor.directory(), object, grants)?;
+        if !grants.iter().any(|grant| {
+            grant.destination.belongs_to(supervisor)
+                && grant.rights.contains(UnitRights::STOP)
+                && grant.issuer.is_none()
+        }) {
+            return Err(IssueError::IndependentStop);
+        }
+        issues.supervised = true;
+        Ok(issues)
+    }
+
+    pub fn new<const N: usize>(
+        home: Directory<'_>,
+        object: &'static ObjectSlot<UnitCustody>,
+        grants: [UnitGrant; N],
+    ) -> Result<Self, IssueError> {
         if N == 0 || N > INITIAL_GRANTS {
             return Err(IssueError::Capacity);
         }
@@ -243,10 +301,16 @@ impl UnitIssues {
         for (slot, grant) in positions.iter_mut().zip(grants) {
             *slot = Some(grant);
         }
-        Ok(Self { grants: positions })
+        Ok(Self {
+            home: home.appoint(),
+            supervised: false,
+            object,
+            grants: positions,
+        })
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.object.plan_publication(self.home.directory(), plan);
         for grant in self.grants.iter().flatten() {
             grant.root.0.plan(plan);
             grant.destination.plan(plan);
@@ -257,6 +321,11 @@ impl UnitIssues {
     /// one receipt. The constructor separately checks the exact candidate's
     /// inspection supply with `check_capacity` under this same Turn.
     pub(crate) fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
+        self.object.check_publication(
+            self.home.directory(),
+            held,
+            self.grants.iter().flatten().count(),
+        )?;
         for grant in self.grants.iter().flatten() {
             if grant.root.0.issuer(held).ready.is_some() {
                 return Err(IssueError::ReceiptUnavailable);
@@ -288,17 +357,34 @@ impl UnitIssues {
             .check_initial_inspect(candidate, required)
     }
 
-    pub(crate) fn publish<B: 'static, M: 'static, S>(
+    pub(crate) fn publish_with<B: 'static, M: 'static, S, R, E: From<cage::Error>>(
         &self,
         held: &mut TurnAccess<'_>,
         pool: &Pool<B, M, S>,
-        unit: UnitId,
-    ) {
-        for grant in self.grants.iter().flatten() {
+        commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<(UnitId, R), E>,
+    ) -> Result<(UnitId, R, UnitPublication), E> {
+        // The ancestor's directory gate can close independently of the held
+        // object locks. Perform its final admission before consuming the Unit.
+        let (published, (unit, receipt)) = self.object.publish_group(
+            self.home.directory(),
+            held,
+            self.grants.iter().flatten().count(),
+            |held| {
+                let (unit, receipt) = commit(held)?;
+                Ok::<_, E>((UnitCustody(unit), (unit, receipt)))
+            },
+        )?;
+        held.access(&pool.state)
+            .expect("Unit owner")
+            .record(unit)
+            .expect("published Unit")
+            .hosted = true;
+        for (index, grant) in self.grants.iter().flatten().enumerate() {
             let (holding, revoker) = grant
                 .destination
                 .issue_root(held, &grant.root.0, UnitPermit::new(unit, grant.rights))
                 .expect("preflighted resident Unit grant and receiver");
+            published.origin().attach_initial(held, holding, index);
             if let Some(offer) = grant.issuer {
                 grant.root.0.issuer(held).ready = Some((offer, revoker));
             }
@@ -313,5 +399,13 @@ impl UnitIssues {
                 grant.destination.publish_receipt(held);
             }
         }
+        Ok((
+            unit,
+            receipt,
+            UnitPublication {
+                object: published,
+                supervised: self.supervised,
+            },
+        ))
     }
 }

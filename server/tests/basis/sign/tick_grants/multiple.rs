@@ -23,6 +23,12 @@ static SET: WaitSet<1, 3> = WaitSet::new();
 static QUIET: Tick<1> = Tick::new();
 static OTHER: Tick<1> = Tick::new();
 static SHUT: Tick<2> = Tick::new();
+use limen_server::basis::{
+    cage::{CageStorage, CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: CageStorage = CageStorage::new();
+static OBJECTS: [ObjectSlot<QueueOwner<1, CopyDelivery>>; 3] = [const { ObjectSlot::new() }; 3];
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static GRANTS: [DirectSlot<Permit>; 4] = [const { DirectSlot::new() }; 4];
@@ -49,6 +55,8 @@ fn copy(input: Input) -> WaitSource<'static> {
 }
 
 fn mixed_queue_capacities(current: &Current, ready: Input) {
+    static PEER_HOME: CageStorage = CageStorage::new();
+    static PEER_OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
     static PEER: Queue<2> = Queue::new();
     static PEER_WAITS: CopyWaits<2> = CopyWaits::new();
     static PEER_GRANT: DirectSlot<Permit> = DirectSlot::new();
@@ -58,6 +66,11 @@ fn mixed_queue_capacities(current: &Current, ready: Input) {
             message_bytes: 1,
             queued_bytes: 2,
         })
+        .unwrap();
+    let home = PEER_HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &PEER_OBJECT, Slow)
+        .map_err(|(_, error)| error)
         .unwrap();
     let id = owner.id();
     let (permit, _) = owner
@@ -242,7 +255,12 @@ pub(super) fn check(runtime: &'static Resident) {
         message_bytes: 1,
         queued_bytes: 1,
     };
+    let home = HOME.create().unwrap();
     let owner = QUEUE.create(limits).unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECTS[0], Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let (pull, _) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();
     let (send, _) = owner
         .issue(Rights::PUSH.union(Rights::DELETE), &GRANTS[1], Slow)
@@ -274,6 +292,10 @@ pub(super) fn check(runtime: &'static Resident) {
     finish(runtime, held, 41);
 
     let owner = QUEUE.create(limits).unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECTS[1], Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let (pull, revoke) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
     let (send, _) = owner.issue(Rights::DELETE, &GRANTS[3], Slow).unwrap();
     let queue = owner.id();
@@ -320,8 +342,12 @@ pub(super) fn check(runtime: &'static Resident) {
     // A new queue generation and fresh branch reuse the same observation
     // supply. Select the first winner while the original Unit is leaving.
     let owner = QUEUE.create(limits).unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECTS[2], Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     pull.release().unwrap();
-    GRANTS[2].reclaim(revoke.branch_id(), Slow).unwrap();
+    GRANTS[2].reclaim(revoke.pend_id(), Slow).unwrap();
     let (pull, _) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
     let (send, _) = owner.issue(Rights::DELETE, &EVENT_SEND, Slow).unwrap();
     let queue = owner.id();

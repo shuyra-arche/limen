@@ -47,6 +47,9 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
             let original = state.refresh_view(id)?;
+            if original.projection.phase() != ProjectionPhase::Active {
+                return Err(Error::Busy);
+            }
             let slot = original.projection.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
@@ -70,7 +73,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         if let Some(input) = input {
-            input.plan(&mut plan);
+            input.plan_access(&mut plan).map_err(Error::Cell)?;
         }
         for grant in grants.into_iter().flatten() {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -226,7 +229,7 @@ impl Projection {
         id: ProjectionId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<Registration>, Error> {
         if self.phase() != ProjectionPhase::Protecting {
             return Err(Error::State);
         }
@@ -251,11 +254,15 @@ impl Projection {
             _ => return Err(Error::State),
         }
         let target = self.complete_protection();
-        if let TargetAccess::Replace(replacement) = target.access {
+        let retired = if let TargetAccess::Replace(replacement) = target.access {
+            let original = self.current.access.registration();
             self.current.access = replacement;
-        }
+            Some(original)
+        } else {
+            None
+        };
         self.current.revision = target.revision;
         self.current.rights = target.rights;
-        Ok(())
+        Ok(retired)
     }
 }

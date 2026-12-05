@@ -8,6 +8,7 @@ use crate::{
 };
 
 use super::{ContextRef, Error, NestId, SpanId};
+use crate::basis::pend::{BranchRevoker, DirectSlot};
 
 /// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
@@ -18,8 +19,16 @@ pub struct NestReserve {
 }
 
 impl NestReserve {
-    pub(crate) fn for_window(nest: NestId, window: NestRange) -> Self {
-        Self { nest, window }
+    pub(crate) fn publish(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static DirectSlot<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let nest = binding.id();
+        binding
+            .owner()
+            .issue_root(held, nest, receiver, Self { nest, window })
     }
 
     pub(crate) fn belongs_to(self, nest: NestId) -> bool {
@@ -73,10 +82,11 @@ impl super::Nest {
             let target = use_record.target();
             if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
-                if state.address.spans.authorization(id)? != Some(use_record) {
-                    return Err(Error::Scope);
+                if state.address.spans.authorization(id)? == Some(use_record) {
+                    state.address.spans.close(id)?;
+                } else {
+                    state.drain_recovery_source(id, use_record)?;
                 }
-                state.address.spans.close(id)?;
             } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
             } else if !state.revoke_recovery(id_nest, target, use_record)?
@@ -98,6 +108,19 @@ impl ContextRef {
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
+        self.reserve_span_with(held, range, reserve, |_, _| Ok(()))
+            .map(|(id, ())| id)
+    }
+
+    /// Commit the span and its owner's additional obligations after all participating
+    /// branches have admitted their exact use under this same Turn.
+    pub(super) fn reserve_span_with<T>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        range: NestRange,
+        reserve: HoldingAccess<NestReserve>,
+        publish_source: impl FnOnce(&mut TurnAccess<'_>, SpanId) -> Result<T, Error>,
+    ) -> Result<(SpanId, T), Error> {
         let binding = *self;
         binding.check_open(held)?;
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
@@ -110,13 +133,15 @@ impl ContextRef {
         state.check_reservation(range)?;
         let (position, id) = state.address.spans.prepare(binding.id(), range)?;
         let registration = reserve
-            .register_use(held, NestId::use_target::<SpanId>(id.0))
+            .prepare_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;
+        let source = publish_source(held, id)?;
+        let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")
             .address
             .spans
             .publish(position, id, range, Some(registration));
-        Ok(id)
+        Ok((id, source))
     }
 }

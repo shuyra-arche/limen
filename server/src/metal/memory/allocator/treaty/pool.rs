@@ -4,9 +4,9 @@ use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError};
 
 pub use super::super::pool::{
     Capacity, DestructionReceipt, Detached, Error, Geometry, GroupId, GroupReceipt, GroupSlot,
-    Growth, Occupied, Pool, Prepared, REFERENCE_LIMIT, Reclamation, Reference, ReleaseCursor,
-    ReleaseProgress, Reservation, Retirement, Stable, StableOwner, Supply, VALUE_ALIGNMENT,
-    VALUE_BYTES,
+    Growth, Occupied, Pool, Prepared, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference,
+    ReleaseCursor, ReleaseProgress, Reservation, Retirement, Stable, StableOwner, Supply,
+    VALUE_ALIGNMENT, VALUE_BYTES,
 };
 use super::Error as SourceError;
 

@@ -15,7 +15,8 @@ guest::entry! {
         sstc: platform::Setting::Off,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // The mixed wait also checks the distinct original Copy and Unit roots.
+    major: (32 * 1024, 12),
     test: |boot| {
         let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
         native::check(boot, Some(service), guest::finish)

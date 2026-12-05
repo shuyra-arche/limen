@@ -5,10 +5,11 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::super::{
-    AccessConsumer, AccessId, AccessPreparation, Admission, Audience, CellAccess, CellOrigin,
-    CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
+    AccessConsumer, AccessId, AccessPreparation, AccessRequest, Admission, Audience, CellAccess,
+    CellPermit, CellSlot, Error, OrdinaryMaterial, Rights, TurnAccess, TurnPlan,
 };
 use super::audience::{ConsumerKey, SourceSelection};
+use crate::basis::pend::{HoldingAccess, Registration};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -21,17 +22,17 @@ fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Er
 /// authorizes acceptance after dropping protection.
 pub(crate) struct PreparedAccess {
     receiver: &'static AccessPreparation,
-    source: &'static CellOrigin,
+    source: HoldingAccess<CellPermit>,
     slot: &'static CellSlot,
     id: AccessId,
     range: ByteRange,
     rights: Rights,
     physical: PhysicalRange,
-    pub(crate) audience: Option<Audience>,
+    pub(crate) audience: Audience,
 }
 
 impl AccessPreparation {
-    pub(crate) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
+    pub(crate) fn discover_access(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
         let (slot, original_source, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
@@ -96,9 +97,6 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
-    pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
-        self.source
-    }
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
@@ -118,11 +116,11 @@ impl PreparedAccess {
         self.slot
     }
 
-    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.source.0).expect("original Cell holding");
+    pub(crate) fn plan_access<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
             .expect("original access receiver");
+        Ok(self.source.plan(plan)?)
     }
 
     pub(crate) fn check_prepared(
@@ -140,27 +138,29 @@ impl PreparedAccess {
         consumer: Option<(AccessConsumer, bool)>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
-        let source = held.access(&self.source.0).expect("original Cell holding");
-        let original = CellOrigin::original(source, cell_id)?;
-        let permit = original.holding.resolve()?;
-        if !ptr::eq(original.cell.slot(), self.slot)
-            || permit.cell != cell_id
-            || permit.role != Role::Ordinary
-            || !permit.range.covers(self.range)
-            || !permit.rights.covers(self.rights)
-        {
-            return Err(Error::Scope);
-        }
+        self.source.check_access(
+            held,
+            cell_id,
+            self.slot,
+            self.range,
+            AccessRequest {
+                rights: self.rights,
+                audience: Some(self.audience),
+            },
+        )?;
         let (receiver, locked) = self.slot.together(held, &self.receiver.0);
         let original = receiver
             .as_ref()
             .filter(|p| p.access.id == self.id)
             .ok_or(Error::Scope)?;
-        let audience = original
-            .audience
-            .filter(|allowed| allowed.covers(target))
-            .ok_or(Error::Scope)?;
-        if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
+        let audience = original.audience;
+        if !audience.covers(target) {
+            return Err(Error::Scope);
+        }
+        if !ptr::eq(original.slot, self.slot)
+            || original.source != self.source
+            || original.audience != self.audience
+        {
             return Err(Error::Scope);
         }
         let state = locked.state;
@@ -221,6 +221,7 @@ impl PreparedAccess {
         target: Audience,
         exclusive: bool,
     ) -> Result<AcceptedAccess, Error> {
+        let physical = self.source.prepare_use(held, owner.0)?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
@@ -229,6 +230,7 @@ impl PreparedAccess {
             access: original.access,
             audience,
             target,
+            physical: physical.publish(held),
         })
     }
 }
@@ -241,9 +243,31 @@ pub(crate) struct AcceptedAccess {
     // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
     target: Audience,
+    physical: Registration,
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis::cell) fn direct(
+        slot: &'static CellSlot,
+        access: CellAccess,
+        audience: Audience,
+        physical: Registration,
+    ) -> Self {
+        Self {
+            slot,
+            access,
+            audience,
+            target: audience,
+            physical,
+        }
+    }
+
+    /// The original physical use belongs to this accepted access revision.
+    /// A consumer must settle it only after the actual effect has ended.
+    pub(crate) fn registration(&self) -> Registration {
+        self.physical
+    }
+
     pub(crate) fn audiences(&self) -> [Audience; 2] {
         [self.audience, self.target]
     }

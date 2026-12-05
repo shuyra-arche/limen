@@ -1,7 +1,7 @@
 //! Handle positions and settlement of exact installed holdings.
 
 use crate::basis::pend::{
-    self, ErasedHoldingRef, HoldingAccess, HoldingPosition, PositionAccess, PositionRef,
+    self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
 };
 
 use super::{
@@ -16,12 +16,63 @@ pub struct LocalHandle {
     pub(super) generation: Generation,
 }
 
-impl PositionAccess for CageStorage {
+impl HoldingOwner for CageStorage {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.state);
     }
 
-    fn position<'a>(
+    fn check_distribution(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<(), pend::Error> {
+        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
+        if state.generation != epoch {
+            return Err(pend::Error::Receiver);
+        }
+        match state.phase {
+            Phase::Open => Ok(()),
+            Phase::Shutting => Err(pend::Error::DistributionClosed),
+            Phase::Vacant | Phase::Preparing => Err(pend::Error::Receiver),
+        }
+    }
+
+    fn inspect<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+    ) -> Result<&'a HoldingPosition, pend::Error> {
+        Ok(self.protected_position(held, epoch, index)?)
+    }
+
+    fn withdraw(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+    ) -> Result<HeldPend, pend::Error> {
+        self.protected_position(held, epoch, index)?
+            .withdraw(generation)
+    }
+
+    fn accept(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+        holding: HeldPend,
+    ) {
+        self.protected_position(held, epoch, index)
+            .expect("protected receive position")
+            .accept(generation, holding)
+    }
+}
+
+impl CageStorage {
+    fn protected_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,

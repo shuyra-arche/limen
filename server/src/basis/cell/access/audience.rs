@@ -1,5 +1,5 @@
 //! The access ceiling and audience selected by the original physical grant.
-use super::super::{Error, Rights};
+use super::super::{Error, MaintenanceId, Rights, maintenance::access::ReceiverId};
 
 use crate::basis::{
     nest::{AssociationId, ContextId, QualificationId, RequesterSlotId},
@@ -25,6 +25,10 @@ impl ConsumerKey {
 pub(crate) enum Audience {
     Direct(ConsumerKey),
     Context(ContextAudience),
+    Maintenance {
+        round: MaintenanceId,
+        receiver: ReceiverId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,6 +192,7 @@ impl Audience {
     pub(in crate::basis) fn covers(self, child: Self) -> bool {
         match (self, child) {
             (Self::Direct(parent), Self::Direct(child)) => parent == child,
+            (Self::Maintenance { .. }, Self::Maintenance { .. }) => self == child,
             (Self::Context(parent), Self::Context(child)) => {
                 parent.context == child.context
                     && parent.qualification == child.qualification
@@ -309,6 +314,17 @@ impl AccessRequest {
 }
 
 impl AccessRequest {
+    pub(in crate::basis) fn for_maintenance(
+        round: MaintenanceId,
+        receiver: ReceiverId,
+        rights: Rights,
+    ) -> Self {
+        Self {
+            rights,
+            audience: Some(Audience::Maintenance { round, receiver }),
+        }
+    }
+
     pub(crate) fn for_direct<T: 'static>(owner: &'static T, rights: Rights) -> Self {
         Self {
             rights,

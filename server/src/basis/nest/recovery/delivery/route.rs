@@ -58,7 +58,7 @@ impl Nest {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
-        let mut work = TurnWorkspace::<{ 8 + 2 * HOLDING_TURNS + pend::MAX_DEPTH }>::new();
+        let mut work = TurnWorkspace::<{ 9 + 2 * HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");
@@ -71,7 +71,7 @@ impl Nest {
             .state
             .acquire(|s| s.address.spans.authorization(span))??
             .ok_or(Error::State)?;
-        if reservation.branch_id() != reserve.branch_id() {
+        if reservation.pend_id() != reserve.pend_id() {
             return Err(Error::Scope);
         }
         reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -116,8 +116,7 @@ impl Nest {
                 if record.grant != prior.grant || record.span != span {
                     return Err(Error::Gone);
                 }
-                if prior.grant.branch_id() == push.branch_id() && core::ptr::eq(prior.queue, queue)
-                {
+                if prior.grant.pend_id() == push.pend_id() && core::ptr::eq(prior.queue, queue) {
                     return Ok(());
                 }
             }

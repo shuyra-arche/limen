@@ -19,6 +19,8 @@ use crate::metal::platform::{
     firmware::treaty::map::{FirmwareMap, FirmwareRegion},
 };
 pub use handoff::Boot;
+#[cfg(limen_target)]
+pub use handoff::RootCageSeed;
 pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
 

@@ -8,6 +8,7 @@ pub(super) unsafe fn check(
     span: nest::SpanId,
     address: InternalAddress,
     cell: CellId,
+    authority: HoldingAccess<CellPermit>,
     read_only: &impl Fn(u64, PhysicalAddress, u64),
     table: Table,
     cell_base: PhysicalAddress,
@@ -20,29 +21,26 @@ pub(super) unsafe fn check(
         owner.nest().mapping_at(owner.id(), address.into()),
         Ok(None)
     );
-    let unscoped = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
-        .unwrap();
+    // Shared preparation requires a concrete consumer audience. The old
+    // audience-free Origin preparation is no longer admitted.
     assert_eq!(
-        unsafe { owner.map(span, address, &FIRST_ACCESS, unscoped, Fast) },
-        Err(nest::Error::Cell(cell::Error::Scope))
+        FIRST_ACCESS.prepare(authority, bytes, Rights::READ.into(), Fast),
+        Err(cell::Error::Access)
     );
-    assert_eq!(FIRST_ACCESS.observe(), Ok(Some(unscoped)));
+    assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     assert_eq!(
         owner.nest().mapping_at(owner.id(), address.into()),
         Ok(None)
     );
-    FIRST_ACCESS.cancel(unscoped, Fast).unwrap();
-    let access = DATA_CONSTRUCTION
+    let access = FIRST_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap();
@@ -94,16 +92,15 @@ pub(super) unsafe fn check(
 
     // Reuse the starting address for just the original second Cell page.
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let access = DATA_CONSTRUCTION
+    let access = FIRST_ACCESS
         .prepare(
-            cell,
+            authority,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
             ),
-            &FIRST_ACCESS,
             Fast,
         )
         .unwrap();

@@ -1,6 +1,6 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
-use super::{BranchLocator, BranchRevoker, Error, MAX_DEPTH, Registration};
+use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, Registration};
 use crate::{
     basis::pend::{DirectSlot, HOLDING_TURNS, HoldingAccess},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -19,7 +19,7 @@ impl ShutPermit {
 /// The exact source captured from a ShutPermit. All later admission and
 /// service revalidate it under the original branch Turn.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct ShutBranch(BranchLocator);
+pub(crate) struct ShutBranch(PendLocator);
 
 impl BranchRevoker {
     /// Found an observation grant in an independent branch. Its authority
@@ -29,18 +29,22 @@ impl BranchRevoker {
         receiver: &'static DirectSlot<ShutPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ShutPermit>, BranchRevoker), Error> {
-        if core::ptr::addr_eq(self.target.0.storage, receiver) {
+        if core::ptr::addr_eq(self.target.storage, receiver) {
             return Err(Error::Receiver);
         }
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
         self.authority.plan_chain(&mut plan)?;
         self.target.plan(&mut plan);
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            self.authority.check_chain(held)?;
+            let origin = self.authority.check_ancestry(held, true)?;
             self.target.get(held)?;
-            receiver.publish(held, ShutPermit(ShutBranch(self.target)))
+            let permit = ShutPermit(ShutBranch(self.target));
+            match origin {
+                Some(origin) => origin.issue(held, receiver, permit),
+                None => receiver.publish(held, permit),
+            }
         })?
     }
 }
@@ -82,7 +86,7 @@ impl ShutBranch {
     }
 
     pub(crate) fn check_registration(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.0.0.check_retain(held)
+        self.0.check_retain(held)
     }
 
     /// The caller checked this retention in the same joint Arm Turn and
@@ -94,7 +98,7 @@ impl ShutBranch {
     ) -> ShutObservation {
         self.check_registration(held)
             .expect("preflighted branch retention");
-        self.0.0.retain();
+        self.0.retain();
         ShutObservation {
             branch: self,
             grant,
@@ -127,7 +131,7 @@ impl ShutObservation {
     pub(crate) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.branch.0.get(held)?;
         self.grant.unregister(held)?;
-        self.branch.0.0.release();
+        self.branch.0.release();
         Ok(())
     }
 }

@@ -4,15 +4,26 @@ use limen_server::cross::mapping::internal::ContextSlot;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
-        cell::{self, AccessId, AccessPreparation, AccessStorage, CellOrigin, Rights},
+        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
+        cell::{
+            self, AccessId, AccessPreparation, AccessStorage, CellObject, CellPermit, CellReturn,
+            Rights,
+        },
         nest::{MappingRetirement, Placement, ProjectRequest, ProjectionId, ProjectionProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
-    metal::sync::treaty::TurnLock,
+    metal::{memory::allocator::treaty::AllocationId, sync::treaty::TurnLock},
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
 
-static SOURCE: CellOrigin = CellOrigin::new();
+#[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
+
+static HOME: CageStorage = CageStorage::new();
+static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static RETURN: CellReturn = CellReturn::new();
+static PRIMARY_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static PEER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -22,6 +33,76 @@ static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 static RECEIPT: MappingRetirement = MappingRetirement::new();
 const ADDRESS: u64 = ALIAS + PAGE;
+
+#[derive(Clone, Copy)]
+struct PhysicalGrants {
+    primary: HoldingAccess<CellPermit>,
+    peer: HoldingAccess<CellPermit>,
+}
+
+#[inline(never)]
+fn publish_cell(
+    tree: &Tree<'_>,
+    slot: &'static CellSlot,
+    start: u64,
+) -> (CageOwner, Published<CellObject>, cell::CellId, AllocationId) {
+    let (material, spending, closing) = unsafe {
+        allocation::allocate(
+            tree.allowance,
+            extent(start, start + 2 * PAGE),
+            mapped,
+            &SPEND,
+            &ALLOCATION,
+        )
+    };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &OBJECT, &RETURN, Fast)
+        .ok()
+        .unwrap();
+    (home, object, cell, allocation)
+}
+
+#[inline(never)]
+fn return_cell(
+    home: CageOwner,
+    object: Published<CellObject>,
+    cell: cell::CellId,
+    allocation: AllocationId,
+    physical: PhysicalGrants,
+) {
+    physical.primary.release().unwrap();
+    physical.peer.release().unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let original = returned.take().unwrap();
+    assert_eq!(original.id(), cell);
+    original.release(Fast).ok().unwrap();
+    PRIMARY_PHYSICAL
+        .reclaim(physical.primary.pend_id(), Fast)
+        .unwrap();
+    PEER_PHYSICAL
+        .reclaim(physical.peer.pend_id(), Fast)
+        .unwrap();
+    returned.retire(Fast).unwrap();
+    let mut material = None;
+    unsafe { RETURN.retire(cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+    receipt.acknowledge().unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+}
 
 enum Command {
     Project(ProjectRequest, AccessId, &'static AccessPreparation),
@@ -122,6 +203,147 @@ pub(super) fn on_peer(slot: &ContextSlot) {
     }
 }
 
+// A physical branch revokes exactly its own view, not the address relation
+// or its independently admitted sibling in another native context.
+#[inline(never)]
+fn check_shared_project(
+    owner: &mut Custody<'_, '_>,
+    tree: &Tree<'_>,
+    context: nest::ContextId,
+    project_grant: HoldingAccess<nest::ContextPermit>,
+    slot: &'static CellSlot,
+    start: u64,
+) {
+    static SPEND: InitialSpend = InitialSpend::for_cells();
+    static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+    static RETURN: CellReturn = CellReturn::new();
+    static FIRST: DirectSlot<CellPermit> = DirectSlot::new();
+    static SECOND: DirectSlot<CellPermit> = DirectSlot::new();
+
+    let before = tree.allowance.balance().unwrap();
+    let physical = extent(start, start + 2 * PAGE);
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(tree.allowance, physical, mapped, &SPEND, &ALLOCATION) };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &OBJECT, &RETURN, Fast)
+        .ok()
+        .unwrap();
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let qualification = owner.qualification().id();
+    let primary_request =
+        cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
+    let (primary, _) = object
+        .issue_access(&FIRST, bytes, primary_request, Fast)
+        .unwrap();
+    let (peer, revoke) = object
+        .issue_access(&SECOND, bytes, peer_request, Fast)
+        .unwrap();
+    let input = PRIMARY
+        .prepare(primary, bytes, primary_request, Fast)
+        .unwrap();
+    let inline = unsafe {
+        owner.map(
+            Placement::Standalone,
+            InternalAddress::new(ADDRESS),
+            &PRIMARY,
+            input,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    let request = owner
+        .nest()
+        .prepare_project(inline.mapping(), context, project_grant, Rights::READ)
+        .unwrap();
+    let input = PEER.prepare(peer, bytes, peer_request, Fast).unwrap();
+    let additional = project(request, input).unwrap();
+    issue(Command::Advance(additional, ProjectionProgress::Active));
+    unsafe { (ADDRESS as *mut u64).write_volatile(0x91) };
+    read_word(ADDRESS, 0x91);
+    primary.release().unwrap();
+    peer.release().unwrap();
+    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
+    assert!(SECOND.reclaim(peer.pend_id(), Fast).is_err());
+
+    let sweep = revoke.revoke().unwrap();
+    for _ in 0..16 {
+        owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap();
+        if owner.nest().observe_projection(additional).unwrap().phase
+            == nest::ProjectionPhase::Removing
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.nest().observe_projection(additional).unwrap().phase,
+        nest::ProjectionPhase::Removing
+    );
+    issue(Command::Advance(additional, ProjectionProgress::Removed));
+    assert_eq!(
+        owner.nest().observe_projection(inline).unwrap().phase,
+        nest::ProjectionPhase::Active
+    );
+    assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0x91);
+    assert_eq!(
+        owner.nest().mapping_projection_counts(inline.mapping()),
+        Ok((1, 1))
+    );
+    for _ in 0..16 {
+        if owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap()
+            == nest::RevocationProgress::Settled
+        {
+            break;
+        }
+    }
+    SECOND.reclaim(peer.pend_id(), Fast).unwrap();
+    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
+    owner.nest().unproject(inline, 1).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    FIRST.reclaim(primary.pend_id(), Fast).unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    returned.take().unwrap().release(Fast).ok().unwrap();
+    returned.retire(Fast).unwrap();
+    let mut retired = None;
+    unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { retired.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+    receipt.acknowledge().unwrap();
+    assert_eq!(tree.allowance.balance(), Ok(before));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS shared-project independent-physical-use=1 peer-revoke=1 sibling-live=1 refund=1\n",
+    );
+}
+
 #[inline(never)]
 pub(super) fn check(
     owner: &mut Custody<'_, '_>,
@@ -141,35 +363,37 @@ pub(super) fn check(
     let cell_slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    let (cell, allocation) = unsafe {
-        mapping::publish_data(
-            tree.allowance,
-            extent(start, start + 2 * PAGE),
-            mapped,
-            cell_slot,
-            &SPEND,
-            &ALLOCATION,
-            &SOURCE,
-        )
-    };
+    check_shared_project(owner, tree, context, grant, cell_slot, start);
+    let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
+    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+    let qualification = owner.qualification().id();
+    let primary =
+        cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
+    let peer = cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
+    let (primary, _) = object
+        .issue_access(&PRIMARY_PHYSICAL, full, primary, Fast)
+        .unwrap();
+    let (peer, _) = object
+        .issue_access(&PEER_PHYSICAL, full, peer, Fast)
+        .unwrap();
+    let physical = PhysicalGrants { primary, peer };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let wrong_bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
     let address = InternalAddress::new(ADDRESS);
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    check_reserved(owner, cell, context, grant, admin, peer_table);
+    check_reserved(owner, physical, context, grant, admin, peer_table);
     for primary_first in [true, false] {
-        let access = SOURCE
+        let access = PRIMARY
             .prepare(
-                cell,
+                physical.primary,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
-                &PRIMARY,
                 Fast,
             )
             .unwrap();
@@ -202,20 +426,18 @@ pub(super) fn check(
             .unwrap();
         let qualification = owner.qualification().id();
         let prepare = |bytes| {
-            SOURCE
-                .prepare(
-                    cell,
-                    bytes,
-                    if primary_first {
-                        cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
-                            .unwrap()
-                    } else {
-                        cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
-                    },
-                    &PEER,
-                    Fast,
-                )
-                .unwrap()
+            PEER.prepare(
+                physical.peer,
+                bytes,
+                if primary_first {
+                    cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
+                        .unwrap()
+                } else {
+                    cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
+                },
+                Fast,
+            )
+            .unwrap()
         };
         let wrong = prepare(wrong_bytes);
         assert_eq!(project(request, wrong), Err(nest::Error::Scope));
@@ -324,16 +546,15 @@ pub(super) fn check(
                     Rights::READ_WRITE,
                 )
                 .unwrap();
-            let input = SOURCE
+            let input = PRIMARY
                 .prepare(
-                    cell,
+                    physical.primary,
                     bytes,
                     cell::AccessRequest::for_admitted(
                         owner.context(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
                     ),
-                    &PRIMARY,
                     Fast,
                 )
                 .unwrap();
@@ -357,7 +578,7 @@ pub(super) fn check(
                 .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context, owner.qualification().id());
+            let input = writable(physical.peer, bytes, context, owner.qualification().id());
             issue(Command::Protect(widen, Some(input), Ok(2)));
             issue(Command::Advance(additional, ProjectionProgress::Pending));
             issue(Command::Advance(additional, ProjectionProgress::Active));
@@ -394,7 +615,7 @@ pub(super) fn check(
                 .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context, owner.qualification().id());
+            let input = writable(physical.peer, bytes, context, owner.qualification().id());
             let sweep = revoker.revoke().unwrap();
             issue(Command::Protect(
                 widen,
@@ -490,16 +711,15 @@ pub(super) fn check(
     );
     // Retain a third pair while a genuine accepted Unit reaches Ending. The
     // scheduler can discover the original leaf and withdraw it during close.
-    let access = SOURCE
+    let access = PRIMARY
         .prepare(
-            cell,
+            physical.primary,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &PRIMARY,
             Fast,
         )
         .unwrap();
@@ -514,27 +734,25 @@ pub(super) fn check(
         .nest()
         .prepare_project(mapping.mapping(), context, admin, Rights::READ)
         .unwrap();
-    let wrong = SOURCE
+    let wrong = PEER
         .prepare(
-            cell,
+            physical.peer,
             bytes,
             cell::AccessRequest::for_admitted(
                 context,
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &PEER,
             Fast,
         )
         .unwrap();
     assert_eq!(project(request, wrong), Err(nest::Error::Scope));
     PEER.cancel(wrong, Fast).unwrap();
-    let read = SOURCE
+    let read = PEER
         .prepare(
-            cell,
+            physical.peer,
             bytes,
             cell::AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
-            &PEER,
             Fast,
         )
         .unwrap();
@@ -544,7 +762,7 @@ pub(super) fn check(
         .nest()
         .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let input = writable(cell, bytes, context, owner.qualification().id());
+    let input = writable(physical.peer, bytes, context, owner.qualification().id());
     close_context(owner, additional, change, input);
     assert_eq!(
         owner.nest().observe_projection(additional),
@@ -567,17 +785,7 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     bootstrap.release().unwrap();
-    SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release_grant(cell).unwrap();
-    let mut material = None;
-    unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
-    let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }
-        .ok()
-        .unwrap();
-    let receipt = receipt.unwrap();
-    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
-    receipt.acknowledge().unwrap();
+    return_cell(home, object, cell, allocation, physical);
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1\n",
@@ -589,7 +797,7 @@ pub(super) fn check(
 #[inline(never)]
 fn check_reserved(
     owner: &mut Custody<'_, '_>,
-    cell: cell::CellId,
+    physical: PhysicalGrants,
     context: nest::ContextId,
     project_grant: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
@@ -612,16 +820,15 @@ fn check_reserved(
     let span = owner
         .reserve_span_authorized(range.into(), leaf, Fast)
         .unwrap();
-    let primary = SOURCE
+    let primary = PRIMARY
         .prepare(
-            cell,
+            physical.primary,
             bytes,
             cell::AccessRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
-            &PRIMARY,
             Fast,
         )
         .unwrap();
@@ -644,15 +851,13 @@ fn check_reserved(
         .unwrap();
     let qualification = owner.qualification().id();
     let access = || {
-        SOURCE
-            .prepare(
-                cell,
-                bytes,
-                cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
-                &PEER,
-                Fast,
-            )
-            .unwrap()
+        PEER.prepare(
+            physical.peer,
+            bytes,
+            cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
+            Fast,
+        )
+        .unwrap()
     };
     let first = owner
         .nest()
@@ -662,7 +867,7 @@ fn check_reserved(
     issue(Command::Advance(extra, ProjectionProgress::Active));
     unsafe { (ADDRESS as *mut u64).write_volatile(71) };
     issue(Command::Read(71));
-    check_protect(owner, extra, cell, project_grant, admin, peer_table);
+    check_protect(owner, extra, physical, project_grant, admin, peer_table);
     let _context_sweep = revoker.revoke().unwrap();
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
@@ -684,7 +889,7 @@ fn check_reserved(
         .nest()
         .prepare_protect(extra, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let replacement = writable(cell, bytes, context, owner.qualification().id());
+    let replacement = writable(physical.peer, bytes, context, owner.qualification().id());
     issue(Command::Protect(widening, Some(replacement), Ok(2)));
     issue(Command::Advance(extra, ProjectionProgress::Pending));
     assert_eq!(
@@ -756,27 +961,25 @@ fn check_reserved(
 }
 
 fn writable(
-    cell: cell::CellId,
+    physical: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     context: nest::ContextId,
     qualification: nest::QualificationId,
 ) -> AccessId {
-    SOURCE
-        .prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
-            &PEER,
-            Fast,
-        )
-        .unwrap()
+    PEER.prepare(
+        physical,
+        bytes,
+        cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+        Fast,
+    )
+    .unwrap()
 }
 
 #[inline(never)]
 fn check_protect(
     owner: &mut Custody<'_, '_>,
     extra: ProjectionId,
-    cell: cell::CellId,
+    physical: PhysicalGrants,
     project: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
     table: Node,
@@ -813,21 +1016,36 @@ fn check_protect(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let other = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let wrong = writable(cell, other, extra.context(), owner.qualification().id());
+    let wrong = writable(
+        physical.peer,
+        other,
+        extra.context(),
+        owner.qualification().id(),
+    );
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let wrong = writable(cell, bytes, owner.context(), owner.qualification().id());
+    let wrong = writable(
+        physical.primary,
+        bytes,
+        owner.context(),
+        owner.qualification().id(),
+    );
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let input = writable(cell, bytes, extra.context(), owner.qualification().id());
+    let input = writable(
+        physical.peer,
+        bytes,
+        extra.context(),
+        owner.qualification().id(),
+    );
     issue(Command::Protect(
         denied,
         Some(input),

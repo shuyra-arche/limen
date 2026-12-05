@@ -1,5 +1,6 @@
 //! Resident capacity, cursor ordering and teardown while direct members outlive a supervisor.
 
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         pend::DirectSlot,
@@ -45,8 +46,10 @@ pub fn check(mut boot: Boot<'_>) {
     .map_err(|failure| failure.reason)
     .unwrap();
     let parent = unsafe { execution::create(&units, never_entered) }.unwrap();
-    let (inspect, _) = units
-        .issue_permit(parent, UnitRights::INSPECT, &INSPECT, Slow)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, parent_object) = UNIT_HOME.publish(&units, parent);
+    let (inspect, _) = parent_object
+        .issue_permit(&units, UnitRights::INSPECT, &INSPECT, Slow)
         .unwrap();
     let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
     let first = child().unwrap();
@@ -96,7 +99,10 @@ pub fn check(mut boot: Boot<'_>) {
     );
     assert_eq!(page, [None; 2]);
     finish(parent);
-    assert_eq!(units.reap(parent), Err(Error::MembersRemaining));
+    assert_eq!(
+        parent_object.reap(&units, Slow),
+        Err(Error::MembersRemaining)
+    );
     assert_eq!(child(), Err(execution::Error::UnitNotLive));
     // Every other stack still belongs to a live Unit. Only the original
     // supervisor stack can run this successor, despite its retained End.
@@ -110,13 +116,13 @@ pub fn check(mut boot: Boot<'_>) {
         assert_eq!(units.reap(unit), Ok(End::Cancelled));
     }
     assert_eq!(units.drained(parent), Ok(true));
-    assert_eq!(units.reap(parent), Err(Error::Inspected));
+    assert_eq!(parent_object.reap(&units, Slow), Err(Error::Inspected));
     assert_eq!(
         execution::inspect_with_permit(&units, inspect, Slow),
         Ok(Inspection::Ended(ObservedEnd::Stopped))
     );
     inspect.release().unwrap();
-    assert_eq!(units.reap(parent), Ok(End::Cancelled));
+    assert_eq!(parent_object.reap(&units, Slow), Ok(End::Cancelled));
     let successor = unsafe { execution::create(&units, never_entered) }.unwrap();
     assert_ne!(successor, parent);
     assert_eq!(units.members(parent, None, &mut page), Err(Error::Gone));

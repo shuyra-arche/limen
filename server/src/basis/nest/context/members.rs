@@ -137,14 +137,12 @@ impl super::super::State {
         &mut self,
         id: ContextId,
         qualification: &'static crate::basis::nest::Qualification,
-        audience: Option<crate::basis::cell::Audience>,
+        audience: crate::basis::cell::Audience,
     ) -> Result<crate::basis::cell::Audience, Error> {
         use crate::basis::cell::{AccessRequest, Audience};
         self.context_record(id)?;
         let qualification = qualification.id();
-        let Some(allowed) =
-            audience.and_then(|audience| audience.selected_units(id, qualification))
-        else {
+        let Some(allowed) = audience.selected_units(id, qualification) else {
             return Ok(Audience::admitted(id, qualification));
         };
         let count = self.context_record(id)?.units;
