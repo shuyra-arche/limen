@@ -96,6 +96,9 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
+    pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
+        self.source
+    }
     pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),

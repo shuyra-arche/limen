@@ -144,7 +144,7 @@ fn seed_byte(fixed: &Fixed<'_, '_>, cell: CellId) -> BytePermit {
     let (permit, _) = unsafe { DIRECT.issue(&CONTROL, Fast) }.unwrap();
     let write = prepare_byte(cell, Rights::READ_WRITE);
     DIRECT
-        .submit(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
+        .submit_prepared(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
         .unwrap();
     let region = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
@@ -355,7 +355,7 @@ fn withdraw(
     );
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
@@ -665,7 +665,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let (neighbor, neighbor_access) = map_neighbor(&fixed, input.cell);
     let read = prepare_byte(input.cell, Rights::READ);
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     let unit = run(&fixed, execution);
@@ -673,7 +673,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     // Direct ownership covers the entire original Cell. Its neighbor still
     // has a retained grant after the first projection has retired.
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
@@ -681,7 +681,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         &mut fixed, execution, input.cell, mapping, access, exclusion,
     );
     DIRECT
-        .submit(&BYTE_INPUT, read, permit, Operation::Read, Fast)
+        .submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast)
         .unwrap();
     assert_eq!(DIRECT.advance(read, Fast), Ok(Outcome::Read(0x4a)));
     DIRECT.forget(read).unwrap();
