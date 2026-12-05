@@ -34,9 +34,10 @@ impl BranchRevoker {
             return Err(Error::Receiver);
         }
         let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; super::MAX_DEPTH + 1];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.authority.plan_chain(&mut plan)?;
-        self.target.plan(&mut plan);
+        self.target.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let origin = self.authority.check_ancestry(held, true)?;
@@ -58,7 +59,8 @@ impl HoldingAccess<ShutPermit> {
         mode: TurnMode,
     ) -> Result<(Self, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 2 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; super::MAX_DEPTH];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
@@ -69,15 +71,16 @@ impl HoldingAccess<ShutPermit> {
 
     pub(crate) fn shut_branch(self) -> Result<ShutBranch, Error> {
         let mut workspace = TurnWorkspace::<HOLDING_TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; super::MAX_DEPTH];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan)?;
         plan.acquire(TurnMode::Slow, |held| Ok(self.resolve(held)?.branch()))?
     }
 }
 
 impl ShutBranch {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.0.plan(plan);
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.0.plan(plan)
     }
 
     pub(crate) fn is_shut(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {

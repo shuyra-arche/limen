@@ -96,7 +96,7 @@ pub struct Offer<Source: 'static, Permit: 'static, const N: usize> {
     id: IssueId,
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize> Issuer<Source, Permit, N> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize> Issuer<Source, Permit, N> {
     /// Resume the original offer or terminal decision from resident state.
     pub fn resume(&self) -> Result<Option<Offer<Source, Permit, N>>, Error> {
         Ok(self.0.0.acquire(|state| {
@@ -390,7 +390,7 @@ pub(in crate::basis) struct PreparedIssue<
     held: &'turn mut TurnAccess<'held>,
 }
 
-impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send, const N: usize>
+impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     PreparedIssue<'_, 'held, Source, Permit, N>
 {
     /// Commit the real owner's preflighted resource under this same Turn.
@@ -477,7 +477,7 @@ impl<S, P> DirectPosition for ReceiverState<S, P> {
     }
 }
 
-impl<Source: Send + 'static, Permit: Copy + Send> FirstReceiver<Source, Permit> {
+impl<Source: Send + 'static, Permit: Copy + Send + Sync> FirstReceiver<Source, Permit> {
     fn protected<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
@@ -577,7 +577,7 @@ impl<Source: Send + 'static, Permit: Copy + Send> FirstReceiver<Source, Permit> 
     }
 }
 
-impl<Source: Send + 'static, Permit: Copy + Send> Default for FirstReceiver<Source, Permit> {
+impl<Source: Send + 'static, Permit: Copy + Send + Sync> Default for FirstReceiver<Source, Permit> {
     fn default() -> Self {
         Self::new()
     }
@@ -611,7 +611,7 @@ impl<Source, Permit> Consent<Source, Permit> {
     }
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send> Receiver<Source, Permit> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source, Permit> {
     /// Explicitly consent to the original issue, role, source and permission
     /// as a real owner separate from the issuer. Replaying exact consent
     /// before publication returns the original slot generation.
@@ -803,7 +803,7 @@ impl<Source, Permit> PartialEq for Reference<Source, Permit> {
 
 impl<Source, Permit> Eq for Reference<Source, Permit> {}
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send> Reference<Source, Permit> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Reference<Source, Permit> {
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.position.plan_receipt(self.id, plan)
     }
@@ -858,7 +858,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send> Reference<Source, Permit> {
     }
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send> Holding<Source, Permit> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Holding<Source, Permit> {
     pub fn id(&self) -> ReceiveId {
         self.id
     }
@@ -950,7 +950,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send> Holding<Source, Permit> {
 /// Revocation affects only its own original sibling root and generation.
 pub struct Revoker<Source: 'static, Permit: 'static>(Holding<Source, Permit>);
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send> Revoker<Source, Permit> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Revoker<Source, Permit> {
     pub fn revoke(&self) -> Result<(), Error> {
         self.begin_revoke().map(|_| ())
     }

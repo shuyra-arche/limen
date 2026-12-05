@@ -164,7 +164,7 @@ impl<'a> NestDestination<'a> {
             .expect("original close position");
     }
 
-    pub(super) fn publish_first<P: Copy + Send>(
+    pub(super) fn publish_first<P: Copy + Send + Sync>(
         self,
         nest: &'static Nest,
         held: &mut TurnAccess<'_>,
@@ -220,7 +220,7 @@ impl Nest {
         Ok(())
     }
 
-    pub(super) fn issue_root<P: Copy + Send>(
+    pub(super) fn issue_root<P: Copy + Send + Sync>(
         &self,
         held: &mut TurnAccess<'_>,
         id: NestId,

@@ -65,6 +65,9 @@ pub struct TurnPin<'object> {
     pub(super) view: NonNull<dyn Any + Sync>,
     count: NonNull<AtomicUsize>,
     contribution: usize,
+    // Only a checked storage lookup supplies this provenance. A projected
+    // ordinary reference can select a view but cannot recreate its owner.
+    pub(super) source: Option<(NonNull<()>, NonNull<()>)>,
 }
 
 impl<'object> TurnPin<'object> {
@@ -74,12 +77,15 @@ impl<'object> TurnPin<'object> {
     /// addresses, until this contribution is returned. The complete value
     /// must be Send + Sync. No destructor or other owner can consume this
     /// contribution after the transfer. The supplied decrement is the exact
-    /// encoding of that contribution in the original atomic.
+    /// encoding of that contribution in the original atomic. If supplied,
+    /// source is the original storage owner and complete allocation, not the
+    /// projected view; both must remain valid for the pin's lifetime.
     pub(in crate::metal) unsafe fn from_counted<T>(
         view: NonNull<dyn Any + Sync>,
         lock: &TurnLock<T>,
         count: NonNull<AtomicUsize>,
         contribution: usize,
+        source: Option<(NonNull<()>, NonNull<()>)>,
     ) -> Self {
         Self {
             queue: QueueAddress {
@@ -89,6 +95,7 @@ impl<'object> TurnPin<'object> {
             view,
             count,
             contribution,
+            source,
         }
     }
 }

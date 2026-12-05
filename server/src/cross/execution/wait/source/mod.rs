@@ -145,7 +145,7 @@ impl Source {
         }
     }
 
-    pub(super) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(super) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self {
             Self::Tick(tick) => {
                 tick.plan(plan);
@@ -157,11 +157,12 @@ impl Source {
             Self::Unit { units, .. } => {
                 plan.insert(&units.state).expect("observed Unit pool");
             }
-            Self::Pend(branch) => branch.plan(plan),
+            Self::Pend(branch) => branch.plan(plan)?,
             Self::Nest(source) => source.plan(plan),
             Self::Flat(receipt) => receipt.plan(plan),
             Self::Cell(observation) => observation.plan(plan),
         }
+        Ok(())
     }
 
     pub(super) fn probe(

@@ -52,7 +52,8 @@ impl NestLocator {
                 ))
             })??;
         let mut workspace = TurnWorkspace::<13>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 4];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(receiver) = retirement {
@@ -65,7 +66,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         for grant in grants.into_iter().flatten() {
-            grant.plan_retirement(&mut plan);
+            grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
@@ -168,7 +169,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest owner");
         receipt.plan(&mut plan);
         permit.plan(&mut plan).map_err(Error::Pend)?;

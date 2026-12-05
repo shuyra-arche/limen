@@ -39,7 +39,8 @@ impl Flat {
             select,
         };
         let mut workspace = TurnWorkspace::<5>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 4];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         window.plan(&mut plan)?;
         plan.acquire(mode, |held| window.validate(held))??;
         Ok(window)

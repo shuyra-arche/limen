@@ -225,7 +225,8 @@ impl Nest {
     ) -> Result<RecoveryAttempt, Error> {
         let admission = self.prepare_request(terms, permit)?;
         let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 2 * (pend::CHAIN_TURNS - 2)];
+        let mut plan = space.plan_with_pins(&mut pins);
         admission.plan(&mut plan)?;
         plan.acquire(mode, |held| admission.commit(held))?
     }
@@ -369,7 +370,8 @@ impl Nest {
             return Err(Error::Scope);
         }
         let mut space = TurnWorkspace::<{ 5 + 2 * pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 2 * (pend::CHAIN_TURNS - 2)];
+        let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
         plan.acquire(mode, |held| retry.commit(held, false))?
     }
@@ -400,10 +402,11 @@ impl Nest {
             .state
             .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant_locator()))??;
         let mut space = TurnWorkspace::<3>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("request");
         if let Some(g) = grant {
-            g.plan_retirement(&mut plan);
+            g.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
             let r = held
@@ -437,10 +440,11 @@ impl Nest {
             .state
             .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant_locator()))??;
         let mut space = TurnWorkspace::<3>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("request");
         if let Some(g) = grant {
-            g.plan_retirement(&mut plan);
+            g.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
             let r = held

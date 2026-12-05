@@ -54,19 +54,21 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = work.plan_with_pins(&mut pins);
         push.plan(&mut plan).map_err(Error::Pend)?;
         let queue = plan.acquire(mode, |held| {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
         let mut work = TurnWorkspace::<{ 9 + 2 * HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 2 * HOLDING_TURNS + pend::CHAIN_TURNS];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");
         if let Some(prior) = source.route {
             plan.insert(&prior.queue.0).expect("original queue");
-            prior.grant.plan_retirement(&mut plan);
+            prior.grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         source.source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
@@ -183,10 +185,11 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&route.queue.0).expect("original queue");
-        route.grant.plan_retirement(&mut plan);
+        route.grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if held
                 .access(&self.state)

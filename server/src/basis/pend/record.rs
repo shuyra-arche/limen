@@ -7,7 +7,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::memory::allocator::treaty::pool::{Occupied, Pool};
+use crate::metal::memory::allocator::treaty::pool::{Detached, Pool, Stable, StableOwner};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -41,20 +41,30 @@ impl Admission {
 /// One typed authorization record. Its common node and domain authority are
 /// constructed and reclaimed together in the original supplier's storage.
 pub struct Pend<Permit> {
+    locator: PendLocator,
     node: Node,
     permit: Permit,
 }
 
+/// The counted common view can recover the exact original identity
+/// without depending on the type of its authority.
+pub(super) trait PendIdentity: Sync {
+    fn locator(&self) -> PendLocator;
+}
+
+impl<Permit: Send + Sync> PendIdentity for Pend<Permit> {
+    fn locator(&self) -> PendLocator {
+        self.locator
+    }
+}
+
 impl<Permit: Copy> Pend<Permit> {
-    fn new(permit: &Permit, ancestry: Ancestry) -> Self {
+    fn new(locator: PendLocator, permit: &Permit, ancestry: Ancestry) -> Self {
         Self {
+            locator,
             node: Node::new(ancestry),
             permit: *permit,
         }
-    }
-
-    pub(super) fn is_held(&self) -> bool {
-        self.node.holding_count() != 0
     }
 }
 
@@ -89,8 +99,8 @@ impl PendLocator {
         }
     }
 
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.storage.plan(plan);
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.storage.plan(self.generation, plan)
     }
 
     pub(super) fn plan_edges(self, plan: &mut TurnPlan<'_, '_>) {
@@ -138,16 +148,22 @@ pub(super) enum Probe {
 /// A resident Pend can settle its holding without knowing the resource domain.
 pub(super) trait PendStorage: Any + Sync {
     fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>>;
-    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
+    fn plan(&'static self, generation: Generation, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
+    fn origin_held(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+    ) -> Result<Option<super::RootRef>, Error>;
+    fn retain(&'static self, held: &mut TurnAccess<'_>, original: PendLocator) -> Result<PendRef, Error>;
     fn branch<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<NodeAccess<'a>, Error>;
-    fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
-    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error>;
+    fn is_shut(&'static self, generation: Generation) -> Result<bool, Error>;
+    fn ancestry(&'static self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error>;
     fn references(&self) -> &AtomicUsize;
-    fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
+    fn observe(&'static self, generation: Generation) -> Result<RecordObservation, Error>;
     fn permit_type(&self) -> TypeId;
     fn authority<'a>(
         &'static self,
@@ -156,15 +172,56 @@ pub(super) trait PendStorage: Any + Sync {
     ) -> Result<&'a dyn Any, Error>;
 }
 
-impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
+impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
     for RecordStorage<Permit, Placement>
 {
     fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>> {
         self.edges
     }
 
-    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        RecordStorage::plan(self, plan);
+    fn plan(&'static self, generation: Generation, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(pool) = self.pool {
+            let key = self.state.acquire(|slot| {
+                if slot.generation != Some(generation) {
+                    return Err(Error::Receiver);
+                }
+                match &slot.ledger {
+                    Ledger::Pooled(Some(owner)) => owner.key().map_err(Error::Pool),
+                    _ => Err(Error::Receiver),
+                }
+            })??;
+            pool.plan_key(key, plan, |record| (record, &record.node.state))
+                .map_err(|error| match error {
+                    crate::metal::memory::allocator::treaty::pool::Error::Stale => Error::Receiver,
+                    other => Error::Pool(other),
+                })
+        } else {
+            RecordStorage::plan(self, plan);
+            Ok(())
+        }
+    }
+
+    fn origin_held(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+    ) -> Result<Option<super::RootRef>, Error> {
+        let slot = held.access(&self.state).ok_or(Error::Protection)?;
+        Ok(slot.pend(generation)?.node.ancestry.origin())
+    }
+
+    fn retain(&'static self, held: &mut TurnAccess<'_>, original: PendLocator) -> Result<PendRef, Error> {
+        if let Some(pool) = self.pool {
+            let reference = pool
+                .retain_planned(held, |record| record.locator == original)
+                .map_err(|error| match error {
+                    crate::metal::memory::allocator::treaty::pool::Error::References => Error::References,
+                    other => Error::Pool(other),
+                })?;
+            Ok(PendRef::Pooled(reference.project(|record| record as &dyn PendIdentity)))
+        } else {
+            PendRef::retain_resident(original)
+        }
     }
 
     fn branch<'a>(
@@ -172,40 +229,49 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<NodeAccess<'a>, Error> {
-        let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        slot.node_access(generation)
+        if self.pool.is_some() {
+            let (state, ancestry) = held
+                .access_pinned(|view| {
+                    let record = view.downcast_ref::<Pend<Permit>>()?;
+                    self.matches(record, generation)
+                        .then_some((&record.node.state, &record.node.ancestry))
+                })
+                .ok_or(Error::Protection)?;
+            Ok(NodeAccess::pooled(ancestry, state))
+        } else {
+            let slot = held.access(&self.state).ok_or(Error::Protection)?;
+            slot.node_access(generation)
+        }
     }
 
-    fn is_shut(&self, generation: Generation) -> Result<bool, Error> {
-        self.state
-            .acquire(|slot| Ok(slot.pend(generation)?.node.check_open().is_err()))?
+    fn is_shut(&'static self, generation: Generation) -> Result<bool, Error> {
+        self.inspect_node(generation, |node| Ok(node.check_open().is_err()))
     }
 
-    fn ancestry(&self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error> {
-        self.state.acquire(|slot| {
-            let ledger = slot.pend(generation)?;
-            if let Probe::Grant { require_holding } = probe {
-                ledger.node.check_open()?;
-                if require_holding && !ledger.is_held() {
+    fn ancestry(&'static self, generation: Generation, probe: Probe) -> Result<AncestryLocator, Error> {
+        if let Probe::Grant { require_holding } = probe {
+            self.inspect_node(generation, |node| {
+                node.check_open()?;
+                if require_holding && node.holding_count() == 0 {
                     return Err(Error::Exhausted);
                 }
-            }
-            Ok(ledger.node.ancestry())
-        })?
+                Ok(())
+            })?;
+        }
+        // Ancestry cannot change in the lifetime of this generation.
+        self.state.acquire(|slot| Ok(slot.pend(generation)?.node.ancestry.topology()))?
     }
 
     fn references(&self) -> &AtomicUsize {
+        assert!(self.pool.is_none(), "only resident records use this account");
         &self.references
     }
 
-    fn observe(&self, generation: Generation) -> Result<RecordObservation, Error> {
-        self.state.acquire(|slot| {
-            let node = &slot.pend(generation)?.node;
-            Ok(RecordObservation {
-                holdings: node.holding_count(),
-                revoked: node.check_open() == Err(Error::Revoked),
-            })
-        })?
+    fn observe(&'static self, generation: Generation) -> Result<RecordObservation, Error> {
+        self.inspect_node(generation, |node| Ok(RecordObservation {
+            holdings: node.holding_count(),
+            revoked: node.check_open() == Err(Error::Revoked),
+        }))
     }
 
     fn permit_type(&self) -> TypeId {
@@ -217,14 +283,50 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<&'a dyn Any, Error> {
-        let record = held
-            .access(&self.state)
-            .ok_or(Error::Protection)?
-            .pend(generation)?;
-        if !record.is_held() {
-            return Err(Error::Exhausted);
+        if self.pool.is_some() {
+            let (state, permit) = held
+                .access_pinned(|view| {
+                    let record = view.downcast_ref::<Pend<Permit>>()?;
+                    self.matches(record, generation)
+                        .then_some((&record.node.state, &record.permit))
+                })
+                .ok_or(Error::Protection)?;
+            if state.holding_count() == 0 {
+                return Err(Error::Exhausted);
+            }
+            Ok(permit)
+        } else {
+            let slot = held.access(&self.state).ok_or(Error::Protection)?;
+            if slot.node_access(generation)?.holding_count() == 0 {
+                return Err(Error::Exhausted);
+            }
+            Ok(&slot.pend(generation)?.permit)
         }
-        Ok(&record.permit)
+    }
+}
+
+impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit, Placement> {
+    fn matches(&self, record: &Pend<Permit>, generation: Generation) -> bool {
+        record.locator.id() == PendId {
+            position: ptr::from_ref(self).addr(),
+            generation,
+        }
+    }
+
+    fn inspect_node<R>(
+        &'static self,
+        generation: Generation,
+        inspect: impl FnOnce(&NodeAccess<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        if self.pool.is_some() {
+            let mut work = TurnWorkspace::<1>::new();
+            let mut pins = [const { None }; 1];
+            let mut plan = work.plan_with_pins(&mut pins);
+            PendStorage::plan(self, generation, &mut plan)?;
+            plan.acquire(TurnMode::Fast, |held| inspect(&self.branch(held, generation)?))?
+        } else {
+            self.state.acquire(|slot| inspect(&slot.node_access(generation)?))?
+        }
     }
 }
 
@@ -309,21 +411,23 @@ impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Place
 
 enum Ledger<Permit: 'static> {
     Resident(Option<Pend<Permit>>),
-    Pooled(Option<Occupied<'static, 'static, Pend<Permit>>>),
+    Pooled(Option<StableOwner<'static, 'static, Pend<Permit>>>),
+    Returning(Detached<'static, 'static, Pend<Permit>>),
 }
 
 impl<Permit> Ledger<Permit> {
     fn get(&self) -> Option<&Pend<Permit>> {
         match self {
             Self::Resident(record) => record.as_ref(),
-            Self::Pooled(record) => record.as_ref().map(Occupied::get),
+            Self::Pooled(record) => record.as_ref().map(StableOwner::get),
+            Self::Returning(_) => None,
         }
     }
 
-    fn get_mut(&mut self) -> Option<&mut Pend<Permit>> {
+    fn returning(&self) -> Option<&Pend<Permit>> {
         match self {
-            Self::Resident(record) => record.as_mut(),
-            Self::Pooled(record) => record.as_mut().map(Occupied::get_mut),
+            Self::Returning(record) => Some(record.get()),
+            _ => None,
         }
     }
 }
@@ -336,8 +440,9 @@ pub(super) struct Slot<Permit: 'static, Placement> {
 }
 
 impl<Permit: Copy, Placement> Slot<Permit, Placement> {
-    pub(super) fn node(&self) -> Option<&Node> {
-        self.ledger.get().map(|record| &record.node)
+    #[cfg(test)]
+    pub(super) fn node(&mut self) -> Option<NodeAccess<'_>> {
+        self.node_access(self.generation?).ok()
     }
 
     fn pend(&self, generation: Generation) -> Result<&Pend<Permit>, Error> {
@@ -356,23 +461,24 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        let node = &mut self.ledger.get_mut().ok_or(Error::Receiver)?.node;
-        Ok(NodeAccess::new(node, self.resident_edges.as_mut()))
+        let Ledger::Resident(Some(record)) = &mut self.ledger else {
+            return Err(Error::Receiver);
+        };
+        Ok(NodeAccess::resident(&mut record.node, self.resident_edges.as_mut()))
     }
 
     // Keep the resident construction's large value temporary out of the
-    // pooled publication frame. In particular a Copy delivery must not pay
-    // for both mutually exclusive constructions on its dispatcher stack.
+    // pooled publication frame.
     #[inline(never)]
-    fn install_resident(&mut self, permit: &Permit, ancestry: Ancestry) {
+    fn install_resident(&mut self, locator: PendLocator, permit: &Permit, ancestry: Ancestry) {
         let Ledger::Resident(record) = &mut self.ledger else {
             unreachable!("original resident ledger");
         };
-        *record = Some(Pend::new(permit, ancestry));
+        *record = Some(Pend::new(locator, permit, ancestry));
     }
 
-    fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
-        let node = &self.pend(generation)?.node;
+    fn ready_to_reclaim(&mut self, generation: Generation, references: usize) -> Result<(), Error> {
+        let node = self.node_access(generation)?;
         if node.holding_count() != 0 {
             return Err(Error::Installed);
         }
@@ -382,17 +488,18 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         Ok(())
     }
 
-    fn next_record(&self, references: usize) -> Result<Generation, Error> {
-        if let Some(generation) = self.generation {
-            if let Some(node) = self.node() {
+    fn next_record(&mut self, references: usize) -> Result<Generation, Error> {
+        match &self.ledger {
+            Ledger::Pooled(Some(_)) | Ledger::Returning(_) => return Err(Error::Installed),
+            Ledger::Resident(Some(_)) => {
+                let generation = self.generation.expect("published resident");
                 self.ready_to_reclaim(generation, references)?;
-                if matches!(self.ledger, Ledger::Pooled(_)) {
-                    return Err(Error::Installed);
-                }
+                let node = self.node_access(generation)?;
                 if node.parent().is_some() || node.origin().is_some() {
                     return Err(Error::References);
                 }
             }
+            _ => {}
         }
         Generation::next(self.generation).ok_or(Error::Exhausted)
     }
@@ -403,7 +510,7 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
 pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     references: AtomicUsize,
-    pool: Option<&'static Pool<'static, Pend<Permit>>>,
+    pool: Option<&'static Pool<'static, Stable<Pend<Permit>>>>,
     edges: Option<&'static Pool<'static, EdgeMaterial>>,
 }
 
@@ -425,8 +532,8 @@ impl<Permit: Copy> DirectSlot<Permit> {
     }
 
     pub const fn with_pool(
-        pool: &'static Pool<'static, Pend<Permit>>,
-        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+        pool: &'static Pool<'static, Stable<Pend<Permit>>>,
+        edges: &'static Pool<'static, EdgeMaterial>,
     ) -> Self
     where
         Permit: Send + Sync,
@@ -446,8 +553,8 @@ impl<Permit: Copy> RecordSlot<Permit> {
     }
 
     pub const fn with_pool(
-        pool: &'static Pool<'static, Pend<Permit>>,
-        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+        pool: &'static Pool<'static, Stable<Pend<Permit>>>,
+        edges: &'static Pool<'static, EdgeMaterial>,
     ) -> Self
     where
         Permit: Send + Sync,
@@ -484,8 +591,8 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 
     const fn pooled(
         placement: Placement,
-        pool: &'static Pool<'static, Pend<Permit>>,
-        edges: Option<&'static Pool<'static, EdgeMaterial>>,
+        pool: &'static Pool<'static, Stable<Pend<Permit>>>,
+        edges: &'static Pool<'static, EdgeMaterial>,
     ) -> Self
     where
         Permit: Send + Sync,
@@ -495,15 +602,11 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 placement,
                 generation: None,
                 ledger: Ledger::Pooled(None),
-                resident_edges: if edges.is_none() {
-                    Some(ResidentEdges::new())
-                } else {
-                    None
-                },
+                resident_edges: None,
             }),
             references: AtomicUsize::new(0),
             pool: Some(pool),
-            edges,
+            edges: Some(edges),
         }
     }
 
@@ -536,22 +639,23 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         ancestry: Ancestry,
     ) -> Result<PendRef, Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
         let generation = slot.next_record(self.references.load(Ordering::Acquire))?;
-        if let Some(pool) = self.pool {
-            self.install_pooled(held, pool, &permit, ancestry)?;
-        } else {
-            slot.install_resident(&permit, ancestry);
-        }
-        let slot = held.access(&self.state).expect("protected record");
-        slot.generation = Some(generation);
-        Ok(PendRef::published(PendLocator {
+        let locator = PendLocator {
             storage: self,
             generation,
-            depth: slot.node().expect("published Pend").depth(),
-        }))
+            depth: ancestry.depth(),
+        };
+        let reference = if let Some(pool) = self.pool {
+            self.install_pooled(held, pool, locator, &permit, ancestry)?
+        } else {
+            slot.install_resident(locator, &permit, ancestry);
+            PendRef::published_resident(locator)
+        };
+        held.access(&self.state).expect("protected record").generation = Some(generation);
+        Ok(reference)
     }
 
     // Separate the by-value Pool initializer and its error value from
@@ -560,11 +664,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     fn install_pooled(
         &'static self,
         held: &mut TurnAccess<'_>,
-        pool: &'static Pool<'static, Pend<Permit>>,
+        pool: &'static Pool<'static, Stable<Pend<Permit>>>,
+        locator: PendLocator,
         permit: &Permit,
         ancestry: Ancestry,
-    ) -> Result<(), Error> {
-        pool.occupy_held(
+    ) -> Result<PendRef, Error>
+    where
+        Permit: Send + Sync,
+    {
+        let (_, reference) = pool.occupy_stable_held(
             held,
             &self.state,
             |slot| {
@@ -573,9 +681,10 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 };
                 record
             },
-            Pend::new(permit, ancestry),
+            Stable::with_turn(Pend::new(locator, permit, ancestry)),
         )
-        .map_err(|(_, error)| Error::Pool(error))
+        .map_err(|(_, error)| Error::Pool(error))?;
+        Ok(PendRef::Pooled(reference.project(|record| record as &dyn PendIdentity)))
     }
 
     /// Reclaim the supplied record. A co-located receiver can be serving a
@@ -583,15 +692,18 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// when ordinary retirement beats the parent's revocation sweep.
     pub fn reclaim(&'static self, original: PendId, mode: TurnMode) -> Result<(), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         if original.position != ptr::from_ref(self).addr() {
             return Err(Error::Receiver);
         }
         let generation = original.generation;
+        if self.pool.is_some() {
+            return self.reclaim_pooled(generation, mode);
+        }
         let parent = self.state.acquire(|state| {
             state.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
-            Ok::<_, Error>(state.pend(generation)?.node.parent())
+            Ok::<_, Error>(state.node_access(generation)?.parent())
         })??;
         self.reclaim_generation(generation, parent, mode)
     }
@@ -599,15 +711,16 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// Rediscover a published root in its supplier's own position.
     pub(in crate::basis) fn reclaim_origin_root(&'static self, mode: TurnMode) -> Result<(), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
-        let generation = self.state.acquire(|slot| {
-            if slot.node().and_then(Node::origin).is_none() {
+        let original = self.state.acquire(|slot| {
+            let record = slot.ledger.get().or_else(|| slot.ledger.returning()).ok_or(Error::Receiver)?;
+            if record.node.ancestry.origin().is_none() {
                 return Err(Error::Receiver);
             }
-            slot.generation.ok_or(Error::Receiver)
+            Ok::<_, Error>(record.locator.id())
         })??;
-        self.reclaim_generation(generation, None, mode)
+        self.reclaim(original, mode)
     }
 
     /// Settle a prepaid resident root under its enclosing object's Turn.
@@ -617,7 +730,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         original: PendId,
     ) -> Result<(), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         if self.pool.is_some() || original.position != ptr::from_ref(self).addr() {
             return Err(Error::Receiver);
@@ -637,20 +750,23 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// after selection yields Error::Receiver.
     pub fn advance_child_reclamation(&'static self, mode: TurnMode) -> Result<bool, Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let pending = self.state.acquire(|slot| {
-            let Some(parent) = slot.node().and_then(Node::detached_parent) else {
-                return Ok(None);
-            };
-            let generation = slot.generation.expect("detached child generation");
-            slot.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
-            Ok::<_, Error>(Some((generation, parent)))
+            if let Some(record) = slot.ledger.returning() {
+                return Ok::<_, Error>(record.node.ancestry.parent().map(|_| (record.locator, true)));
+            }
+            Ok(slot.ledger.get().map(|record| (record.locator, false)))
         })??;
-        let Some((generation, parent)) = pending else {
+        let Some((original, returning)) = pending else {
             return Ok(false);
         };
-        self.reclaim_generation(generation, Some(parent), mode)?;
+        if !returning
+            && !self.inspect_node(original.generation, |node| Ok(node.detached_parent().is_some()))?
+        {
+            return Ok(false);
+        }
+        self.reclaim(original.id(), mode)?;
         Ok(true)
     }
 
@@ -661,21 +777,19 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         mode: TurnMode,
     ) -> Result<(), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         // Original record, its optional typed pool, and either the Root or
         // the original parent with its optional edge pool.
         let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         if let AncestryLocator::Origin(origin) = self.ancestry(generation, Probe::Topology)? {
             origin.plan(&mut plan);
         }
-        if let Some(pool) = self.pool {
-            let _ = pool.plan(&mut plan);
-        }
         if let Some(parent) = parent {
-            parent.plan(&mut plan);
+            parent.plan(&mut plan)?;
             parent.plan_edges(&mut plan);
         }
         plan.acquire(mode, |held| self.reclaim_locked(held, generation, parent))?
@@ -688,19 +802,15 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         parent: Option<PendLocator>,
     ) -> Result<(), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let state = held.access(&self.state).ok_or(Error::Protection)?;
         state.ready_to_reclaim(generation, self.references.load(Ordering::Acquire))?;
-        let node = &state.pend(generation)?.node;
+        let target = state.pend(generation)?.locator;
+        let node = state.node_access(generation)?;
         if node.parent() != parent {
             return Err(Error::Receiver);
         }
-        let target = PendLocator {
-            storage: self,
-            generation,
-            depth: node.depth(),
-        };
         let origin = node.origin();
         let parent = node.retirement_parent();
         if let Some(origin) = origin {
@@ -713,7 +823,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let slot = held.access(&self.state).expect("original protected record");
         match &mut slot.ledger {
             Ledger::Resident(record) => *record = None,
-            Ledger::Pooled(_) => self.return_pooled(held)?,
+            _ => return Err(Error::Receiver),
         }
         if let Some(parent) = parent {
             parent.finish_reclaim(held, target);
@@ -724,34 +834,119 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Ok(())
     }
 
-    // A settled Pend has no remaining edges or external holdings. Its only
-    // possible destructor is the bounded atomic return of its parent
-    // reference. Keep the moved value out of the resident retirement frame.
-    #[inline(never)]
-    fn return_pooled(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held.access(&self.state).expect("protected pooled ledger");
-        let Ledger::Pooled(record) = &mut slot.ledger else {
-            unreachable!("original pooled ledger");
-        };
-        let original = record.take().expect("checked pooled ledger");
-        match original.take_held(held) {
-            Ok(record) => {
-                drop(record);
-                Ok(())
+    // The original supplier retains base ownership and the durable return
+    // obligation. The actual pooled Node and its reference head are not
+    // accessed mutably through that supplier.
+    fn reclaim_pooled(&'static self, generation: Generation, mode: TurnMode) -> Result<(), Error>
+    where
+        Permit: Send + Sync,
+    {
+        let pool = self.pool.expect("original typed supply");
+        let pending = self.state.acquire(|slot| {
+            if slot.generation != Some(generation) {
+                return Err(Error::Receiver);
             }
-            Err((original, error)) => {
-                let slot = held.access(&self.state).expect("protected pooled ledger");
-                let Ledger::Pooled(record) = &mut slot.ledger else {
-                    unreachable!("original pooled ledger");
+            match &slot.ledger {
+                Ledger::Returning(_) => Ok(None),
+                Ledger::Pooled(Some(owner)) => {
+                    let record = owner.get();
+                    Ok(Some((record.locator, record.node.ancestry.parent(), record.node.ancestry.origin())))
+                }
+                _ => Err(Error::Receiver),
+            }
+        })??;
+        if let Some((target, parent, origin)) = pending {
+            let mut work = TurnWorkspace::<5>::new();
+            let mut pins = [const { None }; 2];
+            let mut plan = work.plan_with_pins(&mut pins);
+            self.plan(&mut plan);
+            let _ = pool.plan(&mut plan);
+            target.plan(&mut plan)?;
+            if let Some(parent) = parent {
+                parent.plan(&mut plan)?;
+                parent.plan_edges(&mut plan);
+            }
+            if let Some(origin) = origin {
+                origin.plan(&mut plan);
+            }
+            plan.acquire(mode, |held| {
+                let node = target.get(held)?;
+                if node.holding_count() != 0 {
+                    return Err(Error::Installed);
+                }
+                if !node.can_reclaim() {
+                    return Err(Error::References);
+                }
+                if node.parent() != parent || node.origin() != origin {
+                    return Err(Error::Receiver);
+                }
+                let parent = node.retirement_parent();
+                if let Some(parent) = parent {
+                    parent.check_reclaim(held, target)?;
+                }
+                if let Some(origin) = origin {
+                    origin.check_reclaim(held)?;
+                }
+                // Exclude all new lookup before checking ordinary references.
+                pool.check_slots_held(held, 0).map_err(Error::Pool)?;
+                let slot = held.access(&self.state).ok_or(Error::Protection)?;
+                if slot.generation != Some(generation) {
+                    return Err(Error::Receiver);
+                }
+                let Ledger::Pooled(Some(owner)) = &slot.ledger else {
+                    return Err(Error::Receiver);
                 };
-                *record = Some(original);
-                Err(Error::Pool(error))
-            }
+                if owner.ordinary_references() != 1 {
+                    return Err(Error::References);
+                }
+                let Ledger::Pooled(owner) = &mut slot.ledger else {
+                    unreachable!()
+                };
+                slot.ledger = Ledger::Returning(owner.take().expect("original base").detach());
+                if let Some(parent) = parent {
+                    parent.finish_reclaim(held, target);
+                }
+                if let Some(origin) = origin {
+                    origin.release_root(held, target);
+                }
+                Ok(())
+            })??;
         }
+        self.return_pooled(generation, mode)
     }
+
+    // The Node's actual Turn and its plan pin have both ended. Only now
+    // may the original detached allocation be returned and destroyed.
+    #[inline(never)]
+    fn return_pooled(&'static self, generation: Generation, mode: TurnMode) -> Result<(), Error> {
+        let pool = self.pool.expect("original typed supply");
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        let _ = pool.plan(&mut plan);
+        let record = plan.acquire(mode, |held| {
+            let slot = held.access(&self.state).ok_or(Error::Protection)?;
+            if slot.generation != Some(generation) || !matches!(slot.ledger, Ledger::Returning(_)) {
+                return Err(Error::Receiver);
+            }
+            let Ledger::Returning(owner) = core::mem::replace(&mut slot.ledger, Ledger::Pooled(None)) else {
+                unreachable!()
+            };
+            match owner.take_held(held) {
+                Ok(record) => Ok(record),
+                Err((owner, error)) => {
+                    held.access(&self.state).expect("original supplier").ledger = Ledger::Returning(owner);
+                    Err(Error::Pool(error))
+                }
+            }
+        })??;
+        drop(record);
+        Ok(())
+    }
+
 }
 
-impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
+impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
     /// The founding issuer's optional receipt lives under its original record Turn.
     pub(in crate::basis) fn issuer<'a>(
         &'static self,
@@ -799,7 +994,7 @@ impl<Permit: Copy> DirectSlot<Permit> {
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let receiver = PositionRef::new(self, None, 0).prepare(held)?;
         self.issue_root(held, receiver, permit, None)
@@ -813,7 +1008,7 @@ impl<Permit: Copy> DirectSlot<Permit> {
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let receiver = PositionRef::new(self, None, 0).prepare(held)?;
         self.issue_root(held, receiver, permit, Some(origin))
@@ -826,7 +1021,7 @@ impl<Permit: Copy> DirectSlot<Permit> {
         narrowed: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
     where
-        Permit: Send,
+        Permit: Send + Sync,
     {
         let destination = PositionRef::new(self, None, 0).prepare(held)?;
         branch::derive(source, held, self, destination, narrowed)
@@ -845,25 +1040,18 @@ impl<Permit: Copy> Default for DirectSlot<Permit> {
     }
 }
 
-impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Placement> {
+impl<Permit: Copy + Send + Sync, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// Recover only an already closed branch.
     pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {
-        self.state.acquire(|state| {
-            let Some(generation) = state.generation else {
-                return Ok(None);
-            };
-            let Some(node) = state.node() else {
-                return Ok(None);
-            };
-            if node.check_open().is_ok() {
-                return Ok(None);
-            }
-            Ok(Some(Sweep(PendLocator {
-                storage: self,
-                generation,
-                depth: node.depth(),
-            })))
-        })?
+        let original = self.state.acquire(|slot| slot.ledger.get().map(|record| record.locator))?;
+        let Some(original) = original else {
+            return Ok(None);
+        };
+        if self.is_shut(original.generation)? {
+            Ok(Some(Sweep(original)))
+        } else {
+            Ok(None)
+        }
     }
 }
 

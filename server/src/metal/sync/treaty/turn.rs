@@ -156,6 +156,24 @@ impl<'object> TurnPlan<'object, '_> {
 }
 
 impl TurnAccess<'_> {
+    /// Storage uses this only to recover a typed reference from a plan
+    /// funded by that same original owner. Raw material never establishes
+    /// a new lifetime without the owner's retained contribution.
+    pub(in crate::metal) fn retained_source<R>(
+        &self,
+        owner: core::ptr::NonNull<()>,
+        mut select: impl FnMut(core::ptr::NonNull<()>) -> Option<R>,
+    ) -> Option<R> {
+        self.pins.iter().flatten().find_map(|pin| {
+            let (original, material) = pin.source?;
+            if owner == original {
+                select(material)
+            } else {
+                None
+            }
+        })
+    }
+
     fn contains<T>(&self, lock: &TurnLock<T>) -> bool {
         self.queues
             .iter()

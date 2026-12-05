@@ -30,7 +30,8 @@ impl CageRef {
         mode: TurnMode,
     ) -> Result<(HoldingAccess<CageBind>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         source.plan(&mut plan)?;
         receiver.plan_publication(&mut plan);

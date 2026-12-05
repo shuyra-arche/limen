@@ -1719,7 +1719,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     let candidate = discovered.expect("original sustained use");
     assert!(candidate == registration);
     let mut plan = work.plan();
-    registration.plan_retirement(&mut plan);
+    registration.plan_retirement(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         assert_eq!(registration.check_handoff(held), Ok(true));
         registration.acknowledge_handoff(held);
@@ -1784,16 +1784,16 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     };
     use std::boxed::Box;
 
-    // Cage, Root, parent, child, typed Pend pool and the edge pool.
+    // Cage, Root, parent holding, parent Node, child, and both pools.
     // The default five-node Host fixture cannot admit this operation.
-    crate::metal::processor::executor::local::supply::<6>();
+    crate::metal::processor::executor::local::supply::<7>();
 
     // The largest currently measured authority must be admissible as a
     // complete stable record, rather than a detached permission payload.
     assert!(Geometry::of::<Stable<Pend<CellPermit>>>(PAGE).is_ok());
 
     let ([mut records, mut edges], _) = supply();
-    let record_directory = Box::leak(Box::new([GroupSlot::<Pend<CageBind>>::EMPTY]));
+    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<CageBind>>>::EMPTY]));
     let edge_directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
     let record_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let edge_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
@@ -1824,11 +1824,11 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     let cage = published.reference().unwrap();
     let root = Box::leak(Box::new(DirectSlot::with_pool(
         records_pool,
-        Some(edges_pool),
+        edges_pool,
     )));
     let child = Box::leak(Box::new(DirectSlot::with_pool(
         records_pool,
-        Some(edges_pool),
+        edges_pool,
     )));
     let (first, _) = published.issue_bind(root, Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);

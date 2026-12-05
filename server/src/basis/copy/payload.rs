@@ -185,7 +185,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let result = (|| {
             let key = reservation.0;
             let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
-            let mut plan = work.plan();
+            let mut pins = [const { None }; HOLDING_TURNS];
+            let mut plan = work.plan_with_pins(&mut pins);
             plan.insert(&self.0).expect("original Copy queue");
             plan.insert(&target.state).expect("original Payload slot");
             producer.plan(&mut plan)?;
@@ -245,7 +246,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         );
         let result = (|| {
             let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
-            let mut plan = work.plan();
+            let mut pins = [const { None }; HOLDING_TURNS];
+            let mut plan = work.plan_with_pins(&mut pins);
             plan.insert(&self.0).expect("original Copy queue");
             plan.insert(&target.state).expect("original Payload slot");
             consumer.plan(&mut plan)?;

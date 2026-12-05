@@ -185,7 +185,7 @@ impl Pending {
         &self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        self.source().plan(plan);
+        self.source().plan(plan)?;
         match self {
             Self::Listen(_, authority) => authority.plan(plan)?,
             Self::Copy { authority, .. } => authority.plan(plan)?,

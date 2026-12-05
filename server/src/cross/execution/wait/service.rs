@@ -238,9 +238,10 @@ fn service_source<const C: usize, const M: usize>(
         Err(error) => return Err(error),
     };
     let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + CHAIN_TURNS }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; PROJECTION_TURNS + CHAIN_TURNS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
-    link.plan(&mut plan);
+    link.plan(&mut plan)?;
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
@@ -407,7 +408,8 @@ pub fn stop_wait_with_permit<'a, const C: usize, const M: usize>(
     room.check_scope(units.scope)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+    let mut plan = work.plan_with_pins(&mut pins);
     set.plan::<0>(&mut plan, units, room, None);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

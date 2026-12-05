@@ -163,9 +163,10 @@ pub(crate) struct HandleRelease {
 }
 
 impl HandleRelease {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.reference.plan(plan);
-        self.holding.plan_release(plan);
+        self.holding.plan_release(plan)?;
+        Ok(())
     }
 
     pub(crate) fn settle(

@@ -81,6 +81,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         candidates,
         len,
         workspace,
+        pins,
     } = preparation.storage();
     for source in sources {
         let (earlier, vacant) = candidates.split_at_mut(*len);
@@ -99,7 +100,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             return Err(Error::State);
         }
     }
-    let mut plan = workspace.plan();
+    let mut plan = workspace.plan_with_pins(pins.as_flattened_mut());
     set.plan(
         &mut plan,
         current.units,

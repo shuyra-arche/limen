@@ -70,9 +70,10 @@ impl super::Nest {
             Discovery::Use(original) => original,
         };
         let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        use_record.plan_branch(&mut plan);
+        use_record.plan_branch(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if !use_record.check_handoff(held).map_err(Error::Pend)? {
                 return Ok(RevocationProgress::Pending);

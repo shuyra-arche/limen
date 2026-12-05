@@ -87,7 +87,7 @@ impl Delivery {
             .reserved(held, self.handle.generation)?)
     }
 
-    pub(crate) fn deliver<Permit: Copy + Send>(
+    pub(crate) fn deliver<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,
@@ -98,7 +98,7 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
-    pub(crate) fn derive<Permit: Copy + Send>(
+    pub(crate) fn derive<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,
@@ -167,7 +167,7 @@ impl InitialDelivery {
             .reserved(held, handle.generation)?)
     }
 
-    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync, Issuer: Send>(
         &self,
         held: &mut TurnAccess<'_>,
         storage: &'static RecordStorage<Permit, Issuer>,

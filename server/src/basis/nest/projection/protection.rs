@@ -62,7 +62,8 @@ impl NestLocator {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         slot.plan(&mut plan);

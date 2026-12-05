@@ -204,11 +204,38 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
                     lock,
                     NonNull::from(&stable.references),
                     PLAN_ACTIVE,
+                    Some((NonNull::from(self).cast(), original.cast())),
                 )
             };
             plan.insert_pinned(pin)
                 .map_err(|_| SourceError::Capacity.into())
         })
+    }
+
+    /// Add an ordinary reference to an exact value already pinned in this
+    /// complete Turn. The original Pool and pin qualify the full typed
+    /// allocation; the predicate selects its domain identity without lookup
+    /// or reacquiring the Pool. Returning the pin cannot invalidate the
+    /// newly counted reference.
+    pub fn retain_planned<'pool>(
+        &'pool self,
+        held: &TurnAccess<'_>,
+        identify: impl Fn(&T) -> bool,
+    ) -> Result<Reference<'pool, T>, Error>
+    where
+        T: Send,
+    {
+        held.retained_source(NonNull::from(self).cast(), |material| {
+            let original = material.cast::<Stable<T>>();
+            // Only this Pool could have established this complete allocation
+            // provenance, and the plan still owns its original contribution.
+            if identify(unsafe { &original.as_ref().value }) {
+                Some(Reference::retain(original))
+            } else {
+                None
+            }
+        })
+        .ok_or(Error::Stale)?
     }
 
     /// Preflight all new stable objects from this Pool in the same joint
@@ -373,7 +400,7 @@ impl<'pool, U: Any + Sync> ProjectedReference<'pool, U> {
         // The projection was constructed from a complete Send + Sync
         // allocation. Transfer its one count; the pin returns it after
         // the planned queue has settled.
-        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count, 1) };
+        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count, 1, None) };
         core::mem::forget(self);
         pin
     }
@@ -394,6 +421,31 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, Stable<T>> {
 }
 
 impl<'pool, 'storage, T> StableOwner<'pool, 'storage, T> {
+    /// The unique base owner keeps the immutable view live for its borrow.
+    pub fn get(&self) -> &T {
+        unsafe { &(*self.0.value()).value }
+    }
+
+    /// The original publication identity, while lookup remains open.
+    pub fn key(&self) -> Result<StableKey<'pool>, Error> {
+        let State::Published(publication) = self.0.state().get() else {
+            return Err(Error::Stale);
+        };
+        Ok(StableKey {
+            pool: core::ptr::from_ref(self.0.pool).addr(),
+            group: self.0.position.group.0,
+            slot: self.0.position.index,
+            publication,
+            lifetime: PhantomData,
+        })
+    }
+
+    /// Caller holds the original Pool Turn, excluding new directory lookups.
+    /// An existing reserved plan pin does not count as an ordinary reference.
+    pub fn ordinary_references(&self) -> usize {
+        unsafe { &(*self.0.value()).references }.load(Ordering::Acquire) & COUNT_MASK
+    }
+
     /// Call through the original published owner under its lookup protection.
     pub fn reference(&self) -> Result<Reference<'pool, T>, Error>
     where
@@ -512,6 +564,28 @@ impl<T> Drop for Reference<'_, T> {
 }
 
 impl<'pool, 'storage, T> Detached<'pool, 'storage, T> {
+    /// The detached base still owns the original immutable value.
+    pub fn get(&self) -> &T {
+        unsafe { &(*self.0.value()).value }
+    }
+
+    /// Move the unique detached value out under the original Pool Turn.
+    /// No reference or pin may remain. The caller owns the returned value
+    /// and must end its domain obligations outside the acquired Turn.
+    pub fn take_held(self, held: &mut TurnAccess<'_>) -> Result<T, (Self, Error)> {
+        let Some(directory) = held.access(&self.0.pool.state) else {
+            return Err((self, SourceError::Protection.into()));
+        };
+        let stable = unsafe { &*self.0.value() };
+        if stable.references.load(Ordering::Acquire) & !PLAN_RESERVED != 1 {
+            return Err((self, Error::References));
+        }
+        if let Err(error) = directory.release(self.0.position, State::Occupied) {
+            return Err((self, error));
+        }
+        Ok(unsafe { self.0.value().read() }.into_inner())
+    }
+
     /// Claim into the original exclusive recovery position.
     pub fn claim(
         self,

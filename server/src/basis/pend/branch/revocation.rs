@@ -150,13 +150,14 @@ impl Registration {
         self.target
     }
 
-    pub(crate) fn plan_branch(self, plan: &mut TurnPlan<'_, '_>) {
-        self.branch.plan(plan);
+    pub(crate) fn plan_branch(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.branch.plan(plan)
     }
 
-    pub(crate) fn plan_retirement(self, plan: &mut TurnPlan<'_, '_>) {
-        self.branch.plan(plan);
+    pub(crate) fn plan_retirement(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.branch.plan(plan)?;
         self.branch.plan_edges(plan);
+        Ok(())
     }
 
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -293,7 +294,7 @@ enum Candidate {
 
 impl NodeAccess<'_> {
     fn select(&mut self) -> Candidate {
-        let node = &mut self.node.state;
+        let node = &mut *self.state;
         let (children, uses) = match self.resident.as_deref_mut() {
             Some(slots) => (Some(&mut slots.children), Some(&mut slots.uses)),
             None => (None, None),
@@ -366,13 +367,14 @@ impl Sweep {
         let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
         for _ in 0..MAX_DEPTH {
             let mut work = TurnWorkspace::<4>::new();
-            let mut plan = work.plan();
-            root.plan(&mut plan);
+            let mut pins = [const { None }; 3];
+            let mut plan = work.plan_with_pins(&mut pins);
+            root.plan(&mut plan)?;
             if let Some((parent, _)) = via {
-                parent.plan(&mut plan);
+                parent.plan(&mut plan)?;
                 parent.plan_edges(&mut plan);
             }
-            target.plan(&mut plan);
+            target.plan(&mut plan)?;
             let candidate = plan.acquire(mode, |held| {
                 root.get(held)?;
                 if let Some((parent, edge)) = via {
@@ -432,10 +434,11 @@ impl Sweep {
                 }
                 Some(Candidate::Child(edge)) => {
                     let mut work = TurnWorkspace::<3>::new();
-                    let mut plan = work.plan();
-                    root.plan(&mut plan);
-                    target.plan(&mut plan);
-                    edge.value.plan(&mut plan);
+                    let mut pins = [const { None }; 3];
+                    let mut plan = work.plan_with_pins(&mut pins);
+                    root.plan(&mut plan)?;
+                    target.plan(&mut plan)?;
+                    edge.value.plan(&mut plan)?;
                     return plan.acquire(mode, |held| {
                         root.get(held)?;
                         let mut parent = match target.get(held) {
@@ -448,7 +451,7 @@ impl Sweep {
                         {
                             return Ok(Discovery::Progress);
                         }
-                        let mut child = edge.value.get(held)?;
+                        let child = edge.value.get(held)?;
                         if !child.retirement_parent().is_some_and(|parent| {
                             parent.branch == target
                                 && parent.ordinal == edge.ordinal

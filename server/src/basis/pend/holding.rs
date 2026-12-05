@@ -276,9 +276,9 @@ impl ErasedHoldingRef {
         }))
     }
 
-    pub(in crate::basis) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(in crate::basis) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.position.plan(plan);
-        self.pend.plan(plan);
+        self.pend.plan(plan)
     }
 
     pub(in crate::basis) fn release(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -329,9 +329,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.plan(plan)
     }
 
-    pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.0.slot.plan(plan);
-        self.0.pend.plan(plan);
+        self.0.pend.plan(plan)
     }
 
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
@@ -387,8 +387,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 
     pub fn release(self) -> Result<(), Error> {
         let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan_release(&mut plan);
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan_release(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| self.release_locked(held))?
     }
 
@@ -401,10 +402,11 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         observe: impl FnOnce(&StorageBorrow) -> R,
     ) -> Result<R, Error> {
         let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.0.slot.plan(&mut plan);
         let original = self.0.pend;
-        original.plan(&mut plan);
+        original.plan(&mut plan)?;
         let borrow = plan.acquire(mode, |held| {
             self.0.check_holding(held)?;
             StorageBorrow::retain(original, held)

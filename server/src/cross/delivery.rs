@@ -120,7 +120,8 @@ impl ReserveDelivery {
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
         let mut workspace = TurnWorkspace::<{ 2 + CAGE_HOLDING_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         issuer.plan_reserve_issuer(&mut plan)?;
         self.source.plan(&mut plan)?;
         self.destination.plan(&mut plan);
@@ -145,7 +146,8 @@ pub fn derive_reserve_to_cage(
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
     let delivery = owner.delivery(receive)?;
     let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; HOLDING_TURNS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
@@ -165,7 +167,8 @@ pub fn reserve_nest_span(
     nest.check_span_reservation(range)?;
     let source = HoldingSource::from(source).discover()?;
     let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+    let mut plan = work.plan_with_pins(&mut pins);
     nest.plan_span_reservation(&mut plan);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

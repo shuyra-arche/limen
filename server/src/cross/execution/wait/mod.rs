@@ -20,7 +20,7 @@ use crate::{
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
 };
 
 use crate::cross::holding::CAGE_HOLDING_TURNS;
@@ -49,6 +49,7 @@ struct Preparation<const M: usize> {
 struct Scratch<const M: usize> {
     candidates: [Candidate; M],
     workspace: TurnWorkspace<'static, ARM_TURNS_PER_SOURCE, M>,
+    pins: [[Option<TurnPin<'static>>; ARM_TURNS_PER_SOURCE]; M],
     len: usize,
 }
 
@@ -85,6 +86,7 @@ impl<const M: usize> Preparation<M> {
             storage: UnsafeCell::new(Scratch {
                 candidates: [const { Candidate::new() }; M],
                 workspace: TurnWorkspace::new(),
+                pins: [const { [const { None }; ARM_TURNS_PER_SOURCE] }; M],
                 len: 0,
             }),
         }

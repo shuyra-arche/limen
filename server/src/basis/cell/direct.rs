@@ -113,7 +113,8 @@ impl ByteRequest {
             return Err(Error::Access);
         }
         let mut ws = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2 * (CHAIN_TURNS - 2)];
+        let mut plan = ws.plan_with_pins(&mut pins);
         input.plan_access(&mut plan)?;
         plan.insert(&self.0).expect("byte request");
         authority.plan(&mut plan)?;
@@ -176,14 +177,16 @@ impl ByteRequest {
         }
         let request = AccessRequest::for_direct_bytes(self, required);
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
-        let mut plan = discovery.plan();
+        let mut pins = [const { None }; CHAIN_TURNS - 2];
+        let mut plan = discovery.plan_with_pins(&mut pins);
         physical.plan(&mut plan)?;
         let cell = plan.acquire(mode, |held| {
             physical.resolve(held).map(|permit| permit.cell)
         })??;
 
         let mut ws = TurnWorkspace::<{ 2 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2 * (CHAIN_TURNS - 2)];
+        let mut plan = ws.plan_with_pins(&mut pins);
         physical.plan(&mut plan)?;
         authority.plan(&mut plan)?;
         cell.slot().plan(&mut plan);
@@ -292,7 +295,8 @@ impl ByteRequest {
             Step::Finished(result) => return Ok(result),
         };
         let mut ws = TurnWorkspace::<{ 2 + 2 * CHAIN_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2 * (CHAIN_TURNS - 2)];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(&self.0).expect("consumer");
         slot.plan(&mut plan);
         let planned = registration
@@ -379,8 +383,9 @@ impl ByteRequest {
                     self.advance(id, mode)?;
                 } else {
                     let mut workspace = TurnWorkspace::<1>::new();
-                    let mut plan = workspace.plan();
-                    edge.plan_branch(&mut plan);
+                    let mut pins = [const { None }; 1];
+                    let mut plan = workspace.plan_with_pins(&mut pins);
+                    edge.plan_branch(&mut plan)?;
                     if plan.acquire(mode, |held| edge.check_handoff(held))?? {
                         return Err(Error::Scope);
                     }

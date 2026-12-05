@@ -448,7 +448,8 @@ impl Custody {
         // Nest and the qualification admit its native binding.
         let address = custody.binding_address(mode).map_err(Error::Table)?;
         let mut space = TurnWorkspace::<{ HOLDING_TURNS + 6 + 3 * pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(nesting.state()).expect("original Nest");
         views.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
@@ -584,7 +585,8 @@ impl Custody {
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
         let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(nesting.state()).expect("original Nest");
         source.qualification().plan(&mut plan)?;
         if let Some(grant) = grant {

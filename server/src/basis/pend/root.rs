@@ -232,7 +232,7 @@ impl RootRef {
         })?)
     }
 
-    pub(in crate::basis) fn issue<P: Copy + Send>(
+    pub(in crate::basis) fn issue<P: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         receiver: &'static DirectSlot<P>,
@@ -245,7 +245,7 @@ impl RootRef {
     }
 
     /// Include a domain's preflight and original receipt in a single funded grant.
-    pub(in crate::basis) fn issue_with<P: Copy + Send + 'static, R, E: From<Error>>(
+    pub(in crate::basis) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
         self,
         held: &mut TurnAccess<'_>,
         install: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, R), E>,
@@ -266,7 +266,7 @@ impl RootRef {
 
     /// The caller just published both this Root and its first direct root
     /// under the same Turn, with no intervening issue.
-    pub(in crate::basis) fn attach_first<P: Copy + Send>(
+    pub(in crate::basis) fn attach_first<P: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         holding: HoldingAccess<P>,
@@ -275,7 +275,7 @@ impl RootRef {
     }
 
     /// Each preflighted founding position is installed once under the publication Turn.
-    pub(in crate::basis) fn attach_initial<P: Copy + Send>(
+    pub(in crate::basis) fn attach_initial<P: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         holding: HoldingAccess<P>,
@@ -285,7 +285,7 @@ impl RootRef {
         self.attach(held, holding, index, index + 1);
     }
 
-    fn attach<P: Copy + Send>(
+    fn attach<P: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         holding: HoldingAccess<P>,
@@ -363,9 +363,14 @@ impl RootRef {
         let Some((pos, root)) = candidate else {
             return Ok(None);
         };
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
-        root.plan(&mut plan);
+        match root.plan(&mut plan) {
+            Ok(()) => {}
+            Err(Error::Receiver) => return Ok(None),
+            Err(error) => return Err(error),
+        }
         let sweep = plan.acquire(mode, |held| {
             if self.state(held)?.roots.entries()[pos] != Some(root) {
                 return Ok(None);

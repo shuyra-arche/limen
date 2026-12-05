@@ -1,9 +1,6 @@
 //! Node admission, immutable ancestry, and indexed revocation work.
 
-use core::{
-    num::NonZeroUsize,
-    ops::{Deref, DerefMut},
-};
+use core::num::NonZeroUsize;
 
 mod index;
 pub use index::EdgeMaterial;
@@ -22,7 +19,7 @@ pub use revocation::SweepProgress;
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
 
-use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::{
     Error,
@@ -114,16 +111,47 @@ pub(super) enum Ancestry {
 pub(super) enum AncestryLocator {
     Private,
     Origin(super::RootRef),
-    Derived(ParentLocator),
+    Derived(PendLocator),
 }
 
-/// Immutable ancestry and the state of the original authorization.
+impl Ancestry {
+    pub(super) fn topology(&self) -> AncestryLocator {
+        match self {
+            Self::Private => AncestryLocator::Private,
+            Self::Origin(origin) => AncestryLocator::Origin(*origin),
+            Self::Derived(parent) => AncestryLocator::Derived(parent.reference.locator()),
+        }
+    }
+
+    pub(super) fn depth(&self) -> u8 {
+        match self {
+            Self::Derived(parent) => parent.reference.locator().depth + 1,
+            _ => 1,
+        }
+    }
+
+    pub(super) fn origin(&self) -> Option<super::RootRef> {
+        match self {
+            Self::Origin(origin) => Some(*origin),
+            _ => None,
+        }
+    }
+
+    pub(super) fn parent(&self) -> Option<PendLocator> {
+        match self {
+            Self::Derived(parent) => Some(parent.reference.locator()),
+            _ => None,
+        }
+    }
+}
+
+/// The stable record owns its actual common state protection.
 pub(super) struct Node {
-    ancestry: Ancestry,
-    state: State,
+    pub(super) ancestry: Ancestry,
+    pub(super) state: TurnLock<State>,
 }
 
-struct State {
+pub(super) struct State {
     holdings: Option<NonZeroUsize>,
     admission: Admission,
     parent_indexed: bool,
@@ -136,31 +164,11 @@ struct State {
 }
 
 impl Node {
-    pub(super) fn check_open(&self) -> Result<(), Error> {
-        self.state.admission.check_open()
-    }
-
-    pub(super) fn holding_count(&self) -> usize {
-        self.state.holdings.map_or(0, NonZeroUsize::get)
-    }
-
-    pub(super) fn share(&mut self) -> Result<(), Error> {
-        let count = self.state.holdings.ok_or(Error::Exhausted)?;
-        self.state.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
-        Ok(())
-    }
-
-    pub(super) fn consume(&mut self) -> Result<(), Error> {
-        let count = self.state.holdings.ok_or(Error::Exhausted)?;
-        self.state.holdings = NonZeroUsize::new(count.get() - 1);
-        Ok(())
-    }
-
     pub(super) fn new(ancestry: Ancestry) -> Self {
         let parent_indexed = matches!(&ancestry, Ancestry::Derived(_));
         Self {
             ancestry,
-            state: State {
+            state: TurnLock::new(State {
                 holdings: Some(NonZeroUsize::MIN),
                 admission: Admission::Open,
                 parent_indexed,
@@ -168,68 +176,14 @@ impl Node {
                 children: Index::new(),
                 uses: Index::new(),
                 schedule: revocation::Schedule::NEW,
-            },
+            }),
         }
     }
+}
 
-    pub(super) fn parent(&self) -> Option<PendLocator> {
-        self.retirement_parent().map(|parent| parent.branch)
-    }
-
-    pub(super) fn depth(&self) -> u8 {
-        self.parent().map_or(1, |parent| parent.depth + 1)
-    }
-
-    pub(super) fn can_reclaim(&self) -> bool {
-        self.state.retained_children == 0 && self.is_settled()
-    }
-
-    pub(super) fn ancestry(&self) -> AncestryLocator {
-        match &self.ancestry {
-            Ancestry::Private => AncestryLocator::Private,
-            Ancestry::Origin(origin) => AncestryLocator::Origin(*origin),
-            Ancestry::Derived(parent) => {
-                AncestryLocator::Derived(parent.locator(self.state.parent_indexed))
-            }
-        }
-    }
-
-    pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
-        match &self.ancestry {
-            Ancestry::Derived(parent) => Some(parent.locator(self.state.parent_indexed)),
-            _ => None,
-        }
-    }
-
-    pub(super) fn origin(&self) -> Option<super::RootRef> {
-        match self.ancestry {
-            Ancestry::Origin(origin) => Some(origin),
-            _ => None,
-        }
-    }
-
-    fn detach_parent(&mut self, parent: PendLocator, ordinal: u64) -> Result<(), Error> {
-        let original = self.retirement_parent().ok_or(Error::Receiver)?;
-        if original.branch != parent || original.ordinal != ordinal || !original.indexed {
-            return Err(Error::Receiver);
-        }
-        self.state.parent_indexed = false;
-        Ok(())
-    }
-
-    pub(super) fn detached_parent(&self) -> Option<PendLocator> {
-        let parent = self.retirement_parent()?;
-        (!parent.indexed).then_some(parent.branch)
-    }
-
-    fn is_settled(&self) -> bool {
-        if !self.state.children.is_empty() {
-            return false;
-        }
-        if !self.state.uses.is_empty() {
-            return false;
-        }
-        true
+impl State {
+    pub(super) fn holding_count(&self) -> usize {
+        self.holdings.map_or(0, NonZeroUsize::get)
     }
 }
 
@@ -253,17 +207,88 @@ impl ResidentEdges {
 /// The same Node protection covers its logical indices and the original
 /// edge material. The borrow is local to the acquired Turn.
 pub(super) struct NodeAccess<'a> {
-    node: &'a mut Node,
+    ancestry: &'a Ancestry,
+    state: &'a mut State,
     resident: Option<&'a mut ResidentEdges>,
 }
 
 impl<'a> NodeAccess<'a> {
-    pub(super) fn new(node: &'a mut Node, resident: Option<&'a mut ResidentEdges>) -> Self {
-        Self { node, resident }
+    /// A resident record is exclusively borrowed under its supplier Turn.
+    /// The contained Turn has not been exposed to another participant.
+    pub(super) fn resident(node: &'a mut Node, edges: Option<&'a mut ResidentEdges>) -> Self {
+        Self {
+            ancestry: &node.ancestry,
+            state: node.state.get_mut(),
+            resident: edges,
+        }
+    }
+
+    /// A pooled record's actual Node Turn was obtained through its pin.
+    pub(super) fn pooled(ancestry: &'a Ancestry, state: &'a mut State) -> Self {
+        Self {
+            ancestry,
+            state,
+            resident: None,
+        }
+    }
+
+    pub(super) fn check_open(&self) -> Result<(), Error> {
+        self.state.admission.check_open()
+    }
+
+    pub(super) fn holding_count(&self) -> usize {
+        self.state.holding_count()
+    }
+
+    pub(super) fn share(&mut self) -> Result<(), Error> {
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
+        Ok(())
+    }
+
+    pub(super) fn consume(&mut self) -> Result<(), Error> {
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = NonZeroUsize::new(count.get() - 1);
+        Ok(())
+    }
+
+    pub(super) fn parent(&self) -> Option<PendLocator> {
+        self.ancestry.parent()
+    }
+
+    pub(super) fn origin(&self) -> Option<super::RootRef> {
+        self.ancestry.origin()
+    }
+
+    pub(super) fn can_reclaim(&self) -> bool {
+        self.state.retained_children == 0
+            && self.state.children.is_empty()
+            && self.state.uses.is_empty()
+    }
+
+    pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
+        match self.ancestry {
+            Ancestry::Derived(parent) => Some(parent.locator(self.state.parent_indexed)),
+            _ => None,
+        }
+    }
+
+    fn detach_parent(&mut self, parent: PendLocator, ordinal: u64) -> Result<(), Error> {
+        let original = self.retirement_parent().ok_or(Error::Receiver)?;
+        if original.branch != parent || original.ordinal != ordinal || !original.indexed {
+            return Err(Error::Receiver);
+        }
+        self.state.parent_indexed = false;
+        Ok(())
+    }
+
+    pub(super) fn detached_parent(&self) -> Option<PendLocator> {
+        let parent = self.retirement_parent()?;
+        (!parent.indexed).then_some(parent.branch)
     }
 
     fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.node.state.children.access(
+        self.state.children.access(
             self.resident
                 .as_deref_mut()
                 .map(|slots| &mut slots.children),
@@ -271,24 +296,9 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.node
-            .state
+        self.state
             .uses
             .access(self.resident.as_deref_mut().map(|slots| &mut slots.uses))
-    }
-}
-
-impl Deref for NodeAccess<'_> {
-    type Target = Node;
-
-    fn deref(&self) -> &Node {
-        self.node
-    }
-}
-
-impl DerefMut for NodeAccess<'_> {
-    fn deref_mut(&mut self) -> &mut Node {
-        self.node
     }
 }
 
@@ -299,7 +309,7 @@ impl<P: Copy + Send> HoldingAccess<P> {
         origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
-        assert!(root.get(held).expect("just published root").origin() == Some(origin));
+        assert!(root.storage.origin_held(held, root.generation).expect("just published root") == Some(origin));
         root
     }
 }
@@ -310,7 +320,7 @@ impl PendLocator {
         held: &mut TurnAccess<'_>,
         origin: super::RootRef,
     ) -> Result<Sweep, Error> {
-        let mut branch = self.get(held)?;
+        let branch = self.get(held)?;
         if branch.origin() != Some(origin) {
             return Err(Error::Receiver);
         }
@@ -326,12 +336,12 @@ impl PendLocator {
         self.plan_edges(plan);
         let mut current = self;
         for level in 1..=self.depth {
-            current.plan(plan);
+            current.plan(plan)?;
             match current
                 .storage
                 .ancestry(current.generation, super::record::Probe::Topology)?
             {
-                AncestryLocator::Derived(parent) if level < self.depth => current = parent.branch,
+                AncestryLocator::Derived(parent) if level < self.depth => current = parent,
                 AncestryLocator::Origin(origin) if level == self.depth => {
                     origin.plan(plan);
                     return Ok(());
@@ -370,7 +380,7 @@ impl PendLocator {
     }
 }
 
-pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
+pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'static>(
     source: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
     storage: &'static RecordStorage<Permit, Placement>,
@@ -459,8 +469,9 @@ impl BranchRevoker {
             return Ok(Sweep(self.target));
         }
         let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();
-        let mut plan = work.plan();
-        self.target.plan(&mut plan);
+        let mut pins = [const { None }; MAX_DEPTH + 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.target.plan(&mut plan)?;
         self.authority.plan_chain(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             if self.target.get(held)?.check_open().is_ok() {

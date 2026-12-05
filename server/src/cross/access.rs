@@ -202,7 +202,8 @@ impl Command {
             return Err(Error::Occupied);
         }
         let mut ws = TurnWorkspace::<{ 2 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2 * HOLDING_TURNS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         input.plan_access(&mut plan)?;
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -252,11 +253,12 @@ impl Command {
         };
         let slot = work.access.slot();
         let mut ws = TurnWorkspace::<5>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2];
+        let mut plan = ws.plan_with_pins(&mut pins);
         let grant = work.grant.locator();
-        grant.plan_retirement(&mut plan);
+        grant.plan_retirement(&mut plan)?;
         let physical = work.access.registration();
-        physical.plan_retirement(&mut plan);
+        physical.plan_retirement(&mut plan)?;
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
             if !grant.registered(held)? || !physical.registered(held)? {
@@ -307,8 +309,9 @@ impl Command {
                     self.advance(id, mode)?;
                 } else {
                     let mut space = TurnWorkspace::<1>::new();
-                    let mut plan = space.plan();
-                    edge.plan_branch(&mut plan);
+                    let mut pins = [const { None }; 1];
+                    let mut plan = space.plan_with_pins(&mut pins);
+                    edge.plan_branch(&mut plan)?;
                     if plan.acquire(mode, |held| edge.check_handoff(held))?? {
                         return Err(Error::Scope);
                     }

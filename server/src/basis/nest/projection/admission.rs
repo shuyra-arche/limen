@@ -111,7 +111,8 @@ impl NestLocator {
             Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
         })??;
         let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PROJECTION_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         admission.plan(&mut plan)?;
@@ -152,7 +153,8 @@ impl NestLocator {
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PROJECTION_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         original.plan(&mut plan)?;

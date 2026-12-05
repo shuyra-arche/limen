@@ -122,8 +122,9 @@ impl CageClose {
             CloseStep::Release(release) => release,
         };
         let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
-        release.plan(&mut plan);
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        release.plan(&mut plan)?;
         let handle = release.handle;
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
