@@ -1,7 +1,8 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
-    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
-    Handle, InitializedCell, LeafAuthorization, MappedStorage, Rights, TurnMode, TurnWorkspace,
+    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellReturn, CellSlot,
+    Construction, Error, Handle, InitializedCell, LeafAuthorization, MappedStorage, Rights,
+    TurnMode, TurnWorkspace,
 };
 use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
@@ -80,6 +81,39 @@ impl PrivateCell {
             }
             *position = Some(original.take().expect("private Cell").into_construction());
             Ok(reference.id())
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (original.expect("untransferred Cell"), error))
+    }
+
+    /// End this exact private or returned Cell's disposition, without
+    /// installing a new physical access grant. The prepaid return receiver
+    /// retains the original Cell until all accesses and the refund settle.
+    /// A rejected handoff preserves the complete original private object.
+    pub fn release(
+        self,
+        receiver: &'static CellReturn,
+        mode: TurnMode,
+    ) -> Result<(), (Self, Error)> {
+        let reference = self.cell.reference();
+        let mut original = Some(self);
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        reference.slot().plan(&mut plan);
+        receiver.plan(&mut plan);
+        let result = plan.acquire(mode, |held| {
+            receiver.check_empty(held)?;
+            reference.check_open(held)?;
+            original
+                .as_ref()
+                .expect("original Cell")
+                .cell
+                .shut_disposition(held)?;
+            let Self { cell, .. } = original.take().expect("preflighted Cell");
+            receiver.receive(held, cell);
+            Ok(())
         });
         result
             .map_err(Error::from)

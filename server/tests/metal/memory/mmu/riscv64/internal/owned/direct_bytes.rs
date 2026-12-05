@@ -3,7 +3,7 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessRequest, AccessStorage, CellOrigin, CellPermit, Error, PrivateCell, Rights,
+        AccessRequest, AccessStorage, CellPermit, CellReturn, Error, PrivateCell, Rights,
         derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
@@ -15,7 +15,7 @@ mod allocation;
 
 #[inline(never)]
 pub(super) fn check(tree: &Tree<'_>) {
-    static DATA: CellOrigin = CellOrigin::new();
+    static RETURN: CellReturn = CellReturn::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static HOME: CageStorage = CageStorage::new();
@@ -223,10 +223,12 @@ pub(super) fn check(tree: &Tree<'_>) {
     let returned = OBJECT.returned().unwrap().unwrap();
     let original = returned.take().unwrap();
     assert_eq!(original.id(), cell);
-    assert_eq!(original.install(&DATA, Fast).ok(), Some(cell));
-    DATA.shut(cell, Fast).unwrap();
+    assert_eq!(RETURN.observe(), Ok(None));
+    original.release(&RETURN, Fast).ok().unwrap();
+    assert_eq!(RETURN.observe(), Ok(Some(cell)));
     let mut material = None;
-    unsafe { DATA.retire(cell, &mut material, Fast) }.unwrap();
+    unsafe { RETURN.retire(cell, &mut material, Fast) }.unwrap();
+    assert_eq!(RETURN.observe(), Ok(None));
     let mut receipt = None;
     unsafe { material.unwrap().begin_return(&mut receipt) }
         .ok()
