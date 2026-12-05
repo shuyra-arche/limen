@@ -198,7 +198,9 @@ pub(super) unsafe fn check(
         unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
     let halves = [left_slot, right_slot];
     let (private, allocation, old) = unsafe {
-        native_private(owner, allowance, physical, mapped, input_slot, address, load, store)
+        native_private(
+            owner, allowance, physical, mapped, input_slot, address, load, store,
+        )
     };
     let original = private.id();
     let mut private = Some(private);
@@ -278,11 +280,8 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(start), Ok(Some(left)));
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let request = AccessRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ,
-    );
+    let request =
+        AccessRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
     assert!(
         flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
             .is_err()

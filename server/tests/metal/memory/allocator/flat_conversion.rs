@@ -8,9 +8,9 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit,
-            CellReturn, CellSlot, Error as CellError, MaintenanceMode, MaintenancePhase, PrivateCell,
-            Rights, direct::ByteRequest,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
+            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
+            MaintenancePhase, PrivateCell, Rights, direct::ByteRequest,
         },
         flat::ConversionSource,
         flat::{
@@ -256,8 +256,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         .unwrap();
     // An unaccepted preparation is not a live authorization or a physical
     // disposition. It must nevertheless be cancelled before conversion.
-    let pending: &'static AccessPreparation =
-        Box::leak(Box::new(AccessPreparation::new()));
+    let pending: &'static AccessPreparation = Box::leak(Box::new(AccessPreparation::new()));
     let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
     grant.reclaim(old.pend_id(), Fast).unwrap();
