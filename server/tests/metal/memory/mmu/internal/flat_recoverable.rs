@@ -453,46 +453,15 @@ unsafe fn publish_stage(
     (id, allocation, object)
 }
 
-/// The admitted local Nest and original coherent RAM mappings remain live.
-/// This fixture runs once after both original pages have been refunded.
+// Construction, native staging and Recoverable publication finish in their
+// own frames. The resident scenario keeps only the original live handles.
 #[inline(never)]
-pub(crate) unsafe fn check(
-    owner: &mut Custody<'_, '_>,
-    nest: &'static limen_server::basis::nest::Nest,
-    pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
-    #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
-        limen_server::basis::nest::ContextPermit,
-    >,
-    #[cfg(target_arch = "riscv64")] peer: (
-        limen_server::basis::nest::ContextId,
-        pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
-    ),
-    allowance: &Allowance,
-    physical: PhysicalRange,
-    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    address: u64,
-    load: &impl Fn(u64) -> u64,
-    store: &impl Fn(u64, u64),
+unsafe fn initialize_slots() -> (
+    &'static FlatSlot,
+    &'static FlatSlot,
+    &'static CellSlot,
+    &'static CellSlot,
 ) {
-    write("BEGIN recoverable flat\n");
-    recovery_source::closures(owner, address);
-    let before = allowance.balance().unwrap();
-    use limen_server::basis::nest::{Error as NestError, NestReserve};
-    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
-    let domain = range(address, address + 2 * PAGE);
-    let (reserve, _) = owner
-        .reserve_issuer()
-        .issue_reserve(&RESERVE, domain.into(), Fast)
-        .unwrap();
-    let mut old_source = None;
-    let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
-    let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
-    assert_eq!(candidate_ram.length(), ByteLength::new(PAGE));
-    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let page = PageOffset::new(0);
-    let window = PageRange::new(page, PageOffset::new(1)).unwrap();
-    let pages = PageCount::new(1);
-    let granule = PageSize::new(PAGE).unwrap();
     let [stage_slot, recovery_slot] = unsafe { &mut *(&raw mut FLATS) };
     let [stage_holdings, recovery_holdings] = unsafe { &mut *(&raw mut HOLDINGS) };
     let stage_slot = stage_slot.write(FlatSlot::new(stage_holdings).unwrap());
@@ -502,7 +471,39 @@ pub(crate) unsafe fn check(
     let stage_cell_slot = stage_cell_slot.write(CellSlot::for_ordinary(stage_access).unwrap());
     let candidate_cell_slot =
         candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
+    (stage_slot, recovery_slot, stage_cell_slot, candidate_cell_slot)
+}
 
+struct Stage {
+    flat: Flat,
+    delete: flat::FlatDelete,
+    home: CageOwner,
+    cell: CellId,
+    allocation: AllocationId,
+    object: Published<CellObject>,
+    held: HeldAt,
+    current: HoldingAccess<flat::FlatPermit>,
+    successor: HoldingAccess<flat::FlatPermit>,
+    request: MaintenanceRequestId,
+    backing: Maintained,
+}
+
+#[inline(never)]
+unsafe fn prepare_stage(
+    owner: &mut Custody<'_, '_>,
+    allowance: &Allowance,
+    stage_ram: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    stage_slot: &'static FlatSlot,
+    stage_cell_slot: &'static CellSlot,
+    address: u64,
+    bytes: ByteRange,
+    store: &impl Fn(u64, u64),
+) -> Stage {
+    let page = PageOffset::new(0);
+    let window = PageRange::new(page, PageOffset::new(1)).unwrap();
+    let pages = PageCount::new(1);
+    let granule = PageSize::new(PAGE).unwrap();
     let (home, position) = flat_home::supply!(5);
     let (stage, stage_issuer, _, stage_delete) = stage_slot
         .publish_supervised(
@@ -596,7 +597,7 @@ pub(crate) unsafe fn check(
             Fast,
         )
         .unwrap();
-    let mut backing = MaintenanceSlice {
+    let backing = MaintenanceSlice {
         held: stage_held,
         round: stage_round,
         after: None,
@@ -604,10 +605,33 @@ pub(crate) unsafe fn check(
         authority: stage_bytes,
         range: bytes,
     };
+    Stage {
+        flat: stage,
+        delete: stage_delete,
+        home: stage_home,
+        cell: stage_cell,
+        allocation: stage_allocation,
+        object: stage_object,
+        held: stage_held,
+        current: stage_current,
+        successor: stage_successor,
+        request: stage_request,
+        backing,
+    }
+}
 
-    let recovery_pages = PageCount::new(2);
-    let page = PageOffset::new(1);
-    let source_range = PageOffset::new(0).range(recovery_pages).unwrap();
+struct Recovery {
+    home: CageOwner,
+    flat: Flat,
+    delete: flat::FlatDelete,
+    recipients: [Receiver<FlatId, flat::RecoveryPermit>; ROLES],
+    receipts: [ReceiveId; RECOVERY_ROLE_COUNT],
+    roles: [RecoveryHolding; ROLES],
+}
+
+#[inline(never)]
+fn publish_recovery(recovery_slot: &'static FlatSlot, recovery_pages: PageCount) -> Recovery {
+    let granule = PageSize::new(PAGE).unwrap();
     static RECOVERY_HOME: limen_server::basis::cage::CageStorage =
         limen_server::basis::cage::CageStorage::new();
     static mut ROOTS: limen_server::basis::cage::ObjectRoots<{ RECOVERY_ROLE_COUNT + 4 }> =
@@ -650,6 +674,97 @@ pub(crate) unsafe fn check(
             .unwrap()
             .0
     });
+    assert_eq!(
+        pending.publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast),
+        Ok(receipts)
+    );
+    issuer.acknowledge(offer, receipts).unwrap();
+    Recovery {
+        home,
+        flat,
+        delete,
+        recipients,
+        receipts,
+        roles,
+    }
+}
+
+/// The admitted local Nest and original coherent RAM mappings remain live.
+/// This fixture runs once after both original pages have been refunded.
+#[inline(never)]
+pub(crate) unsafe fn check(
+    owner: &mut Custody<'_, '_>,
+    nest: &'static limen_server::basis::nest::Nest,
+    pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
+        limen_server::basis::nest::ContextPermit,
+    >,
+    #[cfg(target_arch = "riscv64")] peer: (
+        limen_server::basis::nest::ContextId,
+        pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    ),
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    address: u64,
+    load: &impl Fn(u64) -> u64,
+    store: &impl Fn(u64, u64),
+) {
+    write("BEGIN recoverable flat\n");
+    recovery_source::closures(owner, address);
+    let before = allowance.balance().unwrap();
+    use limen_server::basis::nest::{Error as NestError, NestReserve};
+    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
+    let domain = range(address, address + 2 * PAGE);
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(&RESERVE, domain.into(), Fast)
+        .unwrap();
+    let mut old_source = None;
+    let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
+    let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
+    assert_eq!(candidate_ram.length(), ByteLength::new(PAGE));
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let (stage_slot, recovery_slot, stage_cell_slot, candidate_cell_slot) =
+        unsafe { initialize_slots() };
+    let Stage {
+        flat: stage,
+        delete: stage_delete,
+        home: stage_home,
+        cell: stage_cell,
+        allocation: stage_allocation,
+        object: stage_object,
+        held: stage_held,
+        current: stage_current,
+        successor: stage_successor,
+        request: stage_request,
+        mut backing,
+    } = unsafe {
+        prepare_stage(
+            owner,
+            allowance,
+            stage_ram,
+            mapped,
+            stage_slot,
+            stage_cell_slot,
+            address,
+            bytes,
+            store,
+        )
+    };
+    let stage_round = backing.round;
+    let stage_bytes = backing.authority;
+    let recovery_pages = PageCount::new(2);
+    let page = PageOffset::new(1);
+    let source_range = PageOffset::new(0).range(recovery_pages).unwrap();
+    let Recovery {
+        home,
+        flat,
+        delete,
+        recipients,
+        receipts,
+        roles,
+    } = publish_recovery(recovery_slot, recovery_pages);
     let [
         authority,
         source,
@@ -661,11 +776,6 @@ pub(crate) unsafe fn check(
         candidate_hold,
         history,
     ] = roles;
-    assert_eq!(
-        pending.publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast),
-        Ok(receipts)
-    );
-    issuer.acknowledge(offer, receipts).unwrap();
     let control = flat.recovery_maintenance_control(current, Fast).unwrap();
     assert!(
         flat.recovery_window(source_range, select, source, Fast)

@@ -8,16 +8,168 @@ use guest::execution::Resident;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
-        cell::{self, AccessPreparation, AccessStorage, CellOrigin, Rights},
+        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
+        cell::{
+            self, AccessPreparation, AccessStorage, CellId, CellObject, CellPermit, CellReturn,
+            Rights,
+        },
+        flat::{
+            FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
+            HoldingResult, HoldingStorage, RetirementProgress,
+        },
         unit::End,
     },
     cross::execution::{self as handoff, Current},
     metal::{
-        memory::mmu::internal::Peer as HartPeer,
+        memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
         platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
+
+#[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
+
+static CELL_HOME: CageStorage = CageStorage::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static RETURN: CellReturn = CellReturn::new();
+static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static ALLOC: AllocationConstruction = AllocationConstruction::new();
+static SPEND: InitialSpend = InitialSpend::for_cells();
+
+#[inline(never)]
+fn publish_cell(
+    tree: &Tree<'_>,
+    slot: &'static CellSlot,
+    physical: PhysicalRange,
+) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(tree.allowance, physical, mapped, &SPEND, &ALLOC) };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = CELL_HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &CELL_OBJECT, &RETURN, Fast)
+        .ok()
+        .unwrap();
+    (home, object, cell, allocation)
+}
+
+// Close actual Cell disposition while its original Projection remains
+// accepted. Revoking the physical Pend instead would test a different gate.
+#[inline(never)]
+fn close_cell(object: &Published<CellObject>, cell: CellId) {
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
+    static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+    static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+    static REQUEST: HoldingRequest = HoldingRequest::new();
+    static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+    static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
+    let home = HOME.create().unwrap();
+    let at = PageOffset::new(0);
+    let pages = PageCount::new(2);
+    let window = at.range(pages).unwrap();
+    let (flat, issuer, _) = slot
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            pages,
+            PageSize::new(PAGE).unwrap(),
+            Fast,
+        )
+        .unwrap();
+    let (hold, _) = issuer.issue(&flat, &HOLD, window, FlatRight::Hold, Fast).unwrap();
+    let (release, _) = issuer
+        .issue(&flat, &RELEASE, window, FlatRight::Release, Fast)
+        .unwrap();
+    let ticket = REQUEST
+        .prepare(
+            HoldingOperation::HoldShared {
+                target: flat.id(),
+                at,
+                hold: hold.reference(),
+                publication: object.publication_id(),
+                cell,
+            },
+            Fast,
+        )
+        .unwrap();
+    let held = flat.hold_shared(at, object, cell, hold, ticket, Fast).unwrap();
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Held(held));
+    ticket.acknowledge(receipt).unwrap();
+    let ticket = REQUEST
+        .prepare(
+            HoldingOperation::Release {
+                source: held,
+                release: release.reference(),
+                receiver: &RETURN,
+            },
+            Fast,
+        )
+        .unwrap();
+    flat.release(held, &RETURN, release, ticket, Fast).unwrap();
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Released { held, cell });
+    ticket.acknowledge(receipt).unwrap();
+    assert_eq!(RETURN.reservation(), Ok(None));
+    assert_eq!(RETURN.observe(), Ok(Some(cell)));
+    hold.release().unwrap();
+    release.release().unwrap();
+    HOLD.reclaim(hold.pend_id(), Fast).unwrap();
+    RELEASE.reclaim(release.pend_id(), Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..32).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let (original, delete) = returned.take().unwrap().into_parts();
+    assert_eq!(original.id(), flat.id());
+    returned.retire(Fast).unwrap();
+    original.begin_delete(delete, Fast).unwrap();
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(RetirementProgress::Retired));
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+}
+
+#[inline(never)]
+fn refund_cell(
+    home: CageOwner,
+    object: Published<CellObject>,
+    authority: pend::HoldingAccess<CellPermit>,
+    cell: CellId,
+    allocation: AllocationId,
+    physical: PhysicalRange,
+) {
+    authority.release().unwrap();
+    PHYSICAL.reclaim(authority.pend_id(), Fast).unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), &RETURN));
+    returned.retire(Fast).unwrap();
+    let mut material = None;
+    unsafe { RETURN.retire(cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    let returned = receipt.finish(Fast).unwrap();
+    assert_eq!(returned.allocation, allocation);
+    assert_eq!(returned.physical, physical);
+    receipt.acknowledge().unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+}
 
 pub(super) const VA: u64 = ALIAS + PAGE;
 pub(super) const WORD: u64 = 0xbb42;
@@ -157,9 +309,6 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
         Placement,
         ProjectionProgress::{Active, Pending, Removed},
     };
-    static SOURCE: CellOrigin = CellOrigin::new();
-    static ALLOC: AllocationConstruction = AllocationConstruction::new();
-    static SPEND: InitialSpend = InitialSpend::for_cells();
     static ACCESS: AccessPreparation = AccessPreparation::new();
     static SECOND: AccessPreparation = AccessPreparation::new();
     static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
@@ -177,33 +326,19 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    let (cell, allocation) = unsafe {
-        mapping::publish_data(
-            tree.allowance,
-            extent(start, start + 2 * PAGE),
-            mapped,
-            slot,
-            &SPEND,
-            &ALLOC,
-            &SOURCE,
-        )
-    };
+    let physical = extent(start, start + 2 * PAGE);
+    let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
+    let request = cell::AccessRequest::for_admitted(
+        owner.context(),
+        owner.qualification().id(),
+        Rights::READ_WRITE,
+    );
+    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+    let (authority, _) = object.issue_access(&PHYSICAL, full, request, Fast).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let addr = InternalAddress::new(VA);
     let map = |owner: &mut Custody<'_, '_>, placement| {
-        let access = SOURCE
-            .prepare(
-                cell,
-                bytes,
-                cell::AccessRequest::for_admitted(
-                    owner.context(),
-                    owner.qualification().id(),
-                    Rights::READ_WRITE,
-                ),
-                &ACCESS,
-                Fast,
-            )
-            .unwrap();
+        let access = ACCESS.prepare(authority, bytes, request, Fast).unwrap();
         let view = unsafe { owner.map(placement, addr, &ACCESS, access, Fast) }.unwrap();
         assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
         view
@@ -313,16 +448,11 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     });
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
-    let second = SOURCE
+    let second = SECOND
         .prepare(
-            cell,
+            authority,
             ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap(),
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &SECOND,
+            request,
             Fast,
         )
         .unwrap();
@@ -420,7 +550,7 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     );
 
     let closing = map(owner, Placement::Standalone);
-    SOURCE.shut(cell, Fast).unwrap();
+    close_cell(&object, cell);
     assert_eq!(
         owner.nest().observe_projection(closing).unwrap().phase,
         nest::ProjectionPhase::Active
@@ -454,16 +584,7 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     after.close();
     assert!(after.returned());
 
-    SOURCE.release_grant(cell).unwrap();
-    let mut material = None;
-    unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
-    let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }
-        .ok()
-        .unwrap();
-    let receipt = receipt.unwrap();
-    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
-    receipt.acknowledge().unwrap();
+    refund_cell(home, object, authority, cell, allocation, physical);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
         "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
