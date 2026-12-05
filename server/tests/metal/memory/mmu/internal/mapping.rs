@@ -1502,7 +1502,10 @@ unsafe fn check_cell_closure(
         Ok(flat::RetirementProgress::LocalReturn(cell))
     );
     assert_eq!(left.inspect(start), Ok(None));
-    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        left.advance_retirement(left_delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert_eq!(left.phase(), Ok(FlatPhase::Retired));
     let left_closed = left_delete.receipt().unwrap().unwrap();
     assert_eq!(left_closed.flat(), left.id());
@@ -2619,7 +2622,10 @@ unsafe fn check_flat_reuse(
     transfer_grant.release().unwrap();
     assert_eq!(flat.inspect(held.start), Ok(None));
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     let closed = delete.receipt().unwrap().unwrap();
     assert_eq!(closed.flat(), flat.id());
     delete.acknowledge(closed, Fast).unwrap();

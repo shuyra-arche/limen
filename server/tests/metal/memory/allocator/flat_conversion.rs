@@ -395,7 +395,10 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     ));
     bytes.forget_retired(original_cell, Fast).unwrap();
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
@@ -521,8 +524,14 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         assert_ne!(new_allocation.0, allocation_id);
 
         flat.begin_delete(delete, Fast).unwrap();
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::LocalReturn(output.cell))
+        );
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
         let mut retired = None;
         unsafe { delete.receiver().retire(output.cell, &mut retired, Fast) }.unwrap();
         let refund = begin_return(retired.unwrap());

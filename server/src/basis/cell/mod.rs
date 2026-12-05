@@ -256,7 +256,7 @@ use access::Preparation;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;
-pub use publication::{CellObject, PrivateCell};
+pub use publication::{CellObject, CellPublicationId, PrivateCell};
 mod origin;
 use construction::OrdinaryPublication;
 pub use origin::CellOrigin;

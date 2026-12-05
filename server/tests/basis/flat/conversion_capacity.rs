@@ -262,7 +262,10 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().physical, physical);
     receipt.acknowledge().unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)

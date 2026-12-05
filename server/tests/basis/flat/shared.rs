@@ -1,0 +1,272 @@
+//! Shared Cell custody and ordinary Flat placement with actual source material.
+use super::{
+    ATTRIBUTES, Alignment, Box, ByteLength, Fast, InitialPend, InitialSpend, LookupObservation,
+    Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_return, flat_grant,
+    flat_retirement, flat_slot, holding_request, pages, source,
+};
+use crate::{
+    basis::{
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cell::{AccessStorage, CellObject, CellReturn, CellSlot, Error as CellError},
+        flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
+    },
+    metal::{
+        memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
+        processor::executor::local,
+    },
+};
+use limen_treaty::model::{PageCount, PageOffset, PageSize};
+
+fn placement<const DELETE: bool>() {
+    local::supply::<16>();
+    let (allocator, allowance) = source(&mut None, 8 * PAGE);
+    let before = allowance.balance().unwrap();
+    let spend = Box::leak(Box::new(InitialSpend::for_cells()));
+    let mut spending = None;
+    let mut closing = None;
+    let length = ByteLength::new(PAGE);
+    let alignment = Alignment::new(PAGE).unwrap();
+    unsafe {
+        spend.publish_initial(
+            &allowance,
+            length,
+            alignment,
+            InitialPend {
+                spending: &mut spending,
+                closing: &mut closing,
+            },
+            Fast,
+        )
+    }
+    .unwrap();
+    let spending = spending.unwrap();
+    let request = Request::new(
+        length,
+        alignment,
+        pages(6, 13),
+        Some(ATTRIBUTES),
+        RamPurpose::Cell,
+    )
+    .unwrap();
+    let mut observations = [LookupObservation::EMPTY; 3];
+    let mut lookup = allocator.lookup(request, None, &mut observations).unwrap();
+    let candidate = loop {
+        match lookup.step().unwrap() {
+            Search::Pending => {}
+            Search::Candidate(candidate) => break candidate,
+            Search::NoRange => panic!("ordinary Cell allocation"),
+        }
+    };
+    let construction = Box::leak(Box::new(AllocationConstruction::new()));
+    let allocation = spending.reserve(candidate, construction, Fast).unwrap();
+    assert_eq!(spending.issue(construction, Fast), Ok(allocation));
+    let mut material = None;
+    unsafe { construction.take(&mut material) }.unwrap();
+    let material = material.unwrap();
+    let physical = material.physical();
+    let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+    let mapping =
+        unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
+    let material = unsafe { MappedStorage::prepare(material, mapping) }
+        .ok()
+        .unwrap();
+    let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
+    let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let id = private.id();
+    closing.unwrap().revoke().unwrap();
+    spending.release().unwrap();
+
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
+    let first: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let object = private
+        .publish_in(home.directory(), position, first, Fast)
+        .ok()
+        .unwrap();
+    let old_publication = object.publication_id();
+    assert_eq!(first.reservation(), Ok(Some(id)));
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let original = position.returned().unwrap().unwrap();
+    let private = original.take().unwrap().into_private(Fast).ok().unwrap();
+    original.retire(Fast).unwrap();
+    assert_eq!(first.reservation(), Ok(None));
+
+    let object = private
+        .publish_in(home.directory(), position, returning, Fast)
+        .ok()
+        .unwrap();
+    assert!(old_publication != object.publication_id());
+    assert_eq!(returning.reservation(), Ok(Some(id)));
+    let pages = PageCount::new(1);
+    let granule = PageSize::new(PAGE).unwrap();
+    let at = PageOffset::new(0);
+    let range = at.range(pages).unwrap();
+    let (left, issuer, left_delete) = flat_slot::<1>()
+        .publish_test_flat::<4>(pages, granule, flat_retirement(), Fast)
+        .unwrap();
+    let (right, right_issuer, right_delete) = flat_slot::<1>()
+        .publish_test_flat::<4>(pages, granule, flat_retirement(), Fast)
+        .unwrap();
+    let (hold, _) = flat_grant(&left, &issuer, range, FlatRight::Hold);
+    let (transfer, _) = flat_grant(&left, &issuer, range, FlatRight::Transfer);
+    let (target_hold, _) = flat_grant(&right, &right_issuer, range, FlatRight::Hold);
+    let (release, _) = flat_grant(&right, &right_issuer, range, FlatRight::Release);
+    let operation = |at, publication| HoldingOperation::HoldShared {
+        target: left.id(),
+        at,
+        hold: hold.reference(),
+        publication,
+        cell: id,
+    };
+    let stale = holding_request()
+        .prepare(operation(at, old_publication), Fast)
+        .unwrap();
+    assert_eq!(
+        left.hold_shared(at, &object, id, hold, stale, Fast),
+        Err(flat::Error::Scope)
+    );
+    stale.cancel().unwrap();
+    let outside = PageOffset::new(1);
+    let rejected = holding_request()
+        .prepare(operation(outside, object.publication_id()), Fast)
+        .unwrap();
+    assert_eq!(
+        left.hold_shared(outside, &object, id, hold, rejected, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(rejected.receipt(), Ok(None));
+    rejected.cancel().unwrap();
+    assert_eq!(returning.reservation(), Ok(Some(id)));
+    assert_eq!(left.inspect(at), Ok(None));
+
+    let request = holding_request()
+        .prepare(operation(at, object.publication_id()), Fast)
+        .unwrap();
+    let held = left
+        .hold_shared(at, &object, id, hold, request, Fast)
+        .unwrap();
+    assert_eq!(left.inspect(at).unwrap().unwrap().cell, id);
+    let duplicate = holding_request()
+        .prepare(operation(at, object.publication_id()), Fast)
+        .unwrap();
+    assert_eq!(
+        left.hold_shared(at, &object, id, hold, duplicate, Fast),
+        Err(flat::Error::Cell(CellError::Access))
+    );
+    duplicate.cancel().unwrap();
+
+    let movement = holding_request()
+        .prepare(
+            HoldingOperation::Transfer {
+                source: held,
+                transfer: transfer.reference(),
+                target: right.id(),
+                at,
+                hold: target_hold.reference(),
+            },
+            Fast,
+        )
+        .unwrap();
+    let moved = left
+        .transfer(held, &right, at, transfer, target_hold, movement, Fast)
+        .unwrap();
+    assert_eq!(left.inspect(at), Ok(None));
+    assert_eq!(right.inspect(at).unwrap().unwrap().cell, id);
+    assert_eq!(returning.reservation(), Ok(Some(id)));
+    movement
+        .acknowledge(movement.receipt().unwrap().unwrap())
+        .unwrap();
+
+    // The original root and directory may disappear before physical release.
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let original = position.returned().unwrap().unwrap();
+    let custody = original.take().unwrap();
+    assert_eq!(custody.id(), id);
+    let (custody, error) = custody.into_private(Fast).err().unwrap();
+    assert_eq!(error, CellError::Access);
+    let (custody, error) = custody.release(Fast).err().unwrap();
+    assert_eq!(error, CellError::Access);
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), returning));
+    original.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    assert_eq!(
+        left.hold_shared(at, &object, id, hold, request, Fast),
+        Ok(held)
+    );
+    let receipt = request.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Held(held));
+    request.acknowledge(receipt).unwrap();
+
+    left.begin_delete(left_delete, Fast).unwrap();
+    assert_eq!(
+        left.advance_retirement(left_delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
+    left_delete
+        .acknowledge(left_delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    if DELETE {
+        right.begin_delete(right_delete, Fast).unwrap();
+        assert_eq!(
+            right.advance_retirement(right_delete, Fast),
+            Ok(RetirementProgress::OriginalReturn(id))
+        );
+        assert_eq!(right_delete.receiver().observe(), Ok(None));
+    } else {
+        let operation = |receiver| HoldingOperation::Release {
+            source: moved,
+            release: release.reference(),
+            receiver,
+        };
+        let wrong = holding_request().prepare(operation(first), Fast).unwrap();
+        assert_eq!(
+            right.release(moved, first, release, wrong, Fast),
+            Err(flat::Error::Cell(CellError::Scope))
+        );
+        wrong.cancel().unwrap();
+        assert_eq!(right.inspect(at).unwrap().unwrap().cell, id);
+        let request = holding_request()
+            .prepare(operation(returning), Fast)
+            .unwrap();
+        right
+            .release(moved, returning, release, request, Fast)
+            .unwrap();
+        request
+            .acknowledge(request.receipt().unwrap().unwrap())
+            .unwrap();
+        right.begin_delete(right_delete, Fast).unwrap();
+    }
+    assert_eq!(right.inspect(at), Ok(None));
+    assert_eq!(returning.reservation(), Ok(None));
+    assert_eq!(returning.observe(), Ok(Some(id)));
+    assert_eq!(
+        right.advance_retirement(right_delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
+    right_delete
+        .acknowledge(right_delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+
+    let mut retired = None;
+    unsafe { custody.placed_return().unwrap().retire(id, &mut retired, Fast) }.unwrap();
+    let receipt = begin_return(retired.unwrap());
+    let refunded = receipt.finish(Fast).unwrap();
+    assert_eq!(refunded.allocation, allocation);
+    assert_eq!(refunded.physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+    for holding in [hold, transfer, target_hold, release] {
+        holding.release().unwrap();
+    }
+}
+
+#[test]
+fn shared_cell_can_leave_both_flats_after_the_original_cage_retires() {
+    std::thread::spawn(placement::<false>).join().unwrap();
+    std::thread::spawn(placement::<true>).join().unwrap();
+}

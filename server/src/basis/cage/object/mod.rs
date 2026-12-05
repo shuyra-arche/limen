@@ -104,6 +104,19 @@ impl<T: Send + 'static> Published<T> {
         }
     }
 
+    /// Edit only the domain object in the exact protected resident custody.
+    /// The directory and Root remain owned by Cage and Pend.
+    pub(in crate::basis) fn update_resident<R>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        update: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, Error> {
+        match held.access(&self.slot.custody).ok_or(Error::Protection)? {
+            Custody::Resident(origin, value) if *origin == self.origin => Ok(update(value)),
+            _ => Err(Error::Gone),
+        }
+    }
+
     pub fn seal(&self, mode: TurnMode) -> Result<(), Error> {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();

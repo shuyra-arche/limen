@@ -40,7 +40,6 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static ORIGIN: CellOrigin = CellOrigin::new();
 static RETURN: CellReturn = CellReturn::new();
-static SECOND_RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
@@ -168,32 +167,6 @@ fn synchronize(
     panic!("the original Cell did not synchronize");
 }
 
-// Keep the second publication's temporary values off the main guest frame.
-#[inline(never)]
-fn check_republication(
-    private: limen_server::basis::cell::PrivateCell,
-    home: &CageOwner,
-) -> limen_server::basis::cell::PrivateCell {
-    let id = private.id();
-    // A new publication of the same physical instance may bind a different
-    // return position. The cancelled original reservation stays vacant.
-    let shared = private
-        .publish_in(home.directory(), &CELL_OBJECT, &SECOND_RETURN, Fast)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    assert_eq!(RETURN.reservation(), Ok(None));
-    assert_eq!(SECOND_RETURN.reservation(), Ok(Some(id)));
-    shared.revoke(Fast).unwrap();
-    assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
-    let returned = CELL_OBJECT.returned().unwrap().unwrap();
-    let object = returned.take().unwrap();
-    let private = object.into_private(Fast).ok().unwrap();
-    assert_eq!(SECOND_RETURN.reservation(), Ok(None));
-    assert_eq!(private.id(), id);
-    returned.retire(Fast).unwrap();
-    private
-}
-
 #[inline(never)]
 pub(super) fn check(
     runtime: &'static Resident,
@@ -243,13 +216,11 @@ pub(super) fn check(
     let private = object.into_private(Fast).ok().unwrap();
     assert_eq!(RETURN.reservation(), Ok(None));
     assert_eq!(private.id(), id);
-    returned.retire(Fast).unwrap();
-
-    let private = check_republication(private, home);
     let cell = private
         .install(&ORIGIN, Fast)
         .map_err(|(_, error)| error)
         .unwrap();
+    returned.retire(Fast).unwrap();
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
@@ -304,7 +275,10 @@ pub(super) fn check(
     }
     returned.retire(Fast).unwrap();
     original.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();

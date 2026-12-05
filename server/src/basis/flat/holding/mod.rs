@@ -10,8 +10,10 @@ use super::{
     maintenance::MaintenanceBinding,
 };
 use crate::basis::{
+    cage::Published,
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellOrigin, CellRef, CellReturn,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellOrigin, CellRef,
+        CellReturn,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -188,6 +190,56 @@ impl Flat {
                 let turn = super::FlatTurn::new(held);
                 let position = self.locked(held)?.prepare(turn, range)?;
                 let disposition = source.take_disposition(held, cell)?;
+                let state = self.locked(held).expect("validated target Flat");
+                let result = HoldingResult::Held(state.publish(turn, position, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Held(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Place the unique disposition from the original shared Cell object.
+    /// The original Root and prepaid exit do not move to the target Flat.
+    pub fn hold_shared(
+        &self,
+        at: PageOffset,
+        source: &Published<CellObject>,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = HoldingOperation::HoldShared {
+            target: self.id,
+            at,
+            hold: hold.reference(),
+            publication: source.publication_id(),
+            cell: id,
+        };
+        let result = holding_request(ticket, input, || {
+            let (cell, returning) = source.discover_disposition(id, mode)?;
+            let range = self.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("target Flat");
+            source.plan_disposition(&mut plan);
+            cell.slot().plan(&mut plan);
+            returning.plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let turn = super::FlatTurn::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
+                let disposition = source.place(held, cell, returning)?;
                 let state = self.locked(held).expect("validated target Flat");
                 let result = HoldingResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);

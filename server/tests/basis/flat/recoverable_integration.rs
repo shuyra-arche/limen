@@ -448,7 +448,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         assert_eq!(confirmation.observe(abandoned.issue), Ok(None));
         evidence.release().unwrap();
         assert_eq!(allowance.balance(), Ok(initial_budget));
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
         delete
             .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
@@ -911,7 +914,10 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     if !DELETE {
         flat.begin_delete(delete, Fast).unwrap();
     }
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();

@@ -59,6 +59,8 @@ mod flat_conversion;
 
 #[path = "../../../basis/flat/recoverable_integration.rs"]
 mod recoverable_integration;
+#[path = "../../../basis/flat/shared.rs"]
+mod shared;
 
 fn pages(first: u64, last: u64) -> PhysicalRange {
     range(BASE + first * PAGE, BASE + last * PAGE)
@@ -1637,7 +1639,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 ),
                 Err(flat::Error::Shut)
             );
-            assert_eq!(right.advance_retirement(delete, Fast), Ok(Some(published)));
+            assert_eq!(
+                right.advance_retirement(delete, Fast),
+                Ok(flat::RetirementProgress::LocalReturn(published))
+            );
             let MaintenanceRequestState::Done(released) = revoked_ticket.observe().unwrap() else {
                 panic!("durable release result after Holding removal");
             };
@@ -1714,7 +1719,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(returning.observe(), Ok(Some(published)));
             request.acknowledge(receipt).unwrap();
         }
-        assert_eq!(right.advance_retirement(delete, Fast), Ok(None));
+        assert_eq!(
+            right.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
         let receipt = delete.receipt().unwrap().expect("durable Flat retirement");
         let (reopened, _, successor_delete) = right_slot
@@ -1727,7 +1735,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         reopened.begin_delete(successor_delete, Fast).unwrap();
         assert_eq!(
             reopened.advance_retirement(successor_delete, Fast),
-            Ok(None)
+            Ok(flat::RetirementProgress::Retired)
         );
         let next_receipt = successor_delete.receipt().unwrap().unwrap();
         successor_delete.acknowledge(next_receipt, Fast).unwrap();

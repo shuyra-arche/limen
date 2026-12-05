@@ -1,12 +1,12 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
 use super::{
-    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellReturn, CellSlot,
+    AccessRequest, ByteRange, Cell, CellId, CellOrigin, CellPermit, CellRef, CellReturn, CellSlot,
     Construction, Error, Handle, InitializedCell, LeafAuthorization, MappedStorage, Rights,
-    TurnMode, TurnWorkspace,
+    TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
-    pend::{BranchRevoker, DirectSlot, HoldingAccess},
+    pend::{BranchRevoker, DirectSlot, HoldingAccess, RootRef},
 };
 
 /// An unpublished ordinary Cell or the exact Cell returned by its original Cage.
@@ -157,8 +157,11 @@ impl PrivateCell {
                     .expect("private Cell disposition")
                     .cell
                     .prepay_return(held, returning)?;
+                let PrivateCell { cell, permit } =
+                    original.take().expect("private Cell disposition");
                 Ok::<_, Error>(CellObject {
-                    private: original.take().expect("private Cell disposition"),
+                    permit,
+                    custody: Custody::Local(cell),
                 })
             })
         });
@@ -170,40 +173,81 @@ impl PrivateCell {
 }
 
 /// The actual shared Cell's original custody and prepaid exit. Moving this
-/// value from its Cage to the successor preserves the exact reservation.
-/// It cannot be copied or reconstructed from an object or Cell locator.
+/// value from its Cage to the successor preserves the original return duty.
+/// The unique physical disposition is local or has been committed to a Flat.
 #[must_use]
 pub struct CellObject {
-    private: PrivateCell,
+    permit: CellPermit,
+    custody: Custody,
 }
+
+enum Custody {
+    Local(Cell),
+    Placed(&'static CellReturn),
+}
+
+/// Exact original sharing cycle, not management authority or retained storage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CellPublicationId(RootRef);
 
 impl CellObject {
     pub fn id(&self) -> CellId {
-        self.private.id()
+        self.permit.cell.id()
     }
 
-    /// After the original Cage returned this object, recover private
-    /// disposition and end its now unnecessary shared return reservation.
+    fn local(&self) -> Result<&Cell, Error> {
+        match &self.custody {
+            Custody::Local(cell) => Ok(cell),
+            Custody::Placed(_) => Err(Error::Access),
+        }
+    }
+
+    /// The original exit of a placed Cell. The successor retains this object
+    /// while the actual disposition is in the Flat or its return receiver.
+    /// The receiver does not grant permission to consume any other Cell.
+    pub fn placed_return(&self) -> Result<&'static CellReturn, Error> {
+        match &self.custody {
+            Custody::Placed(returning) => Ok(*returning),
+            Custody::Local(_) => Err(Error::Scope),
+        }
+    }
+
+    /// Recover private disposition only if the actual Cell remains local.
+    /// An outstanding placement cannot cancel its funded return.
     pub fn into_private(mut self, mode: TurnMode) -> Result<PrivateCell, (Self, Error)> {
-        let returning = self.private.cell.returning.expect("prepaid Cell return");
+        let Custody::Local(cell) = &mut self.custody else {
+            return Err((self, Error::Access));
+        };
+        let returning = cell.returning.expect("prepaid Cell return");
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
         returning.plan(&mut plan);
-        let result = plan.acquire(mode, |held| self.private.cell.cancel_return(held));
+        let result = plan.acquire(mode, |held| cell.cancel_return(held));
         match result
             .map_err(Error::from)
             .and_then(core::convert::identity)
         {
-            Ok(()) => Ok(self.private),
+            Ok(()) => {
+                let Custody::Local(cell) = self.custody else {
+                    unreachable!("original local disposition")
+                };
+                Ok(PrivateCell {
+                    cell,
+                    permit: self.permit,
+                })
+            }
             Err(error) => Err((self, error)),
         }
     }
 
-    /// The returned object uses its own prepaid slot, even if ordinary
-    /// receiving capacity is exhausted or the original Cage is retired.
+    /// Release a local disposition into its funded receiver. A placed
+    /// disposition must instead be withdrawn by its actual Flat owner.
     pub fn release(self, mode: TurnMode) -> Result<(), (Self, Error)> {
-        let reference = self.private.cell.reference();
-        let returning = self.private.cell.returning.expect("prepaid Cell return");
+        let Ok(cell) = self.local() else {
+            return Err((self, Error::Access));
+        };
+        let reference = cell.reference();
+        let returning = cell.returning.expect("prepaid Cell return");
         let mut original = Some(self);
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
@@ -214,11 +258,13 @@ impl CellObject {
             original
                 .as_ref()
                 .expect("original Cell object")
-                .private
-                .cell
+                .local()?
                 .shut_disposition(held)?;
             let original = original.take().expect("preflighted Cell object");
-            returning.receive_reserved(held, original.private.cell);
+            let Custody::Local(cell) = original.custody else {
+                unreachable!("original local disposition")
+            };
+            returning.receive_reserved(held, cell);
             Ok(())
         });
         result
@@ -229,9 +275,73 @@ impl CellObject {
 }
 
 impl Published<CellObject> {
+    pub fn publication_id(&self) -> CellPublicationId {
+        CellPublicationId(self.origin())
+    }
+
+    /// Discovery only: the final protected operation revalidates the original
+    /// custody, physical admission, prepaid exit and root distribution gate.
+    pub(in crate::basis) fn discover_disposition(
+        &self,
+        id: CellId,
+        mode: TurnMode,
+    ) -> Result<(CellRef, &'static CellReturn), Error> {
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut plan = workspace.plan();
+        self.plan_custody(&mut plan);
+        plan.acquire(mode, |held| {
+            let cell = self.resident(held)?.local()?;
+            if cell.id() != id {
+                return Err(Error::Scope);
+            }
+            Ok((
+                cell.reference(),
+                cell.returning.expect("prepaid Cell return"),
+            ))
+        })?
+    }
+
+    pub(in crate::basis) fn plan_disposition(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan_custody(plan);
+        self.origin().plan(plan);
+    }
+
+    /// The target has already preflighted its exact Holding and result.
+    /// This commit leaves the original exit in the Cage object, with the
+    /// unique disposition and its obligation moving to the target Flat.
+    pub(in crate::basis) fn place(
+        &self,
+        held: &mut TurnAccess<'_>,
+        reference: CellRef,
+        returning: &'static CellReturn,
+    ) -> Result<Cell, Error> {
+        let cell = self.resident(held)?.local()?;
+        if cell.id() != reference.id()
+            || !cell
+                .returning
+                .is_some_and(|slot| core::ptr::eq(slot, returning))
+        {
+            return Err(Error::Scope);
+        }
+        reference.check_open(held)?;
+        returning.check_reserved(held, reference.id())?;
+        self.origin().check_distribution(held)?;
+        let cell = self
+            .update_resident(held, |object| {
+                let Custody::Local(cell) =
+                    core::mem::replace(&mut object.custody, Custody::Placed(returning))
+                else {
+                    unreachable!("preflighted local disposition")
+                };
+                cell
+            })
+            .expect("protected original Cell custody");
+        Ok(cell)
+    }
+
     /// Issue a shared access constraint from the exact resident Cell.
     /// The immutable range and audience are part of the Pend, not a new
-    /// copyable grant source. The original Cell remains in this Cage.
+    /// copyable grant source. Placement does not change the original ceiling.
     pub fn issue_access(
         &self,
         receiver: &'static DirectSlot<CellPermit>,
@@ -243,7 +353,7 @@ impl Published<CellObject> {
         let mut plan = discovery.plan();
         self.plan_custody(&mut plan);
         let cell = plan.acquire(mode, |held| {
-            Ok::<_, Error>(self.resident(held)?.private.cell.reference())
+            Ok::<_, Error>(self.resident(held)?.permit.cell)
         })??;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
@@ -252,10 +362,10 @@ impl Published<CellObject> {
         cell.slot().plan(&mut plan);
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let original = &self.resident(held)?.private;
+            let original = self.resident(held)?.permit;
             if original.cell.id() != cell.id()
-                || !original.permit.range.covers(range)
-                || !original.permit.rights.covers(request.rights)
+                || !original.range.covers(range)
+                || !original.rights.covers(request.rights)
             {
                 return Err(Error::Scope);
             }

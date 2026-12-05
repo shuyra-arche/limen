@@ -305,7 +305,10 @@ pub(super) unsafe fn check(
         receipt.acknowledge().unwrap();
     }
     assert_ne!(ids[0], ids[1]);
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     assert_eq!(SECOND_SPLIT.observe(), Ok(Some(final_receipt)));
     SECOND_SPLIT.acknowledge(final_receipt).unwrap();
