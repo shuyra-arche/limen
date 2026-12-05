@@ -119,10 +119,7 @@ impl CellOrigin {
         let (construction, state) = held.access_pair(&self.0, &slot.0).ok_or(Error::Scope)?;
         let original = Self::original(construction, id)?;
         let permit = original.holding.resolve()?;
-        if permit.cell != id
-            || !permit.range.covers(range)
-            || !permit.rights.covers(rights)
-        {
+        if permit.cell != id || !permit.range.covers(range) || !permit.rights.covers(rights) {
             return Err(Error::Scope);
         }
         let mut locked = CellTurn { slot, state };
