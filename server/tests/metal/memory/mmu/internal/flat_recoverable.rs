@@ -1187,7 +1187,7 @@ pub(crate) unsafe fn check(
     assert_eq!(load(address + 8), UPDATED_WORD);
     assert_eq!(load(address + PAGE - 8), tail_word(true));
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
@@ -1207,7 +1207,7 @@ pub(crate) unsafe fn check(
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(
         stage.advance_retirement(stage_delete, Fast),
-        Ok(Some(stage_cell))
+        Ok(flat::RetirementProgress::LocalReturn(stage_cell))
     );
     unsafe {
         refund(
@@ -1218,7 +1218,7 @@ pub(crate) unsafe fn check(
             stage_allocation,
         )
     };
-    assert_eq!(stage.advance_retirement(stage_delete, Fast), Ok(None));
+    assert_eq!(stage.advance_retirement(stage_delete, Fast), Ok(flat::RetirementProgress::Retired));
     stage_delete
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();

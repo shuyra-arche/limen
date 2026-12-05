@@ -208,7 +208,10 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(recovered.id(), flat.id());
         assert!(returned.retire(mode).is_err());
         recovered.begin_delete(delete, mode).unwrap();
-        assert_eq!(recovered.advance_retirement(delete, mode), Ok(None));
+        assert_eq!(
+            recovered.advance_retirement(delete, mode),
+            Ok(crate::basis::flat::RetirementProgress::Retired)
+        );
         let receipt = delete.receipt().unwrap().unwrap();
         assert_eq!(receipt.flat(), id);
         delete.acknowledge(receipt, mode).unwrap();

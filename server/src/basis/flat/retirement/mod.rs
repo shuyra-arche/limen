@@ -7,7 +7,7 @@ use super::{
     content::{ContentBoundary, ContentDisposition},
     holding::reference::{HoldingPlan, HoldingRef},
 };
-use crate::basis::cell::{CellId, MaintenanceId, MaintenancePhase};
+use crate::basis::cell::{CellId, CellReturn, MaintenanceId, MaintenancePhase};
 
 mod record;
 mod returning;
@@ -20,6 +20,18 @@ struct Candidate {
     next: PageOffset,
     holding: HoldingPlan,
     recoverable: bool,
+    returning: Option<&'static CellReturn>,
+}
+
+/// The result of one bounded DELETE step, not a physical refund receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementProgress {
+    /// The exact Cell was received by this DELETE's dedicated FlatReturn.
+    LocalReturn(CellId),
+    /// The exact Cell was received by its independently prepaid CellReturn.
+    OriginalReturn(CellId),
+    /// No Holding remains to be withdrawn; original source refunds may continue.
+    Retired,
 }
 
 /// Maintenance still owed by the Holding at the accepted DELETE cursor.
@@ -208,7 +220,7 @@ impl Flat {
         &self,
         delete: FlatDelete,
         mode: TurnMode,
-    ) -> Result<Option<CellId>, Error> {
+    ) -> Result<RetirementProgress, Error> {
         if delete.flat != self.id {
             return Err(Error::Scope);
         }
@@ -243,15 +255,20 @@ impl Flat {
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
             }
+            let returning = holding.cell.prepaid_return();
+            if recoverable && returning.is_some() {
+                return Err(Error::Scope);
+            }
             Ok(Some(Candidate {
                 range: holding.range,
                 next,
                 holding: HoldingRef::new(self, at).candidate(holding.cell.reference()),
                 recoverable,
+                returning,
             }))
         })??;
         let Some(candidate) = next else {
-            return Ok(None);
+            return Ok(RetirementProgress::Retired);
         };
 
         let at = candidate.holding.at();
@@ -270,7 +287,7 @@ impl Flat {
         let mut plan = workspace.plan();
         candidate.holding.plan(&mut plan);
         delete.plan(&mut plan);
-        let returning = &delete.owner.returning;
+        let returning = candidate.returning.unwrap_or(&delete.owner.returning);
         returning.plan(&mut plan);
         if let Some((ticket, _, _)) = maintenance {
             ticket.plan(&mut plan);
@@ -288,6 +305,10 @@ impl Flat {
             let original = state.original(at)?;
             if original.range != candidate.range {
                 return Err(Error::Gone);
+            }
+            let prepaid = original.cell.prepaid_return();
+            if prepaid.map(core::ptr::from_ref) != candidate.returning.map(core::ptr::from_ref) {
+                return Err(Error::Scope);
             }
             let content = if candidate.recoverable {
                 let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
@@ -308,7 +329,7 @@ impl Flat {
                 state.check_ordinary()?;
                 None
             };
-            returning.check_empty(held)?;
+            returning.check_disposition(held, cell.id(), prepaid)?;
             if let Some((ticket, round, after)) = maintenance {
                 self.finish_settlement(
                     held,
@@ -333,8 +354,12 @@ impl Flat {
                     .expect("preflighted open Cell");
             }
             let id = disposition.id();
-            returning.receive(held, disposition);
-            Ok(Some(id))
+            returning.receive_disposition(held, disposition);
+            Ok(if prepaid.is_some() {
+                RetirementProgress::OriginalReturn(id)
+            } else {
+                RetirementProgress::LocalReturn(id)
+            })
         })?
     }
 }

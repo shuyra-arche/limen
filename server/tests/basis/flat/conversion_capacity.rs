@@ -249,7 +249,10 @@ pub(crate) fn check(boot: &Boot<'_>) {
     SPLIT.acknowledge(split_receipt).unwrap();
     MERGE.acknowledge(merged).unwrap();
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::LocalReturn(output.cell))
+    );
     let mut returned = None;
     unsafe { delete.receiver().retire(output.cell, &mut returned, Fast) }.unwrap();
     let mut receipt = None;
@@ -259,7 +262,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().physical, physical);
     receipt.acknowledge().unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)

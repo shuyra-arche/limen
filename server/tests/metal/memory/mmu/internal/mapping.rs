@@ -1497,9 +1497,12 @@ unsafe fn check_cell_closure(
     assert_eq!(left.phase(), Ok(FlatPhase::Shutting));
     let cell_return = left_delete.receiver();
     assert_eq!(cell_return.observe(), Ok(None));
-    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(Some(cell)));
+    assert_eq!(
+        left.advance_retirement(left_delete, Fast),
+        Ok(flat::RetirementProgress::LocalReturn(cell))
+    );
     assert_eq!(left.inspect(start), Ok(None));
-    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(None));
+    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(flat::RetirementProgress::Retired));
     assert_eq!(left.phase(), Ok(FlatPhase::Retired));
     let left_closed = left_delete.receipt().unwrap().unwrap();
     assert_eq!(left_closed.flat(), left.id());
@@ -2358,7 +2361,7 @@ unsafe fn check_copy_and_zero(
     assert_eq!(closing_flat.phase(), Ok(FlatPhase::Shutting));
     assert_eq!(
         closing_flat.advance_retirement(closing, Fast),
-        Ok(Some(staging))
+        Ok(flat::RetirementProgress::LocalReturn(staging))
     );
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Shutting));
     assert_eq!(
@@ -2374,7 +2377,10 @@ unsafe fn check_copy_and_zero(
             .err(),
         Some(flat::Error::Conflict)
     );
-    assert_eq!(closing_flat.advance_retirement(closing, Fast), Ok(None));
+    assert_eq!(
+        closing_flat.advance_retirement(closing, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
     STAGING_CONTROL
         .reclaim(stage_control.pend_id(), Fast)
@@ -2613,7 +2619,7 @@ unsafe fn check_flat_reuse(
     transfer_grant.release().unwrap();
     assert_eq!(flat.inspect(held.start), Ok(None));
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
     let closed = delete.receipt().unwrap().unwrap();
     assert_eq!(closed.flat(), flat.id());
     delete.acknowledge(closed, Fast).unwrap();

@@ -56,7 +56,7 @@ pub use maintenance::{
 };
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
-    RetirementMaintenance,
+    RetirementMaintenance, RetirementProgress,
 };
 
 mod identity;

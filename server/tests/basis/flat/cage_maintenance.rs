@@ -154,7 +154,10 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     child_return.retire(mode).unwrap();
 
     original.begin_delete(delete, mode).unwrap();
-    assert_eq!(flat.advance_retirement(delete, mode), Ok(None));
+    assert_eq!(
+        flat.advance_retirement(delete, mode),
+        Ok(crate::basis::flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), mode)
         .unwrap();

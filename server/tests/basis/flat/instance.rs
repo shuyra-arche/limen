@@ -74,7 +74,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(original.phase(), Ok(Phase::Shutting));
         assert_eq!(
             original.advance_retirement(delete, TurnMode::Fast),
-            Ok(None)
+            Ok(RetirementProgress::Retired)
         );
         assert_eq!(original.phase(), Ok(Phase::Retired));
         let receipt = delete.receipt().unwrap().unwrap();
@@ -96,7 +96,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
             next.advance_retirement(next_delete, TurnMode::Fast),
-            Ok(None)
+            Ok(RetirementProgress::Retired)
         );
         next_delete
             .acknowledge(next_delete.receipt().unwrap().unwrap(), TurnMode::Fast)

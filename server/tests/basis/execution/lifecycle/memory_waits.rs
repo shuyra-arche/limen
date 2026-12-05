@@ -304,7 +304,7 @@ pub(super) fn check(
     }
     returned.retire(Fast).unwrap();
     original.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();

@@ -139,7 +139,10 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
             SpanPhase::Open
         );
         flat.begin_delete(retirement, Fast).unwrap();
-        assert_eq!(flat.advance_retirement(retirement, Fast), Ok(None));
+        assert_eq!(
+            flat.advance_retirement(retirement, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
         retirement
             .acknowledge(retirement.receipt().unwrap().unwrap(), Fast)
             .unwrap();

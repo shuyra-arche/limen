@@ -277,7 +277,10 @@ pub(super) unsafe fn check(
     let receiver = delete.receiver();
     let mut ids = [None; 2];
     for ((part, witness), id) in parts.into_iter().zip(WITNESSES).zip(&mut ids) {
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(part.cell)));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::LocalReturn(part.cell))
+        );
         let mut retired = None;
         unsafe { receiver.retire(part.cell, &mut retired, Fast) }.unwrap();
         let retired = retired.unwrap();
@@ -302,7 +305,7 @@ pub(super) unsafe fn check(
         receipt.acknowledge().unwrap();
     }
     assert_ne!(ids[0], ids[1]);
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     assert_eq!(SECOND_SPLIT.observe(), Ok(Some(final_receipt)));
     SECOND_SPLIT.acknowledge(final_receipt).unwrap();
