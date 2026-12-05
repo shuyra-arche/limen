@@ -10,7 +10,7 @@ use limen_treaty::model::ByteRange;
 /// Exact authority installation used by an unaccepted preparation.
 /// This retains no additional holding or accepted-use registration.
 #[derive(Clone, Copy)]
-pub(in crate::basis::cell) enum PreparationSource {
+pub enum PreparationSource {
     Origin(&'static CellOrigin),
     Holding(HoldingAccess<CellPermit>),
 }
@@ -39,8 +39,20 @@ impl fmt::Debug for PreparationSource {
     }
 }
 
+impl From<&'static CellOrigin> for PreparationSource {
+    fn from(origin: &'static CellOrigin) -> Self {
+        Self::Origin(origin)
+    }
+}
+
+impl From<HoldingAccess<CellPermit>> for PreparationSource {
+    fn from(holding: HoldingAccess<CellPermit>) -> Self {
+        Self::Holding(holding)
+    }
+}
+
 impl PreparationSource {
-    pub(super) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self {
             Self::Origin(origin) => {
                 plan.insert(&origin.0).expect("original Cell holding");
@@ -50,7 +62,7 @@ impl PreparationSource {
         }
     }
 
-    pub(super) fn check(
+    pub(in crate::basis::cell) fn check(
         self,
         held: &mut TurnAccess<'_>,
         cell: CellId,
@@ -106,7 +118,7 @@ impl AccessPreparation {
         request: AccessRequest,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        if request.audience.is_none() {
+        if !matches!(request.audience, Some(Audience::Direct(_) | Audience::Context(_))) {
             return Err(Error::Access);
         }
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
@@ -142,7 +154,7 @@ impl AccessPreparation {
         request: AccessRequest,
         source: HoldingAccess<CellPermit>,
     ) -> Result<AccessId, Error> {
-        if request.audience.is_none() {
+        if !matches!(request.audience, Some(Audience::Direct(_) | Audience::Context(_))) {
             return Err(Error::Access);
         }
         self.prepare_locked(
@@ -163,6 +175,9 @@ impl AccessPreparation {
         request: AccessRequest,
         source: PreparationSource,
     ) -> Result<AccessId, Error> {
+        if matches!(request.audience, Some(Audience::Maintenance { .. })) {
+            return Err(Error::Access);
+        }
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }

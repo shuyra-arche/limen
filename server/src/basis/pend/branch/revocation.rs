@@ -129,7 +129,8 @@ impl Registration {
         Ok(())
     }
 
-    pub(in crate::basis) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+    /// Exact retained registration, also checked by the original Cross effect owner.
+    pub(crate) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self
             .branch
             .get(held)?

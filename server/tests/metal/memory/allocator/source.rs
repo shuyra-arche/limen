@@ -956,7 +956,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         .unwrap();
     let accesses = Box::leak(Box::new(AccessStorage::<2>::new()));
     let cell = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
-    let construction = Box::leak(Box::new(CellOrigin::new()));
+    let construction: &'static CellOrigin = Box::leak(Box::new(CellOrigin::new()));
 
     let (material, error) = construction
         .publish(cell, other, material, Fast)

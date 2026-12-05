@@ -1,17 +1,23 @@
 //! Shared Cell custody and ordinary Flat placement with actual source material.
 use super::{
     ATTRIBUTES, Alignment, Box, ByteLength, Fast, InitialPend, InitialSpend, LookupObservation,
-    Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_return, flat_grant,
+    Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_flat_maintenance, begin_return,
+    flat_grant,
     flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::{
             AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
-            CellReturn, CellSlot, Error as CellError, Rights, direct::ByteRequest,
+            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
+            MaintenancePhase, Rights, direct::ByteRequest,
         },
-        flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
+        flat::{
+            self, Flat, FlatIssuer, FlatRight, HeldAt, HoldingOperation, HoldingResult,
+            MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
+            MaintenanceSlice, MaintenanceZero, RetirementProgress,
+        },
         pend::DirectSlot,
     },
     metal::{
@@ -19,7 +25,7 @@ use crate::{
         processor::executor::local,
     },
 };
-use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageSize};
+use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageRange, PageSize};
 
 fn placement<const DELETE: bool>() {
     local::supply::<16>();
@@ -108,7 +114,7 @@ fn placement<const DELETE: bool>() {
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
     let (left, issuer, left_delete) = flat_slot::<1>()
-        .publish_test_flat::<4>(pages, granule, flat_retirement(), Fast)
+        .publish_test_flat::<6>(pages, granule, flat_retirement(), Fast)
         .unwrap();
     let (right, right_issuer, right_delete) = flat_slot::<1>()
         .publish_test_flat::<4>(pages, granule, flat_retirement(), Fast)
@@ -161,6 +167,7 @@ fn placement<const DELETE: bool>() {
         Err(flat::Error::Cell(CellError::Access))
     );
     duplicate.cancel().unwrap();
+    check_maintenance(&left, &issuer, &object, held, range);
 
     // Preparation retains the exact Cell, not a second physical holding.
     let consumer = Box::leak(Box::new(ByteRequest::new()));
@@ -319,6 +326,104 @@ fn placement<const DELETE: bool>() {
     for holding in [hold, transfer, select, target_hold, release] {
         holding.release().unwrap();
     }
+}
+
+#[inline(never)]
+fn check_maintenance(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    object: &Published<CellObject>,
+    held: HeldAt,
+    window: PageRange,
+) {
+    let (current, _) = flat_grant(flat, issuer, window, FlatRight::Maintain);
+    let (successor, _) = flat_grant(flat, issuer, window, FlatRight::Maintain);
+    let bytes = ByteOffset::new(0).range(ByteLength::new(8)).unwrap();
+    let consumer = Box::leak(Box::new(ByteRequest::new()));
+    let ordinary_slot = Box::leak(Box::new(DirectSlot::new()));
+    let (ordinary, _) = object
+        .issue_access(
+            ordinary_slot,
+            bytes,
+            AccessRequest::for_direct_bytes(consumer, Rights::WRITE),
+            Fast,
+        )
+        .unwrap();
+    let (ticket, round) = begin_flat_maintenance(
+        flat,
+        held,
+        MaintenanceMode::ReadWrite,
+        current,
+        successor,
+        Box::leak(Box::new(MaintenanceRequest::new())),
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    let zero: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
+    let slot: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
+    let request = zero.access_request(round);
+    let (grant, revoke) = object.issue_access(slot, bytes, request, Fast).unwrap();
+    let slice = |authority, after| MaintenanceSlice {
+        held,
+        round,
+        after,
+        control: current,
+        authority,
+        range: bytes,
+    };
+    assert_eq!(
+        flat.prepare_zero(slice(ordinary, None), zero, Fast),
+        Err(flat::Error::Cell(CellError::Scope))
+    );
+    let input = Box::leak(Box::new(AccessPreparation::new()));
+    assert_eq!(input.prepare(grant, bytes, request, Fast), Err(CellError::Access));
+    assert_eq!(input.observe(), Ok(None));
+    let access = flat.prepare_zero(slice(grant, None), zero, Fast).unwrap();
+    revoke.revoke().unwrap();
+    assert!(flat.accept_zero(held, round, access, current, zero, Fast).is_err());
+    assert_eq!(zero.observe(), Ok(Some(access)));
+    let original = flat.maintenance_receiver(held, round, access, Fast).unwrap();
+    assert_eq!(original.recover(access, Fast), Ok(MaintenanceOutcome::Cancelled));
+    zero.acknowledge(access).unwrap();
+    grant.release().unwrap();
+    slot.reclaim(grant.pend_id(), Fast).unwrap();
+    ordinary.release().unwrap();
+    ordinary_slot.reclaim(ordinary.pend_id(), Fast).unwrap();
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: Some(access) })
+    );
+
+    let (grant, revoke) = object.issue_access(slot, bytes, request, Fast).unwrap();
+    let cleared = flat
+        .prepare_zero(slice(grant, Some(access)), zero, Fast)
+        .unwrap();
+    flat.accept_zero(held, round, cleared, current, zero, Fast).unwrap();
+    grant.release().unwrap();
+    let sweep = revoke.revoke().unwrap();
+    assert!(slot.reclaim(grant.pend_id(), Fast).is_err());
+    assert!((0..16).any(|_| unsafe { original.advance_revocation(&sweep, Fast) }.unwrap()));
+    assert_eq!(zero.receipt(cleared), Ok(Some(MaintenanceOutcome::Completed)));
+    zero.acknowledge(cleared).unwrap();
+    slot.reclaim(grant.pend_id(), Fast).unwrap();
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: Some(cleared) })
+    );
+    flat.open_maintained(held, round, Some(cleared), ticket, current, Fast).unwrap();
+    let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
+        panic!("original maintenance completion");
+    };
+    assert_eq!(receipt.result, MaintenanceResult::Opened);
+    ticket.acknowledge(receipt).unwrap();
+    current.release().unwrap();
+    successor.release().unwrap();
 }
 
 #[test]

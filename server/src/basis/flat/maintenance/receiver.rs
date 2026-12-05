@@ -11,9 +11,12 @@ use core::{
 use super::super::{Error, Flat, HeldAt, holding::reference::HoldingRef};
 use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
 use crate::{
-    basis::cell::{
-        self, AccessId, CellRef, MaintenanceId, Rights,
-        maintenance::access::{self, AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
+    basis::{
+        cell::{
+            self, AccessId, CellRef, MaintenanceId, Rights,
+            maintenance::access::{self, AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
+        },
+        pend::{self, Registration},
     },
     metal::{
         memory::access::treaty::ram::RetainedBytes,
@@ -126,6 +129,39 @@ impl MaintenanceReceiver {
         }
     }
 
+    /// Advance an exact shared physical Use through its actual receiver.
+    /// A revoke does not discard an accepted operation or its material.
+    ///
+    /// # Safety
+    /// Preserve the original coherent RAM and exclusion contract of advance().
+    pub unsafe fn advance_revocation(
+        self,
+        sweep: &pend::Sweep,
+        mode: TurnMode,
+    ) -> Result<bool, Error> {
+        match sweep.discover(mode)? {
+            pend::Discovery::Settled => Ok(true),
+            pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
+            pend::Discovery::Use(edge) => {
+                let access = match self {
+                    Self::Zero(receiver) => receiver.0.access_for_registration(edge)?,
+                    Self::Copy(receiver) => receiver.0.access_for_registration(edge)?,
+                };
+                if let Some(access) = access {
+                    unsafe { self.advance(access, mode) }?;
+                } else {
+                    let mut workspace = TurnWorkspace::<1>::new();
+                    let mut plan = workspace.plan();
+                    edge.plan_branch(&mut plan);
+                    if plan.acquire(mode, |held| edge.check_handoff(held))?? {
+                        return Err(Error::Scope);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
     /// Cancel an original preparation or finish an already completed effect.
     /// An accepted effect still waiting or executing retains its material.
     pub fn recover(self, access: AccessId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
@@ -212,6 +248,13 @@ impl<const N: usize> Position<N> {
                 work.accesses.each_ref().map(AcceptedAccess::id),
             )),
             _ => None,
+        }
+    }
+
+    fn registrations(&self) -> [Option<Registration>; N] {
+        match self {
+            Self::Accepted(work) => work.accesses.each_ref().map(AcceptedAccess::registration),
+            _ => [None; N],
         }
     }
 
@@ -311,6 +354,30 @@ impl<const N: usize> Operation<N> {
             }
             Ok(sides.map(Side::slice))
         })?
+    }
+
+    pub(super) fn registrations(
+        &self,
+        accesses: [AccessId; N],
+    ) -> Result<[Option<Registration>; N], Error> {
+        self.position.acquire(|position| {
+            let (_, ids) = position.active().ok_or(Error::Gone)?;
+            if ids != accesses {
+                return Err(Error::Scope);
+            }
+            Ok(position.registrations())
+        })?
+    }
+
+    fn access_for_registration(&self, original: Registration) -> Result<Option<AccessId>, Error> {
+        Ok(self.position.acquire(|position| match position {
+            Position::Accepted(work) => work
+                .accesses
+                .iter()
+                .find(|access| access.registration() == Some(original))
+                .map(AcceptedAccess::id),
+            _ => None,
+        })?)
     }
 
     pub(super) fn receipt(
@@ -436,6 +503,7 @@ impl<const N: usize> Operation<N> {
         accesses: [AccessId; N],
         receiver: MaintenanceReceiver,
         cancel: bool,
+        registrations: [Option<Registration>; N],
     ) -> Result<(), Error> {
         let position = self.position(held);
         let outcome = MaintenanceOutcome::settlement(cancel);
@@ -449,6 +517,9 @@ impl<const N: usize> Operation<N> {
         let (sides, ids) = position.active().ok_or(Error::Gone)?;
         if ids != accesses {
             return Err(Error::Scope);
+        }
+        if position.registrations() != registrations {
+            return Err(TurnAcquireError::Busy.into());
         }
         match position {
             Position::Prepared(_) if cancel => {}
@@ -517,9 +588,9 @@ impl<const N: usize> Operation<N> {
             if !cancel && self.effect.load(Acquire) != COMPLETED {
                 return Err(TurnAcquireError::Busy.into());
             }
-            Ok(Ok((sides, ids, cancel)))
+            Ok(Ok((sides, ids, cancel, position.registrations())))
         })??;
-        let (sides, ids, cancel) = match original {
+        let (sides, ids, cancel, registrations) = match original {
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
@@ -530,15 +601,18 @@ impl<const N: usize> Operation<N> {
             }
             let candidates =
                 candidates.map(|candidate| candidate.expect("one original plan per side"));
-            let mut work = TurnWorkspace::<5>::new();
+            let mut work = TurnWorkspace::<7>::new();
             let mut plan = work.plan();
             self.plan(&mut plan);
+            for original in registrations.into_iter().flatten() {
+                original.plan_branch(&mut plan);
+            }
             for candidate in candidates {
                 candidate.plan(&mut plan);
             }
             plan.acquire(mode, |held| {
                 let cells = candidates.map(|candidate| candidate.reference());
-                self.settle(held, cells, ids, receiver, cancel)?;
+                self.settle(held, cells, ids, receiver, cancel, registrations)?;
                 Ok(MaintenanceOutcome::settlement(cancel))
             })?
         })();

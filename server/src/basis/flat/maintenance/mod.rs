@@ -6,7 +6,7 @@ use crate::{
     basis::{
         cell::{
             AccessId, CellOrigin, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
-            MaintenanceMode, maintenance::access::AccessSpec,
+            MaintenanceMode, PreparationSource, maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
@@ -89,7 +89,7 @@ struct ObservedSlice {
     round: MaintenanceId,
     after: Option<AccessId>,
     control: ControlRef,
-    authority: &'static CellOrigin,
+    authority: PreparationSource,
     range: ByteRange,
 }
 
@@ -107,16 +107,16 @@ impl ObservedSlice {
 
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
+pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>, A = &'static CellOrigin> {
     pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: C,
-    pub authority: &'static CellOrigin,
+    pub authority: A,
     pub range: ByteRange,
 }
 
-impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
+impl<C: Into<MaintenanceControl>, A: Into<PreparationSource>> MaintenanceSlice<C, A> {
     fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
         let control = self.control.into();
         let observed = ObservedSlice {
@@ -124,7 +124,7 @@ impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
             round: self.round,
             after: self.after,
             control: control.reference().physical(),
-            authority: self.authority,
+            authority: self.authority.into(),
             range: self.range,
         };
         (observed, control)

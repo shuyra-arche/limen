@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, CellRef, Rights},
-        pend::HOLDING_TURNS,
+        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, PreparationSource, Rights},
+        pend::{HOLDING_TURNS, Registration},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -25,6 +25,11 @@ pub struct MaintenanceCopy(pub(super) Operation<2>);
 impl MaintenanceCopy {
     pub const fn new() -> Self {
         Self(Operation::new())
+    }
+
+    /// Select this exact receiver and maintenance round as the byte audience.
+    pub fn access_request(&'static self, round: MaintenanceId, rights: Rights) -> AccessRequest {
+        AccessRequest::for_maintenance(round, MaintenanceReceiver::Copy(self).id(), rights)
     }
 
     fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
@@ -92,6 +97,7 @@ impl Flat {
         slices: [ObservedSlice; 2],
         receiver: &'static MaintenanceCopy,
         controls: Option<[MaintenanceControl; 2]>,
+        registrations: [Option<Registration>; 2],
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -103,18 +109,21 @@ impl Flat {
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
             return Err(Error::Scope);
         }
-        // Two Flats, two Cells, two physical grant positions, one receiver,
-        // and both independent full logical holding paths.
-        let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS }>::new();
+        // Two Flats, two Cells, one receiver and four independent full
+        // holding paths. Settlement instead needs only the original branches.
+        let mut workspace = TurnWorkspace::<{ 5 + 4 * HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         source.plan(&mut plan);
         target.plan(&mut plan);
         receiver.plan(&mut plan);
         if let Some([read_control, write_control]) = controls {
-            read.authority.plan_disposition(&mut plan);
-            write.authority.plan_disposition(&mut plan);
+            read.authority.plan(&mut plan)?;
+            write.authority.plan(&mut plan)?;
             read_control.plan(&mut plan)?;
             write_control.plan(&mut plan)?;
+        }
+        for original in registrations.into_iter().flatten() {
+            original.plan_branch(&mut plan);
         }
         plan.acquire(mode, |held| {
             let cells = [source.cell(held)?, target.cell(held)?];
@@ -130,9 +139,9 @@ impl Flat {
     /// quiescent maintained Cells. Neither side is published on rejection.
     pub fn prepare_copy(
         &self,
-        read: MaintenanceSlice<impl Into<MaintenanceControl>>,
+        read: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
         destination: &Self,
-        write: MaintenanceSlice<impl Into<MaintenanceControl>>,
+        write: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<[AccessId; 2], Error> {
@@ -144,6 +153,7 @@ impl Flat {
             [read, write],
             receiver,
             Some(controls),
+            [None; 2],
             mode,
             |held, cells| {
                 let [read_boundary, write_boundary] = [read, write].map(|slice| ContentBoundary {
@@ -171,7 +181,7 @@ impl Flat {
         )
     }
 
-    /// Revalidate both actual direct grants and preparations before
+    /// Revalidate both actual physical grants and preparations before
     /// transferring either original working mapping into the receiver.
     pub fn accept_copy(
         &self,
@@ -193,6 +203,7 @@ impl Flat {
             slices,
             receiver,
             Some(controls),
+            [None; 2],
             mode,
             |held, cells| {
                 Ok(receiver
@@ -238,15 +249,25 @@ impl Flat {
         }
         let attempt = (|| {
             let slices = receiver.slices(accesses)?;
-            self.with_copy(destination, slices, receiver, None, mode, |held, cells| {
-                Ok(receiver.0.settle(
-                    held,
-                    cells,
-                    accesses,
-                    MaintenanceReceiver::Copy(receiver),
-                    cancel,
-                )?)
-            })
+            let registrations = receiver.0.registrations(accesses)?;
+            self.with_copy(
+                destination,
+                slices,
+                receiver,
+                None,
+                registrations,
+                mode,
+                |held, cells| {
+                    Ok(receiver.0.settle(
+                        held,
+                        cells,
+                        accesses,
+                        MaintenanceReceiver::Copy(receiver),
+                        cancel,
+                        registrations,
+                    )?)
+                },
+            )
         })();
         if attempt.is_err() && receiver.replay([self.id, destination.id], accesses, cancel)? {
             return Ok(());

@@ -628,7 +628,7 @@ pub(crate) unsafe fn check(
     let mut eviction = None;
     let mut previous = None;
     for cycle in 0..2 {
-        let offer = recovery_fill::Fill {
+        let mut offer = recovery_fill::Fill {
             flat: &flat,
             stage: &stage,
             backing,
@@ -648,7 +648,7 @@ pub(crate) unsafe fn check(
             qualification: owner.qualification().id(),
         };
         if cycle == 0 {
-            unsafe {
+            let after = unsafe {
                 shared_recovery::check(
                     nest,
                     owner,
@@ -664,6 +664,7 @@ pub(crate) unsafe fn check(
                     load,
                 )
             };
+            offer.backing.after = Some(after);
         }
         let recovery_fill::Restored {
             allocation,

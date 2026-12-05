@@ -21,7 +21,7 @@ pub(super) unsafe fn check(
     successor: RecoveryHolding,
     address: u64,
     load: &impl Fn(u64) -> u64,
-) {
+) -> AccessId {
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
@@ -32,6 +32,8 @@ pub(super) unsafe fn check(
     static WIDE: DirectSlot<CellPermit> = DirectSlot::new();
     static INPUT: AccessPreparation = AccessPreparation::new();
     static OBSERVE: AccessPreparation = AccessPreparation::new();
+    static FILL: MaintenanceCopy = MaintenanceCopy::new();
+    static FILL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
 
     let before = fill.allowance.balance().unwrap();
     let flat = fill.flat;
@@ -69,10 +71,57 @@ pub(super) unsafe fn check(
     assert_eq!(original.held, held);
     let cell = original.cell;
     assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    // The candidate has never had an ordinary Open aperture. Its original
+    // publisher can issue only the exact round/receiver maintenance grant.
+    let (physical, revoke) = object
+        .issue_access(
+            &FILL_GRANT,
+            fill.bytes,
+            FILL.access_request(round, Rights::WRITE),
+            Fast,
+        )
+        .unwrap();
+    let input = MaintenanceSlice {
+        held,
+        round,
+        after: None,
+        control: fill.control,
+        authority: physical,
+        range: fill.bytes,
+    };
+    let accesses = fill
+        .stage
+        .prepare_copy(fill.backing, flat, input, &FILL, Fast)
+        .unwrap();
+    fill.stage
+        .accept_copy(flat, accesses, [fill.backing.control, fill.control], &FILL, Fast)
+        .unwrap();
+    physical.release().unwrap();
+    let sweep = revoke.revoke().unwrap();
+    assert!(FILL_GRANT.reclaim(physical.pend_id(), Fast).is_err());
+    let receiver = flat
+        .maintenance_receiver(held, round, accesses[1], Fast)
+        .unwrap();
+    assert_eq!(receiver.recover(accesses[1], Fast), Err(flat::Error::Acquire(
+        limen_server::metal::sync::treaty::TurnAcquireError::Busy
+    )));
+    assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));
+    assert_eq!(FILL.receipt(accesses), Ok(Some(MaintenanceOutcome::Completed)));
+    FILL.acknowledge(accesses).unwrap();
+    FILL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
+    for (flat, held, round, access) in [
+        (fill.stage, fill.backing.held, fill.backing.round, accesses[0]),
+        (flat, held, round, accesses[1]),
+    ] {
+        assert_eq!(
+            unsafe { flat.advance_maintenance(held, round, Fast) },
+            Ok(MaintenancePhase::Quiescent { after: Some(access) })
+        );
+    }
     let boundary = ContentBoundary {
         held,
         maintenance: round,
-        after: None,
+        after: Some(accesses[1]),
     };
     let version = NonZeroU64::new(1).unwrap();
     let restored = confirm(
@@ -98,7 +147,7 @@ pub(super) unsafe fn check(
         .inspect_content(&fill.authority, restored.decision, Fast)
         .unwrap();
     let ContentState::Restored(publication) = restored_decision.state else {
-        panic!("original zero-image Resident");
+        panic!("original restored Resident");
     };
     restored.release();
 
@@ -141,7 +190,7 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Active)
     );
-    assert_eq!(load(target + 8), 0);
+    assert_eq!(load(target + 8), INITIAL_WORD);
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
@@ -182,7 +231,7 @@ pub(super) unsafe fn check(
         Ok(ProjectionProgress::Active)
     );
     assert!(nest.recovery_ready(first, Fast).unwrap());
-    assert_eq!(load(target + 8), 0);
+    assert_eq!(load(target + 8), INITIAL_WORD);
 
     let second = nest.request_recovery(terms, pager, Fast).unwrap();
     let observation = RecoveryInput {
@@ -217,7 +266,7 @@ pub(super) unsafe fn check(
         assert_ne!(view, projection);
         remote::advance(view, ProjectionProgress::Active);
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
-        remote::read_word(target + 8, 0);
+        remote::read_word(target + 8, INITIAL_WORD);
         peer.release().unwrap();
         assert!(PEER_GRANT.reclaim(peer.pend_id(), Fast).is_err());
         revoke.revoke().unwrap();
@@ -387,6 +436,7 @@ pub(super) unsafe fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(fill.allowance.balance(), Ok(before));
     write(
-        "PASS shared-recovery original-publication=1 observe-retains-preparation=1 protection=1 revoked-ready=1 refund=1\n",
+        "PASS shared-recovery original-publication=1 copy=1 observe-retains-preparation=1 protection=1 revoked-ready=1 refund=1\n",
     );
+    accesses[0]
 }

@@ -421,7 +421,7 @@ impl Published<CellObject> {
                 rights: request.rights,
                 audience: request.audience,
             };
-            cell.check_open(held)?;
+            cell.check_issuance(held, request)?;
             Ok(self.origin().issue(held, receiver, permit)?)
         })?
     }

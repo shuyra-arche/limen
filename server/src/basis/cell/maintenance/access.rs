@@ -7,9 +7,10 @@ use limen_treaty::model::ByteRange;
 use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_progress};
 use crate::{
     basis::cell::{
-        AccessId, AccessPhase, AccessRecord, CellAccess, CellOrigin, CellRef, Error, Generation,
-        Key, OrdinaryMaterial, OrdinarySlot, Rights, Slot, TurnAccess, full_range,
+        AccessId, AccessPhase, AccessRecord, AccessRequest, CellAccess, CellRef, Error, Generation,
+        Key, OrdinaryMaterial, OrdinarySlot, PreparationSource, Rights, Slot, TurnAccess, full_range,
     },
+    basis::pend::{PreparedUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 
@@ -17,8 +18,8 @@ const MAX_BYTES: u64 = 4096;
 
 /// Identity of the actual resident destination. The original Cell, round
 /// and access generation distinguish different uses of the same position.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis) struct ReceiverId(usize);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ReceiverId(usize);
 
 impl ReceiverId {
     pub(in crate::basis) fn of<T>(receiver: &'static T) -> Self {
@@ -28,7 +29,7 @@ impl ReceiverId {
 }
 
 pub(in crate::basis::cell) struct Exception {
-    record: AccessRecord<&'static CellOrigin>,
+    record: AccessRecord<PreparationSource>,
     receiver: ReceiverId,
 }
 
@@ -81,7 +82,7 @@ pub(in crate::basis) struct AccessSpec {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: ControlRef,
-    pub authority: &'static CellOrigin,
+    pub authority: PreparationSource,
     pub range: ByteRange,
 }
 
@@ -112,6 +113,7 @@ pub(in crate::basis) struct PreparedAccess {
 pub(in crate::basis) struct AcceptedAccess {
     prepared: PreparedAccess,
     storage: RetainedRange<'static>,
+    registration: Option<Registration>,
 }
 
 impl PreparedAccess {
@@ -146,6 +148,10 @@ impl AcceptedAccess {
         self.prepared.spec()
     }
 
+    pub(in crate::basis) fn registration(&self) -> Option<Registration> {
+        self.registration
+    }
+
     /// A temporary checked byte span. The caller must establish exclusive
     /// execution of the actual effect and retain this accepted access until
     /// it has published completion.
@@ -159,18 +165,15 @@ fn check_authority(
     cell: CellRef,
     spec: AccessSpec,
     rights: Rights,
+    receiver: ReceiverId,
 ) -> Result<(), Error> {
-    let source = held.access(&spec.authority.0).ok_or(Error::Scope)?;
-    let original = CellOrigin::original(source, cell.id())?;
-    let permit = original.holding.resolve()?;
-    if !ptr::eq(original.cell.slot(), cell.slot())
-        || permit.cell.id() != cell.id()
-        || !permit.range.covers(spec.range)
-        || !permit.rights.covers(rights)
-    {
-        return Err(Error::Scope);
-    }
-    Ok(())
+    spec.authority.check(
+        held,
+        cell.id(),
+        cell.slot(),
+        spec.range,
+        AccessRequest::for_maintenance(spec.round, receiver, rights),
+    )
 }
 
 fn check_record(
@@ -186,7 +189,7 @@ fn check_record(
     let exception = store.exception.original(id, receiver)?;
     let record = &exception.record;
     if !store.ordinary_empty()
-        || !ptr::eq(record.state, spec.authority)
+        || record.state != spec.authority
         || record.range != spec.range
         || record.rights != rights
     {
@@ -222,7 +225,7 @@ impl CellRef {
             return Err(Error::Scope);
         }
         self.check_maintenance_control(held, spec.round, spec.control)?;
-        check_authority(held, self, spec, rights)?;
+        check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
         if phase(state) != (MaintenancePhase::Quiescent { after: spec.after })
             || !state.accesses.is_empty()
@@ -273,7 +276,7 @@ impl CellRef {
     fn check_acceptance(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
         let spec = access.spec;
         self.check_maintenance_control(held, spec.round, spec.control)?;
-        check_authority(held, self, spec, access.rights)?;
+        check_authority(held, self, spec, access.rights, access.receiver)?;
         let state = self.maintained(held, spec.round)?;
         if phase(state) != (MaintenancePhase::Accessing { access: access.id }) {
             return Err(Error::Access);
@@ -283,7 +286,12 @@ impl CellRef {
     }
 
     /// Move the original material after all sides are checked in this Turn.
-    fn accept_work(self, held: &mut TurnAccess<'_>, prepared: PreparedAccess) -> AcceptedAccess {
+    fn accept_work(
+        self,
+        held: &mut TurnAccess<'_>,
+        prepared: PreparedAccess,
+        registration: Option<Registration>,
+    ) -> AcceptedAccess {
         let state = self
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
@@ -293,7 +301,11 @@ impl CellRef {
         else {
             unreachable!("preflighted retained mapping");
         };
-        AcceptedAccess { prepared, storage }
+        AcceptedAccess {
+            prepared,
+            storage,
+            registration,
+        }
     }
 
     fn check_settlement(
@@ -332,6 +344,11 @@ impl CellRef {
     /// were preflighted in this same Turn. No effect still uses the mapping.
     unsafe fn finish_access(self, held: &mut TurnAccess<'_>, access: AcceptedAccess) {
         self.settle(held, access.prepared, Some(access.storage));
+        if let Some(original) = access.registration {
+            original
+                .unregister(held)
+                .expect("original maintenance physical registration");
+        }
     }
 
     fn settle(
@@ -396,19 +413,36 @@ pub(in crate::basis) fn accept_all<const N: usize>(
 ) -> Result<[AcceptedAccess; N], (Error, [PreparedAccess; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
-        for (cell, access) in cells.into_iter().zip(&accesses) {
+        let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
+        for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
             cell.check_acceptance(held, access.check())?;
+            if let PreparationSource::Holding(source) = access.spec.authority {
+                uses[index] = Some(source.prepare_use(
+                    held,
+                    access.id().consumer::<AcceptedAccess>().0,
+                )?);
+            }
         }
-        Ok(())
+        Ok(uses)
     })();
-    if let Err(error) = checked {
-        return Err((error, accesses));
-    }
-    // No callback, release of the Turn, or rejectable step separates the last
-    // check from these moves. Distinct sides cannot invalidate each other.
+    let uses = match checked {
+        Ok(uses) => uses,
+        Err(error) => return Err((error, accesses)),
+    };
+    // Each physical grant covers one distinct Cell. The checked positions
+    // cannot alias between sides; no rejectable step follows publication.
     let mut accesses = accesses.into_iter();
+    let mut uses = uses.into_iter();
     Ok(core::array::from_fn(|index| {
-        cells[index].accept_work(held, accesses.next().expect("checked original side"))
+        let registration = uses
+            .next()
+            .expect("checked original use position")
+            .map(|original| original.publish(held));
+        cells[index].accept_work(
+            held,
+            accesses.next().expect("checked original side"),
+            registration,
+        )
     }))
 }
 
@@ -450,6 +484,11 @@ pub(in crate::basis) unsafe fn finish_all<const N: usize>(
         check_distinct(&cells)?;
         for (cell, access) in cells.into_iter().zip(&accesses) {
             cell.check_finish(held, access.check())?;
+            if let Some(original) = access.registration
+                && !original.registered(held)?
+            {
+                return Err(Error::Scope);
+            }
         }
         Ok(())
     })();

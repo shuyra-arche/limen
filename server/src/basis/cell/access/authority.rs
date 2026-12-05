@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, CellRef,
-    Error, TurnMode, TurnWorkspace,
+    AccessId, AccessPreparation, AccessRequest, Admission, Audience, ByteRange, CellId,
+    CellOrigin, CellRef, Error, TurnAccess, TurnMode, TurnWorkspace,
 };
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
 
@@ -57,6 +57,27 @@ impl CellPermit {
     }
 }
 
+impl CellRef {
+    /// Issuance never opens the physical gate. Maintenance-only audiences
+    /// name the exact existing round and cannot become ordinary access.
+    pub(in crate::basis::cell) fn check_issuance(
+        self,
+        held: &mut TurnAccess<'_>,
+        request: AccessRequest,
+    ) -> Result<(), Error> {
+        match request.audience {
+            Some(Audience::Maintenance { round, .. }) => {
+                if !Rights::READ_WRITE.covers(request.rights) {
+                    return Err(Error::Scope);
+                }
+                self.maintenance_phase(held, round)?;
+                Ok(())
+            }
+            _ => self.check_open(held),
+        }
+    }
+}
+
 /// Derive from the actual installed physical holding, without obtaining the
 /// original publication manager again. The exact Cell, all authorization
 /// ancestors and the receiver join the final protected narrowing.
@@ -85,7 +106,7 @@ pub fn derive_access(
             return Err(Error::Scope);
         }
         let child = parent.narrow(range, request)?;
-        cell.check_open(held)?;
+        cell.check_issuance(held, request)?;
         Ok(receiver.derive(held, source, child)?)
     })?
 }

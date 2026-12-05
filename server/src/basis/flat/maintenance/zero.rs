@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, CellOrigin, CellRef, MaintenanceId, Rights},
+        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, PreparationSource, Rights},
         pend::HOLDING_TURNS,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -19,6 +19,11 @@ pub struct MaintenanceZero(pub(super) Operation<1>);
 impl MaintenanceZero {
     pub const fn new() -> Self {
         Self(Operation::new())
+    }
+
+    /// Select this exact zero receiver and maintenance round for WRITE.
+    pub fn access_request(&'static self, round: MaintenanceId) -> AccessRequest {
+        AccessRequest::for_maintenance(round, MaintenanceReceiver::Zero(self).id(), Rights::WRITE)
     }
 
     pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
@@ -78,17 +83,17 @@ impl Flat {
         &self,
         expected: HeldAt,
         control: MaintenanceControl,
-        authority: &CellOrigin,
+        authority: PreparationSource,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 3 + 2 * HOLDING_TURNS }, _>(
             expected,
             mode,
             |plan| {
                 control.plan(plan)?;
-                authority.plan_disposition(plan);
+                authority.plan(plan)?;
                 receiver.plan(plan);
                 Ok(())
             },
@@ -99,12 +104,12 @@ impl Flat {
         )
     }
 
-    /// Prepare one bounded zero operation under the real current direct
+    /// Prepare one bounded zero operation under the real current physical
     /// byte grant. It consumes the old stable boundary and reserves the
     /// original exception slot, without exposing any storage.
     pub fn prepare_zero(
         &self,
-        slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
+        slice: MaintenanceSlice<impl Into<MaintenanceControl>, impl Into<PreparationSource>>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
@@ -135,7 +140,7 @@ impl Flat {
         )
     }
 
-    /// Accept the exact prepared zero only while the original direct
+    /// Accept the exact prepared zero only while the original physical
     /// byte grant is still live. The receiver retains the actual mapping.
     pub fn accept_zero(
         &self,
@@ -216,11 +221,15 @@ impl Flat {
             if original.held != expected || original.round != id {
                 return Err(Error::Scope);
             }
-            self.with_holding_plan::<3, _>(
+            let registrations = receiver.0.registrations([access])?;
+            self.with_holding_plan::<4, _>(
                 expected,
                 mode,
                 |plan| {
                     receiver.plan(plan);
+                    if let Some(original) = registrations[0] {
+                        original.plan_branch(plan);
+                    }
                     Ok(())
                 },
                 |held, cell| {
@@ -230,6 +239,7 @@ impl Flat {
                         [access],
                         MaintenanceReceiver::Zero(receiver),
                         cancel,
+                        registrations,
                     )?)
                 },
             )
