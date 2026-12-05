@@ -46,3 +46,4 @@ mod buddy;
 
 mod pool;
 mod source;
+pub(crate) use source::{cell_allowance, one_cell_page};

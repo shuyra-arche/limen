@@ -1,13 +1,10 @@
 use core::num::{NonZeroU64, NonZeroUsize};
 
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize,
-};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    ATTRIBUTES, Allocator, Allowance, Box, Fast, InitialPend, InitialSpend, LookupObservation,
-    Mapped, MaybeUninit, PAGE, Request, Search, begin_return, flat_grant, flat_retirement,
-    flat_slot, pages, source,
+    Box, Fast, PAGE, begin_return, flat_grant, flat_retirement, flat_slot, one_cell_page,
+    source,
 };
 use crate::{
     basis::{
@@ -26,16 +23,10 @@ use crate::{
             HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
             MaintenanceResult, MaintenanceZero,
         },
-        pend::{
-            self, DirectSlot,
-            initial::{Handle, Revoker},
-        },
+        pend::{self, DirectSlot},
     },
     metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, AllocationId, MappedStorage, RamPurpose},
-        },
+        memory::allocator::treaty::AllocationId,
         processor::executor::local,
     },
 };
@@ -90,63 +81,6 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
     (flat, delete, grants)
 }
 
-fn one_page(
-    source: &'static Allocator,
-    allowance: &Allowance,
-) -> (MappedStorage<'static>, Handle, Revoker) {
-    let space = Box::leak(Box::new(InitialSpend::for_cells()));
-    let mut spending = None;
-    let mut closing = None;
-    let alignment = Alignment::new(PAGE).unwrap();
-    let length = ByteLength::new(PAGE);
-    unsafe {
-        space.publish_initial(
-            allowance,
-            length,
-            alignment,
-            InitialPend {
-                spending: &mut spending,
-                closing: &mut closing,
-            },
-            Fast,
-        )
-    }
-    .unwrap();
-    let spending = spending.unwrap();
-    let request = Request::new(
-        length,
-        alignment,
-        pages(6, 13),
-        Some(ATTRIBUTES),
-        RamPurpose::Cell,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 3];
-    let mut lookup = source.lookup(request, None, &mut observations).unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Pending => {}
-            Search::Candidate(candidate) => break candidate,
-            Search::NoRange => panic!("one actual Recoverable source page"),
-        }
-    };
-    let position = Box::leak(Box::new(AllocationConstruction::new()));
-    let id = spending.reserve(candidate, position, Fast).unwrap();
-    assert_eq!(spending.issue(position, Fast), Ok(id));
-    let mut allocation = None;
-    unsafe { position.take(&mut allocation) }.unwrap();
-    let allocation = allocation.unwrap();
-    let bytes = Box::leak(Box::new(Mapped(
-        [MaybeUninit::new(0x7b); 2 * PAGE as usize],
-    )));
-    let mapping =
-        unsafe { MappedRange::new(allocation.physical(), &mut bytes.0[..PAGE as usize]) }.unwrap();
-    let material = unsafe { MappedStorage::prepare(allocation, mapping) }
-        .ok()
-        .unwrap();
-    (material, spending, closing.unwrap())
-}
-
 #[test]
 fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
     withdraw_candidate_with_history::<false, false>();
@@ -165,7 +99,7 @@ fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
 fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
     std::thread::spawn(|| {
         local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
-        let (allocator, allowance) = source(&mut None, 8 * PAGE);
+        let (_, allowance) = source(&mut None, 8 * PAGE);
         let initial_budget = allowance.balance().unwrap();
         let (
             flat,
@@ -182,7 +116,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 history,
             ],
         ) = create_recoverable();
-        let (material, spending, close_spending) = one_page(allocator, &allowance);
+        let (material, spending, close_spending) = one_cell_page(&allowance);
         let allocation = material.id();
         let physical = material.physical();
         let slot = Box::leak(Box::new(
@@ -550,7 +484,7 @@ fn shared_candidate_withdrawal_uses_original_return_even_after_root_retires() {
 
 fn shared_candidate_withdrawal<const DELETE: bool>() {
     local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
-    let (allocator, allowance) = source(&mut None, 8 * PAGE);
+    let (_, allowance) = source(&mut None, 8 * PAGE);
     let before = allowance.balance().unwrap();
     let (flat, delete, [content, _, current, _, _, settlement, _, hold, _]) = create_recoverable();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -560,7 +494,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
         CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
     ));
     let request = Box::leak(Box::new(MaintenanceRequest::new()));
-    let (material, spending, close) = one_page(allocator, &allowance);
+    let (material, spending, close) = one_cell_page(&allowance);
     let allocation = material.id();
     let physical = material.physical();
     let page = PageOffset::new(0);
@@ -691,7 +625,7 @@ fn accepted_delete_preserves_the_original_resident_without_live_release() {
 
 fn restore_and_preserve<const DELETE: bool>() {
     local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
-    let (allocator, allowance) = source(&mut None, 8 * PAGE);
+    let (_, allowance) = source(&mut None, 8 * PAGE);
     let baseline = allowance.balance().unwrap();
     let (
         flat,
@@ -708,7 +642,7 @@ fn restore_and_preserve<const DELETE: bool>() {
             _,
         ],
     ) = create_recoverable();
-    let (material, spending, spending_close) = one_page(allocator, &allowance);
+    let (material, spending, spending_close) = one_cell_page(&allowance);
     let allocation = material.id();
     let physical = material.physical();
     let cell_slot = Box::leak(Box::new(

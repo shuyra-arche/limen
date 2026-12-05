@@ -247,6 +247,69 @@ fn source(initial: &mut Option<Allocation>, capacity: u64) -> (&'static Allocato
     (allowance.source(), allowance)
 }
 
+/// Real allocator material for tests that need an ordinary Cell, without
+/// importing the allocator's other test fixtures into Basis.
+pub(crate) fn cell_allowance() -> Allowance {
+    source(&mut None, 8 * PAGE).1
+}
+
+pub(crate) fn one_cell_page(
+    allowance: &Allowance,
+) -> (crate::metal::memory::allocator::treaty::MappedStorage<'static>, Handle, Revoker) {
+    use crate::metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
+    let space = Box::leak(Box::new(InitialSpend::for_cells()));
+    let mut spending = None;
+    let mut closing = None;
+    let alignment = Alignment::new(PAGE).unwrap();
+    let length = ByteLength::new(PAGE);
+    unsafe {
+        space.publish_initial(
+            allowance,
+            length,
+            alignment,
+            InitialPend {
+                spending: &mut spending,
+                closing: &mut closing,
+            },
+            Fast,
+        )
+    }
+    .unwrap();
+    let spending = spending.unwrap();
+    let request = Request::new(
+        length,
+        alignment,
+        pages(6, 13),
+        Some(ATTRIBUTES),
+        RamPurpose::Cell,
+    )
+    .unwrap();
+    let mut observations = [LookupObservation::EMPTY; 3];
+    let mut lookup = allowance.source().lookup(request, None, &mut observations).unwrap();
+    let candidate = loop {
+        match lookup.step().unwrap() {
+            Search::Pending => {}
+            Search::Candidate(candidate) => break candidate,
+            Search::NoRange => panic!("one actual ordinary source page"),
+        }
+    };
+    let position = Box::leak(Box::new(AllocationConstruction::new()));
+    let id = spending.reserve(candidate, position, Fast).unwrap();
+    assert_eq!(spending.issue(position, Fast), Ok(id));
+    let mut allocation = None;
+    unsafe { position.take(&mut allocation) }.unwrap();
+    let allocation = allocation.unwrap();
+    let bytes = Box::leak(Box::new(Mapped(
+        [MaybeUninit::new(0x7b); 2 * PAGE as usize],
+    )));
+    let mapping =
+        unsafe { MappedRange::new(allocation.physical(), &mut bytes.0[..PAGE as usize]) }.unwrap();
+    let material = unsafe { MappedStorage::prepare(allocation, mapping) }
+        .ok()
+        .unwrap();
+    (material, spending, closing.unwrap())
+}
+
 fn begin_return(material: Retired) -> ReturnReceipt {
     let mut receiver = None;
     // The fixture retains the original receipt through settlement.
