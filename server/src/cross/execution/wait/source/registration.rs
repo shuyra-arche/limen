@@ -4,7 +4,10 @@ use crate::{
     basis::{
         copy::QueueId,
         nest::projection::ProjectionAdmission,
-        pend::{self, PreparedUse, Registration, ShutBranch, ShutObservation, UseTarget},
+        pend::{
+            self, PreparedShutObservation, PreparedUse, Registration, ShutObservation,
+            ShutObservationLocator, UseTarget,
+        },
         sign::{Member, RegistrationId, WaitOutcome},
         unit::{Observation, UnitId},
     },
@@ -37,16 +40,16 @@ pub(in crate::cross::execution::wait) enum Prepared {
         unit: UnitId,
         slot: Slot,
     },
-    Pend(ShutBranch),
+    Pend(PreparedShutObservation),
     Nest(NestCondition),
     Flat(FlatReceipt),
     Cell(crate::basis::cell::MaintenanceObservation),
 }
 
-/// An accepted source registration. Each variant carries only the identity
-/// required by that source's own settlement; no private reservation remains.
+/// The same source route carries an actual accepted observation in the
+/// roster, or its non-retaining locator during discovery.
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::wait) enum Link {
+pub(in crate::cross::execution::wait) enum Route<Pend> {
     Tick {
         tick: &'static dyn TickSource,
         local: RegistrationId,
@@ -63,10 +66,7 @@ pub(in crate::cross::execution::wait) enum Link {
         unit: UnitId,
         slot: Slot,
     },
-    Pend {
-        branch: ShutBranch,
-        observation: ShutObservation,
-    },
+    Pend(Pend),
     Nest {
         source: NestCondition,
         grant: Registration,
@@ -74,6 +74,12 @@ pub(in crate::cross::execution::wait) enum Link {
     Flat(FlatReceipt),
     Cell(crate::basis::cell::MaintenanceObservation),
 }
+
+/// The original route owns any actual source retention.
+pub(in crate::cross::execution::wait) type Link = Route<ShutObservation>;
+
+/// A discovery copy cannot retire the original route.
+pub(in crate::cross::execution::wait) type LinkLocator = Route<ShutObservationLocator>;
 
 impl Source {
     pub(in crate::cross::execution::wait) fn reserve(
@@ -112,14 +118,11 @@ impl Source {
                     .expect("Unit")
                     .prepare_observation(unit)?,
             },
-            Self::Pend(branch) => {
-                match branch.check_registration(held) {
-                    Ok(()) => {}
-                    Err(pend::Error::References) => return Err(Error::Capacity),
-                    Err(error) => return Err(error.into()),
-                }
-                Prepared::Pend(branch)
-            }
+            Self::Pend(branch) => match branch.prepare_registration(held) {
+                Ok(prepared) => Prepared::Pend(prepared),
+                Err(pend::Error::References) => return Err(Error::Capacity),
+                Err(error) => return Err(error.into()),
+            },
             Self::Nest(source) => {
                 source.retain(held)?;
                 Prepared::Nest(source)
@@ -185,10 +188,9 @@ impl Prepared {
                     );
                 Link::Unit { units, unit, slot }
             }
-            Self::Pend(branch) => Link::Pend {
-                branch,
-                observation: branch.register(held, grant.expect("original Shut observation use")),
-            },
+            Self::Pend(prepared) => {
+                Link::Pend(prepared.publish(grant.expect("original Shut observation use")))
+            }
             Self::Nest(source) => Link::Nest {
                 source,
                 grant: grant.expect("original Context INSPECT use"),
@@ -223,7 +225,43 @@ impl Prepared {
     }
 }
 
-impl Link {
+impl Route<ShutObservation> {
+    pub(in crate::cross::execution::wait) fn locator(&self) -> LinkLocator {
+        match self {
+            Self::Tick { tick, local } => Route::Tick {
+                tick: *tick,
+                local: *local,
+            },
+            Self::Copy {
+                queue,
+                id,
+                waits,
+                interest,
+                local,
+            } => Route::Copy {
+                queue: *queue,
+                id: *id,
+                waits: *waits,
+                interest: *interest,
+                local: *local,
+            },
+            Self::Unit { units, unit, slot } => Route::Unit {
+                units,
+                unit: *unit,
+                slot: *slot,
+            },
+            Self::Pend(observation) => Route::Pend(observation.locator()),
+            Self::Nest { source, grant } => Route::Nest {
+                source: *source,
+                grant: *grant,
+            },
+            Self::Flat(receipt) => Route::Flat(*receipt),
+            Self::Cell(observation) => Route::Cell(*observation),
+        }
+    }
+}
+
+impl Route<ShutObservationLocator> {
     pub(in crate::cross::execution::wait) fn service(&self) -> Result<(), Error> {
         if let Self::Tick { tick, .. } = self {
             tick.service()?;
@@ -247,7 +285,7 @@ impl Link {
                 interest,
             },
             Self::Unit { units, unit, .. } => Source::Unit { units, unit },
-            Self::Pend { branch, .. } => Source::Pend(branch),
+            Self::Pend(observation) => Source::Pend(observation.branch()),
             Self::Nest { source, .. } => Source::Nest(source),
             Self::Flat(receipt) => Source::Flat(receipt),
             Self::Cell(observation) => Source::Cell(observation),
@@ -273,7 +311,7 @@ impl Link {
             (Self::Tick { local: a, .. }, Self::Tick { local: b, .. })
             | (Self::Copy { local: a, .. }, Self::Copy { local: b, .. }) => a == b,
             (Self::Unit { slot: a, .. }, Self::Unit { slot: b, .. }) => a == b,
-            (Self::Pend { observation: a, .. }, Self::Pend { observation: b, .. }) => a == b,
+            (Self::Pend(a), Self::Pend(b)) => a == b,
             (Self::Nest { grant: a, .. }, Self::Nest { grant: b, .. }) => a == b,
             (Self::Flat(_), Self::Flat(_)) | (Self::Cell(_), Self::Cell(_)) => true,
             _ => false,
@@ -317,7 +355,7 @@ impl Link {
                     .acquire(|pool| pool.unit_observation(unit, slot, member))??
                     .grant,
             ),
-            Self::Pend { observation, .. } => Some(observation.grant()),
+            Self::Pend(observation) => Some(observation.grant()),
             Self::Nest { grant, .. } => Some(grant),
             Self::Flat(_) | Self::Cell(_) => None,
         })
@@ -338,11 +376,8 @@ impl Link {
                     .unit_observation(unit, slot, member)?
                     .grant,
             ),
-            Self::Pend {
-                branch,
-                observation,
-            } => {
-                observation.check(held, branch)?;
+            Self::Pend(observation) => {
+                observation.check(held)?;
                 Some(observation.grant())
             }
             Self::Nest { grant, .. } => Some(grant),
@@ -353,15 +388,17 @@ impl Link {
         }
         Ok(())
     }
+}
 
+impl Route<ShutObservation> {
     pub(in crate::cross::execution::wait) fn retire(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
         grant: Option<Registration>,
     ) {
-        if let Self::Pend { observation, .. } = self {
-            observation.retire(held).expect("original Shut observation");
+        if let Self::Pend(observation) = self {
+            observation.retire(held);
             return;
         }
         if let Some(grant) = grant {
@@ -392,7 +429,7 @@ impl Link {
             Self::Nest { source, .. } => source.release(held),
             Self::Flat(receipt) => receipt.release(held),
             Self::Cell(_) => {}
-            Self::Pend { .. } => unreachable!("settled Pend observation"),
+            Self::Pend(_) => unreachable!("settled Pend observation"),
         }
     }
 }

@@ -18,7 +18,9 @@ pub(crate) use branch::UseTarget;
 pub(super) use branch::derive;
 pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
 pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
-pub(crate) use branch::{ShutBranch, ShutObservation};
+pub(crate) use branch::{
+    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
+};
 pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
 pub(crate) use holding::PreparedPosition;

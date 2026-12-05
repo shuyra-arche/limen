@@ -34,7 +34,7 @@ pub use service::{
     WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
     withdraw_wait,
 };
-use source::{Link, Pending, Prepared};
+use source::{Link, LinkLocator, Pending, Prepared};
 pub use source::{QueueRegistrations, QueueSource, TickSource, WaitSource};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
@@ -159,7 +159,7 @@ impl<const C: usize, const M: usize> WaitSet<C, M> {
                 scope: None,
                 routes: [const {
                     Roster {
-                        links: [None; M],
+                        links: [const { None }; M],
                         len: 0,
                         cursor: 0,
                     }

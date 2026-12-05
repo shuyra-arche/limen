@@ -1,6 +1,7 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
 use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, Registration};
+use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{DirectSlot, HOLDING_TURNS, HoldingAccess},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -85,53 +86,76 @@ impl ShutBranch {
         Ok(self.0.get(held)?.check_open() == Err(Error::Revoked))
     }
 
-    pub(crate) fn check_registration(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.0.check_retain(held)
-    }
-
-    /// The caller checked this retention in the same joint Arm Turn and
-    /// published the independent grant's exact Tock use.
-    pub(crate) fn register(
+    /// Retain the exact observed branch before Arm can publish its use.
+    /// The preparation owns the reference, including on rollback.
+    pub(crate) fn prepare_registration(
         self,
         held: &mut TurnAccess<'_>,
-        grant: Registration,
-    ) -> ShutObservation {
-        self.check_registration(held)
-            .expect("preflighted branch retention");
-        self.0.retain();
+    ) -> Result<PreparedShutObservation, Error> {
+        Ok(PreparedShutObservation(PendRef::retain(self.0, held)?))
+    }
+}
+
+/// A private retention, not yet an accepted observation.
+pub(crate) struct PreparedShutObservation(PendRef);
+
+impl PreparedShutObservation {
+    /// The independent grant's exact use has been published in this Turn.
+    pub(crate) fn publish(self, grant: Registration) -> ShutObservation {
         ShutObservation {
-            branch: self,
+            reference: self.0,
             grant,
         }
     }
 }
 
-/// One accepted use on the observer's authorization branch and one
-/// retention of the observed generation. The target's sweep can finish
-/// independently while its storage remains retained by this observation.
-#[derive(Clone, Copy, Eq, PartialEq)]
+/// One accepted use and its actual retention of the observed generation.
+/// Only the original registration can return this contribution.
 pub(crate) struct ShutObservation {
+    reference: PendRef,
+    grant: Registration,
+}
+
+/// Discovery and exact comparison of an accepted observation, without an
+/// additional retention or the right to settle it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct ShutObservationLocator {
     branch: ShutBranch,
     grant: Registration,
 }
 
 impl ShutObservation {
+    pub(crate) fn locator(&self) -> ShutObservationLocator {
+        ShutObservationLocator {
+            branch: ShutBranch(self.reference.locator()),
+            grant: self.grant,
+        }
+    }
+
+    /// The original route and grant were revalidated in the same Turn.
+    pub(crate) fn retire(self, held: &mut TurnAccess<'_>) {
+        self.locator()
+            .check(held)
+            .expect("original Shut observation");
+        self.grant.unregister(held).expect("original observation use");
+        // The retained target is released only after its exact use settles.
+    }
+}
+
+impl ShutObservationLocator {
+    pub(crate) fn branch(self) -> ShutBranch {
+        self.branch
+    }
+
     pub(crate) fn grant(self) -> Registration {
         self.grant
     }
 
-    pub(crate) fn check(self, held: &mut TurnAccess<'_>, branch: ShutBranch) -> Result<(), Error> {
-        if branch != self.branch || !self.grant.registered(held)? {
+    pub(crate) fn check(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if !self.grant.registered(held)? {
             return Err(Error::Receiver);
         }
         self.branch.0.get(held)?;
-        Ok(())
-    }
-
-    pub(crate) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.branch.0.get(held)?;
-        self.grant.unregister(held)?;
-        self.branch.0.release();
         Ok(())
     }
 }

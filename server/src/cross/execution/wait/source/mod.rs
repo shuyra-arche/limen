@@ -11,7 +11,7 @@ pub(super) use admission::Pending;
 pub use copy::{QueueRegistrations, QueueSource};
 use flat::FlatReceipt;
 use nest::NestCondition;
-pub(super) use registration::{Link, Prepared};
+pub(super) use registration::{Link, LinkLocator, Prepared};
 pub use tick::TickSource;
 
 use crate::{

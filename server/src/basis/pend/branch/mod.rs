@@ -15,7 +15,9 @@ pub(crate) use revocation::Registration;
 pub(crate) use revocation::UseTarget;
 mod observation;
 pub use observation::ShutPermit;
-pub(crate) use observation::{ShutBranch, ShutObservation};
+pub(crate) use observation::{
+    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
+};
 pub use revocation::SweepProgress;
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]

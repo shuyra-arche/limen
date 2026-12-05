@@ -22,7 +22,7 @@ use super::super::{
     DeadlineError, DeadlineProgress, Stop, check_dispatchers, control::authorize, stop::prior_stop,
 };
 use super::{
-    Error, Link, UnitPool, WaitSet,
+    Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
     park::deliver_result,
 };
@@ -177,7 +177,12 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                 .tocks
                 .includes(member, original)
                 .expect("original Tock")
-                .then(|| roster.links[index].expect("original source route"));
+                .then(|| {
+                    roster.links[index]
+                        .as_ref()
+                        .expect("original source route")
+                        .locator()
+                });
             let decided = state
                 .tocks
                 .decision(wait, original)
@@ -216,7 +221,7 @@ fn service_source<const C: usize, const M: usize>(
     set: &WaitSet<C, M>,
     member: Member,
     original: Occupancy,
-    link: Link,
+    link: LinkLocator,
     decided: bool,
     retire: bool,
 ) -> Result<bool, Error> {
@@ -255,11 +260,18 @@ fn service_source<const C: usize, const M: usize>(
         }
     }
     plan.acquire(TurnMode::Slow, |held| {
-        let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
-        if tocks.includes(member, original) != Ok(true) {
+        let state = held.access(&set.state).expect("Tock owner");
+        if state.tocks.includes(member, original) != Ok(true) {
             return Ok(false);
         }
-        let decided = tocks.decision(member.wait, original)?.is_some();
+        let route = &state.routes[member.wait.slot()].links[usize::from(member.index)];
+        if !route
+            .as_ref()
+            .is_some_and(|route| route.locator().same(&link))
+        {
+            return Err(Error::Gone);
+        }
+        let decided = state.tocks.decision(member.wait, original)?.is_some();
         link.check(held, member, grant)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
@@ -279,11 +291,15 @@ fn service_source<const C: usize, const M: usize>(
         if !retire {
             return Ok(true);
         }
-        link.retire(held, member, grant);
         let state = held.access(&set.state).expect("Tock owner");
-        state.tocks.release_member(member, original);
-        let route = &mut state.routes[member.wait.slot()].links[usize::from(member.index)];
-        assert!(route.take().is_some_and(|route| route.same(&link)));
+        let route = state.routes[member.wait.slot()].links[usize::from(member.index)]
+            .take()
+            .expect("validated original source route");
+        route.retire(held, member, grant);
+        held.access(&set.state)
+            .expect("Tock owner")
+            .tocks
+            .release_member(member, original);
         Ok(true)
     })?
 }
