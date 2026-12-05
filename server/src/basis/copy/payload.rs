@@ -359,7 +359,9 @@ impl PayloadRef {
             .access(&self.slot.state)
             .expect("original Payload slot")
         {
-            State::Queued(found, snapshot) if *found == self => (snapshot.logical, snapshot.physical),
+            State::Queued(found, snapshot) if *found == self => {
+                (snapshot.logical, snapshot.physical)
+            }
             _ => return Err(Error::Gone),
         };
         self.slot.select.resident_root_generation(held)?;
