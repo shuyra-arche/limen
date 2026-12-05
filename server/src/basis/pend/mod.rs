@@ -8,6 +8,7 @@ mod location;
 mod record;
 mod reference;
 mod root;
+mod supply;
 pub(super) use location::PendLocator;
 pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
@@ -33,6 +34,7 @@ pub use record::{DirectSlot, Pend, RecordSlot};
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
+pub use supply::{ChildCursor, ChildDiscovery, ChildRecord, DerivationSupply, RetirementProgress};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 

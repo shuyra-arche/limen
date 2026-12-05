@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
         nest::{self, NestReserve, SpanId},
-        pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
+        pend::{self, BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -136,12 +136,12 @@ impl ReserveDelivery {
     }
 }
 
-/// Jointly publish a narrowed child in separately supplied record storage
-/// and install its first holding in the exact internal receiving slot.
+/// Jointly publish a narrowed child from the actual record supply and
+/// install its first holding in the exact internal receiving slot.
 pub fn derive_reserve_to_cage(
     issuer: &ReserveIssuer<'_, '_, '_>,
     source: HoldingAccess<NestReserve>,
-    storage: &'static RecordSlot<NestReserve>,
+    storage: DerivationSupply<NestReserve>,
     owner: &CageOwner,
     receive: LocalReceive,
     window: NestRange,
@@ -154,7 +154,7 @@ pub fn derive_reserve_to_cage(
     issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
-    storage.plan_publication(&mut plan);
+    storage.plan(&mut plan);
     plan.acquire(mode, |held| {
         let narrowed = issuer.check_reserve_derivation(held, source, window)?;
         Ok(delivery.derive(held, source, storage, narrowed)?)

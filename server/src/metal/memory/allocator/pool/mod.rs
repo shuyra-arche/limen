@@ -12,7 +12,7 @@ use group::{Chain, Group, Links};
 use group::GroupRecord;
 pub use group::{Geometry, Retirement, Supply};
 pub use growth::Growth;
-pub(crate) use slot::StablePhase;
+pub(crate) use slot::{ManagedCursor, ManagedDiscovery, StablePhase};
 use slot::{Claim, Completion, Publication, SlotPosition, State};
 pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,

@@ -250,6 +250,11 @@ impl PendLocator {
         }
     }
 
+    pub(super) fn belongs_to(self, scope: &PoolScope) -> bool {
+        self.pooled_location()
+            .is_some_and(|location| ptr::eq(location.scope, scope))
+    }
+
     pub(super) fn id(self) -> PendId {
         let scope = if let Some(location) = self.pooled_location() {
             location.scope.records.identity_scope()

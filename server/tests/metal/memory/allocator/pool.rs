@@ -1181,7 +1181,10 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
 
 #[test]
 fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
-    use crate::metal::memory::allocator::treaty::{Error as SourceError, pool::StablePhase};
+    use crate::metal::memory::allocator::treaty::{
+        Error as SourceError,
+        pool::{ManagedCursor, ManagedDiscovery, StablePhase},
+    };
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
@@ -1202,6 +1205,31 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         })
         .unwrap();
     let key = locator.key();
+    let mut cursor = ManagedCursor::default();
+    assert!(matches!(
+        pool.discover_managed(&mut cursor, 0, |_, _| true),
+        Ok(ManagedDiscovery::More)
+    ));
+    assert!(matches!(
+        pool.discover_managed(&mut cursor, 1, |_, _| true),
+        Ok(ManagedDiscovery::Found(found)) if found == key
+    ));
+    assert!(matches!(
+        pool.discover_managed(&mut cursor, 1, |_, _| true),
+        Ok(ManagedDiscovery::More)
+    ));
+    let mut ended = false;
+    for _ in 0..=free {
+        match pool.discover_managed(&mut cursor, 1, |_, _| true).unwrap() {
+            ManagedDiscovery::More => {}
+            ManagedDiscovery::End => {
+                ended = true;
+                break;
+            }
+            ManagedDiscovery::Found(_) => panic!("the pass must not repeat its candidate"),
+        }
+    }
+    assert!(ended);
     assert_eq!(pool.capacity().unwrap().free, free - 1);
     assert_eq!(
         pool.inspect_managed(key, |_, phase| phase),
@@ -1262,15 +1290,14 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         Ok(StablePhase::Detached)
     );
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
+    assert!(matches!(
+        pool.discover_managed(&mut cursor, 64, |_, phase| phase == StablePhase::Detached),
+        Ok(ManagedDiscovery::Found(found)) if found == key
+    ));
     assert_eq!(pool.shut(group), Err(Error::Busy));
     assert_eq!(pool.capacity().unwrap().free, free - 1);
 
-    let mut plan = work.plan();
-    pool.plan(&mut plan).unwrap();
-    let original = plan
-        .acquire(Fast, |held| pool.take_managed_held(held, key))
-        .unwrap()
-        .unwrap();
+    let original = pool.take_managed(key).unwrap();
     assert_eq!(original.acquire(|value| *value), Ok(11));
     assert_eq!(pool.capacity().unwrap().free, free);
     assert_eq!(
@@ -2127,8 +2154,24 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         Err(pend::Error::References)
     );
     second.release().unwrap();
-    child.reclaim(second.pend_id(), Fast).unwrap();
+    let mut cursor = pend::ChildCursor::default();
+    let pend::ChildDiscovery::Found(discovered) = supply.discover_child(&mut cursor, 64).unwrap()
+    else {
+        panic!("the pool retains the original child");
+    };
+    assert_eq!(discovered.pend_id(), second.pend_id());
+    assert_eq!(
+        supply.advance_child_reclamation(&mut pend::ChildCursor::default(), 64, Fast),
+        Ok(pend::RetirementProgress::Reclaimed(second.pend_id()))
+    );
+    assert_eq!(discovered.reclaim(Fast), Err(pend::Error::Receiver));
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
+    assert_eq!(records_pool.capacity().unwrap().free, 1);
+    // The old supplying position acknowledges the exact retired issue
+    // without returning another slot or touching a new publication.
+    child.reclaim(second.pend_id(), Fast).unwrap();
+    assert_eq!(child.reclaim(second.pend_id(), Fast), Err(pend::Error::Receiver));
+    assert_eq!(records_pool.capacity().unwrap().free, 1);
     root.reclaim(first.pend_id(), Fast).unwrap();
     for reservation in reserved {
         reservation.cancel().ok().unwrap();

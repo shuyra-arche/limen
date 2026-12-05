@@ -33,6 +33,32 @@ pub(crate) enum StablePhase {
     Detached,
 }
 
+/// Position of a bounded discovery pass over actual mapped groups. It
+/// does not retain a group, publication, or obligation.
+#[derive(Default)]
+pub(crate) struct ManagedCursor {
+    group: usize,
+    slot: usize,
+}
+
+pub(crate) enum ManagedDiscovery<'pool> {
+    Found(StableKey<'pool>),
+    More,
+    End,
+}
+
+const MANAGED_SCAN_LIMIT: usize = 64;
+
+fn managed_phase(account: usize) -> Option<StablePhase> {
+    if account & POOL_OWNED == 0 {
+        None
+    } else if account & LOOKUP_CLOSED == 0 {
+        Some(StablePhase::Published)
+    } else {
+        Some(StablePhase::Detached)
+    }
+}
+
 /// Opt-in stable storage. Only pools for stable values pay for the count.
 #[derive(Debug)]
 pub struct Stable<T> {
@@ -484,21 +510,69 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             .attempt(|directory| {
                 let slot = self.published_slot(directory, key)?;
                 let stable = unsafe { &*slot.as_ref().value.get().cast::<Stable<T>>() };
-                let account = stable.references.load(Ordering::Acquire);
-                if account & POOL_OWNED == 0 {
-                    return Err(Error::Receiver);
-                }
-                let phase = if account & LOOKUP_CLOSED == 0 {
-                    StablePhase::Published
-                } else {
-                    StablePhase::Detached
-                };
+                let phase = managed_phase(stable.references.load(Ordering::Acquire))
+                    .ok_or(Error::Receiver)?;
                 Ok(inspect(&stable.value, phase))
             })
             .map_err(|error| match error {
                 TurnAcquireError::Busy => Error::Busy,
                 other => other.into(),
             })?
+    }
+
+    /// Discover at most one matching pool-owned publication. Only the
+    /// actual directory is traversed; neither free nor externally owned
+    /// slots contribute candidates. The predicate may inspect immutable
+    /// domain identity, not acquire other Turns. Each group advance and
+    /// examined slot consumes one unit of the bounded budget.
+    pub(crate) fn discover_managed<'pool>(
+        &'pool self,
+        cursor: &mut ManagedCursor,
+        budget: usize,
+        mut select: impl FnMut(&T, StablePhase) -> bool,
+    ) -> Result<ManagedDiscovery<'pool>, Error> {
+        self.state
+            .attempt(|directory| {
+                for _ in 0..budget.min(MANAGED_SCAN_LIMIT) {
+                    if cursor.group >= directory.extent {
+                        *cursor = ManagedCursor::default();
+                        return ManagedDiscovery::End;
+                    }
+                    let group = cursor.group;
+                    if let Some(GroupRecord::Open(record)) = &directory.groups[group].record
+                        && cursor.slot < record.geometry.slots
+                    {
+                        let index = cursor.slot;
+                        cursor.slot += 1;
+                        // The original directory keeps the group mapped.
+                        let slot = unsafe { record.slot(index).as_ref() };
+                        if let State::Published(publication) = slot.state.get() {
+                            // Reclaim and reuse both require this directory Turn.
+                            let stable = unsafe { &*slot.value.get().cast::<Stable<T>>() };
+                            if let Some(phase) =
+                                managed_phase(stable.references.load(Ordering::Acquire))
+                                && select(&stable.value, phase)
+                            {
+                                return ManagedDiscovery::Found(
+                                    StableLocator {
+                                        pool: self,
+                                        position: PublishedSlot::new(group, index, publication),
+                                    }
+                                    .key(),
+                                );
+                            }
+                        }
+                    } else {
+                        cursor.group += 1;
+                        cursor.slot = 0;
+                    }
+                }
+                ManagedDiscovery::More
+            })
+            .map_err(|error| match error {
+                TurnAcquireError::Busy => Error::Busy,
+                other => other.into(),
+            })
     }
 
     /// After the domain has preflighted its exact retirement under this
@@ -551,6 +625,25 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         key: StableKey<'_>,
     ) -> Result<T, Error> {
         let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
+        self.take_managed_from(directory, key)
+    }
+
+    /// The same exact typed return without an external receiving position.
+    /// Directory contention leaves the detached publication recoverable.
+    pub(crate) fn take_managed(&self, key: StableKey<'_>) -> Result<T, Error> {
+        self.state
+            .attempt(|directory| self.take_managed_from(directory, key))
+            .map_err(|error| match error {
+                TurnAcquireError::Busy => Error::Busy,
+                other => other.into(),
+            })?
+    }
+
+    fn take_managed_from(
+        &self,
+        directory: &mut Directory<'storage, Stable<T>>,
+        key: StableKey<'_>,
+    ) -> Result<T, Error> {
         let slot = self.published_slot(directory, key)?;
         let stable = unsafe { slot.as_ref().value.get().cast::<Stable<T>>() };
         let account = unsafe { (*stable).references.load(Ordering::Acquire) };

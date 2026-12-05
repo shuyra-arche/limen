@@ -19,7 +19,10 @@ pub use revocation::SweepProgress;
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
 
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::metal::{
+    memory::allocator::treaty::pool::Pool,
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+};
 
 use super::{
     Error,
@@ -402,6 +405,24 @@ pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'st
     receiver: PreparedPosition,
     narrowed: Permit,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+    derive_with(
+        source,
+        held,
+        receiver,
+        narrowed,
+        storage.edge_pool(),
+        |held, permit, ancestry| storage.publish_record(held, permit, ancestry),
+    )
+}
+
+pub(super) fn derive_with<Permit: Copy + Send + Sync>(
+    source: HoldingAccess<Permit>,
+    held: &mut TurnAccess<'_>,
+    receiver: PreparedPosition,
+    narrowed: Permit,
+    edges: Option<&'static Pool<'static, EdgeMaterial>>,
+    publish: impl FnOnce(&mut TurnAccess<'_>, Permit, Ancestry) -> Result<PendRef, Error>,
+) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
     let (_, depth) = source.resolve_distribution_with_depth(held)?;
     let parent = source.0.pend;
     if depth == MAX_DEPTH {
@@ -409,7 +430,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'st
     }
     let pool = parent.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
-    let same_supply = match (pool, storage.edge_pool()) {
+    let same_supply = match (pool, edges) {
         (None, None) => true,
         (Some(parent), Some(child)) => core::ptr::eq(parent, child),
         _ => false,
@@ -423,7 +444,7 @@ pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'st
         reference: PendRef::retain(parent, held)?,
         ordinal: index.ordinal,
     };
-    let reference = storage.publish_record(held, narrowed, Ancestry::Derived(parent_edge))?;
+    let reference = publish(held, narrowed, Ancestry::Derived(parent_edge))?;
     let child = reference.locator();
     // The child record is published only after checking the actual edge
     // supply. Its typed record pool cannot consume an EdgeMaterial slot.
