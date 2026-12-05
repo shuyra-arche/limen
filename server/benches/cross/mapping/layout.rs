@@ -8,7 +8,7 @@ use core::{
     mem::{align_of, size_of},
 };
 use limen_server::{
-    basis::{cage, cell, flat, nest, pend},
+    basis::{cage, cell, copy, flat, nest, pend, sign, unit},
     cross::mapping::{external, fixed, internal},
     metal::{
         memory::{allocator::treaty as allocator, mmu},
@@ -25,6 +25,44 @@ fn row<T>(output: &mut impl Write, name: &str) {
         align_of::<T>()
     )
     .unwrap();
+}
+
+fn authority<A: 'static>(output: &mut impl Write, name: &str) {
+    use allocator::pool::{Geometry, Stable};
+
+    fn record<T>(output: &mut impl Write, authority: &str, kind: &str) {
+        writeln!(
+            output,
+            "pend-layout,{authority},{kind},{},{}",
+            size_of::<T>(),
+            align_of::<T>()
+        )
+        .unwrap();
+    }
+    record::<A>(output, name, "Authority");
+    record::<pend::Pend<A>>(output, name, "Pend");
+    record::<Stable<pend::Pend<A>>>(output, name, "StablePend");
+    record::<pend::RecordSlot<A>>(output, name, "RecordSlot");
+    record::<pend::DirectSlot<A>>(output, name, "DirectSlot");
+    // Report the actual slot geometry, including metadata and alignment, for
+    // the same 4 KiB material. An unsupported value must stay distinguishable
+    // from an accepted layout; this does not allocate or install a Pool.
+    for (kind, geometry) in [
+        ("Pend", Geometry::of::<pend::Pend<A>>(4096)),
+        ("StablePend", Geometry::of::<Stable<pend::Pend<A>>>(4096)),
+    ] {
+        match geometry {
+            Ok(geometry) => writeln!(
+                output,
+                "pend-pool,{name},{kind},{},{},{},{}",
+                geometry.slots, geometry.stride, geometry.alignment, geometry.tail
+            )
+            .unwrap(),
+            Err(error) => {
+                writeln!(output, "pend-pool,{name},{kind},unsupported,{error:?}").unwrap();
+            }
+        }
+    }
 }
 
 pub fn report() {
@@ -141,6 +179,15 @@ pub fn report() {
         "FlatReturn" => flat::FlatReturn,
         "FlatDelete" => flat::FlatDelete,
         "DirectSlot<FlatPermit>" => pend::DirectSlot<flat::FlatPermit>,
+        "PendId" => pend::PendId,
+        "HoldingLocator<CellPermit>" => pend::HoldingLocator<cell::CellPermit>,
+        "StorageBorrow" => pend::StorageBorrow,
+        "BranchRevoker" => pend::BranchRevoker,
+        "Sweep" => pend::Sweep,
+        "RootIndex<1>" => pend::RootIndex<1>,
+        "RootIndex<4>" => pend::RootIndex<4>,
+        "PoolReference<Pend<CellPermit>>" => allocator::pool::Reference<'static, pend::Pend<cell::CellPermit>>,
+        "ProjectedReference<()>" => allocator::pool::ProjectedReference<'static, ()>,
         "TurnWorkspace<3>" => TurnWorkspace<'static, 3>,
         "TurnWorkspace<14>" => TurnWorkspace<'static, 14>,
         "TurnWorkspace<39>" => TurnWorkspace<'static, 39>,
@@ -155,4 +202,21 @@ pub fn report() {
         "Stack<32KiB>" => Stack<{ 32 * 1024 }>,
         "Stack<192KiB>" => Stack<{ 192 * 1024 }>,
     }
+    writeln!(output, "pend-layout,authority,type,bytes,alignment").unwrap();
+    writeln!(
+        output,
+        "pend-pool,authority,type,slots_per_4KiB,stride,alignment,tail"
+    )
+    .unwrap();
+    authority::<()>(&mut output, "Unitless");
+    authority::<cage::CageBind>(&mut output, "CageBind");
+    authority::<cell::CellPermit>(&mut output, "CellPermit");
+    authority::<flat::FlatPermit>(&mut output, "FlatPermit");
+    authority::<nest::NestManagement>(&mut output, "NestManagement");
+    authority::<nest::NestReserve>(&mut output, "NestReserve");
+    authority::<nest::ContextPermit>(&mut output, "ContextPermit");
+    authority::<unit::UnitPermit>(&mut output, "UnitPermit");
+    authority::<copy::Permit>(&mut output, "CopyPermit");
+    authority::<sign::SignPermit>(&mut output, "SignPermit");
+    authority::<pend::ShutPermit>(&mut output, "ShutPermit");
 }
