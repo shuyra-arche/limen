@@ -74,7 +74,8 @@ pub(crate) fn close_shared(
             Fast,
         )
         .unwrap();
-    flat.release(held, returning, release, ticket, Fast).unwrap();
+    flat.release(held, returning, release, ticket, Fast)
+        .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Released { held, cell });
     ticket.acknowledge(receipt).unwrap();

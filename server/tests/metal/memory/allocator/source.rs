@@ -108,6 +108,36 @@ fn place_cell(
     result
 }
 
+// Use the actual published object's disposition rather than a parallel Cell source.
+fn place_shared_cell(
+    flat: &Flat,
+    at: limen_treaty::model::PageOffset,
+    object: &crate::basis::cage::Published<crate::basis::cell::CellObject>,
+    cell: CellId,
+    hold: HoldingAccess<FlatPermit>,
+) -> Result<HeldAt, flat::Error> {
+    let ticket = holding_request().prepare(
+        HoldingOperation::HoldShared {
+            target: flat.id(),
+            at,
+            hold: hold.reference(),
+            publication: object.publication_id(),
+            cell,
+        },
+        Fast,
+    )?;
+    let result = flat.hold_shared(at, object, cell, hold, ticket, Fast);
+    if let Ok(held) = result {
+        let receipt = ticket.receipt()?.expect("committed Holding");
+        assert_eq!(receipt.result, HoldingResult::Held(held));
+        ticket.acknowledge(receipt)?;
+    } else {
+        assert_eq!(ticket.receipt(), Ok(None));
+        ticket.cancel()?;
+    }
+    result
+}
+
 fn flat_grant(
     flat: &Flat,
     issuer: &FlatIssuer,
@@ -141,7 +171,7 @@ fn derive_flat_grant(
     .unwrap()
 }
 
-fn move_flat_grant(grant: HoldingAccess<FlatPermit>) -> HoldingAccess<FlatPermit> {
+fn move_grant<Permit: Copy + Send + 'static>(grant: HoldingAccess<Permit>) -> HoldingAccess<Permit> {
     let receiver = Box::leak(Box::new(DirectSlot::new()));
     let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
     let mut plan = work.plan();
@@ -1103,7 +1133,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         for _ in 1..MAX_DEPTH {
             initial_hold = derive_flat_grant(initial_hold).0;
         }
-        let initial_hold = move_flat_grant(initial_hold);
+        let initial_hold = move_grant(initial_hold);
         let held = place_cell(&left, at, construction, published, initial_hold).unwrap();
         let pending_offer = maintain.then(|| {
             let (current, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
@@ -1210,12 +1240,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let (initial_child, _) = derive_flat_grant(initial_root);
             let (initial_parent, _) = derive_flat_grant(initial_child);
             let (initial, revoke_initial) = derive_flat_grant(initial_parent);
-            let initial = move_flat_grant(initial);
+            let initial = move_grant(initial);
             let (shared_root, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
             let (shared_child, _) = derive_flat_grant(shared_root);
             let (shared_parent, _) = derive_flat_grant(shared_child);
             let (successor, revoke_successor) = derive_flat_grant(shared_parent);
-            let successor = move_flat_grant(successor);
+            let successor = move_grant(successor);
             let (reserve, _) = derive_flat_grant(shared_parent);
             let release = right_release;
             let (outside_control, _) =
@@ -1671,7 +1701,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             for _ in 1..MAX_DEPTH {
                 select = derive_flat_grant(select).0;
             }
-            let select = move_flat_grant(select);
+            let select = move_grant(select);
             right.begin_delete(delete, Fast).unwrap();
             first.cancel(c, Fast).unwrap();
             let selected = right
@@ -3064,32 +3094,34 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<11, false>)
+    std::thread::spawn(check_maintenance_copy::<13, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<10, false>)
+    std::thread::spawn(check_maintenance_copy::<12, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * (2 + MAX_DEPTH) }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 5 + 4 * HOLDING_TURNS }, true>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * (2 + MAX_DEPTH) }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ 4 + 4 * HOLDING_TURNS }, true>)
         .join()
         .unwrap();
 }
 
 fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     use crate::basis::{
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessStorage, CellOrigin, CellReturn, CellSlot, Error as CellError, MaintenancePhase,
+            AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, Error as CellError,
+            MaintenancePhase, Rights, derive_access,
         },
         flat,
         flat::MaintenanceSlice,
@@ -3156,17 +3188,37 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         let slot = Box::leak(Box::new(
             CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
         ));
-        let authority: &'static CellOrigin = Box::leak(Box::new(CellOrigin::new()));
-        let cell = authority
-            .publish(slot, spending, material, Fast)
-            .ok()
-            .unwrap();
+        let private = slot.create_private(spending, material, Fast).ok().unwrap();
+        let cell = private.id();
         closing.unwrap().revoke().unwrap();
         spending.release().unwrap();
-        (authority, cell, id, physical)
+        let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
+        let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+        let object = private
+            .publish_in(home.directory(), position, returning, Fast)
+            .ok()
+            .unwrap();
+        (home, position, returning, object, cell, id, physical)
     };
-    let (source_authority, source_cell, source_allocation, source_physical) = publish();
-    let (target_authority, target_cell, target_allocation, target_physical) = publish();
+    let (
+        source_home,
+        source_position,
+        source_return,
+        source_object,
+        source_cell,
+        source_allocation,
+        source_physical,
+    ) = publish();
+    let (
+        target_home,
+        target_position,
+        target_return,
+        target_object,
+        target_cell,
+        target_allocation,
+        target_physical,
+    ) = publish();
     assert!(!source_physical.overlaps(target_physical));
     let granule = PageSize::new(PAGE).unwrap();
     let (source_flat, source_issuer, _) = flat_slot::<1>()
@@ -3178,18 +3230,18 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
     let (source_hold, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Hold);
     let (target_hold, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Hold);
-    let from = place_cell(
+    let from = place_shared_cell(
         &source_flat,
         PageOffset::new(0),
-        source_authority,
+        &source_object,
         source_cell,
         source_hold,
     )
     .unwrap();
-    let to = place_cell(
+    let to = place_shared_cell(
         &target_flat,
         PageOffset::new(0),
-        target_authority,
+        &target_object,
         target_cell,
         target_hold,
     )
@@ -3202,7 +3254,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             for _ in 1..MAX_DEPTH {
                 control = derive_flat_grant(control).0;
             }
-            control = move_flat_grant(control);
+            control = move_grant(control);
         }
         control
     };
@@ -3242,6 +3294,32 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         );
     }
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(16)).unwrap();
+    let copy: &'static MaintenanceCopy = Box::leak(Box::new(MaintenanceCopy::new()));
+    // Each physical path has its own actual root, branch records, and,
+    // for the maximum case, an independently installed final holding.
+    let deepen_physical = |object: &crate::basis::cage::Published<CellObject>, request| {
+        let root: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
+        let (mut grant, revoker) = object.issue_access(root, range, request, Fast).unwrap();
+        let mut path = Vec::new();
+        path.push((root, grant));
+        if DEEP {
+            for _ in 1..MAX_DEPTH {
+                let position: &'static DirectSlot<CellPermit> =
+                    Box::leak(Box::new(DirectSlot::new()));
+                grant = derive_access(grant, position, range, request, Fast)
+                    .unwrap()
+                    .0;
+                path.push((position, grant));
+            }
+            grant = move_grant(grant);
+            path.last_mut().unwrap().1 = grant;
+        }
+        (grant, revoker, path)
+    };
+    let (source_authority, _, source_path) =
+        deepen_physical(&source_object, copy.access_request(read_round, Rights::READ));
+    let (target_authority, revoke_target, target_path) =
+        deepen_physical(&target_object, copy.access_request(write_round, Rights::WRITE));
     let mut read = MaintenanceSlice {
         held: from,
         round: read_round,
@@ -3258,7 +3336,6 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         control: target_control,
         range,
     };
-    let copy: &'static MaintenanceCopy = Box::leak(Box::new(MaintenanceCopy::new()));
     // Wrong second-side grant rejects both preparations, including the
     // valid first-side preflight and the read-only source.
     let wrong = MaintenanceSlice {
@@ -3278,8 +3355,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     let mut history = None;
-    // Both Cells use different Flat originals, so both root locks participate.
-    let required = if DEEP { 7 + 2 * (2 + MAX_DEPTH) } else { 11 };
+    // Two Flat slots, two Cell slots and the Copy receiver: five.
+    // Each shallow grant has its own Root and co-located DirectSlot.
+    // Each deep grant has four branch locks, a Root and a moved holding.
+    let required = if DEEP { 5 + 4 * HOLDING_TURNS } else { 5 + 4 * 2 };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),
@@ -3407,7 +3486,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             source_flat.cancel_copy(&target_flat, ids, copy, Fast),
             Err(flat::Error::Scope)
         );
-        target_authority.revoke(target_cell).unwrap();
+        revoke_target.revoke().unwrap();
         assert_eq!(
             source_flat.accept_copy(
                 &target_flat,
@@ -3465,14 +3544,30 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         );
     }
 
-    let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
-    for (flat, slice, ticket, release, authority, cell, allocation, physical) in [
+    for (
+        flat,
+        slice,
+        ticket,
+        release,
+        home,
+        position,
+        returning,
+        object,
+        path,
+        cell,
+        allocation,
+        physical,
+    ) in [
         (
             &source_flat,
             read,
             source_ticket,
             source_release,
-            source_authority,
+            source_home,
+            source_position,
+            source_return,
+            source_object,
+            source_path,
             source_cell,
             source_allocation,
             source_physical,
@@ -3482,7 +3577,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             write,
             target_ticket,
             target_release,
-            target_authority,
+            target_home,
+            target_position,
+            target_return,
+            target_object,
+            target_path,
             target_cell,
             target_allocation,
             target_physical,
@@ -3503,9 +3602,22 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             Fast,
         )
         .unwrap();
+        assert_eq!(returning.observe(), Ok(Some(cell)));
+        for (slot, grant) in path.into_iter().rev() {
+            grant.release().unwrap();
+            slot.reclaim(grant.pend_id(), Fast).unwrap();
+        }
+        object.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let returned = position.returned().unwrap().unwrap();
+        let custody = returned.take().unwrap();
+        assert_eq!(custody.id(), cell);
+        assert!(core::ptr::eq(custody.placed_return().unwrap(), returning));
+        returned.retire(Fast).unwrap();
+        home.begin_close().unwrap();
+        assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
         let mut retired = None;
         unsafe { returning.retire(cell, &mut retired, Fast) }.unwrap();
-        authority.forget_retired(cell, Fast).unwrap();
         let receipt = begin_return(retired.take().unwrap());
         let returned = receipt.finish(Fast).unwrap();
         assert_eq!(returned.allocation, allocation);

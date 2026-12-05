@@ -264,7 +264,11 @@ pub(super) fn check(
             Fast,
         )
         .unwrap();
-    let prepare = |bytes, request| DEVICE.prepare(device_physical, bytes, request, Fast).unwrap();
+    let prepare = |bytes, request| {
+        DEVICE
+            .prepare(device_physical, bytes, request, Fast)
+            .unwrap()
+    };
     let device_access = |id| AccessRequest::for_requester(context, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
@@ -392,7 +396,9 @@ pub(super) fn check(
     let (alternate, _) = object
         .issue_access(&ALTERNATE_PHYSICAL, bytes, prior_request, Fast)
         .unwrap();
-    let unrelated = DEVICE.prepare(alternate, bytes, prior_request, Fast).unwrap();
+    let unrelated = DEVICE
+        .prepare(alternate, bytes, prior_request, Fast)
+        .unwrap();
     assert_eq!(native.projection_requester(first), Ok(source.id()));
     assert_eq!(
         native.advance_projection(first, Fast),
@@ -777,8 +783,7 @@ pub(super) fn check(
     let (original_grant, _) = object
         .issue_access(&QUALIFIED_PHYSICAL, full, qualified, Fast)
         .unwrap();
-    let (frozen, _) =
-        derive_access(original_grant, &FROZEN_PHYSICAL, bytes, closed, Fast).unwrap();
+    let (frozen, _) = derive_access(original_grant, &FROZEN_PHYSICAL, bytes, closed, Fast).unwrap();
     for (range, request) in [
         (full, selected),
         (bytes, qualified),
