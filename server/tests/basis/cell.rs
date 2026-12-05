@@ -215,3 +215,34 @@ fn prepaid_return_is_not_an_empty_or_received_position() {
     .unwrap();
     assert_eq!(returning.reservation(), Ok(None));
 }
+
+#[test]
+fn original_disposition_return_cannot_be_replaced_by_a_vacant_receiver() {
+    let original: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let other: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let id = instance(Generation::FIRST);
+    let stale = instance(Generation::next(Some(id.generation)).unwrap());
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    original.plan(&mut plan);
+    other.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        original.reserve(held, id).unwrap();
+        assert_eq!(original.check_disposition(held, id, Some(original)), Ok(()));
+        assert_eq!(
+            other.check_disposition(held, id, Some(original)),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            original.check_disposition(held, stale, Some(original)),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            original.check_disposition(held, id, None),
+            Err(Error::Occupied)
+        );
+        assert_eq!(other.check_disposition(held, id, None), Ok(()));
+        assert_eq!(original.cancel_reserved(held, id), Ok(()));
+    })
+    .unwrap();
+}

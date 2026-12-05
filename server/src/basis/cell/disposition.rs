@@ -55,6 +55,19 @@ mod ordinary {
             self.reference
         }
 
+        /// Discover the return relation carried by this exact disposition.
+        /// The pointer is not permission to receive or retire another Cell.
+        pub(in crate::basis) fn prepaid_return(&self) -> Option<&'static CellReturn> {
+            self.returning
+        }
+
+        pub(in crate::basis) fn check_convertible(&self) -> Result<(), Error> {
+            if self.returning.is_some() {
+                return Err(Error::Access);
+            }
+            Ok(())
+        }
+
         /// Bind a prepaid exit to the unique physical disposition.
         pub(in crate::basis::cell) fn prepay_return(
             &mut self,
@@ -209,6 +222,30 @@ mod ordinary {
             match held.access(&self.0).expect("original Cell return receiver") {
                 ReturnState::Vacant => Ok(()),
                 _ => Err(Error::Occupied),
+            }
+        }
+
+        /// Check the receiver against the actual linear disposition's return
+        /// relation. An ordinary receiver cannot substitute for a prepaid one.
+        pub(in crate::basis) fn check_disposition(
+            &self,
+            held: &mut TurnAccess<'_>,
+            id: CellId,
+            prepaid: Option<&'static CellReturn>,
+        ) -> Result<(), Error> {
+            match prepaid {
+                Some(original) if core::ptr::eq(original, self) => self.check_reserved(held, id),
+                Some(_) => Err(Error::Scope),
+                None => self.check_empty(held),
+            }
+        }
+
+        /// Commit the disposition to the receiver checked in this same Turn.
+        pub(in crate::basis) fn receive_disposition(&self, held: &mut TurnAccess<'_>, cell: Cell) {
+            if cell.returning.is_some() {
+                self.receive_reserved(held, cell);
+            } else {
+                self.receive(held, cell);
             }
         }
 

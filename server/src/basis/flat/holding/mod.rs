@@ -346,14 +346,15 @@ impl Flat {
                     }
                     self.locked(held)?.check_ordinary()?;
                     self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                    receiver.check_empty(held)?;
+                    let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                    receiver.check_disposition(held, cell.id(), prepaid)?;
                     cell.check_open(held)?;
                     let state = self.locked(held).expect("validated source Flat");
                     let original = state.remove(expected);
                     original
                         .shut_disposition(held)
                         .expect("preflighted open Cell");
-                    receiver.receive(held, original);
+                    receiver.receive_disposition(held, original);
                     let result = HoldingResult::Released {
                         held: expected,
                         cell: cell.id(),

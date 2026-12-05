@@ -299,6 +299,7 @@ impl Flat {
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
+                    state.original(source.held)?.cell.check_convertible()?;
                     state.holdings.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
@@ -435,6 +436,7 @@ impl Flat {
                     let mut end = start;
                     for (index, (source, cell)) in sources.into_iter().zip(cells).enumerate() {
                         let original = state.original(source.held)?;
+                        original.cell.check_convertible()?;
                         if original.range.start() != end {
                             return Err(Error::Scope);
                         }
