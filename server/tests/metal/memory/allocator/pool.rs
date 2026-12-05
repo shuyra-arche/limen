@@ -92,6 +92,53 @@ fn supply() -> ([Option<Allocation>; 2], Allowance) {
     (blocks, allowance.unwrap())
 }
 
+/// Host fixture with the same actual two independently funded pools as the
+/// native grouped issuers. The caller must settle all records before return.
+pub(crate) fn with_pend_pool<P: Copy + Send + Sync + 'static, R>(
+    run: impl FnOnce(
+        &'static crate::basis::pend::PendPool<P>,
+        &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
+    ) -> R,
+) -> R {
+    use crate::basis::pend::{EdgeMaterial, Pend, PendPool};
+    use std::boxed::Box;
+
+    let ([mut records, mut edges], allowance) = supply();
+    let region = records.as_ref().unwrap().region();
+    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<P>>>::EMPTY]));
+    let edge_directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
+    let record_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let edge_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let records_pool = &*Box::leak(Box::new(Pool::new(record_directory).unwrap()));
+    let edges_pool = &*Box::leak(Box::new(Pool::new(edge_directory).unwrap()));
+    let mut record_receipt = None;
+    let mut edge_receipt = None;
+    let record_group = unsafe {
+        records_pool.install(
+            &mut mapped(&mut records, &mut record_page.0),
+            &mut record_receipt,
+        )
+    }
+    .unwrap();
+    let edge_group =
+        unsafe { edges_pool.install(&mut mapped(&mut edges, &mut edge_page.0), &mut edge_receipt) }
+            .unwrap();
+    let supply = &*Box::leak(Box::new(PendPool::new(records_pool, edges_pool)));
+    let result = run(supply, records_pool);
+    records_pool.shut(record_group).unwrap();
+    unsafe { records_pool.begin_return(record_group, Fast) }.unwrap();
+    records_pool.finish_return(record_group, Fast).unwrap();
+    record_receipt.unwrap().acknowledge(records_pool).unwrap();
+    edges_pool.shut(edge_group).unwrap();
+    unsafe { edges_pool.begin_return(edge_group, Fast) }.unwrap();
+    edges_pool.finish_return(edge_group, Fast).unwrap();
+    edge_receipt.unwrap().acknowledge(edges_pool).unwrap();
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+    allowance.shut(Some(region), Fast).unwrap();
+    allowance.reclaim(Fast).ok().unwrap();
+    result
+}
+
 #[test]
 fn installation_rejection_keeps_the_exact_allocation_and_mapping() {
     let [mut material, mut second] = supplies();

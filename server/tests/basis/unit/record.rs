@@ -325,58 +325,80 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
         pend,
         unit::{
             UnitRights,
-            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
+            first_issue::{IssueError, UnitGrant, UnitIssues, UnitReceivers},
         },
     };
     use crate::metal::{
+        memory::allocator::{treaty::pool, with_pend_pool},
         processor::executor::local,
         sync::treaty::{TurnMode, TurnWorkspace},
     };
 
     std::thread::spawn(|| {
         local::supply::<8>();
-        let outer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
-        let child = outer
-            .directory()
-            .publish_cage(
-                Box::leak(Box::new(CageStorage::new())),
-                Box::leak(Box::new(ObjectSlot::new())),
-                TurnMode::Slow,
-            )
+        with_pend_pool(|supply, material| {
+            let outer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+            let child = outer
+                .directory()
+                .publish_cage(
+                    Box::leak(Box::new(CageStorage::new())),
+                    Box::leak(Box::new(ObjectSlot::new())),
+                    TurnMode::Slow,
+                )
+                .unwrap();
+            let recipient = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+            let receivers = UnitReceivers::reserve(&recipient, &[UnitRights::STOP, UnitRights::SUBMIT]).unwrap();
+            let grants = [
+                UnitGrant::new(&recipient, receivers, 0).unwrap(),
+                UnitGrant::new(&recipient, receivers, 1).unwrap(),
+            ];
+            let object = Box::leak(Box::new(ObjectSlot::new()));
+            let issues = UnitIssues::new(child.directory().unwrap(), object, supply, grants).unwrap();
+            let free = material.capacity().unwrap().free;
+            assert!(free >= 2);
+            let mut reserved = std::vec::Vec::new();
+            for _ in 1..free {
+                let mut claim = None;
+                material.reserve(&mut claim).unwrap();
+                reserved.push(claim.unwrap());
+            }
+            let mut work = TurnWorkspace::<8>::new();
+            let mut plan = work.plan();
+            issues.plan(&mut plan);
+            assert_eq!(
+                plan.acquire(TurnMode::Slow, |held| issues.check(held)).unwrap(),
+                Err(IssueError::Pend(pend::Error::Pool(pool::Error::Full)))
+            );
+            assert_eq!(material.capacity().unwrap().free, 1);
+            assert_eq!(recipient.receipts().initial_result(receivers.receipt()), Ok(None));
+            for claim in reserved {
+                claim.cancel().ok().unwrap();
+            }
+            assert_eq!(material.capacity().unwrap().free, free);
+            let (records, _) = records::<1>();
+            let pool = Pool::new(records, KernelProfile::Direct);
+            let mut work = TurnWorkspace::<8>::new();
+            let mut plan = work.plan();
+            issues.plan(&mut plan);
+            let mut consumed = false;
+            plan.acquire(TurnMode::Slow, |held| {
+                issues.check(held).unwrap();
+                std::thread::scope(|s| s.spawn(|| outer.begin_close()).join().unwrap()).unwrap();
+                let result = issues.publish_with(held, &pool, |_| {
+                    consumed = true;
+                    Err::<(UnitId, ()), _>(cage::Error::Pending)
+                });
+                assert!(matches!(
+                    result,
+                    Err(cage::Error::Pend(pend::Error::DistributionClosed))
+                ));
+            })
             .unwrap();
-        let recipient = Box::leak(Box::new(CageStorage::new())).create().unwrap();
-        let receivers = UnitReceivers::reserve(&recipient, &[UnitRights::STOP]).unwrap();
-        let grant = UnitGrant::new(
-            Box::leak(Box::new(UnitGrantRoot::new())),
-            &recipient,
-            receivers,
-            0,
-        )
-        .unwrap();
-        let object = Box::leak(Box::new(ObjectSlot::new()));
-        let issues = UnitIssues::new(child.directory().unwrap(), object, [grant]).unwrap();
-        let (records, _) = records::<1>();
-        let pool = Pool::new(records, KernelProfile::Direct);
-        let mut work = TurnWorkspace::<8>::new();
-        let mut plan = work.plan();
-        issues.plan(&mut plan);
-        let mut consumed = false;
-        plan.acquire(TurnMode::Slow, |held| {
-            issues.check(held).unwrap();
-            std::thread::scope(|s| s.spawn(|| outer.begin_close()).join().unwrap()).unwrap();
-            let result = issues.publish_with(held, &pool, |_| {
-                consumed = true;
-                Err::<(UnitId, ()), _>(cage::Error::Pending)
-            });
-            assert!(matches!(
-                result,
-                Err(cage::Error::Pend(pend::Error::DistributionClosed))
-            ));
-        })
-        .unwrap();
-        assert!(!consumed);
-        assert!(object.returned().unwrap().is_none());
-        recipient.receipts().cancel(receivers.receipt()).unwrap();
+            assert!(!consumed);
+            assert!(object.returned().unwrap().is_none());
+            recipient.receipts().cancel(receivers.receipt()).unwrap();
+            assert_eq!(material.capacity().unwrap().free, free);
+        });
     })
     .join()
     .unwrap();

@@ -1,6 +1,6 @@
 //! Install a grant or the complete founding group under the original Turn.
 
-use crate::basis::pend::{BranchRevoker, DerivationSupply, RecordStorage};
+use crate::basis::pend::{BranchRevoker, DerivationSupply, PendPool};
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -167,15 +167,15 @@ impl InitialDelivery {
             .reserved(held, handle.generation)?)
     }
 
-    pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync, Issuer: Send>(
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync>(
         &self,
         held: &mut TurnAccess<'_>,
-        storage: &'static RecordStorage<Permit, Issuer>,
+        storage: &'static PendPool<Permit>,
         permit: Permit,
         origin: crate::basis::pend::RootRef,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.check(held)?;
-        Ok(storage.issue_root(held, receiver, permit, Some(origin))?)
+        Ok(storage.issue_root(held, receiver, permit, origin)?)
     }
 
     pub(in crate::basis) fn publish_receipt(&self, held: &mut TurnAccess<'_>) {

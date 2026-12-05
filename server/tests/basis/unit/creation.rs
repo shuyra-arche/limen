@@ -6,7 +6,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress},
         unit::{
             End, Origin, UnitRights,
-            first_issue::{IssueError, UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
+            first_issue::{IssueError, UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
         },
     },
     cross::execution::{
@@ -26,9 +26,8 @@ static FRESH: CageStorage = CageStorage::new();
 static EXISTING: CageStorage = CageStorage::new();
 static RECEIVER: CageStorage = CageStorage::new();
 static STOP_RECEIVER: CageStorage = CageStorage::new();
-static SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
-static OTHER_SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
-static STOP_ROOT: UnitGrantRoot = UnitGrantRoot::new();
+static SUBMIT_REVOCATION: UnitRevocationSlot = UnitRevocationSlot::new();
+static STOP_REVOCATION: UnitRevocationSlot = UnitRevocationSlot::new();
 static ENTRY: KernelStart = KernelStart::new(|_| 21);
 static OTHER: KernelStart = KernelStart::new(|_| 22);
 
@@ -240,15 +239,16 @@ fn reject_closed(input: &CreateInput) {
 }
 
 fn first_issue(input: CreateInput) {
+    let supply = super::grant_material::supply();
     let owner = RECEIVER.create().unwrap();
     let stop_owner = STOP_RECEIVER.create().unwrap();
     let submit = UnitReceivers::reserve(&owner, &[UnitRights::SUBMIT, UnitRights::SUBMIT]).unwrap();
     let stop = UnitReceivers::reserve(&stop_owner, &[UnitRights::STOP]).unwrap();
-    let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
-    let other = UnitGrant::new(&OTHER_SUBMIT_ROOT, &owner, submit, 1).unwrap();
-    let stop_grant = UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
+    let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
+    let other = UnitGrant::new(&owner, submit, 1).unwrap();
+    let stop_grant = UnitGrant::new(&stop_owner, stop, 0).unwrap();
     assert!(matches!(
-        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, stop_grant]),
+        UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, stop_grant]),
         Err(IssueError::Incomplete)
     ));
     assert!(matches!(
@@ -256,20 +256,21 @@ fn first_issue(input: CreateInput) {
         Err(IssueError::ReceiptUnavailable)
     ));
     assert!(matches!(
-        UnitIssues::supervised(&owner, &OBJECT, [grant, other, stop_grant]),
+        UnitIssues::supervised(&owner, &OBJECT, supply, [grant, other, stop_grant]),
         Err(IssueError::IndependentStop)
     ));
-    let (revocable_stop, _) = UnitGrant::revocable(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
+    let (revocable_stop, _) = UnitGrant::revocable(&STOP_REVOCATION, &stop_owner, stop, 0).unwrap();
     assert!(matches!(
-        UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, revocable_stop]),
+        UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, other, revocable_stop]),
         Err(IssueError::IndependentStop)
     ));
-    let group = UnitIssues::supervised(&stop_owner, &OBJECT, [grant, other, stop_grant]).unwrap();
+    let group = UnitIssues::supervised(&stop_owner, &OBJECT, supply, [grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
         ..input
     });
+    let token = reject_short_supply(token, &owner, submit, &stop_owner, stop);
     stop_owner.receipts().cancel(stop.receipt()).unwrap();
     let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
         panic!("a cancelled last receiver must reject the entire issue");
@@ -284,14 +285,15 @@ fn first_issue(input: CreateInput) {
         stop_owner.receipts().initial_result(old_stop),
         Err(cage::Error::StaleReceive)
     );
-    let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
+    let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, &owner, submit, 0).unwrap();
     let group = UnitIssues::supervised(
         &stop_owner,
         &OBJECT,
+        supply,
         [
             grant,
             other,
-            UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
+            UnitGrant::new(&stop_owner, stop, 0).unwrap(),
         ],
     )
     .unwrap();
@@ -391,10 +393,44 @@ fn first_issue(input: CreateInput) {
     let custody = returned.take().unwrap();
     assert_eq!(custody.unit(), receipt.unit);
     assert_eq!(custody.reap(input.units), Ok(End::Cancelled));
-    for root in [&SUBMIT_ROOT, &OTHER_SUBMIT_ROOT, &STOP_ROOT] {
-        root.reclaim(Slow).unwrap();
-    }
+    super::grant_material::reclaim_roots(&returned, 3);
     returned.retire(Slow).unwrap();
+}
+
+#[inline(never)]
+fn reject_short_supply(
+    token: PreparedUnit,
+    owner: &CageOwner,
+    submit: UnitReceivers,
+    stop_owner: &CageOwner,
+    stop: UnitReceivers,
+) -> PreparedUnit {
+    use limen_server::{
+        basis::{pend::{self, Pend}, unit::UnitPermit},
+        metal::memory::allocator::treaty::pool::{self, Stable},
+    };
+
+    let pool = super::grant_material::records();
+    let free = pool.capacity().unwrap().free;
+    assert!(free >= 3);
+    let mut occupied =
+        [const { None }; 4096 / core::mem::size_of::<Stable<Pend<UnitPermit>>>()];
+    for slot in &mut occupied[..free - 2] {
+        pool.reserve(slot).unwrap();
+    }
+    let Err((Error::Issue(IssueError::Pend(pend::Error::Pool(pool::Error::Full))), token)) =
+        creation::publish_unit(token)
+    else {
+        panic!("the complete grant group must preflight shared capacity");
+    };
+    assert_eq!(pool.capacity().unwrap().free, 2);
+    assert_eq!(owner.receipts().initial_result(submit.receipt()), Ok(None));
+    assert_eq!(stop_owner.receipts().initial_result(stop.receipt()), Ok(None));
+    for reservation in occupied.into_iter().flatten() {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(pool.capacity().unwrap().free, free);
+    token
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {

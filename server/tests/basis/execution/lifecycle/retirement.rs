@@ -43,7 +43,7 @@ const CONFIG: Config = Config {
 };
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<2> = window::Window::new();
+static WINDOW: window::Window<6> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -127,15 +127,20 @@ fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocatio
 
 pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     #[cfg(target_arch = "riscv64")]
-    let (scope, evidence) = {
-        let scope = extent(BASE, BASE + 2 * PAGE);
-        (scope, retirement(boot, scope))
-    };
+    let entire = extent(BASE, BASE + 6 * PAGE);
     #[cfg(target_os = "uefi")]
-    let (scope, evidence) = {
+    let entire = WINDOW.inspect(boot);
+    let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let (scope, grants) = entire.split(split).unwrap();
+    // Both subextents have independent owners and disjoint physical backing.
+    // The UEFI window was checked for the complete private conventional range.
+    unsafe { super::grant_material::prepare(boot, grants) };
+    #[cfg(target_arch = "riscv64")]
+    let evidence = retirement(boot, scope);
+    #[cfg(target_os = "uefi")]
+    let evidence = {
         use limen_server::entry::boot::{Condition, Retirement};
 
-        let scope = WINDOW.inspect(boot);
         let mut evidence = Retirement::new(scope);
         // This window remained private and conventional across ExitBootServices.
         // Only the current writable mapping covers the scratch owner's access.
@@ -144,7 +149,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
             evidence.record(Condition::TranslationRetired);
             evidence.record(Condition::DevicesIsolated);
         }
-        (scope, evidence)
+        evidence
     };
     let middle = scope.start().advance(ByteLength::new(PAGE)).unwrap();
     let (backing, physical) = scope.split(middle).unwrap();

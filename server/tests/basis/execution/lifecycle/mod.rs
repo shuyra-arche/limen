@@ -18,6 +18,8 @@ mod control;
 mod copy;
 #[path = "../../unit/creation.rs"]
 mod creation;
+#[path = "../../unit/material.rs"]
+mod grant_material;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -591,6 +593,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
         replaced.processor(),
     ));
+    grant_material::finish();
     permits::check();
     control::check();
     supervision::check();

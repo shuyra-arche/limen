@@ -82,12 +82,8 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         origin.issue_with(held, |held| {
             let receiver = self.receiver.prepare(held)?;
-            let (_, reference) =
-                self.records
-                    .publish_record(held, &permit, Ancestry::Origin(origin))?;
-            let original = reference.locator();
-            let holding = receiver.install(held, HeldPend(reference));
-            Ok((holding, (holding, BranchRevoker::issued(original))))
+            let (holding, revoker) = self.records.issue_root(held, receiver, permit, origin)?;
+            Ok((holding, (holding, revoker)))
         })
     }
 }
@@ -148,6 +144,33 @@ impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = self.records.plan(plan);
+    }
+
+    /// Check all slots and publication numbers used by a single joint issue.
+    /// Callers retain the actual pool Turn until the whole group is installed.
+    pub(in crate::basis) fn check_publications(
+        &self,
+        held: &mut TurnAccess<'_>,
+        count: usize,
+    ) -> Result<(), Error> {
+        self.records
+            .check_publications_held(held, count)
+            .map_err(Error::Pool)
+    }
+
+    /// Install one root of a domain's already preflighted founding group.
+    /// The original publisher attaches the resulting root in this Turn.
+    pub(in crate::basis) fn issue_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        permit: Permit,
+        origin: RootRef,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let (_, reference) = self.publish_record(held, &permit, Ancestry::Origin(origin))?;
+        let original = reference.locator();
+        let holding = receiver.install(held, HeldPend(reference));
+        Ok((holding, BranchRevoker::issued(original)))
     }
 
     #[inline(never)]

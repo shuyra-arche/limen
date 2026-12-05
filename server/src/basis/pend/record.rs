@@ -553,32 +553,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.reclaim_resident(sequence, parent, mode)
     }
 
-    /// Rediscover a published root in its supplier's own position.
-    pub(in crate::basis) fn reclaim_origin_root(&'static self, mode: TurnMode) -> Result<(), Error>
-    where
-        Permit: Send + Sync,
-    {
-        if let Some(pool) = self.pool {
-            let key = self.pooled_receipt()?.ok_or(Error::Receiver)?;
-            let origin = pool
-                .records
-                .inspect_managed(key, |record, _| record.node.ancestry.origin())
-                .map_err(lookup_error)?;
-            if origin.is_none() {
-                return Err(Error::Receiver);
-            }
-            return self.reclaim(PendLocator::pooled(&pool.scope, key).id(), mode);
-        }
-        let original = self.state.acquire(|slot| {
-            let record = slot.ledger.get().ok_or(Error::Receiver)?;
-            if record.node.ancestry.origin().is_none() {
-                return Err(Error::Receiver);
-            }
-            Ok::<_, Error>(record.node.locator.id())
-        })??;
-        self.reclaim(original, mode)
-    }
-
     /// Settle a prepaid resident root under its enclosing object's Turn.
     pub(in crate::basis) fn reclaim_resident_root(
         &'static self,
@@ -773,17 +747,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 }
 
 impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
-    /// The founding issuer's optional receipt lives under its original record Turn.
-    pub(in crate::basis) fn issuer<'a>(
-        &'static self,
-        held: &'a mut TurnAccess<'_>,
-    ) -> &'a mut Issuer {
-        &mut held
-            .access(&self.state)
-            .expect("original founding record")
-            .placement
-    }
-
     /// Preflight the precise next generation of a prepaid resident founding
     /// record. A pooled record would still need a fallible allocation.
     pub(in crate::basis) fn resident_root_generation(

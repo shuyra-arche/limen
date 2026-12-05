@@ -2,6 +2,22 @@
 
 use core::mem::MaybeUninit;
 
+#[path = "material.rs"]
+mod grant_material;
+#[path = "../../entry/boot/material/memory.rs"]
+mod memory;
+#[cfg(target_os = "uefi")]
+#[path = "../../entry/boot/material/window.rs"]
+mod window;
+
+#[cfg(target_os = "uefi")]
+static WINDOW: window::Window<4> = window::Window::new();
+
+#[cfg(target_os = "uefi")]
+pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
+    WINDOW.prepare()
+}
+
 use limen_server::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectRoots, ObjectSlot},
@@ -10,7 +26,7 @@ use limen_server::{
         unit::{
             End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
             UnitPermit, UnitRecord, UnitRights,
-            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
+            first_issue::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
     cross::execution::{
@@ -35,7 +51,6 @@ static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut UNITS: MaybeUninit<UnitPool> = MaybeUninit::uninit();
 static DIRECT: [DirectSlot<UnitPermit>; 8] = [const { DirectSlot::new() }; 8];
 static RECEIVER: CageStorage = CageStorage::new();
-static ROOTS: [UnitGrantRoot; 2] = [const { UnitGrantRoot::new() }; 2];
 static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
     limen_server::basis::cage::ObjectSlot::new();
 static SLOT: CreateSlot = CreateSlot::new();
@@ -51,6 +66,12 @@ fn finish(units: &UnitPool, room: &Room, unit: UnitId) {
 }
 
 pub fn check(mut boot: Boot<'_>) {
+    #[cfg(target_arch = "riscv64")]
+    let scope = memory::extent(0x8440_0000, 0x8440_4000);
+    #[cfg(target_os = "uefi")]
+    let scope = WINDOW.inspect(&boot);
+    // This guest owns this checked, disjoint physical extent for its supplies.
+    unsafe { grant_material::prepare(&boot, scope) };
     let processor = ProcessorId::new(boot.processor());
     let records = unsafe { &mut *(&raw mut RECORDS) };
     assert!(
@@ -86,6 +107,7 @@ pub fn check(mut boot: Boot<'_>) {
     // Keep the first record occupied without retaining the branch exercise's
     // stack frame across an independent creation transaction.
     initial_quota(units, &room, processor);
+    grant_material::finish();
     // Reusing the result record keeps its supplied quota and its free list.
     static HOME: CageStorage = CageStorage::new();
     static mut INDEX: ObjectRoots<6> = ObjectRoots::new();
@@ -180,9 +202,10 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
         UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
     ];
+    let supply = grant_material::supply();
     let grants = [
-        UnitGrant::new(&ROOTS[0], &owner, receivers[0], 0).unwrap(),
-        UnitGrant::new(&ROOTS[1], &owner, receivers[1], 0).unwrap(),
+        UnitGrant::new(&owner, receivers[0], 0).unwrap(),
+        UnitGrant::new(&owner, receivers[1], 0).unwrap(),
     ];
     let key = SLOT.key().unwrap();
     let request = CreateInput {
@@ -194,7 +217,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
             owner.reference(),
         )),
         memory: None,
-        issues: Some(UnitIssues::new(owner.directory(), &OBJECT, grants).unwrap()),
+        issues: Some(UnitIssues::new(owner.directory(), &OBJECT, supply, grants).unwrap()),
         supervisor_permit: None,
     };
     assert!(matches!(
@@ -217,7 +240,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         creation::prepare_unit(
             key,
             CreateInput {
-                issues: Some(UnitIssues::new(owner.directory(), &OBJECT, [grants[0]]).unwrap()),
+                issues: Some(UnitIssues::new(owner.directory(), &OBJECT, supply, [grants[0]]).unwrap()),
                 ..request
             },
         )
@@ -277,7 +300,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     assert_eq!(custody.reap(units), Ok(End::Cancelled));
     for _ in 0..32 {
         if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
-            ROOTS[0].reclaim(Slow).unwrap();
+            grant_material::reclaim_roots(&returned, 1);
             returned.retire(Slow).unwrap();
             return;
         }
