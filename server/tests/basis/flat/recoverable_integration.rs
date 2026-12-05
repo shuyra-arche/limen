@@ -7,15 +7,14 @@ use limen_treaty::model::{
 use super::{
     ATTRIBUTES, Allocator, Allowance, Box, Fast, InitialPend, InitialSpend, LookupObservation,
     Mapped, MaybeUninit, PAGE, Request, Search, begin_return, flat_grant, flat_retirement,
-    flat_slot, pages, place_cell, source,
+    flat_slot, pages, source,
 };
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellOrigin, CellPermit,
-            CellReturn, CellSlot, Error as CellError, MaintenancePhase, Rights,
-            direct::ByteRequest,
+            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
+            CellSlot, Error as CellError, MaintenancePhase, Rights, direct::ByteRequest,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -23,7 +22,10 @@ use crate::{
             ContentHistoryDiscovery, ContentSpec, ContentState, ContentStorage, Flat, FlatDelete,
             FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
-        flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
+        flat::{
+            HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
+            MaintenanceResult, MaintenanceZero,
+        },
         pend::{
             self, DirectSlot,
             initial::{Handle, Revoker},
@@ -186,13 +188,17 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let slot = Box::leak(Box::new(
             CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
         ));
-        let construction = Box::leak(Box::new(CellOrigin::new()));
+        let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
+        let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
         let request = Box::leak(Box::new(MaintenanceRequest::new()));
         let page = PageOffset::new(0);
         let (material, denied) = flat
-            .create_candidate(
+            .create_shared_candidate(
                 page,
-                construction,
+                home.directory(),
+                position,
+                returning,
                 slot,
                 spending,
                 material,
@@ -211,13 +217,15 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         ));
         assert_eq!(material.id(), allocation);
         assert_eq!(material.physical(), physical);
-        assert_eq!(construction.locate(allocation), Ok(None));
+        assert_eq!(returning.reservation(), Ok(None));
         assert_eq!(flat.inspect(page), Ok(None));
 
-        let (held, round, ticket) = flat
-            .create_candidate(
+        let (published, (held, round, ticket)) = flat
+            .create_shared_candidate(
                 page,
-                construction,
+                home.directory(),
+                position,
+                returning,
                 slot,
                 spending,
                 material,
@@ -236,16 +244,19 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         assert_eq!(info.held, held);
         assert_eq!(info.physical, physical);
-        assert_eq!(construction.locate(allocation), Ok(Some(info.cell)));
+        assert_eq!(returning.reservation(), Ok(Some(info.cell)));
         assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Active(round)));
         assert_eq!(
             flat.maintenance_phase(held, round, Fast),
             Ok(MaintenancePhase::Quiescent { after: None })
         );
-        assert_eq!(
-            construction.prepare(info.cell, bytes, Rights::READ, access, Fast),
+        let direct = Box::leak(Box::new(ByteRequest::new()));
+        let physical_slot = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+        let byte_request = AccessRequest::for_direct_bytes(direct, Rights::READ);
+        assert!(matches!(
+            published.issue_access(physical_slot, bytes, byte_request, Fast),
             Err(CellError::Shut)
-        );
+        ));
         assert_eq!(access.observe(), Ok(None));
         let (ordinary, issuer, ordinary_delete) = flat_slot::<1>()
             .publish_test_flat::<4>(
@@ -257,24 +268,45 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             .unwrap();
         let window = PageRange::new(page, PageOffset::new(1)).unwrap();
         let (hold, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Hold);
+        let placement = Box::leak(Box::new(HoldingRequest::new()))
+            .prepare(
+                HoldingOperation::HoldShared {
+                    target: ordinary.id(),
+                    at: page,
+                    hold: hold.reference(),
+                    publication: published.publication_id(),
+                    cell: info.cell,
+                },
+                Fast,
+            )
+            .unwrap();
         assert_eq!(
-            place_cell(&ordinary, page, construction, info.cell, hold),
+            ordinary.hold_shared(page, &published, info.cell, hold, placement, Fast),
             Err(flat::Error::Cell(CellError::Access))
         );
+        placement.cancel().unwrap();
         assert_eq!(ordinary.inspect(page), Ok(None));
         let (select, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Select);
+        let zero = Box::leak(Box::new(MaintenanceZero::new()));
+        let (maintenance_grant, _) = published
+            .issue_access(physical_slot, bytes, zero.access_request(round), Fast)
+            .unwrap();
         assert!(
-            flat.select_access(
+            flat.select_shared(
                 held,
                 select,
-                construction,
+                maintenance_grant,
                 bytes,
-                Rights::READ,
+                byte_request,
                 access,
-                Fast
+                Fast,
             )
             .is_err()
         );
+        maintenance_grant.release().unwrap();
+        physical_slot
+            .reclaim(maintenance_grant.pend_id(), Fast)
+            .unwrap();
         assert_eq!(access.observe(), Ok(None));
         ordinary.begin_delete(ordinary_delete, Fast).unwrap();
         assert_eq!(
@@ -382,9 +414,19 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         assert_eq!(outcome.round, round);
         assert_eq!(outcome.result, MaintenanceResult::Released);
         assert!(!outcome.taken_over);
+        assert_eq!(delete.receiver().observe(), Ok(None));
+        assert_eq!(returning.observe(), Ok(Some(info.cell)));
+        published.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| published.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let original = position.returned().unwrap().unwrap();
+        let custody = original.take().unwrap();
+        assert_eq!(custody.id(), info.cell);
+        assert!(core::ptr::eq(custody.placed_return().unwrap(), returning));
+        original.retire(Fast).unwrap();
+        home.begin_close().unwrap();
+        assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
         let mut retired = None;
-        unsafe { delete.receiver().retire(info.cell, &mut retired, Fast) }.unwrap();
-        construction.forget_retired(info.cell, Fast).unwrap();
+        unsafe { returning.retire(info.cell, &mut retired, Fast) }.unwrap();
         let receipt = begin_return(retired.unwrap());
         let completed = receipt.finish(Fast).unwrap();
         assert_eq!(completed.allocation, allocation);
