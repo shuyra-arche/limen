@@ -8,7 +8,7 @@ use core::{
     mem::{align_of, size_of},
 };
 use limen_server::{
-    basis::{cell, flat, nest, pend},
+    basis::{cage, cell, flat, nest, pend},
     cross::mapping::{external, fixed, internal},
     metal::{
         memory::{allocator::treaty as allocator, mmu},
@@ -109,7 +109,15 @@ pub fn report() {
         "SmmuSequence" => mmu::external::smmu::Sequence,
         "CellPage" => cell::table::CellPage,
         "CellSlot" => cell::CellSlot,
-        "CellOrigin" => cell::CellOrigin,
+        "PrivateCell" => cell::PrivateCell,
+        "CellObject" => cell::CellObject,
+        "ObjectSlot<CellObject>" => cage::ObjectSlot<cell::CellObject>,
+        "CageStorage" => cage::CageStorage,
+        "CellPermit" => cell::CellPermit,
+        "DirectSlot<CellPermit>" => pend::DirectSlot<cell::CellPermit>,
+        "HoldingAccess<CellPermit>" => pend::HoldingAccess<cell::CellPermit>,
+        "AccessRequest" => cell::AccessRequest,
+        "AccessStorage<0>" => cell::AccessStorage<0>,
         "AccessStorage<1>" => cell::AccessStorage<1>,
         "AccessStorage<2>" => cell::AccessStorage<2>,
         "AccessStorage<3>" => cell::AccessStorage<3>,
@@ -126,6 +134,7 @@ pub fn report() {
         "ContentStorage<1>" => flat::ContentStorage<1>,
         "HoldingRequest" => flat::HoldingRequest,
         "MaintenanceRequest" => flat::MaintenanceRequest,
+        "MaintenanceSlice" => flat::MaintenanceSlice,
         "MaintenanceCopy" => flat::MaintenanceCopy,
         "MaintenanceZero" => flat::MaintenanceZero,
         "FlatRetirement" => flat::FlatRetirement,

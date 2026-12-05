@@ -34,7 +34,9 @@ guest::entry! {
         assert_eq!(turn_capacity(), Some(NODES));
         if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
             zero_native::check();
-            layout::report();
         }
+        // Layout is a target observation, not a timing workload. Keep it
+        // in the ordinary guest archive, with the normal five-node contract.
+        layout::report();
     },
 }
