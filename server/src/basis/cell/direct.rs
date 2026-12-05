@@ -223,14 +223,10 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let permit = physical.resolve(held)?;
-            if permit.cell.id() != cell.id() || !permit.range.covers(range) {
+            if permit.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
-            let ceiling = AccessRequest {
-                rights: permit.rights,
-                audience: permit.audience,
-            };
-            ceiling.narrow(request)?;
+            permit.narrow(range, request)?;
             let audience = request.audience.expect("direct byte audience");
             cell.check_open(held)?;
             let extent = cell

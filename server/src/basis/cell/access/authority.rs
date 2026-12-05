@@ -3,6 +3,7 @@ use super::super::{
     AccessId, AccessPreparation, AccessRequest, Admission, ByteRange, CellId, CellOrigin, CellRef,
     Error, TurnMode, TurnWorkspace,
 };
+use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +32,62 @@ pub struct CellPermit {
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
     pub(in crate::basis::cell) audience: Option<super::super::Audience>,
+}
+
+impl CellPermit {
+    pub(in crate::basis::cell) fn narrow(
+        self,
+        range: ByteRange,
+        request: AccessRequest,
+    ) -> Result<Self, Error> {
+        if !self.range.covers(range) {
+            return Err(Error::Scope);
+        }
+        let ceiling = AccessRequest {
+            rights: self.rights,
+            audience: self.audience,
+        };
+        let request = ceiling.narrow(request)?;
+        Ok(Self {
+            range,
+            rights: request.rights,
+            audience: request.audience,
+            ..self
+        })
+    }
+}
+
+/// Derive from the actual installed physical holding, without obtaining the
+/// original publication manager again. The exact Cell, all authorization
+/// ancestors and the receiver join the final protected narrowing.
+pub fn derive_access(
+    source: HoldingAccess<CellPermit>,
+    receiver: &'static DirectSlot<CellPermit>,
+    range: ByteRange,
+    request: AccessRequest,
+    mode: TurnMode,
+) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
+    let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
+    let mut plan = discovery.plan();
+    source.plan(&mut plan)?;
+    let cell = plan.acquire(mode, |held| {
+        source.resolve_distribution(held).map(|permit| permit.cell)
+    })??;
+
+    let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+    let mut plan = workspace.plan();
+    source.plan(&mut plan)?;
+    receiver.plan_publication(&mut plan);
+    cell.slot().plan(&mut plan);
+    plan.acquire(mode, |held| {
+        let parent = source.resolve_distribution(held)?;
+        if parent.cell.id() != cell.id() {
+            return Err(Error::Scope);
+        }
+        let child = parent.narrow(range, request)?;
+        cell.check_open(held)?;
+        Ok(receiver.derive(held, source, child)?)
+    })?
 }
 
 /// A delegatable ceiling on one original ordinary Cell. A recipient can prepare

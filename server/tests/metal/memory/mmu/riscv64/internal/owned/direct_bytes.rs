@@ -4,6 +4,7 @@ use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
         AccessRequest, AccessStorage, CellOrigin, CellPermit, Error, PrivateCell, Rights,
+        derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
 };
@@ -22,6 +23,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static WRONG_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
     static OTHER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+    static DERIVED: DirectSlot<CellPermit> = DirectSlot::new();
     static OWNER: ByteRequest = ByteRequest::new();
     static WRONG: ByteRequest = ByteRequest::new();
     static CLOSING: ByteRequest = ByteRequest::new();
@@ -91,6 +93,42 @@ pub(super) fn check(tree: &Tree<'_>) {
     );
     wrong.release().unwrap();
     WRONG_PHYSICAL.reclaim(wrong.pend_id(), Fast).unwrap();
+    assert!(matches!(
+        derive_access(physical, &DERIVED, other_byte, request, Fast),
+        Err(Error::Scope)
+    ));
+    assert!(matches!(
+        derive_access(
+            physical,
+            &DERIVED,
+            byte,
+            AccessRequest::for_direct_bytes(&WRONG, Rights::READ),
+            Fast
+        ),
+        Err(Error::Scope)
+    ));
+    assert!(matches!(
+        derive_access(
+            physical,
+            &DERIVED,
+            byte,
+            AccessRequest::for_direct_bytes(&OWNER, Rights::READ_EXECUTE),
+            Fast
+        ),
+        Err(Error::Scope)
+    ));
+    let (derived, _) = derive_access(
+        physical,
+        &DERIVED,
+        byte,
+        AccessRequest::for_direct_bytes(&OWNER, Rights::READ),
+        Fast,
+    )
+    .unwrap();
+    assert_eq!(
+        OWNER.submit(derived, byte, permit, Operation::Write(12), Fast),
+        Err(Error::Scope)
+    );
 
     let write = OWNER
         .submit(physical, byte, permit, Operation::Write(0x6e), Fast)
@@ -104,11 +142,13 @@ pub(super) fn check(tree: &Tree<'_>) {
     OWNER.forget(write).unwrap();
 
     let read = OWNER
-        .submit(physical, byte, permit, Operation::Read, Fast)
+        .submit(derived, byte, permit, Operation::Read, Fast)
         .unwrap();
     assert_eq!(OWNER.advance(write, Fast), Err(Error::Scope));
     assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(read).unwrap();
+    derived.release().unwrap();
+    DERIVED.reclaim(derived.pend_id(), Fast).unwrap();
 
     let close_write = CLOSING
         .submit(other, byte, closing, Operation::Write(0xee), Fast)
@@ -147,6 +187,10 @@ pub(super) fn check(tree: &Tree<'_>) {
 
     let (physical, _) = object.issue_access(&PHYSICAL, byte, request, Fast).unwrap();
     object.seal(Fast).unwrap();
+    assert!(matches!(
+        derive_access(physical, &DERIVED, byte, request, Fast),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
     assert!(matches!(
         object.issue_access(&WRONG_PHYSICAL, byte, request, Fast),
         Err(Error::Pend(pend::Error::DistributionClosed))
