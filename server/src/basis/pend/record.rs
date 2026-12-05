@@ -141,11 +141,7 @@ pub(super) enum Probe {
 pub(super) trait PendStorage: Any + Sync {
     fn identity_scope(&self) -> usize;
     fn edge_pool(&self) -> Option<&'static Pool<'static, EdgeMaterial>>;
-    fn plan(
-        &'static self,
-        sequence: u64,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error>;
+    fn plan(&'static self, sequence: u64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
     fn origin_held(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -162,11 +158,7 @@ pub(super) trait PendStorage: Any + Sync {
         sequence: u64,
     ) -> Result<NodeAccess<'a>, Error>;
     fn is_shut(&'static self, sequence: u64) -> Result<bool, Error>;
-    fn ancestry(
-        &'static self,
-        sequence: u64,
-        probe: Probe,
-    ) -> Result<AncestryLocator, Error>;
+    fn ancestry(&'static self, sequence: u64, probe: Probe) -> Result<AncestryLocator, Error>;
     fn references(&self) -> &AtomicUsize;
     fn observe_resident(&'static self, sequence: u64) -> Result<RecordObservation, Error>;
     fn permit_type(&self) -> TypeId;
@@ -190,11 +182,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         self.edges
     }
 
-    fn plan(
-        &'static self,
-        sequence: u64,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
+    fn plan(&'static self, sequence: u64, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if self.pool.is_some() {
             // The protected original base owner can fund this plan directly.
             // In particular a contended Pool must not block discovery before
@@ -274,11 +262,7 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         self.inspect_node(sequence, |node| Ok(node.check_open().is_err()))
     }
 
-    fn ancestry(
-        &'static self,
-        sequence: u64,
-        probe: Probe,
-    ) -> Result<AncestryLocator, Error> {
+    fn ancestry(&'static self, sequence: u64, probe: Probe) -> Result<AncestryLocator, Error> {
         if let Probe::Grant { require_holding } = probe {
             self.inspect_node(sequence, |node| {
                 node.check_open()?;
@@ -908,21 +892,17 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         Permit: Send + Sync,
     {
         let pool = self.pool.expect("original typed supply");
-        let pending = self.state.acquire(|slot| {
-            match &slot.ledger {
-                Ledger::Returning(record) if record.get().node.locator.sequence == sequence => {
-                    Ok(None)
-                }
-                Ledger::Pooled(Some(owner)) if owner.get().node.locator.sequence == sequence => {
-                    let record = owner.get();
-                    Ok(Some((
-                        record.node.locator,
-                        record.node.ancestry.parent(),
-                        record.node.ancestry.origin(),
-                    )))
-                }
-                _ => Err(Error::Receiver),
+        let pending = self.state.acquire(|slot| match &slot.ledger {
+            Ledger::Returning(record) if record.get().node.locator.sequence == sequence => Ok(None),
+            Ledger::Pooled(Some(owner)) if owner.get().node.locator.sequence == sequence => {
+                let record = owner.get();
+                Ok(Some((
+                    record.node.locator,
+                    record.node.ancestry.parent(),
+                    record.node.ancestry.origin(),
+                )))
             }
+            _ => Err(Error::Receiver),
         })??;
         if let Some((target, parent, origin)) = pending {
             let mut work = TurnWorkspace::<5>::new();

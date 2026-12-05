@@ -636,15 +636,16 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             Err(Error::Source(SourceError::Protection))
         );
         let (value, error) = pool
-            .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 7, |_, _| {
-                panic!("rejected construction must not run")
-            })
+            .occupy_stable_held(
+                held,
+                &receivers,
+                |slots| &mut slots[0],
+                7,
+                |_, _| panic!("rejected construction must not run"),
+            )
             .err()
             .unwrap();
-        assert_eq!(
-            (value, error),
-            (7, Error::Source(SourceError::Protection))
-        );
+        assert_eq!((value, error), (7, Error::Source(SourceError::Protection)));
     })
     .unwrap();
 
@@ -658,22 +659,36 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
             assert!(held.access(&receivers).unwrap().iter().all(Option::is_none));
             pool.check_publications_held(held, 1).unwrap();
             let first = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 11, |value, key| {
-                    initialized_key.set(Some(key));
-                    Stable::new(value)
-                })
+                .occupy_stable_held(
+                    held,
+                    &receivers,
+                    |slots| &mut slots[0],
+                    11,
+                    |value, key| {
+                        initialized_key.set(Some(key));
+                        Stable::new(value)
+                    },
+                )
                 .unwrap();
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[0], 13, |_, _| {
-                    panic!("occupied receiver must not construct")
-                })
+                .occupy_stable_held(
+                    held,
+                    &receivers,
+                    |slots| &mut slots[0],
+                    13,
+                    |_, _| panic!("occupied receiver must not construct"),
+                )
                 .err()
                 .unwrap();
             assert_eq!((value, error), (13, Error::Receiver));
             let (value, error) = pool
-                .occupy_stable_held(held, &receivers, |slots| &mut slots[1], 17, |_, _| {
-                    panic!("exhausted pool must not construct")
-                })
+                .occupy_stable_held(
+                    held,
+                    &receivers,
+                    |slots| &mut slots[1],
+                    17,
+                    |_, _| panic!("exhausted pool must not construct"),
+                )
                 .err()
                 .unwrap();
             assert_eq!((value, error), (17, Error::Full));
@@ -942,14 +957,22 @@ fn erased_stable_key_cannot_resolve_through_another_typed_pool() {
     let (left_key, right_key) = plan
         .acquire(Fast, |held| {
             let (left_locator, left_ref) = left
-                .occupy_stable_held(held, &left_owner, |slot| slot, 7, |value, _| {
-                    Stable::new(value)
-                })
+                .occupy_stable_held(
+                    held,
+                    &left_owner,
+                    |slot| slot,
+                    7,
+                    |value, _| Stable::new(value),
+                )
                 .unwrap();
             let (right_locator, right_ref) = right
-                .occupy_stable_held(held, &right_owner, |slot| slot, 11, |value, _| {
-                    Stable::new(value)
-                })
+                .occupy_stable_held(
+                    held,
+                    &right_owner,
+                    |slot| slot,
+                    11,
+                    |value, _| Stable::new(value),
+                )
                 .unwrap();
             assert_eq!(*left_ref.get(), 7);
             assert_eq!(*right_ref.get(), 11);
