@@ -116,7 +116,9 @@ impl AccessPreparation {
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         self.plan_shared(&mut plan, cell, source)?;
-        plan.acquire(mode, |held| self.prepare_shared(held, cell, range, request, source))?
+        plan.acquire(mode, |held| {
+            self.prepare_shared(held, cell, range, request, source)
+        })?
     }
 
     pub(in crate::basis) fn plan_shared(

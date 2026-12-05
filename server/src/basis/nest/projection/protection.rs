@@ -47,6 +47,9 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
             let original = state.refresh_view(id)?;
+            if original.projection.phase() != ProjectionPhase::Active {
+                return Err(Error::Busy);
+            }
             let slot = original.projection.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
@@ -57,6 +60,10 @@ impl NestLocator {
         })??;
         if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
             return Err(Error::Scope);
+        }
+        if recovery.is_some() && input.is_some_and(PreparedAccess::shared) {
+            // Recovery's source-bound publication contract is not migrated.
+            return Err(Error::Cell(cell::Error::Access));
         }
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
@@ -70,7 +77,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         if let Some(input) = input {
-            input.plan(&mut plan);
+            input.plan_access(&mut plan).map_err(Error::Cell)?;
         }
         for grant in grants.into_iter().flatten() {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;

@@ -25,6 +25,7 @@ pub(super) unsafe fn check(
     static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static RETURN: CellReturn = CellReturn::new();
     static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+    static REPLACEMENT: DirectSlot<CellPermit> = DirectSlot::new();
     static ACCESS: AccessPreparation = AccessPreparation::new();
 
     let before = allowance.balance().unwrap();
@@ -60,10 +61,10 @@ pub(super) unsafe fn check(
     }
     .unwrap();
     assert_eq!(ACCESS.observe(), Ok(None));
-    assert!(
-        (0..8).any(|_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
-            == ProjectionProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Active
+    ));
     assert_eq!(load(address), 0);
     store(address, 0x7a);
     assert_eq!(load(address), 0x7a);
@@ -74,11 +75,70 @@ pub(super) unsafe fn check(
     owner
         .begin_protect(projection, 1, Rights::READ, None, Fast)
         .unwrap();
-    assert!(
-        (0..8).any(|_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
-            == ProjectionProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Active
+    ));
     assert_eq!(load(address), 0x7a);
+
+    // An independent branch may replace the old read access. The old
+    // registration remains until the native replacement is committed.
+    let (replacement, _) = object
+        .issue_access(&REPLACEMENT, bytes, request, Fast)
+        .unwrap();
+    let next = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            projection,
+            2,
+            Rights::READ_WRITE,
+            Some((&ACCESS, next)),
+            Fast
+        ),
+        Ok(3)
+    );
+    let protecting = owner.nest().observe_projection(projection).unwrap();
+    assert_eq!(protecting.access, access);
+    assert_eq!(protecting.target_access, Some(next));
+    assert!(GRANT.reclaim(grant.pend_id(), Fast).is_err());
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Active
+    ));
+    let current = owner.nest().observe_projection(projection).unwrap();
+    assert_eq!(current.revision, 3);
+    assert_eq!(current.access, next);
+    assert_eq!(current.target_access, None);
+    GRANT.reclaim(grant.pend_id(), Fast).unwrap();
+    store(address, 0x81);
+    assert_eq!(load(address), 0x81);
+
+    // A second widening uses the SAME Pend as its retained read revision.
+    // Revoking before completion must withdraw both exact registrations.
+    assert_eq!(
+        owner.begin_protect(projection, 3, Rights::READ, None, Fast),
+        Ok(4)
+    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Active
+    ));
+    let target = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            projection,
+            4,
+            Rights::READ_WRITE,
+            Some((&ACCESS, target)),
+            Fast
+        ),
+        Ok(5)
+    );
+    let wave = owner.nest().observe_projection(projection).unwrap();
+    assert_eq!(wave.access, next);
+    assert_eq!(wave.target_access, Some(target));
+    replacement.release().unwrap();
+    assert!(REPLACEMENT.reclaim(replacement.pend_id(), Fast).is_err());
 
     // The physical branch itself must discover the exact native Projection;
     // there is no ordinary Unmap request or surviving caller holding.
@@ -95,18 +155,17 @@ pub(super) unsafe fn check(
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("physical use detached before withdrawal"),
         }
-        if owner.nest().observe_projection(projection).unwrap().phase == ProjectionPhase::Removing
-        {
+        if owner.nest().observe_projection(projection).unwrap().phase == ProjectionPhase::Removing {
             removing = true;
             break;
         }
     }
     assert!(removing);
     assert!(OBJECT.returned().unwrap().is_none());
-    assert!(
-        (0..8).any(|_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
-            == ProjectionProgress::Removed)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
+            == ProjectionProgress::Removed
+    ));
     let mut detached = false;
     for _ in 0..32 {
         match object.advance(Fast).unwrap() {
@@ -126,7 +185,7 @@ pub(super) unsafe fn check(
     assert!(detached);
     let returned = OBJECT.returned().unwrap().unwrap();
     returned.take().unwrap().release(Fast).ok().unwrap();
-    GRANT.reclaim(grant.pend_id(), Fast).unwrap();
+    REPLACEMENT.reclaim(replacement.pend_id(), Fast).unwrap();
     returned.retire(Fast).unwrap();
     let mut retired = None;
     unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
@@ -143,6 +202,6 @@ pub(super) unsafe fn check(
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-projection physical-revoke=1 retained-use=1 narrowed=1 refund=1\n",
+        "PASS shared-projection physical-revoke=1 retained-use=1 narrowed=1 replaced=1 cancelled=1 refund=1\n",
     );
 }

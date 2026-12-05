@@ -4,13 +4,20 @@ use limen_server::cross::mapping::internal::ContextSlot;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
-        cell::{self, AccessId, AccessPreparation, AccessStorage, CellOrigin, Rights},
+        cage::{ObjectProgress, ObjectSlot},
+        cell::{
+            self, AccessId, AccessPreparation, AccessStorage, CellObject, CellOrigin, CellPermit,
+            CellReturn, Rights,
+        },
         nest::{MappingRetirement, Placement, ProjectRequest, ProjectionId, ProjectionProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
     metal::sync::treaty::TurnLock,
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
+
+#[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
 
 static SOURCE: CellOrigin = CellOrigin::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
@@ -122,6 +129,147 @@ pub(super) fn on_peer(slot: &ContextSlot) {
     }
 }
 
+// A physical branch revokes exactly its own view, not the address relation
+// or its independently admitted sibling in another native context.
+#[inline(never)]
+fn check_shared_project(
+    owner: &mut Custody<'_, '_>,
+    tree: &Tree<'_>,
+    context: nest::ContextId,
+    project_grant: HoldingAccess<nest::ContextPermit>,
+    slot: &'static CellSlot,
+    start: u64,
+) {
+    static SPEND: InitialSpend = InitialSpend::for_cells();
+    static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+    static RETURN: CellReturn = CellReturn::new();
+    static FIRST: DirectSlot<CellPermit> = DirectSlot::new();
+    static SECOND: DirectSlot<CellPermit> = DirectSlot::new();
+
+    let before = tree.allowance.balance().unwrap();
+    let physical = extent(start, start + 2 * PAGE);
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(tree.allowance, physical, mapped, &SPEND, &ALLOCATION) };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &OBJECT, &RETURN, Fast)
+        .ok()
+        .unwrap();
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let qualification = owner.qualification().id();
+    let primary_request =
+        cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
+    let (primary, _) = object
+        .issue_access(&FIRST, bytes, primary_request, Fast)
+        .unwrap();
+    let (peer, revoke) = object
+        .issue_access(&SECOND, bytes, peer_request, Fast)
+        .unwrap();
+    let input = PRIMARY
+        .prepare(primary, bytes, primary_request, Fast)
+        .unwrap();
+    let inline = unsafe {
+        owner.map(
+            Placement::Standalone,
+            InternalAddress::new(ADDRESS),
+            &PRIMARY,
+            input,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    let request = owner
+        .nest()
+        .prepare_project(inline.mapping(), context, project_grant, Rights::READ)
+        .unwrap();
+    let input = PEER.prepare(peer, bytes, peer_request, Fast).unwrap();
+    let additional = project(request, input).unwrap();
+    issue(Command::Advance(additional, ProjectionProgress::Active));
+    unsafe { (ADDRESS as *mut u64).write_volatile(0x91) };
+    read_word(ADDRESS, 0x91);
+    primary.release().unwrap();
+    peer.release().unwrap();
+    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
+    assert!(SECOND.reclaim(peer.pend_id(), Fast).is_err());
+
+    let sweep = revoke.revoke().unwrap();
+    for _ in 0..16 {
+        owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap();
+        if owner.nest().observe_projection(additional).unwrap().phase
+            == nest::ProjectionPhase::Removing
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.nest().observe_projection(additional).unwrap().phase,
+        nest::ProjectionPhase::Removing
+    );
+    issue(Command::Advance(additional, ProjectionProgress::Removed));
+    assert_eq!(
+        owner.nest().observe_projection(inline).unwrap().phase,
+        nest::ProjectionPhase::Active
+    );
+    assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0x91);
+    assert_eq!(
+        owner.nest().mapping_projection_counts(inline.mapping()),
+        Ok((1, 1))
+    );
+    for _ in 0..16 {
+        if owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap()
+            == nest::RevocationProgress::Settled
+        {
+            break;
+        }
+    }
+    SECOND.reclaim(peer.pend_id(), Fast).unwrap();
+    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
+    owner.nest().unproject(inline, 1).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    FIRST.reclaim(primary.pend_id(), Fast).unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    returned.take().unwrap().release(Fast).ok().unwrap();
+    returned.retire(Fast).unwrap();
+    let mut retired = None;
+    unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { retired.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+    receipt.acknowledge().unwrap();
+    assert_eq!(tree.allowance.balance(), Ok(before));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS shared-project independent-physical-use=1 peer-revoke=1 sibling-live=1 refund=1\n",
+    );
+}
+
 #[inline(never)]
 pub(super) fn check(
     owner: &mut Custody<'_, '_>,
@@ -141,6 +289,7 @@ pub(super) fn check(
     let cell_slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
+    check_shared_project(owner, tree, context, grant, cell_slot, start);
     let (cell, allocation) = unsafe {
         mapping::publish_data(
             tree.allowance,

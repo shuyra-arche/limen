@@ -359,7 +359,9 @@ pub(super) unsafe fn check(
         )
     };
     unsafe {
-        shared_access::check(owner, allowance, physical, mapped, slot, address, &load, &store)
+        shared_access::check(
+            owner, allowance, physical, mapped, slot, address, &load, &store,
+        )
     };
     assert_eq!(allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(

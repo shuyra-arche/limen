@@ -13,7 +13,7 @@ use crate::{
         cage::{self, CageBind, CageTarget},
         nest::{
             self, ContextPermit,
-            projection::{ContextViews, UNIT_VIEW_LIMIT},
+            projection::{ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
         },
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
@@ -33,8 +33,7 @@ use materials::Materials;
 use state::Stage;
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
 
-pub(super) const UNIT_PROJECTION_TURNS: usize =
-    1 + UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::CHAIN_TURNS);
+pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.

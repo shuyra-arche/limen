@@ -200,7 +200,7 @@ pub(super) fn projection_input(
     receiver: &'static AccessPreparation,
     access: AccessId,
 ) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
-    projection_leaf(receiver.discover(access)?)
+    projection_leaf(receiver.discover_access(access)?)
 }
 
 fn projection_leaf(input: PreparedAccess) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
@@ -762,15 +762,17 @@ impl Editor<'_, '_, '_> {
         let recovery = binding
             .state()
             .acquire(|s| s.placement_source(relation.placement))??;
+        if input.shared() && (publish.is_some() || recovery.is_some()) {
+            return Err(Error::Cell(cell::Error::Access));
+        }
         let effect = self.work.free_effect()?;
         let physical = input.physical();
-        let mut space =
-            TurnWorkspace::<{ 10 + HOLDING_TURNS + 2 * crate::basis::pend::CHAIN_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 10 + 2 * HOLDING_TURNS + 2 * CHAIN_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         if let Some(publish) = publish {
             MappingSource::plan(publish, &mut plan)?;
         }
@@ -879,7 +881,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.projection_editor()
-            .begin_protect::<{ 8 + 2 * CHAIN_TURNS }>(
+            .begin_protect::<{ 8 + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                 id,
                 revision,
                 rights,
@@ -902,7 +904,7 @@ impl Custody<'_, '_> {
     ) -> Result<ProtectId, Error> {
         let revision = self
             .projection_editor()
-            .begin_protect::<{ 9 + 2 * CHAIN_TURNS }>(
+            .begin_protect::<{ 9 + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                 id,
                 revision,
                 rights,
@@ -925,7 +927,7 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 9 + 2 * CHAIN_TURNS + HOLDING_TURNS }>(
+        self.begin_protect::<{ 9 + 3 * CHAIN_TURNS + 2 * HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,

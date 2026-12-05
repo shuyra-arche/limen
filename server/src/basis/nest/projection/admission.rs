@@ -76,9 +76,10 @@ impl Nest {
     }
 }
 
-// The migrated first Internal Map has at most Span and physical uses.
-// Additional shared Project and replacement admission are not yet enabled.
-pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * CHAIN_TURNS;
+// Stable views retain Context, Span and current physical authority. A
+// protection wave may also retain the target revision's physical authority.
+pub(crate) const ACTIVE_VIEW_TURNS: usize = 4 + 3 * CHAIN_TURNS;
+pub(crate) const PROJECTION_TURNS: usize = 6 + 4 * CHAIN_TURNS;
 
 impl NestLocator {
     pub(crate) fn require_context(
@@ -467,6 +468,11 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
         for view in self.projections.iter().flatten() {
+            // New Unit/source admission accepts only stable revisions. The
+            // final joint check still rejects any change after discovery.
+            if view.phase != ProjectionPhase::Active {
+                return Err(Error::Busy);
+            }
             view.plan(plan)?;
         }
         Ok(())

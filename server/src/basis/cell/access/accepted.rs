@@ -41,10 +41,7 @@ impl AccessPreparation {
         Ok(input)
     }
 
-    pub(crate) fn discover_access(
-        &'static self,
-        id: AccessId,
-    ) -> Result<PreparedAccess, Error> {
+    pub(crate) fn discover_access(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
         let (slot, original_source, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
@@ -141,10 +138,7 @@ impl PreparedAccess {
         self.plan_access(plan).expect("original projection source");
     }
 
-    pub(crate) fn plan_access<'a>(
-        &'a self,
-        plan: &mut TurnPlan<'a, '_>,
-    ) -> Result<(), Error> {
+    pub(crate) fn plan_access<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
             .expect("original access receiver");
