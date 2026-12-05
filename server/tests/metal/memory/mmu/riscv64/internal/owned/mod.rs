@@ -21,7 +21,7 @@ use limen_server::{
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, DirectSlot, Pend, RecordSlot,
+            self, DirectSlot, EdgeMaterial, Pend, RecordSlot,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -29,9 +29,9 @@ use limen_server::{
     metal::{
         memory::{
             allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
+                AllocationConstruction, AllocationId, Allocator, Allowance, Config, LookupObservation,
                 MappedStorage, RamPurpose, Request, Search,
-                pool::{self, GroupId, GroupSlot, Pool, Retirement},
+                pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
             },
             mmu::{
                 internal::riscv64::{
@@ -81,6 +81,7 @@ mod mapping;
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
+const EDGE_BASE: u64 = PEND_BASE + 2 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -135,9 +136,12 @@ static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new(
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
 static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
-type PendPool = Pool<'static, Pend<NestReserve>>;
-static mut PEND_GROUPS: [GroupSlot<'static, Pend<NestReserve>>; 1] = [GroupSlot::EMPTY];
+type PendPool = Pool<'static, Stable<Pend<NestReserve>>>;
+static mut PEND_GROUPS: [GroupSlot<'static, Stable<Pend<NestReserve>>>; 1] = [GroupSlot::EMPTY];
 static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
+type EdgePool = Pool<'static, EdgeMaterial>;
+static mut EDGE_GROUPS: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
+static mut EDGE_POOL: MaybeUninit<EdgePool> = MaybeUninit::uninit();
 static mut POOLED_CHILD: MaybeUninit<DirectSlot<NestReserve>> = MaybeUninit::uninit();
 static mut POOLED_RECORDS: MaybeUninit<[RecordSlot<NestReserve>; 2]> = MaybeUninit::uninit();
 static EXTRA_SPACE: CageStorage = CageStorage::new();
@@ -356,7 +360,7 @@ fn prepare_working_tree(
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
     tree.identity(
-        extent(PEND_BASE, PEND_BASE + 2 * PAGE),
+        extent(PEND_BASE, EDGE_BASE + 2 * PAGE),
         LeafAccess::ReadWrite,
     );
 
@@ -1205,8 +1209,22 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     let pend_pool = unsafe { (&mut *(&raw mut PEND_POOL)).write(pend_pool) };
+    let mut edge_material = None;
+    let mut edge_budget = None;
+    let mut edge_receipt = None;
+    let (edge_pool, edge_group, edge_source) = unsafe {
+        pool_material::install_at(
+            boot,
+            EDGE_BASE,
+            &mut *(&raw mut EDGE_GROUPS),
+            &mut edge_material,
+            &mut edge_budget,
+            &mut edge_receipt,
+        )
+    };
+    let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
     let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, None)) };
+        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool, edge_pool)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
@@ -1394,8 +1412,8 @@ pub fn check(boot: &mut Boot<'_>) {
     check_pooled_pend(&mut owner, pooled_child, dynamic_address);
     let pooled_records = unsafe {
         (&mut *(&raw mut POOLED_RECORDS)).write([
-            RecordSlot::with_pool(pend_pool, None),
-            RecordSlot::with_pool(pend_pool, None),
+            RecordSlot::with_pool(pend_pool, edge_pool),
+            RecordSlot::with_pool(pend_pool, edge_pool),
         ])
     };
     check_cage_pooled_record(
@@ -1409,6 +1427,10 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(
         pend_pool.capacity().unwrap().free,
         pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
     );
     let left = tree.node(1, dynamic_address);
     let left_leaf = tree.node(0, dynamic_address);
@@ -1490,35 +1512,54 @@ pub fn check(boot: &mut Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
-    let budget = pend_budget.as_ref().unwrap();
-    assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
-    assert_eq!(
-        pend_pool.shut(pend_group),
-        Ok(pool_material::group_extent_at(PEND_BASE))
+    // Both real supplies remain mapped until the owning translation has
+    // returned to Bare. Retire each original charge independently.
+    refund_pool(
+        pend_pool,
+        pend_group,
+        pend_source,
+        pend_budget.as_ref().unwrap(),
+        pend_receipt.as_ref().unwrap(),
+        PEND_BASE,
     );
-    // The actual owning translation has returned to Bare and all Pend
-    // users and the typed ledger have settled.
-    unsafe { pend_pool.begin_return(pend_group, Fast) }.unwrap();
-    let Retirement::Returning(recovered) = pend_pool.retirement(&mut 0, 1).unwrap() else {
-        panic!("missing original Pend Pool return");
-    };
-    let refund = pend_source
-        .finish_return(pend_storage.retirement, Fast)
-        .unwrap();
-    assert_eq!(refund.allocation, pend_storage.allocation);
-    assert_eq!(refund.physical, pool_material::group_extent_at(PEND_BASE));
-    assert_eq!(pend_pool.finish_return(recovered, Fast), Ok(refund));
-    assert_eq!(budget.balance().unwrap().occupied().get(), 0);
-    pend_receipt
-        .as_ref()
-        .unwrap()
-        .acknowledge(pend_pool)
-        .unwrap();
+    refund_pool(
+        edge_pool,
+        edge_group,
+        edge_source,
+        edge_budget.as_ref().unwrap(),
+        edge_receipt.as_ref().unwrap(),
+        EDGE_BASE,
+    );
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
     );
+}
+
+#[inline(never)]
+fn refund_pool<T>(
+    pool: &Pool<'_, T>,
+    group: GroupId,
+    source: &Allocator,
+    budget: &Allowance,
+    receipt: &GroupReceipt,
+    base: u64,
+) {
+    let original = pool.supply(group).unwrap();
+    assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
+    assert_eq!(pool.shut(group), Ok(pool_material::group_extent_at(base)));
+    // The caller already restored Bare and settled the actual objects.
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    let Retirement::Returning(recovered) = pool.retirement(&mut 0, 1).unwrap() else {
+        panic!("missing original Pool return");
+    };
+    let refund = source.finish_return(original.retirement, Fast).unwrap();
+    assert_eq!(refund.allocation, original.allocation);
+    assert_eq!(refund.physical, pool_material::group_extent_at(base));
+    assert_eq!(pool.finish_return(recovered, Fast), Ok(refund));
+    assert_eq!(budget.balance().unwrap().occupied().get(), 0);
+    receipt.acknowledge(pool).unwrap();
 }
 
 #[inline(never)]
@@ -1766,7 +1807,7 @@ fn check_cage_pooled_record(
     // Exhaust real prepaid ledger supply while preserving the exact pending
     // receipt, parent holding and vacant record anchor for a later retry.
     let mut reservations =
-        [const { None }; PAGE as usize / core::mem::size_of::<Pend<NestReserve>>()];
+        [const { None }; PAGE as usize / core::mem::size_of::<Stable<Pend<NestReserve>>>()];
     for reservation in &mut reservations[..slots - 1] {
         pool.reserve(reservation).unwrap();
     }

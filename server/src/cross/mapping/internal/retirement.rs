@@ -368,12 +368,12 @@ impl Custody<'_, '_> {
         let authorization = locator
             .state()
             .acquire(|state| state.span_authorization(id))??;
-        let mut space = TurnWorkspace::<2>::new();
+        let mut space = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(locator.state()).expect("Nest");
         if let Some(original) = authorization {
-            original.plan_branch(&mut plan).map_err(Error::Pend)?;
+            original.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
             let state = held.access(locator.state()).expect("Nest");

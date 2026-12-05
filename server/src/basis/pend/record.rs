@@ -196,21 +196,24 @@ impl<Permit: Copy + Send + Sync, Placement: Send + 'static> PendStorage
         generation: Generation,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        if let Some(pool) = self.pool {
-            let key = self.state.acquire(|slot| {
+        if self.pool.is_some() {
+            // The protected original base owner can fund this plan directly.
+            // In particular a contended Pool must not block discovery before
+            // the complete Fast Turn can report Busy.
+            self.state.acquire(|slot| {
                 if slot.generation != Some(generation) {
                     return Err(Error::Receiver);
                 }
-                match &slot.ledger {
-                    Ledger::Pooled(Some(owner)) => owner.key().map_err(Error::Pool),
-                    _ => Err(Error::Receiver),
-                }
-            })??;
-            pool.plan_key(key, plan, |record| (record, &record.node.state))
-                .map_err(|error| match error {
-                    crate::metal::memory::allocator::treaty::pool::Error::Stale => Error::Receiver,
-                    other => Error::Pool(other),
-                })
+                let Ledger::Pooled(Some(owner)) = &slot.ledger else {
+                    return Err(Error::Receiver);
+                };
+                owner
+                    .plan(plan, |record| (record, &record.node.state))
+                    .map_err(|error| match error {
+                        crate::metal::memory::allocator::treaty::pool::Error::Stale => Error::Receiver,
+                        other => Error::Pool(other),
+                    })
+            })?
         } else {
             RecordStorage::plan(self, plan);
             Ok(())

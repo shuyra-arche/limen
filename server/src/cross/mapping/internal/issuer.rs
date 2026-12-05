@@ -124,7 +124,8 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
@@ -145,7 +146,8 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 4 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan_publication(&mut plan);
@@ -166,7 +168,8 @@ impl super::Custody<'_, '_> {
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| self.reserve_span_held(held, range, grant))?
@@ -201,7 +204,8 @@ impl super::Custody<'_, '_> {
         }
         let source = window.for_extent(range.length()).map_err(Error::Flat)?;
         let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;
         source.plan(&mut plan).map_err(Error::Flat)?;

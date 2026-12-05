@@ -189,27 +189,41 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         T: Send,
     {
         self.with_published(key, |original| {
-            // Lookup and the base owner keep this allocation live throughout
-            // selection, even when another owner has begun detaching it.
-            let stable = unsafe { original.as_ref() };
-            let (view, lock) = select(&stable.value);
-            let erased: &(dyn Any + Sync) = view;
-            if plan.contains_pin(erased, lock) {
-                return Ok(());
-            }
-            retain_plan(&stable.references)?;
-            let pin = unsafe {
-                TurnPin::from_counted(
-                    NonNull::from(erased),
-                    lock,
-                    NonNull::from(&stable.references),
-                    PLAN_ACTIVE,
-                    Some((NonNull::from(self).cast(), original.cast())),
-                )
-            };
-            plan.insert_pinned(pin)
-                .map_err(|_| SourceError::Capacity.into())
+            // The directory keeps the checked publication mapped until the
+            // new contribution has been established.
+            unsafe { self.plan_original(original, plan, select) }
         })
+    }
+
+    // SAFETY: the caller keeps the complete original allocation of this
+    // Pool alive until this function has established its own contribution.
+    unsafe fn plan_original<'pool, U: Any + Sync, S>(
+        &'pool self,
+        original: NonNull<Stable<T>>,
+        plan: &mut TurnPlan<'pool, '_>,
+        select: impl for<'a> FnOnce(&'a T) -> (&'a U, &'a TurnLock<S>),
+    ) -> Result<(), Error>
+    where
+        T: Send,
+    {
+        let stable = unsafe { original.as_ref() };
+        let (view, lock) = select(&stable.value);
+        let erased: &(dyn Any + Sync) = view;
+        if plan.contains_pin(erased, lock) {
+            return Ok(());
+        }
+        retain_plan(&stable.references)?;
+        let pin = unsafe {
+            TurnPin::from_counted(
+                NonNull::from(erased),
+                lock,
+                NonNull::from(&stable.references),
+                PLAN_ACTIVE,
+                Some((NonNull::from(self).cast(), original.cast())),
+            )
+        };
+        plan.insert_pinned(pin)
+            .map_err(|_| SourceError::Capacity.into())
     }
 
     /// Add an ordinary reference to an exact value already pinned in this
@@ -427,18 +441,24 @@ impl<'pool, 'storage, T> StableOwner<'pool, 'storage, T> {
         unsafe { &(*self.0.value()).value }
     }
 
-    /// The original publication identity, while lookup remains open.
-    pub fn key(&self) -> Result<StableKey<'pool>, Error> {
-        let State::Published(publication) = self.0.state().get() else {
+    /// Join this original published object's Turn from its base owner.
+    /// The base borrow already keeps the value live, so this does not take
+    /// a separate directory Turn before the joint acquisition.
+    pub fn plan<U: Any + Sync, S>(
+        &self,
+        plan: &mut TurnPlan<'pool, '_>,
+        select: impl for<'a> FnOnce(&'a T) -> (&'a U, &'a TurnLock<S>),
+    ) -> Result<(), Error>
+    where
+        T: Send + Sync,
+    {
+        if !matches!(self.0.state().get(), State::Published(_)) {
             return Err(Error::Stale);
-        };
-        Ok(StableKey {
-            pool: core::ptr::from_ref(self.0.pool).addr(),
-            group: self.0.position.group.0,
-            slot: self.0.position.index,
-            publication,
-            lifetime: PhantomData,
-        })
+        }
+        // This unique base owner is borrowed until the plan has its own
+        // count. Its Pool and the complete typed allocation are unchanged.
+        let original = unsafe { NonNull::new_unchecked(self.0.value()) };
+        unsafe { self.0.pool.plan_original(original, plan, select) }
     }
 
     /// Caller holds the original Pool Turn, excluding new directory lookups.
