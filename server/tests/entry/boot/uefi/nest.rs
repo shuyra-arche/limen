@@ -1218,10 +1218,21 @@ fn exercise_members(initial: &Initial) {
     check_refs(initial.id, Phase::Shutting, 0);
 
     assert_eq!(fixture.space.reference().counts(), Ok((0, 0)));
-    for _ in 0..4 {
+    for step in 0..4 {
+        // The first two positions were released by the original bound
+        // Unit. Position two still owns the final original holding until
+        // its closing step. Distinguish a lost record from a bad release.
+        if step <= 2 {
+            assert_eq!(
+                PROBE_ROOT.reclaim(fixture.branch, Fast),
+                Err(pend::Error::Installed),
+                "original Pend before closing step {step}"
+            );
+        }
         assert_eq!(
             fixture.space.advance_close(Fast),
-            Ok(CloseProgress::Pending)
+            Ok(CloseProgress::Pending),
+            "closing step {step}"
         );
     }
     assert_eq!(

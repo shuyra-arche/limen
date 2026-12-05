@@ -1,10 +1,11 @@
 use core::{
+    any::Any,
     marker::PhantomData,
     ptr::NonNull,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::sync::treaty::{TurnAccess, TurnLock};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPin};
 
 use super::super::{Error, GroupRecord, Pool, SourceError};
 use super::{Claim, DestructionReceipt, Occupied, Publication, State};
@@ -286,6 +287,26 @@ impl<U: ?Sized> ProjectedReference<'_, U> {
             view: self.view,
             lifetime: PhantomData,
         })
+    }
+}
+
+impl<'pool, U: Any + Sync> ProjectedReference<'pool, U> {
+    /// Transfer the original count and an actual shared view into a Turn.
+    /// The lock is selected from that view; no weak address is promoted
+    /// and no additional count is needed at the reference limit.
+    pub fn into_turn<T>(
+        self,
+        select: impl for<'a> FnOnce(&'a U) -> &'a TurnLock<T>,
+    ) -> TurnPin<'pool> {
+        let view = self.get();
+        let lock = select(view);
+        let erased: &dyn Any + Sync = view;
+        // The projection was constructed from a complete Send + Sync
+        // allocation. Transfer its one count; the pin returns it after
+        // the planned queue has settled.
+        let pin = unsafe { TurnPin::from_counted(NonNull::from(erased), lock, self.count) };
+        core::mem::forget(self);
+        pin
     }
 }
 

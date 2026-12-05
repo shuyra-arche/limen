@@ -1,6 +1,10 @@
 use core::{
-    cell::UnsafeCell, marker::PhantomData, mem::DropGuard, ptr::null_mut,
-    sync::atomic::Ordering::Relaxed,
+    any::Any,
+    cell::UnsafeCell,
+    marker::PhantomData,
+    mem::DropGuard,
+    ptr::{NonNull, null_mut},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use super::local::{self, TurnParticipation};
@@ -31,14 +35,79 @@ impl<T> TurnLock<T> {
     }
 }
 
-/// Caller-owned storage for the unique physical locks of one acquisition.
-pub struct TurnWorkspace<'object, const N: usize, const ROWS: usize = 1> {
-    pub(super) queues: [[Option<&'object Queue>; N]; ROWS],
+/// The address of a borrowed or retained queue. Only an active Turn can
+/// dereference it: borrowed members have the original borrow, while pinned
+/// members have an owning count in the caller's separate pin storage.
+#[derive(Clone, Copy)]
+pub(super) struct QueueAddress<'object> {
+    pub(super) pointer: NonNull<Queue>,
+    pub(super) lifetime: PhantomData<&'object Queue>,
 }
 
-/// A plan borrows the actual lock instances until the attempt is settled.
+impl<'object> QueueAddress<'object> {
+    pub(super) fn borrowed(queue: &'object Queue) -> Self {
+        Self {
+            pointer: NonNull::from(queue),
+            lifetime: PhantomData,
+        }
+    }
+}
+
+// The address alone grants no access. Active plans retain the original
+// borrow or pin and Queue provides its own synchronization.
+unsafe impl Send for QueueAddress<'_> {}
+unsafe impl Sync for QueueAddress<'_> {}
+
+/// An existing stable count transferred into a plan, with its exact shared
+/// view and selected physical Turn. No new count is taken during insertion.
+pub struct TurnPin<'object> {
+    pub(super) queue: QueueAddress<'object>,
+    pub(super) view: NonNull<dyn Any + Sync>,
+    count: NonNull<AtomicUsize>,
+}
+
+impl<'object> TurnPin<'object> {
+    /// # Safety
+    /// The caller transfers one live stable reference count. Its original
+    /// allocation keeps the selected shared view and lock valid, at fixed
+    /// addresses, until this contribution is returned. The complete value
+    /// must be Send + Sync. No destructor or other owner can consume this
+    /// contribution after the transfer.
+    pub(in crate::metal) unsafe fn from_counted<T>(
+        view: NonNull<dyn Any + Sync>,
+        lock: &TurnLock<T>,
+        count: NonNull<AtomicUsize>,
+    ) -> Self {
+        Self {
+            queue: QueueAddress {
+                pointer: NonNull::from(&lock.queue),
+                lifetime: PhantomData,
+            },
+            view,
+            count,
+        }
+    }
+}
+
+impl Drop for TurnPin<'_> {
+    fn drop(&mut self) {
+        // All access to the selected view and queue is over before return.
+        // The typed owner may reclaim immediately after this Release.
+        unsafe { self.count.as_ref() }.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Caller-owned storage for the unique physical locks of one acquisition.
+/// An ordinary workspace still pays only one pointer per lock.
+pub struct TurnWorkspace<'object, const N: usize, const ROWS: usize = 1> {
+    pub(super) queues: [[Option<QueueAddress<'object>>; N]; ROWS],
+}
+
+/// The actual locks remain borrowed or pinned until the attempt settles.
+/// Only operations with dynamic members supply additional pin storage.
 pub struct TurnPlan<'object, 'work> {
-    pub(super) queues: &'work mut [Option<&'object Queue>],
+    pub(super) queues: &'work mut [Option<QueueAddress<'object>>],
+    pub(super) pins: &'work mut [Option<TurnPin<'object>>],
     pub(super) length: usize,
     pub(super) overflowed: bool,
 }
@@ -66,13 +135,15 @@ pub enum TurnAcquireError {
 
 impl Drop for TurnPlan<'_, '_> {
     fn drop(&mut self) {
-        // An abandoned or settled plan leaves no stored member references.
+        // Acquisition has already returned all queue nodes. Clear their
+        // addresses before giving up any owning stable reference.
         self.queues[..self.length].fill(None);
+        self.pins.fill_with(|| None);
     }
 }
 
 pub(super) fn acquire<R>(
-    queues: &[Option<&Queue>],
+    queues: &[Option<QueueAddress<'_>>],
     mode: TurnMode,
     operation: impl FnOnce() -> R,
 ) -> Result<R, TurnAcquireError> {
@@ -92,11 +163,11 @@ pub(super) fn acquire<R>(
     // Every node is initialized before the first publication.
     for index in 0..queues.len() {
         let node = held.local.node(index);
-        node.next.store(null_mut(), Relaxed);
-        node.waiting.store(true, Relaxed);
+        node.next.store(null_mut(), Ordering::Relaxed);
+        node.waiting.store(true, Ordering::Relaxed);
     }
     for (index, queue) in queues.iter().enumerate() {
-        let queue = member(*queue);
+        let queue = member(queue);
         let node = held.local.node(index);
         if index == 0 || mode == TurnMode::Slow {
             queue.acquire(node);
@@ -111,19 +182,28 @@ pub(super) fn acquire<R>(
     Ok(result)
 }
 
-pub(super) fn member(queue: Option<&Queue>) -> &Queue {
-    queue.expect("initialized plan member")
+fn member<'a>(queue: &'a Option<QueueAddress<'_>>) -> &'a Queue {
+    // The active acquisition borrows its plan, which holds every counted
+    // pin until after all queue handoffs. Ordinary addresses borrow locks.
+    unsafe {
+        queue
+            .as_ref()
+            .expect("initialized plan member")
+            .pointer
+            .as_ref()
+    }
 }
 
 /// Access to the complete set. Reborrowing this value serializes access even
 /// when different roles name the same lock.
 pub struct TurnAccess<'held> {
-    pub(super) queues: &'held [Option<&'held Queue>],
+    pub(super) queues: &'held [Option<QueueAddress<'held>>],
+    pub(super) pins: &'held [Option<TurnPin<'held>>],
     pub(super) local: PhantomData<*mut ()>,
 }
 
 struct Held<'object> {
-    queues: &'object [Option<&'object Queue>],
+    queues: &'object [Option<QueueAddress<'object>>],
     local: TurnParticipation,
     acquired: usize,
 }
@@ -132,7 +212,7 @@ impl Held<'_> {
     fn release(self) {
         self.local.releasing();
         for index in (0..self.acquired).rev() {
-            member(self.queues[index]).release(self.local.node(index));
+            member(&self.queues[index]).release(self.local.node(index));
         }
         // The local token restores the outer state only after all handoffs.
     }

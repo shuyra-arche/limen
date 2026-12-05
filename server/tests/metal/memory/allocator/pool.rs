@@ -1013,7 +1013,7 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
     let reference = retain(|| locator.resolve());
     assert_eq!(reference.get().authority, 11);
     drop(first);
-    let pinned = reference.project(|record| &record.state);
+    let pinned = reference.project(|record| record);
 
     // Fill ordinary reference capacity before planning settlement. An existing
     // counted projection must not need another retain to protect its Turn.
@@ -1024,10 +1024,13 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
     assert_eq!(pinned.try_retain().err(), Some(Error::References));
 
     let peer = TurnLock::new(13);
+    assert_eq!(size_of::<TurnWorkspace<2>>(), 2 * size_of::<usize>());
     {
         let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        plan.insert(pinned.get()).unwrap();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        plan.insert_pinned(pinned.into_turn(|record| &record.state))
+            .unwrap();
         plan.insert(&peer).unwrap();
 
         // The original owner can close discovery while the plan exists.
@@ -1040,23 +1043,33 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
         assert!(reclaim.is_none());
 
         plan.acquire(Fast, |held| {
-            let (state, other) = held.access_pair(pinned.get(), &peer).unwrap();
-            assert_eq!((*state, *other), (7, 13));
+            let (state, authority) = held
+                .access_pinned(|view| {
+                    let record = view.downcast_ref::<Record>()?;
+                    Some((&record.state, &record.authority))
+                })
+                .unwrap();
+            assert_eq!((*state, *authority), (7, 11));
             *state = 17;
-            *other = 19;
+            *held.access(&peer).unwrap() = 19;
         })
         .unwrap();
-        assert_eq!(pinned.get().acquire(|state| *state), Ok(17));
+        assert!(pins[0].is_none());
+        assert_eq!(others[0].get().state.acquire(|state| *state), Ok(17));
         assert_eq!(peer.acquire(|state| *state), Ok(19));
-        assert_eq!(pinned.try_retain().err(), Some(Error::References));
-        others.clear();
-
-        // Even a settled Turn leaves the storage reference live until its
-        // owner actually returns it.
+        // Exactly one contribution was returned by the plan, not by the
+        // weak locator. An abandoned plan must return its contribution too.
+        let extra = retain(|| others[0].try_retain());
+        assert_eq!(extra.try_retain().err(), Some(Error::References));
+        let mut plan = work.plan_with_pins(&mut pins);
+        plan.insert_pinned(extra.into_turn(|record| &record.state))
+            .unwrap();
         let (detached, error) = detached.claim(&mut reclaim).err().unwrap();
         assert_eq!(error, Error::References);
-        drop(work);
-        drop(pinned);
+        drop(plan);
+        assert!(pins[0].is_none());
+        others.clear();
+
         detached.claim(&mut reclaim).ok().unwrap();
         reclaim
             .unwrap()
