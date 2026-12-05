@@ -396,6 +396,21 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, T> {
         self.0.pool
     }
 
+    /// Move the unique ordinary value out and return its slot in the same
+    /// Pool Turn. No destructor runs here. The receiving owner must retain
+    /// any outstanding domain responsibilities in the returned value.
+    pub(crate) fn take_held(self, held: &mut TurnAccess<'_>) -> Result<T, (Self, Error)> {
+        let Some(directory) = held.access(&self.0.pool.state) else {
+            return Err((self, SourceError::Protection.into()));
+        };
+        if let Err(error) = directory.release(self.0.position, State::Occupied) {
+            return Err((self, error));
+        }
+        // The same Pool Turn excludes reuse or group retirement until the
+        // uniquely owned initialized value has moved out of the original slot.
+        Ok(unsafe { self.0.value().read() })
+    }
+
     /// Return a value that has no Rust destructor in the original Pool Turn.
     /// The consumer must already have discharged every domain obligation.
     pub(crate) fn release_trivial_held(

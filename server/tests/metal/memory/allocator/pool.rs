@@ -1072,6 +1072,68 @@ fn planned_turn_keeps_its_original_stable_lock_live_after_detachment() {
 }
 
 #[test]
+fn ordinary_value_moves_out_without_running_its_destructor_in_the_turn() {
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    struct Record<'a>(&'a AtomicUsize);
+    impl Drop for Record<'_> {
+        fn drop(&mut self) {
+            TurnLock::new(())
+                .acquire(|_| self.0.fetch_add(1, Relaxed))
+                .unwrap();
+        }
+    }
+
+    let [mut material, _] = supplies();
+    let mut directory = [GroupSlot::<Record<'_>>::EMPTY];
+    let mut page = Page([MaybeUninit::uninit(); PAGE]);
+    let drops = AtomicUsize::new(0);
+    let pool = Pool::new(&mut directory).unwrap();
+    let mut receipt = None;
+    unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    let free = pool.capacity().unwrap().free;
+    let mut reserved = None;
+    let mut occupied = None;
+    pool.reserve(&mut reserved).unwrap();
+    reserved
+        .take()
+        .unwrap()
+        .initialize(Record(&drops))
+        .publish(&mut occupied)
+        .ok()
+        .unwrap();
+
+    let original = occupied.take().unwrap();
+    let peer = TurnLock::new(());
+    let mut work = TurnWorkspace::<1>::new();
+    let mut plan = work.plan();
+    plan.insert(&peer).unwrap();
+    let (original, error) = plan
+        .acquire(Fast, |held| original.take_held(held))
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        Error::Source(crate::metal::memory::allocator::treaty::Error::Protection)
+    );
+    assert_eq!(pool.capacity().unwrap().free, free - 1);
+    assert_eq!(drops.load(Relaxed), 0);
+
+    let mut plan = work.plan();
+    pool.plan(&mut plan).unwrap();
+    let original = plan
+        .acquire(Fast, |held| original.take_held(held))
+        .unwrap()
+        .ok()
+        .unwrap();
+    assert_eq!(pool.capacity().unwrap().free, free);
+    assert_eq!(drops.load(Relaxed), 0);
+    drop(original);
+    assert_eq!(drops.load(Relaxed), 1);
+}
+
+#[test]
 fn recovery_releases_an_ordinary_object_after_its_destroyer_exits() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 

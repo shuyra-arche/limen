@@ -150,6 +150,34 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
 }
 
 #[test]
+fn cancelled_shut_observation_preparation_returns_its_target_reference() {
+    let original = place();
+    let observer = Box::leak(Box::new(DirectSlot::new()));
+    let (holding, revoker) = issue(original).unwrap();
+    let (watch, _) = revoker
+        .issue_shut_observer(observer, TurnMode::Slow)
+        .unwrap();
+    let branch = watch.shut_branch().unwrap();
+    let mut work = TurnWorkspace::<1>::new();
+    let mut plan = work.plan();
+    branch.plan(&mut plan);
+    let prepared = plan
+        .acquire(TurnMode::Slow, |held| branch.prepare_registration(held))
+        .unwrap()
+        .unwrap();
+
+    holding.release().unwrap();
+    assert_eq!(
+        original.reclaim(holding.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    drop(prepared);
+    original.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
+    watch.release().unwrap();
+    observer.reclaim(watch.pend_id(), TurnMode::Slow).unwrap();
+}
+
+#[test]
 fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let storage = place();
     let (parent, revoke) = issue(storage).unwrap();

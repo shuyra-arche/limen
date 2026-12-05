@@ -137,7 +137,9 @@ impl ShutObservation {
         self.locator()
             .check(held)
             .expect("original Shut observation");
-        self.grant.unregister(held).expect("original observation use");
+        self.grant
+            .unregister(held)
+            .expect("original observation use");
         // The retained target is released only after its exact use settles.
     }
 }
