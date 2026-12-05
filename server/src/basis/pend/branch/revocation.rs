@@ -9,6 +9,7 @@ use crate::metal::{
 
 use super::index::EdgeState;
 use super::{Admission, Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
+use crate::basis::pend::reference::PendRef;
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -70,7 +71,64 @@ pub(crate) struct PreparedUse {
     target: UseTarget,
 }
 
+/// A use preflighted together with its real resource-owned retention.
+/// Dropping a rejected preparation returns only that reference.
+pub(crate) struct PreparedRegistration {
+    prepared: PreparedUse,
+    reference: PendRef,
+}
+
+/// The accepted resource record owns the original storage contribution.
+/// Discovery copies only the exact registration identity.
+pub(crate) struct RegisteredUse {
+    reference: PendRef,
+    ordinal: u64,
+    target: UseTarget,
+}
+
+impl RegisteredUse {
+    pub(crate) fn locator(&self) -> Registration {
+        Registration {
+            branch: self.reference.locator(),
+            ordinal: self.ordinal,
+            target: self.target,
+        }
+    }
+}
+
+impl PreparedRegistration {
+    pub(crate) fn pend_id(&self) -> super::PendId {
+        self.prepared.pend_id()
+    }
+
+    pub(crate) fn check_group<'a>(
+        held: &mut TurnAccess<'_>,
+        group: impl Iterator<Item = &'a Self> + Clone,
+    ) -> Result<(), Error> {
+        PreparedUse::check_group(held, group.map(|entry| &entry.prepared))
+    }
+
+    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
+        let registration = self.prepared.publish(held);
+        RegisteredUse {
+            reference: self.reference,
+            ordinal: registration.ordinal,
+            target: registration.target,
+        }
+    }
+}
+
 impl PreparedUse {
+    /// Reserve storage retention in the same preparation Turn, before any
+    /// source accepts an irreversible effect.
+    pub(crate) fn retain(self, held: &mut TurnAccess<'_>) -> Result<PreparedRegistration, Error> {
+        let reference = PendRef::retain(self.branch, held)?;
+        Ok(PreparedRegistration {
+            prepared: self,
+            reference,
+        })
+    }
+
     pub(crate) fn pend_id(&self) -> super::PendId {
         self.branch.id()
     }

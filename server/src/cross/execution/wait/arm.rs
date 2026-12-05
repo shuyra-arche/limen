@@ -251,7 +251,7 @@ fn reserve_members(
             &mut candidate.grant,
         )?;
     }
-    crate::basis::pend::PreparedUse::check_group(
+    crate::basis::pend::PreparedRegistration::check_group(
         held,
         candidates
             .iter()
@@ -302,6 +302,8 @@ fn rollback_members<const C: usize, const M: usize>(
                 },
             );
         }
+        // The private registration has not published an edge.
+        candidate.grant = None;
     }
     let state = held.access(&set.state).expect("Tock owner");
     state.tocks.unarm(wait, original).expect("private Tock");

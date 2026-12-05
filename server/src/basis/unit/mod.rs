@@ -30,7 +30,7 @@ pub use execution::{KernelPool, UnitRecord};
 pub(crate) use execution::{UnitReservation, Units};
 pub use inspection::InspectionStorage;
 pub use members::{MemberPage, MemberStorage};
-pub(crate) use observation::Observation;
+pub(crate) use observation::{Observation, ObservationLocator};
 pub use observation::ObserverStorage;
 pub use permit::{PermitError, UnitPermit, UnitRights};
 pub(crate) use record::Records;

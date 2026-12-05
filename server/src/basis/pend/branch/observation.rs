@@ -1,6 +1,6 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
-use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, Registration};
+use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{DirectSlot, HOLDING_TURNS, HoldingAccess},
@@ -101,7 +101,7 @@ pub(crate) struct PreparedShutObservation(PendRef);
 
 impl PreparedShutObservation {
     /// The independent grant's exact use has been published in this Turn.
-    pub(crate) fn publish(self, grant: Registration) -> ShutObservation {
+    pub(crate) fn publish(self, grant: RegisteredUse) -> ShutObservation {
         ShutObservation {
             reference: self.0,
             grant,
@@ -113,7 +113,7 @@ impl PreparedShutObservation {
 /// Only the original registration can return this contribution.
 pub(crate) struct ShutObservation {
     reference: PendRef,
-    grant: Registration,
+    grant: RegisteredUse,
 }
 
 /// Discovery and exact comparison of an accepted observation, without an
@@ -128,7 +128,7 @@ impl ShutObservation {
     pub(crate) fn locator(&self) -> ShutObservationLocator {
         ShutObservationLocator {
             branch: ShutBranch(self.reference.locator()),
-            grant: self.grant,
+            grant: self.grant.locator(),
         }
     }
 
@@ -138,6 +138,7 @@ impl ShutObservation {
             .check(held)
             .expect("original Shut observation");
         self.grant
+            .locator()
             .unregister(held)
             .expect("original observation use");
         // The retained target is released only after its exact use settles.
