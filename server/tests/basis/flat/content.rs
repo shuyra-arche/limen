@@ -589,7 +589,7 @@ fn issue(
             issuer
                 .preflight(held, offer, source, [permit], [consent])
                 .unwrap()
-                .publish(|held, id, _| commit(held, id))
+                .publish(None, |held, id, _| commit(held, id))
                 .0
         })
         .unwrap();

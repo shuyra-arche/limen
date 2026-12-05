@@ -187,18 +187,19 @@ impl FlatSlot {
         plan.insert(&self.state).expect("original Flat slot");
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let (published, (flat, receipt)) = object.publish_with_receipt(home, held, |held, _| {
-                let FlatObject { flat, delete } =
-                    self.construct(held, pages, granule, retirement)?;
-                let (delete, receipt) = appoint(delete);
-                let reference = Flat {
-                    id: flat.id,
-                    pages,
-                    granule,
-                    slot: self,
-                };
-                Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
-            })?;
+            let (published, (flat, receipt)) =
+                object.publish_with_receipt(home, held, |held, _| {
+                    let FlatObject { flat, delete } =
+                        self.construct(held, pages, granule, retirement)?;
+                    let (delete, receipt) = appoint(delete);
+                    let reference = Flat {
+                        id: flat.id,
+                        pages,
+                        granule,
+                        slot: self,
+                    };
+                    Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
+                })?;
             let issuer = FlatIssuer {
                 flat: flat.id,
                 pages,

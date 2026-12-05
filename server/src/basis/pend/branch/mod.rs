@@ -188,7 +188,9 @@ impl Node {
         match &self.ancestry {
             Ancestry::Private => AncestryLocator::Private,
             Ancestry::Origin(origin) => AncestryLocator::Origin(*origin),
-            Ancestry::Derived(parent) => AncestryLocator::Derived(parent.locator(self.state.parent_indexed)),
+            Ancestry::Derived(parent) => {
+                AncestryLocator::Derived(parent.locator(self.state.parent_indexed))
+            }
         }
     }
 
@@ -269,7 +271,8 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.node.state
+        self.node
+            .state
             .uses
             .access(self.resident.as_deref_mut().map(|slots| &mut slots.uses))
     }

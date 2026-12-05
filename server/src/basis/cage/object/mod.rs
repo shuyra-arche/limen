@@ -334,7 +334,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
     ) -> Result<(Published<T>, R), E> {
         let index = self.check_publication(destination, held, grants)?;
         let home = destination.home;
-        let candidate = self.origin.candidate(held)?;
+        let candidate = self.origin.candidate(held).map_err(Error::from)?;
         let (object, receipt) = construct(held, candidate)?;
         let origin = self
             .origin

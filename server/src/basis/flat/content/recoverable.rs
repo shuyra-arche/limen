@@ -284,20 +284,21 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                     .publish_group(home, held, RECOVERY_ROLE_COUNT, |held, origin| {
                         let prepared =
                             issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
-                        let (receipts, (object, roots)) = prepared.publish(Some(origin), |held, _, roots| {
-                            let delete = retirement.publish_recovery(
-                                held,
-                                &self.flat,
-                                accepted[DELETE_POSITION],
-                            );
-                            let flat = Flat {
-                                id: self.flat.id,
-                                slot: self.flat.slot,
-                                pages: self.flat.pages,
-                                granule: self.flat.granule,
-                            };
-                            (RecoverableObject { flat, delete }, roots)
-                        });
+                        let (receipts, (object, roots)) =
+                            prepared.publish(Some(origin), |held, _, roots| {
+                                let delete = retirement.publish_recovery(
+                                    held,
+                                    &self.flat,
+                                    accepted[DELETE_POSITION],
+                                );
+                                let flat = Flat {
+                                    id: self.flat.id,
+                                    slot: self.flat.slot,
+                                    pages: self.flat.pages,
+                                    granule: self.flat.granule,
+                                };
+                                (RecoverableObject { flat, delete }, roots)
+                            });
                         Ok::<_, Error>((object, (receipts, roots)))
                     })?;
             let origin = published.origin();

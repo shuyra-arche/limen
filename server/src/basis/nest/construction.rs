@@ -170,8 +170,10 @@ impl<'a> NestDestination<'a> {
         held: &mut TurnAccess<'_>,
         id: NestId,
         domain: Option<NestRange>,
-        issue: impl FnOnce(&mut TurnAccess<'_>, crate::basis::pend::RootRef)
-            -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
+        issue: impl FnOnce(
+            &mut TurnAccess<'_>,
+            crate::basis::pend::RootRef,
+        ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
     ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
         let close = self.close;
         if held
