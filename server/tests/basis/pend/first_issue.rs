@@ -294,7 +294,10 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
             let mut plan = work.plan_with_pins(&mut pins);
             root.plan_root_retirement(&mut plan).unwrap();
             plan.acquire(TurnMode::Fast, |held| {
-                assert_eq!(root.release_pooled_root_locked(held), Err(Error::References));
+                assert_eq!(
+                    root.release_pooled_root_locked(held),
+                    Err(Error::References)
+                );
                 assert_eq!(root.resolve(held), Ok(Permit::Content));
             })
             .unwrap();
@@ -314,7 +317,7 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         .unwrap();
         assert_eq!(material.capacity().unwrap().free, free - 1);
         assert_eq!(
-            supply.advance_detached_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
+            supply.advance_detached_reclamation(&mut RecordCursor::default(), 64),
             Ok(RetirementProgress::Reclaimed(original))
         );
         assert_eq!(material.capacity().unwrap().free, free);

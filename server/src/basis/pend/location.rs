@@ -128,17 +128,14 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         generation: Generation,
     ) -> Result<(), Error> {
         let location = original.pooled_location().ok_or(Error::Receiver)?;
-        self.detach_managed_position_held(
-            held,
-            location.coordinates,
-            original.sequence(),
-            |held| match position.reference(held, generation).ok()? {
+        self.detach_managed_position_held(held, location.coordinates, original.sequence(), |held| {
+            match position.reference(held, generation).ok()? {
                 PendRef::Pooled(reference) if reference.get().locator == original => {
                     Some(reference)
                 }
                 _ => None,
-            },
-        )
+            }
+        })
         .map_err(lookup_error)
     }
 
