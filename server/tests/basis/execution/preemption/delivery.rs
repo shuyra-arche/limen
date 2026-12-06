@@ -1,5 +1,6 @@
 //! The preempted receiver waits on the FIFO populated by its cooperative peer.
 
+use super::super::super::copy_material;
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::{
@@ -8,7 +9,7 @@ use limen_server::{
         copy::{
             self, CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, QueueId, Rights,
         },
-        pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
+        pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, RootSupply},
         sign::{WaitOutcome, WaitResult},
     },
     cross::{
@@ -20,15 +21,15 @@ use limen_server::{
 
 use limen_server::basis::{
     cage::{CopyDelivery, ObjectSlot},
-    copy::QueueOwner,
+    copy::{PublishedQueue, QueueOwner},
 };
 static HOME: CageStorage = CageStorage::new();
 static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 pub(super) static SET: WaitSet<1, 1> = WaitSet::new();
-static PUSH: DirectSlot<Permit> = DirectSlot::new();
-static PULL: DirectSlot<Permit> = DirectSlot::new();
+static PUSH: HoldingSlot<Permit> = HoldingSlot::new();
+static PULL: HoldingSlot<Permit> = HoldingSlot::new();
 static REQUEST: PullSlot = PullSlot::new();
 static CAGE: CageStorage = CageStorage::new();
 
@@ -39,10 +40,17 @@ struct Endpoints {
     pull: HoldingAccess<Permit>,
 }
 
-static CHANNEL: TurnLock<Option<Endpoints>> = TurnLock::new(None);
+struct Channel {
+    endpoints: Endpoints,
+    publication: PublishedQueue<1, CopyDelivery>,
+}
+
+static CHANNEL: TurnLock<Option<Channel>> = TurnLock::new(None);
 
 fn channel() -> Endpoints {
-    CHANNEL.acquire(|slot| slot.unwrap()).unwrap()
+    CHANNEL
+        .acquire(|slot| slot.as_ref().unwrap().endpoints)
+        .unwrap()
 }
 
 pub(super) fn open() -> BranchRevoker {
@@ -57,16 +65,25 @@ pub(super) fn open() -> BranchRevoker {
         .publish_in(home.directory(), &OBJECT, Slow)
         .map_err(|(_, error)| error)
         .unwrap();
-    let (push, revoke) = owner.issue(Rights::PUSH, &PUSH, Slow).unwrap();
+    let (push, revoke) = owner
+        .issue(Rights::PUSH, RootSupply::new(copy_material::supply(), &PUSH), Slow)
+        .unwrap();
     let (pull, _) = owner
-        .issue(Rights::PULL.union(Rights::DELETE), &PULL, Slow)
+        .issue(
+            Rights::PULL.union(Rights::DELETE),
+            RootSupply::new(copy_material::supply(), &PULL),
+            Slow,
+        )
         .unwrap();
     CHANNEL
         .acquire(|slot| {
-            *slot = Some(Endpoints {
-                id: owner.id(),
-                push,
-                pull,
+            *slot = Some(Channel {
+                endpoints: Endpoints {
+                    id: owner.id(),
+                    push,
+                    pull,
+                },
+                publication: owner,
             })
         })
         .unwrap();
@@ -155,7 +172,10 @@ pub(super) fn revoke(revoke: BranchRevoker) {
 }
 
 pub(super) fn close() {
-    let queue = CHANNEL.acquire(|slot| slot.take().unwrap()).unwrap();
+    let Channel {
+        endpoints: queue,
+        publication,
+    } = CHANNEL.acquire(|slot| slot.take().unwrap()).unwrap();
     QUEUE.delete(queue.id, queue.pull, Slow).unwrap();
     assert_eq!(
         QUEUE.advance_close(queue.id, Slow),
@@ -163,6 +183,6 @@ pub(super) fn close() {
     );
     queue.push.release().unwrap();
     queue.pull.release().unwrap();
-    PUSH.reclaim(queue.push.pend_id(), Slow).unwrap();
-    PULL.reclaim(queue.pull.pend_id(), Slow).unwrap();
+    copy_material::reclaim(publication.publication(), queue.push.pend_id(), Slow);
+    copy_material::reclaim(publication.publication(), queue.pull.pend_id(), Slow);
 }

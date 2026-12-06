@@ -30,6 +30,8 @@ use limen_server::{
 mod cage;
 mod capacity;
 mod copy;
+#[path = "../../copy/standalone.rs"]
+mod copy_material;
 mod copy_push;
 mod multiple;
 mod publication;
@@ -49,7 +51,11 @@ static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut RESIDENT: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut ENTRY: MaybeUninit<RuntimeEntry<&'static Resident>> = MaybeUninit::uninit();
 
+#[cfg(target_os = "uefi")]
+pub(crate) use copy_material::prepare_uefi;
+
 pub fn check(mut boot: Boot<'_>) {
+    copy_material::prepare(&boot);
     // Debug construction of the 32-source input exceeds the default stack.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let wait_stacks = unsafe { &mut *(&raw mut WAIT_STACKS) };
@@ -134,6 +140,7 @@ fn run(runtime: &'static &'static Resident) -> ! {
     copy_push::check(runtime);
     multiple::check(runtime);
     shut::check(runtime);
+    copy_material::finish();
     guest::finish()
 }
 

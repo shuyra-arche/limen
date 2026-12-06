@@ -21,8 +21,9 @@ guest::entry! {
     prepare: prepare,
     // Copy publishes the queue, payload, spending roles, Cell, Flat and
     // retirement owners under one Turn alongside the original producer.
-    // A hosted Copy grant adds its original Cage Origin to the joint Turn.
-    major: (32 * 1024, 11),
+    // The Queue grant adds its independent Holding, Node, Origin and Edge
+    // supply to the joint Turn (two more participants than the resident root).
+    major: (32 * 1024, 13),
     test: |boot| {
         native::check(boot, guest::finish)
     },

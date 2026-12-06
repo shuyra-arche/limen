@@ -43,7 +43,7 @@ const CONFIG: Config = Config {
 };
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<10> = window::Window::new();
+static WINDOW: window::Window<12> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -127,7 +127,7 @@ fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocatio
 
 pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     #[cfg(target_arch = "riscv64")]
-    let entire = extent(BASE, BASE + 10 * PAGE);
+    let entire = extent(BASE, BASE + 12 * PAGE);
     #[cfg(target_os = "uefi")]
     let entire = WINDOW.inspect(boot);
     let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
@@ -141,10 +141,13 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
         .advance(ByteLength::new(2 * PAGE))
         .unwrap();
     let (edges, copy) = remaining.split(split).unwrap();
+    let split = copy.start().advance(ByteLength::new(4 * PAGE)).unwrap();
+    let (payload, queue) = copy.split(split).unwrap();
     unsafe {
         let edges = super::pend_material::prepare(boot, edges);
         super::unit_material::prepare(boot, unit, edges);
-        super::copy_material::prepare(boot, copy, edges);
+        super::copy_material::prepare(boot, payload, edges);
+        super::queue_material::prepare(boot, queue, edges);
     }
     #[cfg(target_arch = "riscv64")]
     let evidence = retirement(boot, scope);

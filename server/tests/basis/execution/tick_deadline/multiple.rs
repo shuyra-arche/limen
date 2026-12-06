@@ -7,7 +7,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{self, DirectSlot, HoldingAccess, ShutPermit},
+        pend::{self, DirectSlot, HoldingAccess, HoldingSlot, RootSupply, ShutPermit},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -33,7 +33,7 @@ static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage:
 static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
-static ROOT: DirectSlot<Permit> = DirectSlot::new();
+static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
 static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
@@ -156,7 +156,11 @@ pub(super) fn check<T>(
         .unwrap();
     let id = owner.id();
     let (grant, _) = owner
-        .issue(Rights::PULL.union(Rights::DELETE), &ROOT, Slow)
+        .issue(
+            Rights::PULL.union(Rights::DELETE),
+            RootSupply::new(super::super::copy_material::supply(), &ROOT),
+            Slow,
+        )
         .unwrap();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
@@ -226,6 +230,8 @@ pub(super) fn check<T>(
     finish(original, 51);
     drain(timer, &mut service, &mut receive, clock.sample().unwrap());
     assert_eq!(enter(), None);
+    grant.release().unwrap();
+    super::super::copy_material::reclaim(owner.publication(), grant.pend_id(), Slow);
     write(
         "PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1 unit-source=1 pend-source=1\n",
     );

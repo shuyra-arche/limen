@@ -39,6 +39,8 @@ use uefi_fixture::q35;
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
@@ -105,7 +107,10 @@ struct Parked {
     leave: Occupancy,
 }
 
+pub(crate) use copy_material::prepare_uefi;
+
 pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
+    copy_material::prepare(&boot);
     uefi_fixture::check_handoff(&boot, None);
     let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
     let range = description.registers();
@@ -320,6 +325,7 @@ fn schedule(initial: &'static Initial) -> ! {
                     },
                 );
                 native_stop::check(execution);
+                copy_material::finish();
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
                 );

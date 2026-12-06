@@ -28,6 +28,8 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
@@ -44,7 +46,10 @@ struct Parked {
     leave: Occupancy,
 }
 
+pub(crate) use copy_material::prepare_uefi;
+
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
+    copy_material::prepare(&boot);
     setup::run(boot, schedule, complete)
 }
 
@@ -206,6 +211,7 @@ fn schedule(
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);
+    copy_material::finish();
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);

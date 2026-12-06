@@ -6,7 +6,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         sign::WaitOutcome,
         unit::End,
     },
@@ -30,7 +30,7 @@ static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage:
 static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
-static ROOT: DirectSlot<Permit> = DirectSlot::new();
+static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
 
 const DELAY: Duration = Duration::from_millis(300);
@@ -109,7 +109,9 @@ pub(super) fn check<T>(
         .unwrap();
     let id = owner.id();
     let rights = Rights::PULL.union(Rights::PUSH).union(Rights::DELETE);
-    let (grant, _) = owner.issue(rights, &ROOT, Slow).unwrap();
+    let (grant, _) = owner
+        .issue(rights, RootSupply::new(super::super::copy_material::supply(), &ROOT), Slow)
+        .unwrap();
     INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
 
     let unit = unsafe { execution::create(units, due) }.unwrap();
@@ -168,5 +170,7 @@ pub(super) fn check<T>(
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Pending));
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     assert_eq!(enter(), None);
+    grant.release().unwrap();
+    super::super::copy_material::reclaim(owner.publication(), grant.pend_id(), Slow);
     write("PASS copy-deadline native-irq=1 shared=1 event-before-leave=1\n");
 }

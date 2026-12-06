@@ -4,7 +4,7 @@ use super::{Error, Permit, Queue, QueueId, QueueOwner, Rights};
 use crate::{
     basis::{
         cage::{self, Directory, ObjectSlot, Published},
-        pend::{BranchRevoker, DirectSlot, HoldingAccess},
+        pend::{BranchRevoker, HoldingAccess, RootSupply},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -55,7 +55,7 @@ impl<const N: usize, D: Copy + Send> PublishedQueue<N, D> {
     pub fn issue(
         &self,
         rights: Rights,
-        target: &'static DirectSlot<Permit>,
+        supply: RootSupply<Permit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let origin = self.object.origin();
@@ -63,12 +63,12 @@ impl<const N: usize, D: Copy + Send> PublishedQueue<N, D> {
         let mut plan = work.plan();
         self.queue.plan(&mut plan);
         origin.plan(&mut plan);
-        target.plan_publication(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.queue.locked(held, self.id)?.open()?;
-            Ok(origin.issue(
+            Ok(supply.issue(
                 held,
-                target,
+                origin,
                 Permit {
                     queue: self.id,
                     rights,

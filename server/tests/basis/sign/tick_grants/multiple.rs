@@ -6,7 +6,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
@@ -31,7 +31,7 @@ static HOME: CageStorage = CageStorage::new();
 static OBJECTS: [ObjectSlot<QueueOwner<1, CopyDelivery>>; 3] = [const { ObjectSlot::new() }; 3];
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
-static GRANTS: [DirectSlot<Permit>; 4] = [const { DirectSlot::new() }; 4];
+static GRANTS: [HoldingSlot<Permit>; 4] = [const { HoldingSlot::new() }; 4];
 
 #[derive(Clone, Copy)]
 struct Input {
@@ -59,7 +59,7 @@ fn mixed_queue_capacities(current: &Current, ready: Input) {
     static PEER_OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
     static PEER: Queue<2> = Queue::new();
     static PEER_WAITS: CopyWaits<2> = CopyWaits::new();
-    static PEER_GRANT: DirectSlot<Permit> = DirectSlot::new();
+    static PEER_GRANT: HoldingSlot<Permit> = HoldingSlot::new();
 
     let owner = PEER
         .create(Limits {
@@ -74,7 +74,11 @@ fn mixed_queue_capacities(current: &Current, ready: Input) {
         .unwrap();
     let id = owner.id();
     let (permit, _) = owner
-        .issue(Rights::PULL.union(Rights::DELETE), &PEER_GRANT, Slow)
+        .issue(
+            Rights::PULL.union(Rights::DELETE),
+            RootSupply::new(super::copy_material::supply(), &PEER_GRANT),
+            Slow,
+        )
         .unwrap();
     let quiet = WaitSource::Copy {
         queue: &PEER,
@@ -88,6 +92,8 @@ fn mixed_queue_capacities(current: &Current, ready: Input) {
     );
     PEER.delete(id, permit, Slow).unwrap();
     assert_eq!(PEER.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    permit.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), permit.pend_id(), Slow);
 }
 
 fn result(outcome: WaitOutcome, source: Option<u8>) -> Result<WaitResult, Error> {
@@ -261,9 +267,15 @@ pub(super) fn check(runtime: &'static Resident) {
         .publish_in(home.directory(), &OBJECTS[0], Slow)
         .map_err(|(_, error)| error)
         .unwrap();
-    let (pull, _) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();
+    let (pull, _) = owner
+        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[0]), Slow)
+        .unwrap();
     let (send, _) = owner
-        .issue(Rights::PUSH.union(Rights::DELETE), &GRANTS[1], Slow)
+        .issue(
+            Rights::PUSH.union(Rights::DELETE),
+            RootSupply::new(super::copy_material::supply(), &GRANTS[1]),
+            Slow,
+        )
         .unwrap();
     let queue = owner.id();
     INPUT
@@ -282,6 +294,11 @@ pub(super) fn check(runtime: &'static Resident) {
     assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Pending));
     assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Retired));
 
+    pull.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), pull.pend_id(), Slow);
+    send.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), send.pend_id(), Slow);
+
     let held = unsafe { execution::create(units, blocked) }.unwrap();
     park(runtime, held);
     let unit = unsafe { execution::create(units, rollback) }.unwrap();
@@ -296,8 +313,12 @@ pub(super) fn check(runtime: &'static Resident) {
         .publish_in(home.directory(), &OBJECTS[1], Slow)
         .map_err(|(_, error)| error)
         .unwrap();
-    let (pull, revoke) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
-    let (send, _) = owner.issue(Rights::DELETE, &GRANTS[3], Slow).unwrap();
+    let (pull, revoke) = owner
+        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[2]), Slow)
+        .unwrap();
+    let (send, _) = owner
+        .issue(Rights::DELETE, RootSupply::new(super::copy_material::supply(), &GRANTS[3]), Slow)
+        .unwrap();
     let queue = owner.id();
     INPUT
         .acquire(|input| *input = Some(Input { queue, pull, send }))
@@ -339,6 +360,11 @@ pub(super) fn check(runtime: &'static Resident) {
     QUEUE.delete(queue, send, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Retired));
 
+    pull.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), revoke.pend_id(), Slow);
+    send.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), send.pend_id(), Slow);
+
     // A new queue generation and fresh branch reuse the same observation
     // supply. Select the first winner while the original Unit is leaving.
     let owner = QUEUE.create(limits).unwrap();
@@ -346,10 +372,12 @@ pub(super) fn check(runtime: &'static Resident) {
         .publish_in(home.directory(), &OBJECTS[2], Slow)
         .map_err(|(_, error)| error)
         .unwrap();
-    pull.release().unwrap();
-    GRANTS[2].reclaim(revoke.pend_id(), Slow).unwrap();
-    let (pull, _) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
-    let (send, _) = owner.issue(Rights::DELETE, &EVENT_SEND, Slow).unwrap();
+    let (pull, _) = owner
+        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[2]), Slow)
+        .unwrap();
+    let (send, _) = owner
+        .issue(Rights::DELETE, RootSupply::new(super::copy_material::supply(), &EVENT_SEND), Slow)
+        .unwrap();
     let queue = owner.id();
     INPUT
         .acquire(|input| *input = Some(Input { queue, pull, send }))
@@ -368,6 +396,11 @@ pub(super) fn check(runtime: &'static Resident) {
     vacate(runtime, departure);
     assert_eq!(progress().settled, 1);
     finish(runtime, unit, 43);
+
+    pull.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), pull.pend_id(), Slow);
+    send.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), send.pend_id(), Slow);
 
     let unit = unsafe { execution::create(units, wide) }.unwrap();
     park(runtime, unit);
@@ -392,4 +425,4 @@ pub(super) fn check(runtime: &'static Resident) {
     );
 }
 
-static EVENT_SEND: DirectSlot<Permit> = DirectSlot::new();
+static EVENT_SEND: HoldingSlot<Permit> = HoldingSlot::new();

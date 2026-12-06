@@ -11,6 +11,7 @@ mod grants;
 
 guest::entry! {
     platform: platform::Platform::native(1),
+    prepare: grants::prepare_uefi,
     major: (32 * 1024, 36),
     test: |boot| grants::check(boot),
 }

@@ -40,6 +40,8 @@ mod pool;
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
+#[path = "../../copy/queue_material.rs"]
+mod queue_material;
 mod retirement;
 #[path = "../../unit/supervision.rs"]
 mod supervision;
@@ -628,6 +630,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         replaced.processor(),
     ));
     trace_stack("creation returned");
+    queue_material::finish();
     copy_material::finish();
     unit_material::finish();
     pend_material::finish();

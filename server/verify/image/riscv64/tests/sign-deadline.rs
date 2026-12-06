@@ -14,8 +14,9 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(1)
     },
-    // The mixed wait also checks the distinct original Copy and Unit roots.
-    major: (32 * 1024, 12),
+    // The mixed wait includes the separate Copy Holding and pooled Node,
+    // its Edge supply, and the original Unit root.
+    major: (32 * 1024, 14),
     test: |boot| {
         native::check(boot, None, guest::finish)
     },

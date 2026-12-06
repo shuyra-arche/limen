@@ -36,6 +36,8 @@ mod native_stop;
 mod reception;
 #[path = "riscv_timer.rs"]
 mod setup;
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
@@ -56,6 +58,7 @@ struct Parked {
 }
 
 pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn() -> !) -> ! {
+    copy_material::prepare(&boot);
     setup::run(boot, firmware_timer, schedule, complete)
 }
 
@@ -241,6 +244,7 @@ fn schedule(
     if direct {
         native_stop::check(execution, &mut timer);
     }
+    copy_material::finish();
     complete()
 }
 

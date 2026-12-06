@@ -9,7 +9,7 @@ use limen_server::{
             PullSlot, QueueId, Rights,
         },
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
-        pend::{self, DirectSlot, HoldingAccess, Pend, initial::Handle},
+        pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
     },
     cross::{
         cage::CageSource,
@@ -32,7 +32,7 @@ use limen_server::basis::{
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
 static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
-static ROOT: DirectSlot<Permit> = DirectSlot::new();
+static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static RECEIVER: CageStorage = CageStorage::new();
 static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
@@ -86,7 +86,13 @@ pub(super) unsafe fn check(
         .map_err(|(_, error)| error)
         .unwrap();
     let queue = owner.id();
-    let (authority_queue, _) = owner.issue(Rights::ALL, &ROOT, Fast).unwrap();
+    let (authority_queue, _) = owner
+        .issue(
+            Rights::ALL,
+            RootSupply::new(super::queue_material::supply(), &ROOT),
+            Fast,
+        )
+        .unwrap();
     let (receiver, original, length, expected) = unsafe {
         produce(
             payload,
@@ -119,7 +125,7 @@ pub(super) unsafe fn check(
 
     let original = unsafe { finish_payload(payload, &mut returned, scenario, capacity) };
     authority_queue.release().unwrap();
-    ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
+    super::queue_material::reclaim(owner.publication(), authority_queue.pend_id(), Fast);
     home.begin_close().unwrap();
     close(&home);
     let returned = OBJECT.returned().unwrap().unwrap();
