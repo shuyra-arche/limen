@@ -327,7 +327,10 @@ impl PositionRef {
             .expect("checked holding position")
     }
 
-    pub(in crate::basis) fn prepare(self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
+    pub(in crate::basis) fn prepare(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<PreparedPosition, Error> {
         let generation = self
             .storage
             .inspect(held, self.epoch, self.index)?

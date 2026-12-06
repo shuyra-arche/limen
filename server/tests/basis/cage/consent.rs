@@ -156,9 +156,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 
         let (hold_content, content_revoker) = receiver.read(ids[0]).unwrap().unwrap();
         let (hold_recovery, _) = sibling.read(ids[1]).unwrap().unwrap();
-        let other = Box::leak(Box::new(OfferSlot::new()))
-            .claim(supply)
-            .unwrap();
+        let other = Box::leak(Box::new(OfferSlot::new())).claim(supply).unwrap();
         let other_offer = other.offer(SOURCE, PERMITS).unwrap();
         assert_eq!(
             resolve(hold_content, other_offer.id(), SOURCE),
@@ -310,9 +308,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
     local::supply::<8>();
     with_pend_pool(|supply, material| {
-        let issuer = Box::leak(Box::new(OfferSlot::new()))
-            .claim(supply)
-            .unwrap();
+        let issuer = Box::leak(Box::new(OfferSlot::new())).claim(supply).unwrap();
         let receiver = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
         let sibling = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
         let domain = TurnLock::new(None);
@@ -343,12 +339,13 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
             })?
         };
 
-        root.holding().with_borrow(TurnMode::Fast, |_| {
-            assert_eq!(retire(), Err(Error::References));
-            assert!(receiver.read(ids[0]).unwrap().is_some());
-            assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
-        })
-        .unwrap();
+        root.holding()
+            .with_borrow(TurnMode::Fast, |_| {
+                assert_eq!(retire(), Err(Error::References));
+                assert!(receiver.read(ids[0]).unwrap().is_some());
+                assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
+            })
+            .unwrap();
 
         retire().unwrap();
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));

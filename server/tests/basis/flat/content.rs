@@ -656,15 +656,26 @@ fn issue(
         .unwrap();
     let offer = issuer.offer(source, [permit]).unwrap();
     let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
-    let mut workspace = TurnWorkspace::<3>::new();
+    let owner = Box::leak(Box::new(crate::basis::pend::Root::new()));
+    let gate = Box::leak(Box::new(crate::basis::pend::DistributionGate::new()));
+    let generation = crate::metal::identity::treaty::Generation::FIRST;
+    gate.open(generation);
+    let mut workspace = TurnWorkspace::<4>::new();
     let mut plan = workspace.plan();
+    owner.plan(&mut plan);
     issuer.plan(offer, &[consent], &mut plan).unwrap();
     let [receipt] = plan
         .acquire(Fast, |held| {
+            let candidate = owner.candidate(held).unwrap();
             issuer
                 .preflight(held, offer, source, [permit], [consent])
                 .unwrap()
-                .publish(None, |held, id, _| commit(held, id))
+                .publish(candidate, |held, id, [root]| {
+                    let origin = owner.publish(held, gate, generation).unwrap();
+                    assert!(origin == candidate);
+                    origin.attach_first(held, root);
+                    commit(held, id);
+                })
                 .0
         })
         .unwrap();

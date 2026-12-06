@@ -25,10 +25,7 @@ use crate::{
             AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
             CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
         },
-        pend::{
-            HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-            initial::Handle,
-        },
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, initial::Handle},
     },
     metal::memory::allocator::treaty::MappedStorage,
 };
