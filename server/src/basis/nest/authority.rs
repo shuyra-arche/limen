@@ -3,9 +3,12 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::pend::{
-        BranchRevoker, Discovery, HoldingAccess, HoldingSlot, PendPool, PreparedUse, RecordCursor,
-        RecordDiscovery, RootSupply, Sweep,
+    basis::{
+        cage::{Delivery, LocalHandle},
+        pend::{
+            BranchRevoker, Discovery, HoldingAccess, HoldingSlot, PendPool, PreparedUse,
+            RecordCursor, RecordDiscovery, RootSupply, Sweep,
+        },
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
@@ -42,15 +45,38 @@ impl NestReserve {
         receiver: &'static HoldingSlot<Self>,
         window: NestRange,
     ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let narrowed = Self::narrow_held(binding, held, source, window)?;
+        let receiver = receiver.prepare(held).map_err(Error::Pend)?;
+        pool.derive(source, held, receiver, narrowed)
+            .map_err(Error::Pend)
+    }
+
+    pub(crate) fn derive_to_cage(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        pool: &'static PendPool<Self>,
+        receiver: Delivery,
+        window: NestRange,
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        let narrowed = Self::narrow_held(binding, held, source, window)?;
+        receiver
+            .derive(held, source, pool, narrowed)
+            .map_err(Error::Cage)
+    }
+
+    fn narrow_held(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        window: NestRange,
+    ) -> Result<Self, Error> {
         binding.check_open(held)?;
         let parent = source.resolve(held).map_err(Error::Pend)?;
         if !parent.belongs_to(binding.id()) {
             return Err(Error::Scope);
         }
-        let narrowed = parent.narrow(window)?;
-        let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-        pool.derive(source, held, receiver, narrowed)
-            .map_err(Error::Pend)
+        parent.narrow(window)
     }
 
     pub(crate) fn belongs_to(self, nest: NestId) -> bool {

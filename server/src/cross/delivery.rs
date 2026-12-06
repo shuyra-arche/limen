@@ -158,8 +158,12 @@ pub fn derive_reserve_to_cage(
     delivery.plan(&mut plan);
     pool.plan_publication(&mut plan);
     plan.acquire(mode, |held| {
-        let narrowed = issuer.check_reserve_derivation(held, source, window)?;
-        Ok(delivery.derive(held, source, pool, narrowed)?)
+        issuer
+            .derive_reserve_delivery(held, source, pool, delivery, window)
+            .map_err(|error| match error {
+                nest::Error::Cage(error) => Error::Cage(error),
+                other => Error::Nest(other),
+            })
     })?
 }
 

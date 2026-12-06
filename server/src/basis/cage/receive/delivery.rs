@@ -98,7 +98,7 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
-    pub(crate) fn derive<Permit: Copy + Send + Sync>(
+    pub(in crate::basis) fn derive<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,

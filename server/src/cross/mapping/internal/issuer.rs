@@ -2,6 +2,7 @@
 
 use crate::{
     basis::{
+        cage::{Delivery, LocalHandle},
         cell::table::CellPage,
         flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
@@ -111,13 +112,16 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         Ok(permit)
     }
 
-    pub(crate) fn check_reserve_derivation(
+    pub(crate) fn derive_reserve_delivery(
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
+        pool: &'static PendPool<NestReserve>,
+        receiver: Delivery,
         window: NestRange,
-    ) -> Result<NestReserve, Error> {
-        self.check_reserve_delivery(held, source)?.narrow(window)
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        self.check(held)?;
+        NestReserve::derive_to_cage(self.binding, held, source, pool, receiver, window)
     }
 
     fn deliver_reserve(
