@@ -17,7 +17,7 @@ use limen_server::{
             MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero,
         },
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::End,
@@ -33,6 +33,8 @@ use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize
 
 #[path = "../../ordinary_ram/allocation.rs"]
 mod allocation;
+#[path = "../../ordinary_ram/authority.rs"]
+mod cell_authority;
 
 use super::{dispatch, finish, memory::mapped};
 
@@ -40,7 +42,7 @@ static SET: WaitSet<1, 2> = WaitSet::new();
 static INPUT: TurnLock<Option<(Interest, Result<WaitResult, Error>)>> = TurnLock::new(None);
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static PHYSICAL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
@@ -328,6 +330,7 @@ pub(super) fn check(
     allowance: &Allowance,
     physical: PhysicalRange,
     home: &CageOwner,
+    supply: &'static PendPool<CellPermit>,
 ) {
     let before = allowance.balance().unwrap();
     let fixture = publish_fixture(allowance, physical, home);
@@ -347,6 +350,7 @@ pub(super) fn check(
         held,
         current,
         successor,
+        supply,
     );
     return_cell(&fixture, held, physical);
     assert_eq!(allowance.balance(), Ok(before));
@@ -432,6 +436,7 @@ fn check_maintenance(
     held: HeldAt,
     current: HoldingAccess<FlatPermit>,
     successor: HoldingAccess<FlatPermit>,
+    supply: &'static PendPool<CellPermit>,
 ) {
     let ticket = flat
         .prepare_maintenance(
@@ -464,7 +469,7 @@ fn check_maintenance(
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let (physical, revoker) = object
-        .issue_access(&PHYSICAL_GRANT, bytes, ZERO.access_request(round), Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, ZERO.access_request(round), Fast)
         .unwrap();
     let access = flat
         .prepare_zero(
@@ -506,7 +511,7 @@ fn check_maintenance(
     ZERO.acknowledge(access).unwrap();
     revoker.revoke().unwrap();
     physical.release().unwrap();
-    PHYSICAL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, object, physical.pend_id()).reclaim(Fast).unwrap();
     synchronize(flat, held, round, Some(access));
     selected(runtime);
     depart(runtime, original);

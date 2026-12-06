@@ -17,7 +17,7 @@ use limen_server::{
             Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
             HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, RetirementProgress,
         },
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
     },
     cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
     entry::boot::Boot,
@@ -42,6 +42,10 @@ mod edu;
 mod memory;
 #[path = "../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
+#[path = "../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
 
@@ -60,8 +64,8 @@ fn order() {
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
-static CPU_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-static DMA_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static CPU_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static DMA_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static FLAT_OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
 static CLOSE_REQUEST: HoldingRequest = HoldingRequest::new();
@@ -402,12 +406,12 @@ pub(super) fn check(boot: &Boot<'_>) {
                 regions: 1,
                 grains: 64,
                 roots: 8,
-                allocations: 3,
-                returns: 3,
+                allocations: 5,
+                returns: 5,
                 allowances: 1,
                 edits: 128,
             },
-            PAGE,
+            3 * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -416,6 +420,10 @@ pub(super) fn check(boot: &Boot<'_>) {
     .unwrap();
     let allowance = allowance.as_ref().unwrap();
     let original = allowance.balance().unwrap();
+    let funding = unsafe {
+        cell_supply::fund(allowance, memory::extent(START + 8 * PAGE, START + 10 * PAGE), memory::mapped)
+    };
+    let supply = funding.pend;
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
@@ -437,16 +445,16 @@ pub(super) fn check(boot: &Boot<'_>) {
     let closing = prepare_closing_flat(&object, cell);
     let extent = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
     let (cpu_physical, _) = object
-        .issue_access(
-            &CPU_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &CPU_PHYSICAL),
             extent,
             AccessRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
     let (dma_physical, _) = object
-        .issue_access(
-            &DMA_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &DMA_PHYSICAL),
             extent,
             owner.access_request(Rights::READ_WRITE),
             Fast,
@@ -545,7 +553,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     cpu.release().unwrap();
     CPU.shut().unwrap();
     cpu_physical.release().unwrap();
-    CPU_PHYSICAL.reclaim(cpu_physical.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, cpu_physical.pend_id()).reclaim(Fast).unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
@@ -575,7 +583,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
     closing.finish();
     dma_physical.release().unwrap();
-    assert!(DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, dma_physical.pend_id()).reclaim(Fast).is_err());
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         AccessDiscovery::More => None,
@@ -615,7 +623,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         AccessDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
-    DMA_PHYSICAL.reclaim(dma_physical.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, dma_physical.pend_id()).reclaim(Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -638,6 +646,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(refunded.allocation, allocation);
     assert_eq!(refunded.physical, memory::extent(DATA, DATA + PAGE));
     receipt.acknowledge().unwrap();
+    unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(original));
     // Retire the unconsumed result before returning the original controls.
     assert!(admin.detach().is_err());

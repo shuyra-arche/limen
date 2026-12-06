@@ -21,7 +21,7 @@ use limen_server::{
             NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             SpanStorage,
         },
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
@@ -40,6 +40,10 @@ mod material;
 mod memory;
 #[path = "../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
+#[path = "../../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
 
@@ -91,12 +95,12 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
                 regions: 1,
                 grains: 32,
                 roots: 8,
-                allocations: 6,
-                returns: 6,
+                allocations: 8,
+                returns: 8,
                 allowances: 1,
                 edits: 128,
             },
-            4 * PAGE,
+            6 * PAGE,
             budget,
             &mut [],
         )
@@ -139,11 +143,12 @@ fn transfer(
     slot: &'static CellSlot,
     direction: Direction,
     close_parent: bool,
+    supply: &'static PendPool<CellPermit>,
 ) -> RequesterAssociation {
     static CELL_HOME: CageStorage = CageStorage::new();
     static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static CELL_RETURN: CellReturn = CellReturn::new();
-    static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+    static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
@@ -174,7 +179,7 @@ fn transfer(
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
     let request = AccessRequest::for_requester(context, source.id(), rights);
     let (physical, _) = object
-        .issue_access(&PHYSICAL, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     let access = INPUT.prepare(physical, bytes, request, Fast).unwrap();
     let view = owner
@@ -259,7 +264,7 @@ fn transfer(
         Err(nest::Error::Gone)
     );
     physical.release().unwrap();
-    PHYSICAL.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -298,6 +303,8 @@ pub(crate) fn check(
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     let (allowance, start) = prepare_ram(boot);
     let baseline = allowance.balance().unwrap();
+    let funding = unsafe { cell_supply::fund(allowance, memory::extent(start + 14 * PAGE, start + 16 * PAGE), memory::mapped) };
+    let supply = funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {
         material::tree(
@@ -397,6 +404,7 @@ pub(crate) fn check(
         slot,
         Direction::ReadMemory,
         false,
+        supply,
     );
     let second = transfer(
         &mut owner,
@@ -407,6 +415,7 @@ pub(crate) fn check(
         slot,
         Direction::WriteMemory,
         true,
+        supply,
     );
     assert_ne!(first, second);
     assert_eq!(
@@ -435,6 +444,7 @@ pub(crate) fn check(
     CONTROL.reclaim(management.pend_id(), Fast).unwrap();
     returned.retire(Fast).unwrap();
     pages.settle();
+    unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(baseline));
     limen_server::metal::platform::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",

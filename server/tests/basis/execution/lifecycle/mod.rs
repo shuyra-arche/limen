@@ -479,11 +479,13 @@ fn schedule(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
-    let (allowance, region, physical) = initial.scratch.settle();
+    let (allowance, region, physical, cell_supply) = initial.scratch.settle();
     trace_storage();
     run_lifecycle(execution, initial);
     trace_stack("lifecycle returned");
-    memory_waits::check(execution, &allowance, physical, &initial.root);
+    memory_waits::check(execution, &allowance, physical, &initial.root, cell_supply.pend);
+    cell_supply.finish();
+    pend_material::finish();
     allowance.shut(Some(region), Fast).unwrap();
     allowance.reclaim(Fast).ok().unwrap();
     (initial.complete)()
@@ -657,7 +659,6 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     tick::check();
     observation::check();
     unit_material::finish();
-    pend_material::finish();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(
