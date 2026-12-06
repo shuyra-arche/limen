@@ -3,8 +3,8 @@ use std::boxed::Box;
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        flat::{FlatObjectSlot, FlatRight, FlatSlot, HoldingStorage},
-        pend::{DirectSlot, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+        flat::{FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingStorage},
+        pend::{self, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
     },
     cross::cage::CageSource,
 };
@@ -14,7 +14,8 @@ use super::{Error, TurnMode, share_maintenance_to_cage};
 
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
-    crate::metal::processor::executor::local::supply::<6>();
+    // The pooled parent path joins four Turns, Flat, record supply and receiver.
+    crate::metal::processor::executor::local::supply::<7>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(HoldingStorage::<2>::new()));
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
@@ -60,18 +61,40 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         .unwrap();
     let full = PageOffset::new(0).range(PageCount::new(2)).unwrap();
     let narrow = PageOffset::new(0).range(PageCount::new(1)).unwrap();
-    let root = Box::leak(Box::new(DirectSlot::new()));
-    let child = Box::leak(Box::new(DirectSlot::new()));
-    let wrong = Box::leak(Box::new(DirectSlot::new()));
+    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let supply = flat_funding.supply;
+    let initial = flat_funding.records.capacity().unwrap();
+    let root = &*Box::leak(Box::new(HoldingSlot::new()));
+    let child = &*Box::leak(Box::new(HoldingSlot::new()));
+    let wrong = &*Box::leak(Box::new(HoldingSlot::new()));
 
     let (held, revoker) = issuer
-        .issue(&flat, root, full, FlatRight::Maintain, mode)
+        .issue_pooled(
+            &flat,
+            RootSupply::new(supply, root),
+            full,
+            FlatRight::Maintain,
+            mode,
+        )
         .unwrap();
     let (derived, child_revoker) = issuer
-        .derive_maintenance(&flat, held, child, narrow, mode)
+        .derive_pooled_maintenance(&flat, held, supply, child, narrow, mode)
         .unwrap();
+    let unused = &*Box::leak(Box::new(HoldingSlot::new()));
+    let before = flat_funding.records.capacity().unwrap();
+    assert!(matches!(
+        issuer.derive_pooled_maintenance(&flat, derived, supply, unused, full, mode),
+        Err(crate::basis::flat::Error::Scope)
+    ));
+    assert_eq!(flat_funding.records.capacity().unwrap(), before);
     let (release, release_revoker) = issuer
-        .issue(&flat, wrong, full, FlatRight::Release, mode)
+        .issue_pooled(
+            &flat,
+            RootSupply::new(supply, wrong),
+            full,
+            FlatRight::Release,
+            mode,
+        )
         .unwrap();
     let storage = Box::leak(Box::new(CageStorage::new()));
     let owner = storage.create().unwrap();
@@ -99,13 +122,28 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     cage.release(handle, mode).unwrap();
     held.release().unwrap();
     release.release().unwrap();
-    child.reclaim(child_revoker.pend_id(), mode).unwrap();
-    root.reclaim(revoker.pend_id(), mode).unwrap();
-    wrong.reclaim(release_revoker.pend_id(), mode).unwrap();
+    let original_root = flat_funding.root(&published, revoker.pend_id());
+    assert_eq!(original_root.reclaim(mode), Err(pend::Error::References));
+    flat_funding
+        .child(child_revoker.pend_id())
+        .reclaim(mode)
+        .unwrap();
+    original_root.reclaim(mode).unwrap();
+    flat_funding
+        .root(&published, release_revoker.pend_id())
+        .reclaim(mode)
+        .unwrap();
+    assert_eq!(flat_funding.records.capacity().unwrap(), initial);
 
     published.seal(mode).unwrap();
     assert!(matches!(
-        issuer.issue(&flat, root, full, FlatRight::Maintain, mode),
+        issuer.issue_pooled(
+            &flat,
+            RootSupply::new(supply, root),
+            full,
+            FlatRight::Maintain,
+            mode
+        ),
         Err(crate::basis::flat::Error::Pend(
             crate::basis::pend::Error::DistributionClosed
         ))
@@ -147,14 +185,31 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     assert_eq!(binding.id(), flat.id());
     assert!(
         issuer
-            .issue(&binding, root, full, FlatRight::Maintain, mode)
+            .issue_pooled(
+                &binding,
+                RootSupply::new(supply, root),
+                full,
+                FlatRight::Maintain,
+                mode
+            )
             .is_err()
     );
     let (renewed, _) = next_issuer
-        .issue(&binding, root, full, FlatRight::Maintain, mode)
+        .issue_pooled(
+            &binding,
+            RootSupply::new(supply, root),
+            full,
+            FlatRight::Maintain,
+            mode,
+        )
         .unwrap();
     renewed.release().unwrap();
-    root.reclaim(renewed.pend_id(), mode).unwrap();
+    flat_funding
+        .root(&publication, renewed.pend_id())
+        .reclaim(mode)
+        .unwrap();
+    assert_eq!(flat_funding.records.capacity().unwrap(), initial);
+    flat_funding.finish();
     publication.revoke(mode).unwrap();
     assert_eq!(publication.advance(mode).unwrap(), ObjectProgress::Detached);
     let next_return = next.returned().unwrap().unwrap();

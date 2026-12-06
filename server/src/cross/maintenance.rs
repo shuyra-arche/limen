@@ -8,7 +8,7 @@ use crate::{
             self, Flat, FlatIssuer, FlatPermit, HeldAt, MaintenanceRequest, MaintenanceRequestId,
             PAIR_MAINTENANCE_TURNS,
         },
-        pend::{self, DeliveryMode, HoldingLocator},
+        pend::{self, DeliveryMode, HOLDING_PINS, HoldingLocator},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -70,7 +70,8 @@ pub fn prepare_flat_maintenance(
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_holding(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; 2 * HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     original.plan(&mut plan);
     source.plan(&mut plan)?;
     successor.plan(&mut plan)?;
@@ -92,7 +93,8 @@ pub fn begin_flat_maintenance(
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_holding(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; 2 * HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     original.plan(&mut plan);
     source.plan(&mut plan)?;
     successor.plan(&mut plan)?;
@@ -114,7 +116,8 @@ pub fn share_maintenance_to_cage<'a>(
     let delivery = owner.delivery(receive)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     issuer.plan_maintenance_delivery(flat, &mut plan);
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
