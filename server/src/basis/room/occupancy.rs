@@ -1,12 +1,16 @@
 //! Exact bilateral occupancy, original departure and its software settlement.
 
+use crate::{
+    basis::unit::UnitId,
+    metal::{
+        identity::treaty::Slot,
+        processor::treaty::{LeaveReceipt, ProcessorId},
+    },
+};
+
 use super::{
     Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
     Placement, RoomState, ready::Ready, wait::Park,
-};
-use crate::{
-    basis::unit::UnitId,
-    metal::processor::treaty::{LeaveReceipt, ProcessorId},
 };
 
 impl RoomState {
@@ -44,7 +48,7 @@ impl RoomState {
 
     fn commit_occupancy(
         &mut self,
-        slot: usize,
+        slot: Slot,
         occupancy: Occupancy,
         will_resume: bool,
     ) -> Result<Occupancy, Error> {
@@ -52,16 +56,12 @@ impl RoomState {
             return Err(Error::IdentityExhausted);
         }
         self.unlink_ready(slot);
-        let admission = self.admissions.entries[slot]
-            .as_mut()
-            .expect("original Ready");
-        admission.placement = Placement::Occupied {
+        self.admissions.get_mut(slot).placement = Placement::Occupied {
             occupancy,
             leave: None,
         };
-        self.participants.entries[occupancy.participation.slot]
-            .as_mut()
-            .expect("original participant")
+        self.participants
+            .original_mut(occupancy.participation)?
             .occupied = Some(slot);
         Ok(occupancy)
     }
@@ -70,19 +70,14 @@ impl RoomState {
         self.active(occupancy).map(|_| ())
     }
 
-    pub(super) fn active(&self, occupancy: Occupancy) -> Result<usize, Error> {
+    pub(super) fn active(&self, occupancy: Occupancy) -> Result<Slot, Error> {
         let participant = self.participants.original(occupancy.participation)?;
         if participant.processor != occupancy.processor {
             return Err(Error::Gone);
         }
         let slot = participant.occupied.ok_or(Error::Gone)?;
-        let entry = self.admissions.entries[slot]
-            .as_ref()
-            .expect("occupied Unit");
-        match entry.placement {
-            Placement::Occupied {
-                occupancy: current, ..
-            } if current == occupancy => Ok(slot),
+        match self.admissions.get(slot).placement {
+            Placement::Occupied { occupancy: current, .. } if current == occupancy => Ok(slot),
             _ => Err(Error::Gone),
         }
     }
@@ -93,36 +88,28 @@ impl RoomState {
         destination: LeaveDestination,
     ) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
-        let entry = self.admissions.entries[slot]
-            .as_mut()
-            .expect("occupied Unit");
-        let class = entry.class();
-        let Placement::Occupied { leave, .. } = &mut entry.placement else {
-            unreachable!("validated occupancy");
+        let (class, gate, leave) = match self.admissions.get(slot).placement {
+            Placement::Occupied { leave, .. } => (
+                self.admissions.get(slot).class(),
+                self.admissions.get(slot).gate,
+                leave,
+            ),
+            _ => unreachable!("validated occupancy"),
         };
         if leave.is_some() {
             return Err(Error::Busy);
         }
-        if entry.gate == Gate::Shutting && !matches!(destination, LeaveDestination::Release) {
+        if gate == Gate::Shutting && !matches!(destination, LeaveDestination::Release) {
             return Err(Error::Busy);
         }
         let request = match destination {
             LeaveDestination::Ready => LeaveRequest::Ready(OccupancyId(
-                // Exhaustion still permits a terminal leave from this occupancy.
-                occupancy
-                    .id
-                    .0
-                    .checked_add(1)
-                    .ok_or(Error::IdentityExhausted)?,
+                occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
             )),
             LeaveDestination::Wait(registration) => LeaveRequest::Wait {
                 park: Park::Deadline(registration),
                 next: OccupancyId(
-                    occupancy
-                        .id
-                        .0
-                        .checked_add(1)
-                        .ok_or(Error::IdentityExhausted)?,
+                    occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
                 ),
             },
             LeaveDestination::Observe(wait) => {
@@ -132,18 +119,18 @@ impl RoomState {
                 LeaveRequest::Wait {
                     park: Park::Observed(wait),
                     next: OccupancyId(
-                        occupancy
-                            .id
-                            .0
-                            .checked_add(1)
-                            .ok_or(Error::IdentityExhausted)?,
+                        occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
                     ),
                 }
             }
             LeaveDestination::Release => LeaveRequest::Release,
         };
+        let admission = self.admissions.get_mut(slot);
+        let Placement::Occupied { leave, .. } = &mut admission.placement else {
+            unreachable!("validated occupancy");
+        };
         if matches!(request, LeaveRequest::Release) {
-            entry.gate = Gate::Shutting;
+            admission.gate = Gate::Shutting;
         }
         *leave = Some(request);
         Ok(())
@@ -152,9 +139,7 @@ impl RoomState {
     /// An ordinary departure may never consume an outstanding funded Charge.
     pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
         self.check_occupied(occupancy)?;
-        let participant = self.participants.entries[occupancy.participation.slot]
-            .as_ref()
-            .expect("participant");
+        let participant = self.participants.original(occupancy.participation)?;
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
@@ -165,30 +150,28 @@ impl RoomState {
     /// has been checked under the same Room protection.
     pub(super) fn commit_leave(&mut self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
-        let entry = self.admissions.entries[slot]
-            .as_mut()
-            .expect("occupied Unit");
-        let Placement::Occupied { leave, .. } = entry.placement else {
-            unreachable!("validated occupancy");
+        let leave = match self.admissions.get(slot).placement {
+            Placement::Occupied { leave, .. } => leave.ok_or(Error::State)?,
+            _ => unreachable!("validated occupancy"),
         };
-        match leave.ok_or(Error::State)? {
+        match leave {
             LeaveRequest::Ready(next) => {
-                assert_eq!(entry.gate, Gate::Open);
-                entry.placement = Placement::Ready(Ready::new(next));
+                let admission = self.admissions.get_mut(slot);
+                assert_eq!(admission.gate, Gate::Open);
+                admission.placement = Placement::Ready(Ready::new(next));
                 self.enqueue(slot);
             }
             LeaveRequest::Release => self.release_admission(slot),
             LeaveRequest::Wait { park, next } => {
-                entry.placement = Placement::Waiting {
+                self.admissions.get_mut(slot).placement = Placement::Waiting {
                     occupancy,
                     park,
                     next,
                 };
             }
         }
-        self.participants.entries[occupancy.participation.slot]
-            .as_mut()
-            .expect("participant")
+        self.participants
+            .original_mut(occupancy.participation)?
             .occupied = None;
         Ok(())
     }
