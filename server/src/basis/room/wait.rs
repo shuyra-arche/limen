@@ -32,7 +32,9 @@ impl Placement {
 impl RoomState {
     pub(crate) fn check_observation_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
-        let entry = self.admissions.entries[slot].as_ref().expect("occupied Unit");
+        let entry = self.admissions.entries[slot]
+            .as_ref()
+            .expect("occupied Unit");
         if entry.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
@@ -46,7 +48,9 @@ impl RoomState {
 
     pub(crate) fn pure_wait(&self, unit: UnitId) -> Result<(Occupancy, DeadlineId), Error> {
         let slot = self.unit_slot(unit).ok_or(Error::Gone)?;
-        let entry = self.admissions.entries[slot].as_ref().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_ref()
+            .expect("original admission");
         match entry.placement.park() {
             Some((occupancy, Park::Deadline(tock))) => Ok((occupancy, tock)),
             _ => Err(Error::State),
@@ -59,7 +63,9 @@ impl RoomState {
         let slot = self
             .admission_slot(occupancy.unit(), occupancy.admission())
             .expect("original parked Unit");
-        let entry = self.admissions.entries[slot].as_mut().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_mut()
+            .expect("original admission");
         assert!(entry.placement.park() == Some((occupancy, Park::Deadline(tock))));
         entry.gate = Gate::Shutting;
         match &mut entry.placement {
@@ -76,7 +82,9 @@ impl RoomState {
         admission: AdmissionId,
     ) -> Result<(Occupancy, TockId), Error> {
         let slot = self.admission_slot(unit, admission)?;
-        let entry = self.admissions.entries[slot].as_ref().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_ref()
+            .expect("original admission");
         match entry.placement.park() {
             Some((occupancy, Park::Observed(wait))) => Ok((occupancy, wait)),
             _ => Err(Error::State),
@@ -103,7 +111,9 @@ impl RoomState {
         wait: TockId,
     ) -> Result<(), Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
-        let entry = self.admissions.entries[slot].as_mut().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_mut()
+            .expect("original admission");
         if entry.placement.park() != Some((original, Park::Observed(wait))) {
             return Err(Error::Gone);
         }
@@ -129,7 +139,9 @@ impl RoomState {
 
     fn settle_wait(&mut self, occupancy: Occupancy, park: Park) -> Result<(), Error> {
         let slot = self.admission_slot(occupancy.unit, occupancy.admission)?;
-        let entry = self.admissions.entries[slot].as_mut().expect("indexed admission");
+        let entry = self.admissions.entries[slot]
+            .as_mut()
+            .expect("indexed admission");
         if entry.placement.park() != Some((occupancy, park)) {
             return Err(Error::Gone);
         }
@@ -154,7 +166,9 @@ impl RoomState {
         let slot = self
             .admission_slot(original.unit, original.admission)
             .ok()?;
-        let entry = self.admissions.entries[slot].as_ref().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_ref()
+            .expect("original admission");
         let Placement::Ready(ready) = entry.placement else {
             return None;
         };
@@ -170,7 +184,9 @@ impl RoomState {
     ) -> Result<(), Error> {
         let (slot, next) = self.ready_successor(original).ok_or(Error::Gone)?;
         self.unlink_ready(slot);
-        let admission = self.admissions.entries[slot].as_mut().expect("original Ready");
+        let admission = self.admissions.entries[slot]
+            .as_mut()
+            .expect("original Ready");
         admission.placement = Placement::Waiting {
             occupancy: original,
             park: Park::Deadline(tock),

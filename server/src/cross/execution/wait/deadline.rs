@@ -2,7 +2,7 @@
 
 use crate::metal::processor::treaty::DispatchSet;
 use crate::{
-    basis::{room::LeaveDestination, unit::Queue},
+    basis::room::{Class, LeaveDestination},
     metal::{
         chrono::treaty::Deadline,
         processor::treaty::{self, MeterExit, ProcessorId},
@@ -286,13 +286,13 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         if binding.affinity != Some(processor) {
             return Err(Error::Unsupported);
         }
-        let queue = binding.queue;
+        let class = binding.class;
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        match (queue, current.funded.map(|entry| entry.id)) {
-            (Queue::Ordinary, None) => room.check_unfunded(occupancy)?,
-            (Queue::Funded(id), Some(expected)) if id == expected => {
+        match (class, current.funded.map(|entry| entry.id)) {
+            (Class::Ordinary, None) => room.check_unfunded(occupancy)?,
+            (Class::Funded(id), Some(expected)) if id == expected => {
                 room.check_funded(id, occupancy)?;
                 let fund = room.fund(processor, id)?;
                 if fund.sign != sign.identity() || count >= fund.schedule.closes() {

@@ -1,11 +1,19 @@
 //! Class-local FIFO membership and the original idle observation.
 
+use super::{
+    Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
+};
+use crate::{
+    basis::unit::UnitId,
+    metal::processor::treaty::{DispatchSet, ProcessorId},
+};
 use core::{
     marker::PhantomData,
-    sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}},
+    sync::atomic::{
+        AtomicU64,
+        Ordering::{Acquire, Relaxed, Release},
+    },
 };
-use crate::{basis::unit::UnitId, metal::processor::treaty::{DispatchSet, ProcessorId}};
-use super::{Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState};
 
 #[derive(Clone, Copy)]
 pub(super) struct Ready {
@@ -110,7 +118,9 @@ impl RoomState {
     }
 
     fn ready_mut(&mut self, slot: usize) -> &mut Ready {
-        let entry = self.admissions.entries[slot].as_mut().expect("indexed admission");
+        let entry = self.admissions.entries[slot]
+            .as_mut()
+            .expect("indexed admission");
         let Placement::Ready(ready) = &mut entry.placement else {
             unreachable!("indexed Ready placement");
         };
@@ -118,7 +128,9 @@ impl RoomState {
     }
 
     pub(super) fn enqueue(&mut self, slot: usize) {
-        let admission = self.admissions.entries[slot].as_ref().expect("original admission");
+        let admission = self.admissions.entries[slot]
+            .as_ref()
+            .expect("original admission");
         assert_eq!(admission.gate, Gate::Open);
         let class = admission.class();
         let ready = self.ready_mut(slot);
@@ -140,7 +152,10 @@ impl RoomState {
 
     /// The caller consumes or replaces this Ready placement in the same Turn.
     pub(super) fn unlink_ready(&mut self, slot: usize) {
-        let class = self.admissions.entries[slot].as_ref().expect("original admission").class();
+        let class = self.admissions.entries[slot]
+            .as_ref()
+            .expect("original admission")
+            .class();
         let Ready { previous, next, .. } = *self.ready_mut(slot);
         if let Some(previous) = previous {
             let predecessor = self.ready_mut(previous);
@@ -164,7 +179,8 @@ impl RoomState {
 
     pub(super) fn notify_dispatchers(&self) {
         let revision = self.ready.revision.load(Relaxed);
-        self.ready.revision
+        self.ready
+            .revision
             .store(revision.saturating_add(1), Release);
     }
 
@@ -176,7 +192,9 @@ impl RoomState {
         let participation = self.available(processor, class)?;
         let mut slot = self.ready_list(class).first;
         while let Some(index) = slot {
-            let entry = self.admissions.entries[index].as_ref().expect("indexed admission");
+            let entry = self.admissions.entries[index]
+                .as_ref()
+                .expect("indexed admission");
             let Placement::Ready(ready) = entry.placement else {
                 unreachable!("indexed Ready placement");
             };
@@ -212,7 +230,8 @@ impl RoomState {
     pub(crate) fn check_candidate_ready(&self, candidate: DispatchCandidate) -> Result<(), Error> {
         let original = candidate.occupancy;
         let entry = self
-            .admissions.entries
+            .admissions
+            .entries
             .get(candidate.slot)
             .and_then(Option::as_ref)
             .ok_or(Error::Busy)?;

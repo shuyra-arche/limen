@@ -75,7 +75,10 @@ impl Admission {
 
     pub(super) fn set_funded_stack(&mut self, fund: FundId, stack: FundedStack) {
         match &mut self.class {
-            AdmissionClass::Funded { id, stack: original } if *id == fund => *original = stack,
+            AdmissionClass::Funded {
+                id,
+                stack: original,
+            } if *id == fund => *original = stack,
             _ => unreachable!("original funded admission"),
         }
     }
@@ -141,7 +144,8 @@ impl RoomState {
         }
         // Ready preserves placement even before a target participates.
         let slot = self
-            .admissions.entries
+            .admissions
+            .entries
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
@@ -180,14 +184,19 @@ impl RoomState {
     /// Remove an already settled admission and its exact Fund membership.
     /// The caller has removed any Ready link and settled the original use.
     pub(super) fn release_admission(&mut self, slot: usize) {
-        let admission = self.admissions.entries[slot].take().expect("original admission");
+        let admission = self.admissions.entries[slot]
+            .take()
+            .expect("original admission");
         if let Class::Funded(id) = admission.class() {
-            self.fund_for_mut(id).expect("original Fund").release_admission();
+            self.fund_for_mut(id)
+                .expect("original Fund")
+                .release_admission();
         }
     }
 
     pub(super) fn unit_slot(&self, unit: UnitId) -> Option<usize> {
-        self.admissions.entries
+        self.admissions
+            .entries
             .iter()
             .position(|slot| slot.as_ref().is_some_and(|entry| entry.unit == unit))
     }
@@ -208,7 +217,8 @@ impl RoomState {
         unit: UnitId,
         admission: AdmissionId,
     ) -> Result<usize, Error> {
-        self.admissions.entries
+        self.admissions
+            .entries
             .iter()
             .position(|slot| {
                 slot.as_ref()
@@ -258,7 +268,9 @@ impl RoomState {
         let Some(slot) = self.unit_slot(unit) else {
             return Ok(());
         };
-        let entry = self.admissions.entries[slot].as_mut().expect("original admission");
+        let entry = self.admissions.entries[slot]
+            .as_mut()
+            .expect("original admission");
         match &mut entry.placement {
             Placement::Ready(ready) if stoppable || ready.id.0 == NonZeroU64::MIN => {
                 self.release_ready(slot);

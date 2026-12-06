@@ -8,8 +8,8 @@ mod participation;
 mod ready;
 mod wait;
 
-use admission::{AdmissionStore, LeaveRequest, Placement};
 pub use admission::Admissions;
+use admission::{AdmissionStore, LeaveRequest, Placement};
 pub(crate) use admission::{LeaveDestination, Processors};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 pub(crate) use fund::{FundedStack, Schedule};
@@ -22,7 +22,7 @@ pub(crate) use ready::DispatchCandidate;
 pub use ready::IdleObservation;
 use ready::ReadyIndex;
 
-use super::unit::{Scope as UnitScope, UnitId};
+use super::unit::Scope as UnitScope;
 use crate::metal::{
     processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, ProcessorId},
     sync::treaty::{TurnAcquireError, TurnLock},

@@ -118,7 +118,8 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let slot = state.unit_slot(unit).unwrap();
-    let Placement::Ready(ready) = &mut state.admissions.entries[slot].as_mut().unwrap().placement else {
+    let Placement::Ready(ready) = &mut state.admissions.entries[slot].as_mut().unwrap().placement
+    else {
         panic!("original Ready");
     };
     ready.id = OccupancyId(NonZeroU64::MAX);
@@ -338,18 +339,30 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
     let mut state = state();
     state.attach(processor).unwrap();
     state.attach(peer).unwrap();
-    state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
     let original = dispatch(&mut state, processor, unit);
     state.begin_stop(unit, true).unwrap();
     assert_eq!(state.check_occupied(original), Ok(()));
     assert_eq!(state.candidate(peer), Ok(None));
-    assert_eq!(state.submit(unit, Processors::Any, Class::Ordinary), Err(Error::Busy));
-    assert_eq!(state.request_leave(original, LeaveDestination::Ready), Err(Error::Busy));
-    state.request_leave(original, LeaveDestination::Release).unwrap();
+    assert_eq!(
+        state.submit(unit, Processors::Any, Class::Ordinary),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        state.request_leave(original, LeaveDestination::Ready),
+        Err(Error::Busy)
+    );
+    state
+        .request_leave(original, LeaveDestination::Release)
+        .unwrap();
     state.commit_leave(original).unwrap();
     assert_eq!(state.check_occupied(original), Err(Error::Gone));
     assert!(!state.admitted(unit));
-    let replacement = state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    let replacement = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
     assert_ne!(replacement, original.admission());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
     assert_eq!(state.candidate(peer), Ok(Some(unit)));

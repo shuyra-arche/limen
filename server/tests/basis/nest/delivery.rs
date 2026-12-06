@@ -22,7 +22,7 @@ use crate::{
             self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
             RootSupply,
         },
-        room::{Admissions, Occupancy, Participants, Processors, Room},
+        room::{Admissions, Class, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
     },
     cross::mapping::internal::{Binding, Custody},
@@ -97,7 +97,7 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
             room.submit(
                 unit,
                 Processors::Qualified(processor, None),
-                unit::Queue::Ordinary,
+                Class::Ordinary,
             )
             .unwrap();
             let candidate = room.nominate(processor).unwrap().unwrap();

@@ -308,8 +308,15 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         millis(100),
         millis(30),
         first_records,
-    ).unwrap();
-    state.attach_fund(first_processor, first_id, first_schedule, first_sign.identity(), first_records);
+    )
+    .unwrap();
+    state.attach_fund(
+        first_processor,
+        first_id,
+        first_schedule,
+        first_sign.identity(),
+        first_records,
+    );
     let second_id = FundId {
         room: second.scope(),
         participant: state.attachment_position(second_processor).unwrap(),
@@ -322,25 +329,54 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         millis(100),
         millis(30),
         second_records,
-    ).unwrap();
-    state.attach_fund(second_processor, second_id, second_schedule, second_sign.identity(), second_records);
+    )
+    .unwrap();
+    state.attach_fund(
+        second_processor,
+        second_id,
+        second_schedule,
+        second_sign.identity(),
+        second_records,
+    );
 
-    let first_admission = state.submit(first, Processors::Any, Class::Funded(first_id)).unwrap();
-    state.submit(ordinary, Processors::Any, Class::Ordinary).unwrap();
-    let second_admission = state.submit(second, Processors::Any, Class::Funded(second_id)).unwrap();
-    let successor_admission = state.submit(successor, Processors::Any, Class::Funded(first_id)).unwrap();
+    let first_admission = state
+        .submit(first, Processors::Any, Class::Funded(first_id))
+        .unwrap();
+    state
+        .submit(ordinary, Processors::Any, Class::Ordinary)
+        .unwrap();
+    let second_admission = state
+        .submit(second, Processors::Any, Class::Funded(second_id))
+        .unwrap();
+    let successor_admission = state
+        .submit(successor, Processors::Any, Class::Funded(first_id))
+        .unwrap();
     assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
     let candidate = |state: &RoomState, processor, fund| {
-        state.funded_candidate(processor, fund, millis(30)).unwrap().map(|(candidate, _)| candidate.unit())
+        state
+            .funded_candidate(processor, fund, millis(30))
+            .unwrap()
+            .map(|(candidate, _)| candidate.unit())
     };
     assert_eq!(candidate(&state, first_processor, first_id), Some(first));
     assert_eq!(candidate(&state, second_processor, second_id), Some(second));
     state.begin_fund_detach(first_id).unwrap();
-    assert_eq!(state.check_fund_detach(first_processor, first_id), Err(Error::Busy));
+    assert_eq!(
+        state.check_fund_detach(first_processor, first_id),
+        Err(Error::Busy)
+    );
     state.withdraw_unstarted(first, first_admission).unwrap();
-    assert_eq!(candidate(&state, first_processor, first_id), Some(successor));
-    assert_eq!(state.submit(first, Processors::Any, Class::Funded(first_id)), Err(Error::State));
-    state.withdraw_unstarted(successor, successor_admission).unwrap();
+    assert_eq!(
+        candidate(&state, first_processor, first_id),
+        Some(successor)
+    );
+    assert_eq!(
+        state.submit(first, Processors::Any, Class::Funded(first_id)),
+        Err(Error::State)
+    );
+    state
+        .withdraw_unstarted(successor, successor_admission)
+        .unwrap();
     assert_eq!(candidate(&state, first_processor, first_id), None);
     state.detach_fund(first_processor, first_id).unwrap();
     state.attach(first_processor).unwrap();

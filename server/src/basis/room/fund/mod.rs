@@ -3,12 +3,17 @@
 use core::time::Duration;
 
 use super::{
-    Class, DispatchCandidate, Error, FundId, Gate, LeaveDestination, LeaveRequest, Occupancy, ParticipationId,
-    Placement, Room, RoomState, participation::{Participant, ParticipationClass}, ready::ReadyList,
+    Class, DispatchCandidate, Error, FundId, Gate, LeaveDestination, LeaveRequest, Occupancy,
+    ParticipationId, Placement, Room, RoomState,
+    participation::{Participant, ParticipationClass},
+    ready::ReadyList,
 };
 use crate::{
     basis::sign::SignId,
-    metal::{chrono::treaty::DurationBounds, processor::treaty::{DispatchSet, ProcessorId}},
+    metal::{
+        chrono::treaty::DurationBounds,
+        processor::treaty::{DispatchSet, ProcessorId},
+    },
 };
 
 mod execution;
@@ -33,11 +38,17 @@ impl Fund {
     }
 
     pub(super) fn admit(&mut self) {
-        self.admissions = self.admissions.checked_add(1).expect("bounded admission supply");
+        self.admissions = self
+            .admissions
+            .checked_add(1)
+            .expect("bounded admission supply");
     }
 
     pub(super) fn release_admission(&mut self) {
-        self.admissions = self.admissions.checked_sub(1).expect("original funded admission");
+        self.admissions = self
+            .admissions
+            .checked_sub(1)
+            .expect("original funded admission");
     }
 }
 
@@ -88,13 +99,19 @@ impl RoomState {
     /// Derive the class from the real funded participant and its original
     /// Period identity, including after the final window is closed.
     pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
-        self.participants.original(id.participant)?.fund()
-            .filter(|fund| fund.identity() == id).ok_or(Error::Gone)
+        self.participants
+            .original(id.participant)?
+            .fund()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
     }
 
     pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
-        self.participants.original_mut(id.participant)?.fund_mut()
-            .filter(|fund| fund.identity() == id).ok_or(Error::Gone)
+        self.participants
+            .original_mut(id.participant)?
+            .fund_mut()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
     }
 
     pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
@@ -102,7 +119,10 @@ impl RoomState {
         if participant.processor != processor {
             return Err(Error::Gone);
         }
-        participant.fund().filter(|fund| fund.identity() == id).ok_or(Error::Gone)
+        participant
+            .fund()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
     }
 
     pub(super) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
@@ -133,7 +153,10 @@ impl RoomState {
             return Err(Error::Busy);
         }
         let slot = self.check_ready_after(original)?;
-        self.admissions.entries[slot].as_ref().expect("exact Ready").funded_stack(id)
+        self.admissions.entries[slot]
+            .as_ref()
+            .expect("exact Ready")
+            .funded_stack(id)
     }
 
     pub(crate) fn check_fund_detach(
@@ -145,7 +168,11 @@ impl RoomState {
         if fund.admission == Gate::Open
             || fund.periods.has_charge()
             || fund.admissions != 0
-            || self.participants.original(id.participant)?.occupied.is_some()
+            || self
+                .participants
+                .original(id.participant)?
+                .occupied
+                .is_some()
         {
             return Err(Error::Busy);
         }
@@ -277,7 +304,9 @@ impl RoomState {
                 self.request_leave(occupancy, destination)?;
             }
             (Departure::Deadline, None) => {
-                let entry = self.admissions.entries[slot].as_ref().expect("occupied Unit");
+                let entry = self.admissions.entries[slot]
+                    .as_ref()
+                    .expect("occupied Unit");
                 if !matches!(
                     entry.placement,
                     Placement::Occupied {

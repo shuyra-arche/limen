@@ -1,7 +1,7 @@
 //! Participant identity, independent admission gate and exact reverse occupancy.
 
-use core::num::NonZeroU64;
 use crate::metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId};
+use core::num::NonZeroU64;
 
 use super::{
     Class, Error, Gate, Occupancy, Participation, ParticipationId, Placement, Room, RoomState,
@@ -238,7 +238,8 @@ impl RoomState {
     /// The Room's own check_detach must still hold in this same Turn.
     pub(super) fn commit_detach(&mut self, id: ParticipationId) {
         debug_assert!(
-            self.participants.original(id)
+            self.participants
+                .original(id)
                 .is_ok_and(|p| p.gate == Gate::Shutting && p.occupied.is_none())
         );
         self.participants.entries[id.slot] = None;
