@@ -135,7 +135,8 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let refused = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
+                    crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>(
+                    );
                     pending.publish(&issuer, offer, consents, owner, mode)
                 })
                 .join()

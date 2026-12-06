@@ -526,6 +526,44 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     assert_eq!(material.id(), allocation);
     assert_eq!(returning.reservation(), Ok(None));
     assert_eq!(flat.inspect(page), Ok(None));
+
+    // The four distinct founding roles share their Origin and Edge Pool,
+    // but still require four real Node pins. The nineteen-member Turn
+    // must refuse when this executor supplies only eighteen nodes.
+    let (material, error) = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+                flat.create_shared_candidate(
+                    page,
+                    home.directory(),
+                    object,
+                    returning,
+                    slot,
+                    spending,
+                    material,
+                    &hold,
+                    &content,
+                    &current,
+                    settlement.reference(),
+                    request,
+                    Fast,
+                )
+                .err()
+                .expect("one missing local Turn node")
+            })
+            .join()
+            .unwrap()
+    });
+    assert_eq!(
+        error,
+        flat::Error::Acquire(crate::metal::sync::treaty::TurnAcquireError::Capacity)
+    );
+    assert_eq!(material.id(), allocation);
+    assert_eq!(material.physical(), physical);
+    assert_eq!(returning.reservation(), Ok(None));
+    assert!(object.returned().unwrap().is_none());
+    assert_eq!(flat.inspect(page), Ok(None));
     let (published, (held, round, ticket)) = flat
         .create_shared_candidate(
             page,

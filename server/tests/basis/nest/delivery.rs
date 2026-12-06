@@ -12,6 +12,7 @@ use core::{
 
 use crate::{
     basis::{
+        flat::BoundSource,
         nest::{
             self, ContextPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
             RevocationProgress, delivery,
@@ -28,7 +29,10 @@ use crate::{
 };
 use limen_treaty::model::InternalAddress;
 
-const TURNS: usize = 10 + 3 * pend::CHAIN_TURNS;
+// The logical notice uses the original source, reservation, Context and
+// delivery grants. Unlike the native dispatcher it has no Unit/fault Turn.
+const TURNS: usize = 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS;
+const PINS: usize = BoundSource::PINS + 3 * pend::HOLDING_PINS;
 const DEADLINE: u64 = 0x1122_3344_5566_7788;
 
 struct DescriptionSample {
@@ -113,7 +117,8 @@ fn publish(
     assert_eq!(target.terms, terms);
     let request = binding.logical.owner().prepare_request(terms, permit)?;
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan)?;
     target.plan(&mut plan)?;
     request.plan(&mut plan)?;
@@ -137,7 +142,8 @@ fn publish(
 fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::Error> {
     let retry = binding.logical.owner().prepare_fault_retry(original)?;
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan)?;
     retry.plan(&mut plan)?;
     plan.acquire(Fast, |held| {
@@ -312,7 +318,8 @@ pub fn check_delivery(
         Err(nest::Error::Busy)
     );
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan).unwrap();
     stale_route.plan(&mut plan).unwrap();
     assert_eq!(
