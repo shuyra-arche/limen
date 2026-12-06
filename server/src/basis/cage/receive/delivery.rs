@@ -1,8 +1,8 @@
 //! Install a grant or the complete founding group under the original Turn.
 
-use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
+use crate::basis::pend::{BranchRevoker, PendPool};
 use crate::{
-    basis::pend::{DeliveryMode, HoldingAccess, Installation},
+    basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
@@ -67,7 +67,10 @@ impl Delivery {
         self.reference.plan(plan);
     }
 
-    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+    pub(in crate::basis) fn check(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
@@ -84,7 +87,7 @@ impl Delivery {
             .reserved(held, self.handle.generation)?)
     }
 
-    pub(crate) fn deliver<Permit: Copy + Send>(
+    pub(crate) fn deliver<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,
@@ -95,15 +98,15 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
-    pub(crate) fn derive<Permit: Copy + Send>(
+    pub(crate) fn derive<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,
-        storage: &'static RecordSlot<Permit>,
+        pool: &'static PendPool<Permit>,
         narrowed: Permit,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
         let destination = self.check(held)?;
-        let (_, revoker) = pend::derive(source, held, storage, destination, narrowed)?;
+        let (_, revoker) = pool.derive(source, held, destination, narrowed)?;
         Ok((self.publish(held), revoker))
     }
 
@@ -125,6 +128,10 @@ pub(crate) struct InitialDelivery {
 }
 
 impl InitialDelivery {
+    pub(in crate::basis) fn belongs_to(self, owner: &CageOwner) -> bool {
+        self.reference == owner.reference()
+    }
+
     pub(crate) fn receive(self) -> InitialReceive {
         self.receive
     }
@@ -148,7 +155,10 @@ impl InitialDelivery {
         }
     }
 
-    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+    pub(in crate::basis) fn check(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let handle = self.group(state)?.as_slice()[self.index];
         Ok(self
@@ -157,14 +167,15 @@ impl InitialDelivery {
             .reserved(held, handle.generation)?)
     }
 
-    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync>(
         &self,
         held: &mut TurnAccess<'_>,
-        storage: &'static RecordStorage<Permit, Issuer>,
+        storage: &'static PendPool<Permit>,
         permit: Permit,
+        origin: crate::basis::pend::RootRef,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.check(held)?;
-        Ok(storage.issue_root(held, receiver, permit)?)
+        Ok(storage.issue_root(held, receiver, permit, origin)?)
     }
 
     pub(in crate::basis) fn publish_receipt(&self, held: &mut TurnAccess<'_>) {

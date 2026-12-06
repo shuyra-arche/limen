@@ -4,56 +4,97 @@ use std::boxed::Box;
 
 use crate::{basis::pend::RecordObservation, metal::identity::treaty::Generation};
 
-fn place() -> &'static DirectSlot<u8> {
-    Box::leak(Box::new(DirectSlot::new()))
+use crate::{
+    basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
+    metal::{memory::allocator::fund_pend_pool, processor::executor::local},
+};
+
+fn place() -> &'static HoldingSlot<u8> {
+    Box::leak(Box::new(HoldingSlot::new()))
 }
 
-fn issue(place: &'static DirectSlot<u8>) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
-    let mut workspace = TurnWorkspace::<1>::new();
-    let mut plan = workspace.plan();
-    place.plan(&mut plan);
-    plan.acquire(TurnMode::Fast, |held| place.publish(held, 7))?
+fn issue(
+    pool: &'static PendPool<u8>,
+    place: &'static HoldingSlot<u8>,
+) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
+    pool.test_issue(place, 7)
+}
+
+fn deliver(
+    source: HoldingAccess<u8>,
+    held: &mut TurnAccess<'_>,
+    receiver: &'static HoldingSlot<u8>,
+    mode: DeliveryMode,
+) -> Result<HoldingAccess<u8>, Error> {
+    let receiver = receiver.prepare(held)?;
+    source.deliver_to(held, receiver, mode)
+}
+
+fn derive(
+    pool: &'static PendPool<u8>,
+    receiver: &'static HoldingSlot<u8>,
+    held: &mut TurnAccess<'_>,
+    source: HoldingAccess<u8>,
+    narrowed: u8,
+) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
+    let destination = receiver.prepare(held)?;
+    pool.derive(source, held, destination, narrowed)
 }
 
 fn change<T>(
+    pool: &'static PendPool<u8>,
     source: HoldingAccess<u8>,
-    target: &'static DirectSlot<u8>,
+    target: &'static HoldingSlot<u8>,
     commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
+    let mut pins = [const { None }; MAX_DEPTH];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     source.plan(&mut plan)?;
     target.plan(&mut plan);
+    pool.plan_publication(&mut plan);
     plan.acquire(TurnMode::Fast, commit)?
+}
+
+fn reclaim(pool: &'static PendPool<u8>, id: PendId, mode: TurnMode) -> Result<(), Error> {
+    pool.test_record(id)?.reclaim(mode)
 }
 
 #[test]
 fn physical_receivers_share_and_move_the_original_ledger() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
     let destination = place();
-    let (first, revoker) = issue(original).unwrap();
+    let (first, revoker) = issue(pool, original).unwrap();
     let moved = first
         .with_borrow(TurnMode::Slow, |borrow| {
             assert!(matches!(
-                change(first, original, |held| first.deliver(
+                change(pool, first, original, |held| deliver(
+                    first,
                     held,
                     original,
                     DeliveryMode::Share
                 )),
                 Err(Error::Installed),
             ));
-            let second = change(first, destination, |held| {
-                first.deliver(held, destination, DeliveryMode::Share)
+            let second = change(pool, first, destination, |held| {
+                deliver(first, held, destination, DeliveryMode::Share)
             })
             .unwrap();
             assert_eq!(first.pend_id(), second.pend_id());
             assert_eq!(borrow.observe().unwrap().holdings, 2);
+            assert!(matches!(issue(pool, original), Err(Error::Installed)));
             first.release().unwrap();
             assert_eq!(first.release(), Err(Error::Exhausted));
-            assert!(matches!(issue(original), Err(Error::Installed)));
+            let (independent, _) = issue(pool, original).unwrap();
+            assert_ne!(independent.pend_id(), first.pend_id());
+            independent.release().unwrap();
+            reclaim(pool, independent.pend_id(), TurnMode::Slow).unwrap();
 
-            let moved = change(second, original, |held| {
-                second.deliver(held, original, DeliveryMode::Transfer)
+            let moved = change(pool, second, original, |held| {
+                deliver(second, held, original, DeliveryMode::Transfer)
             })
             .unwrap();
             assert_eq!(moved.pend_id(), second.pend_id());
@@ -61,7 +102,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             assert_eq!(second.release(), Err(Error::Exhausted));
             revoker.revoke().unwrap();
             assert_eq!(
-                change(moved, destination, |held| moved.resolve(held)),
+                change(pool, moved, destination, |held| moved.resolve(held)),
                 Err(Error::Revoked)
             );
             moved.release().unwrap();
@@ -72,9 +113,9 @@ fn physical_receivers_share_and_move_the_original_ledger() {
                     revoked: true
                 })
             );
-            let branch = first.branch_id();
+            let branch = first.pend_id();
             assert_eq!(
-                std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
+                std::thread::spawn(move || reclaim(pool, branch, TurnMode::Slow))
                     .join()
                     .unwrap(),
                 Err(Error::References),
@@ -82,74 +123,290 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             moved
         })
         .unwrap();
-    let branch = first.branch_id();
-    let other = std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow));
-    let local = original.reclaim(branch, TurnMode::Slow);
+    let branch = first.pend_id();
+    let other = std::thread::spawn(move || reclaim(pool, branch, TurnMode::Slow));
+    let local = reclaim(pool, branch, TurnMode::Slow);
     let remote = other.join().unwrap();
     assert!(matches!(
         (local, remote),
         (Ok(()), Err(Error::Receiver)) | (Err(Error::Receiver), Ok(()))
     ));
-    let (next, _) = issue(original).unwrap();
+    let (next, _) = issue(pool, original).unwrap();
     assert_ne!(next.pend_id(), moved.pend_id());
     assert!(matches!(revoker.revoke(), Err(Error::Receiver)));
     assert_eq!(moved.release(), Err(Error::Receiver));
     next.release().unwrap();
+    reclaim(pool, next.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
+    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let original = place();
+    let destination = place();
+    let (first, revoker) = issue(pool, original).unwrap();
+    let child_slot = place();
+    let mut shares = std::vec::Vec::new();
+    // The base owner, original holding, and reserved plan contribution
+    // leave REFERENCE_LIMIT - 3 ordinary shares. Saturate those shares.
+    for _ in 0..REFERENCE_LIMIT - 3 {
+        let receiver = place();
+        shares.push(
+            change(pool, first, receiver, |held| {
+                deliver(first, held, receiver, DeliveryMode::Share)
+            })
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        first.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    assert!(matches!(
+        change(pool, first, destination, |held| {
+            deliver(first, held, destination, DeliveryMode::Share)
+        }),
+        Err(Error::References)
+    ));
+
+    assert!(matches!(
+        change(pool, first, child_slot, |held| derive(
+            pool, child_slot, held, first, 3
+        )),
+        Err(Error::References)
+    ));
+
+    let moved = change(pool, first, destination, |held| {
+        deliver(first, held, destination, DeliveryMode::Transfer)
+    })
+    .unwrap();
+    assert_eq!(moved.pend_id(), first.pend_id());
+    assert_eq!(first.release(), Err(Error::Exhausted));
+    assert_eq!(
+        moved.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    moved.release().unwrap();
+    shares[0]
+        .with_borrow(TurnMode::Slow, |borrow| {
+            assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 3);
+        })
+        .unwrap();
+    let source = shares[0];
+    let (child, _) = change(pool, source, child_slot, |held| {
+        derive(pool, child_slot, held, source, 3)
+    })
+    .unwrap();
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    let sweep = revoker.revoke().unwrap();
+    let mut settled = false;
+    for _ in 0..12 {
+        if sweep.advance(TurnMode::Slow).unwrap() == SweepProgress::Settled {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+    // The indexed edge is gone, but the child still owns the parent's
+    // reference. Neither sweep completion nor child Release returns it.
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    child.release().unwrap();
+    assert_eq!(
+        source.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
+    source.with_borrow(TurnMode::Slow, |_| ()).unwrap();
+
+    for share in shares {
+        share.release().unwrap();
+    }
+    reclaim(pool, first.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn cancelled_shut_observation_preparation_returns_its_target_reference() {
+    use crate::basis::{
+        cage::{CageBind, CageStorage, ObjectSlot},
+        pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
+    };
+    use crate::metal::{memory::allocator::fund_pend_pool, processor::executor::local};
+
+    local::supply::<8>();
+    let targets = fund_pend_pool::<CageBind>();
+    let observers = fund_pend_pool::<ShutPermit>();
+    let original = Box::leak(Box::new(HoldingSlot::new()));
+    let observer = Box::leak(Box::new(HoldingSlot::new()));
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let published = home
+        .directory()
+        .publish_cage(
+            Box::leak(Box::new(CageStorage::new())),
+            Box::leak(Box::new(ObjectSlot::new())),
+            TurnMode::Slow,
+        )
+        .unwrap();
+    let (holding, revoker) = published
+        .issue_bind(RootSupply::new(targets.supply, original), TurnMode::Slow)
+        .unwrap();
+
+    // Private authority cannot found a shared observation grant. Its refusal
+    // must leave the actual supply and receiving position untouched.
+    let private_funding = fund_pend_pool::<u8>();
+    let pool = private_funding.supply;
+    let private = place();
+    let (private_holding, private_revoker) = issue(pool, private).unwrap();
+    let available = observers.records.capacity().unwrap().free;
+    assert!(matches!(
+        private_revoker
+            .issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow),
+        Err(Error::DistributionClosed)
+    ));
+    assert_eq!(observers.records.capacity().unwrap().free, available);
+    private_holding.release().unwrap();
+    reclaim(pool, private_holding.pend_id(), TurnMode::Slow).unwrap();
+    private_funding.finish();
+
+    let mut reserved = std::vec::Vec::new();
+    for _ in 0..available {
+        let mut slot = None;
+        observers.records.reserve(&mut slot).unwrap();
+        reserved.push(slot.unwrap());
+    }
+    assert!(matches!(
+        revoker.issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow,),
+        Err(Error::Pool(
+            crate::metal::memory::allocator::treaty::pool::Error::Full
+        ))
+    ));
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
+    assert_eq!(observers.records.capacity().unwrap().free, available);
+    let (watch, _) = revoker
+        .issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow)
+        .unwrap();
+    let branch = watch.shut_branch().unwrap();
+    let mut work = TurnWorkspace::<1>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
+    branch.plan(&mut plan).unwrap();
+    let prepared = plan
+        .acquire(TurnMode::Slow, |held| branch.prepare_registration(held))
+        .unwrap()
+        .unwrap();
+
+    let RecordDiscovery::Found(record) = published
+        .discover_root(targets.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("the original observed root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), holding.pend_id());
+    holding.release().unwrap();
+    assert_eq!(record.reclaim(TurnMode::Slow), Err(Error::References));
+    drop(prepared);
+    record.reclaim(TurnMode::Slow).unwrap();
+    // No retained target survives merely because the observation grant is held.
+    let mut plan = work.plan_with_pins(&mut pins);
+    assert_eq!(branch.plan(&mut plan), Err(Error::Receiver));
+    drop(plan);
+    let RecordDiscovery::Found(record) = published
+        .discover_root(observers.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("the original observation root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), watch.pend_id());
+    watch.release().unwrap();
+    record.reclaim(TurnMode::Slow).unwrap();
+    assert_eq!(observers.records.capacity().unwrap().free, available);
+    observers.finish();
+    targets.finish();
 }
 
 #[test]
 fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let storage = place();
-    let (parent, revoke) = issue(storage).unwrap();
+    let (parent, revoke) = issue(pool, storage).unwrap();
     let children: [_; CHILDREN] = core::array::from_fn(|_| {
         let slot = place();
-        let (holding, _) = change(parent, slot, |held| slot.derive(held, parent, 3)).unwrap();
+        let (holding, _) = change(pool, parent, slot, |held| {
+            derive(pool, slot, held, parent, 3)
+        })
+        .unwrap();
         (slot, holding)
     });
     let extra = place();
     assert!(matches!(
-        change(parent, extra, |held| extra.derive(held, parent, 1)),
+        change(pool, parent, extra, |held| derive(
+            pool, extra, held, parent, 1
+        )),
         Err(Error::Capacity)
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
-    removed.reclaim(held.branch_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, held.pend_id(), TurnMode::Slow).unwrap();
 
-    let (next, _) = change(parent, extra, |held| extra.derive(held, parent, 1)).unwrap();
-    storage
-        .state()
-        .acquire(|slot| {
-            let index = &slot.branch.children;
-            let first = index.after(0).unwrap();
-            assert_eq!(first.ordinal, 2);
-            assert!(index.contains(2, first.value));
-            assert!(!index.contains(1, first.value));
-        })
-        .unwrap();
-    assert_eq!(change(next, extra, |held| next.resolve(held)), Ok(1));
+    let (next, _) = change(pool, parent, extra, |held| {
+        derive(pool, extra, held, parent, 1)
+    })
+    .unwrap();
+    change(pool, parent, storage, |held| {
+        let mut node = parent.0.pend.get(held)?;
+        let index = node.children();
+        let first = index
+            .next(&mut 0, super::index::EdgeState::Registered)
+            .unwrap();
+        assert_eq!(first.ordinal, 2);
+        assert!(index.contains(2, first.value));
+        assert!(!index.contains(1, first.value));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(change(pool, next, extra, |held| next.resolve(held)), Ok(1));
     revoke.revoke().unwrap();
     assert_eq!(
-        change(next, extra, |held| next.resolve(held)),
+        change(pool, next, extra, |held| next.resolve(held)),
         Err(Error::Revoked)
     );
     assert!(matches!(
-        change(parent, removed, |held| removed.derive(held, parent, 1)),
+        change(pool, parent, removed, |held| derive(
+            pool, removed, held, parent, 1
+        )),
         Err(Error::Revoked)
     ));
-    let (independent, _) = issue(removed).unwrap();
+    let (independent, _) = issue(pool, removed).unwrap();
     assert_eq!(
-        change(independent, removed, |held| independent.resolve(held)),
+        change(pool, independent, removed, |held| independent.resolve(held)),
         Ok(7)
     );
-    for (slot, holding) in children.into_iter().skip(1) {
+    for (_, holding) in children.into_iter().skip(1) {
         holding.release().unwrap();
-        slot.reclaim(holding.branch_id(), TurnMode::Slow).unwrap();
+        reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
     }
     next.release().unwrap();
-    extra.reclaim(next.branch_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, next.pend_id(), TurnMode::Slow).unwrap();
     parent.release().unwrap();
-    storage.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
+    reclaim(pool, independent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }
 
 #[test]
@@ -157,14 +414,17 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     use crate::metal::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
     let destination = place();
-    let (first, _) = issue(original).unwrap();
+    let (first, _) = issue(pool, original).unwrap();
     let (entered, waiting) = mpsc::channel();
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
         destination
-            .state()
+            .test_state()
             .acquire(|_| {
                 entered.send(()).unwrap();
                 done.recv().unwrap();
@@ -172,54 +432,136 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
             .unwrap();
     });
     waiting.recv().unwrap();
-    let busy = change(first, destination, |held| {
-        first.deliver(held, destination, DeliveryMode::Transfer)
+    let busy = change(pool, first, destination, |held| {
+        deliver(first, held, destination, DeliveryMode::Transfer)
     });
     resume.send(()).unwrap();
     locked.join().unwrap();
     assert!(matches!(busy, Err(Error::Acquire(TurnAcquireError::Busy))));
     assert_eq!(
-        change(first, destination, |held| first.resolve(held)),
+        change(pool, first, destination, |held| first.resolve(held)),
         Ok(7)
     );
-    let moved = change(first, destination, |held| {
-        first.deliver(held, destination, DeliveryMode::Transfer)
+    let moved = change(pool, first, destination, |held| {
+        deliver(first, held, destination, DeliveryMode::Transfer)
     })
     .unwrap();
     assert_eq!(moved.pend_id(), first.pend_id());
     assert_eq!(first.release(), Err(Error::Exhausted));
     moved.release().unwrap();
+    reclaim(pool, first.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn retained_use_preparation_and_settlement_own_the_exact_reference() {
+    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let original = place();
+    let receiver = place();
+    let (holding, _) = issue(pool, original).unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(original).addr(),
+        Generation::FIRST,
+        crate::metal::identity::treaty::Slot::new(0).unwrap(),
+        Generation::FIRST,
+    );
+    let mut shares = std::vec::Vec::new();
+    for _ in 0..REFERENCE_LIMIT - 3 {
+        let slot = place();
+        shares.push(
+            change(pool, holding, slot, |held| {
+                deliver(holding, held, slot, DeliveryMode::Share)
+            })
+            .unwrap(),
+        );
+    }
+    assert!(matches!(
+        change(pool, holding, original, |held| holding
+            .prepare_use(held, target)),
+        Err(Error::References)
+    ));
+    shares.pop().unwrap().release().unwrap();
+
+    let prepared = change(pool, holding, original, |held| {
+        holding.prepare_use(held, target)
+    })
+    .unwrap();
+    assert!(matches!(
+        change(pool, holding, receiver, |held| {
+            deliver(holding, held, receiver, DeliveryMode::Share)
+        }),
+        Err(Error::References)
+    ));
+    drop(prepared);
+    let accepted = change(pool, holding, original, |held| {
+        let prepared = holding.prepare_use(held, target)?;
+        Ok(prepared.publish(held))
+    })
+    .unwrap();
+    let registration = accepted.locator();
+    assert_eq!(
+        holding.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    change(pool, holding, original, |held| {
+        registration.unregister(held)
+    })
+    .unwrap();
+    // Removing the edge is not itself the return of the resource's reference.
+    assert_eq!(
+        holding.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
+    drop(accepted);
+    holding.with_borrow(TurnMode::Slow, |_| ()).unwrap();
+    for share in shares {
+        share.release().unwrap();
+    }
+    holding.release().unwrap();
+    reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }
 
 #[test]
 fn same_target_uses_unregister_only_the_original_registration() {
     use crate::metal::identity::treaty::Slot as IdentitySlot;
 
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
-    let (holding, revoker) = issue(original).unwrap();
+    let (holding, revoker) = issue(pool, original).unwrap();
     let target = UseTarget::new::<u8>(
         ptr::from_ref(original).addr(),
         Generation::FIRST,
         IdentitySlot::new(0).unwrap(),
         Generation::FIRST,
     );
-    let (first, second) = change(holding, original, |held| {
+    let (first_owner, second_owner) = change(pool, holding, original, |held| {
         Ok((
-            holding.register_use(held, target)?,
-            holding.register_use(held, target)?,
+            holding.prepare_use(held, target)?.publish(held),
+            holding.prepare_use(held, target)?.publish(held),
         ))
     })
     .unwrap();
-    let replacement = change(holding, original, |held| {
+    let first = first_owner.locator();
+    let second = second_owner.locator();
+    let replacement_owner = change(pool, holding, original, |held| {
         second.unregister(held)?;
         assert_eq!(first.check_admission(held), Ok(()));
         assert_eq!(second.unregister(held), Err(Error::Receiver));
         let replacement = first.prepare_use(held, target)?.publish(held);
         assert_eq!(second.unregister(held), Err(Error::Receiver));
-        assert_eq!(replacement.check_admission(held), Ok(()));
+        assert_eq!(replacement.locator().check_admission(held), Ok(()));
         Ok(replacement)
     })
     .unwrap();
+    drop(second_owner);
+    let replacement = replacement_owner.locator();
 
     let sweep = revoker.revoke().unwrap();
     for expected in [first, replacement] {
@@ -227,7 +569,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
             panic!("skipped a remaining registration for the same target");
         };
         assert!(candidate == expected);
-        change(holding, original, |held| {
+        change(pool, holding, original, |held| {
             assert_eq!(candidate.check_admission(held), Err(Error::Revoked));
             assert!(candidate.check_handoff(held)?);
             candidate.acknowledge_handoff(held);
@@ -241,43 +583,51 @@ fn same_target_uses_unregister_only_the_original_registration() {
     ));
     holding.release().unwrap();
     assert_eq!(
-        original.reclaim(holding.branch_id(), TurnMode::Fast),
+        reclaim(pool, holding.pend_id(), TurnMode::Fast),
         Err(Error::References)
     );
-    change(holding, original, |held| {
+    change(pool, holding, original, |held| {
         replacement.unregister(held)?;
         assert_eq!(first.check_admission(held), Err(Error::Revoked));
         assert_eq!(replacement.unregister(held), Err(Error::Receiver));
         first.unregister(held)
     })
     .unwrap();
+    drop((first_owner, replacement_owner));
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Settled)
     ));
-    original
-        .reclaim(holding.branch_id(), TurnMode::Fast)
-        .unwrap();
+    reclaim(pool, holding.pend_id(), TurnMode::Fast).unwrap();
 
-    let (next, _) = issue(original).unwrap();
-    assert_ne!(next.branch_id(), holding.branch_id());
-    change(next, original, |held| {
-        let current = next.register_use(held, target)?;
-        assert_eq!(first.unregister(held), Err(Error::Receiver));
-        assert_eq!(current.check_admission(held), Ok(()));
-        current.unregister(held)
+    let (next, _) = issue(pool, original).unwrap();
+    assert_ne!(next.pend_id(), holding.pend_id());
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    assert_eq!(first.plan_retirement(&mut plan), Err(Error::Receiver));
+    drop(plan);
+    change(pool, next, original, |held| {
+        let current = next.prepare_use(held, target)?.publish(held);
+        let locator = current.locator();
+        assert_eq!(locator.check_admission(held), Ok(()));
+        locator.unregister(held)
     })
     .unwrap();
     next.release().unwrap();
-    original.reclaim(next.branch_id(), TurnMode::Fast).unwrap();
+    reclaim(pool, next.pend_id(), TurnMode::Fast).unwrap();
+    funding.finish();
 }
 
 #[test]
 fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     use crate::metal::identity::treaty::Slot as IdentitySlot;
 
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
-    let (holding, revoker) = issue(original).unwrap();
+    let (holding, revoker) = issue(pool, original).unwrap();
     let make_use = |index| {
         UseTarget::new::<u8>(
             ptr::from_ref(original).addr(),
@@ -286,65 +636,88 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
             Generation::FIRST,
         )
     };
-    let registrations: [Registration; 4] = change(holding, original, |held| {
-        let records =
-            core::array::from_fn(|index| holding.register_use(held, make_use(index)).unwrap());
+    let owners: [RegisteredUse; 4] = change(pool, holding, original, |held| {
+        let records = core::array::from_fn(|index| {
+            holding
+                .prepare_use(held, make_use(index))
+                .unwrap()
+                .publish(held)
+        });
         assert!(matches!(
-            holding.register_use(held, make_use(4)),
+            holding.prepare_use(held, make_use(4)),
             Err(Error::Capacity)
         ));
         Ok(records)
     })
     .unwrap();
+    let registrations = owners.each_ref().map(RegisteredUse::locator);
+    let [first_owner, second_owner, third_owner, last_owner] = owners;
     assert!(
         make_use(0)
             .identity::<u16>(ptr::from_ref(original).addr(), Generation::FIRST)
             .is_none()
     );
     let extra = make_use(4);
-    let replacement = change(holding, original, |held| {
+    let replacement_owner = change(pool, holding, original, |held| {
         registrations[3].unregister(held)?;
         Ok(registrations[0].prepare_use(held, extra)?.publish(held))
     })
     .unwrap();
+    drop(last_owner);
+    let replacement = replacement_owner.locator();
     let first = registrations[0];
     assert_eq!(
-        change(holding, original, |held| first.check_admission(held)),
+        change(pool, holding, original, |held| first.check_admission(held)),
         Ok(())
     );
     revoker.revoke().unwrap();
-    let resumed = original.resume_revocation().unwrap().unwrap();
+    let resumed = pool
+        .test_record(holding.pend_id())
+        .unwrap()
+        .resume_revocation()
+        .unwrap()
+        .unwrap();
     let Discovery::Use(obsolete) = resumed.discover(TurnMode::Fast).unwrap() else {
         panic!("original first use was not discovered");
     };
     assert!(obsolete == first);
     std::thread::spawn(move || {
-        let mut work = TurnWorkspace::<1>::new();
-        let mut plan = work.plan();
-        obsolete.plan_branch(&mut plan);
+        let mut work = TurnWorkspace::<2>::new();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        obsolete.plan_retirement(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| obsolete.unregister(held))
             .unwrap()
             .unwrap();
     })
     .join()
     .unwrap();
+    drop(first_owner);
     assert_eq!(
-        change(holding, original, |held| obsolete.check_handoff(held)),
+        change(pool, holding, original, |held| obsolete.check_handoff(held)),
         Ok(false)
     );
 
-    for expected in [registrations[1], registrations[2], replacement] {
+    // The first resource can be Busy while another use on this same parent
+    // commits its handoff. The unaccepted edge stays discoverable.
+    let Discovery::Use(delayed) = resumed.discover(TurnMode::Fast).unwrap() else {
+        panic!("live use missing after concurrent removal");
+    };
+    assert!(delayed == registrations[1]);
+    for expected in [registrations[2], replacement, delayed] {
         let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
             panic!("skipped the original next use");
         };
         assert!(candidate == expected);
         assert_eq!(candidate.target(), expected.target());
         let mut work = TurnWorkspace::<1>::new();
-        let mut plan = work.plan();
-        candidate.plan_branch(&mut plan);
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        candidate.plan_branch(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(candidate.check_handoff(held), Ok(true));
             candidate.acknowledge_handoff(held);
+            assert_eq!(candidate.check_handoff(held), Ok(false));
         })
         .unwrap();
     }
@@ -354,27 +727,27 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     ));
     holding.release().unwrap();
     assert_eq!(
-        original.reclaim(holding.branch_id(), TurnMode::Slow),
+        reclaim(pool, holding.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
-    change(holding, original, |held| {
+    change(pool, holding, original, |held| {
         for registration in [registrations[1], registrations[2], replacement] {
             registration.unregister(held)?;
         }
         Ok(())
     })
     .unwrap();
-    original
-        .reclaim(holding.branch_id(), TurnMode::Slow)
-        .unwrap();
-    let (new_holding, new_revoker) = issue(original).unwrap();
+    drop((second_owner, third_owner, replacement_owner));
+    reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+    let (new_holding, new_revoker) = issue(pool, original).unwrap();
     new_revoker.revoke().unwrap();
     assert!(matches!(
         resumed.discover(TurnMode::Fast),
         Err(Error::Receiver)
     ));
     assert!(matches!(
-        original
+        pool.test_record(new_holding.pend_id())
+            .unwrap()
             .resume_revocation()
             .unwrap()
             .unwrap()
@@ -382,91 +755,114 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(Discovery::Settled)
     ));
     new_holding.release().unwrap();
-    original
-        .reclaim(new_holding.branch_id(), TurnMode::Slow)
-        .unwrap();
+    reclaim(pool, new_holding.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }
 
 #[test]
 fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let root = place();
-    let (parent, revoke) = issue(root).unwrap();
+    let (parent, revoke) = issue(pool, root).unwrap();
     let mut current = parent;
     let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
         let receiver = place();
-        let (child, _) =
-            change(current, receiver, |held| receiver.derive(held, current, 3)).unwrap();
+        let (child, _) = change(pool, current, receiver, |held| {
+            derive(pool, receiver, held, current, 3)
+        })
+        .unwrap();
         current = child;
         (receiver, child)
     });
     let extra = place();
     assert!(matches!(
-        change(current, extra, |held| extra.derive(held, current, 1)),
+        change(pool, current, extra, |held| derive(
+            pool, extra, held, current, 1
+        )),
         Err(Error::Capacity),
     ));
-    let (independent, _) = issue(extra).unwrap();
+    let (independent, _) = issue(pool, extra).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(
-        change(current, extra, |held| current.resolve(held)),
+        change(pool, current, extra, |held| current.resolve(held)),
         Err(Error::Revoked)
     );
     assert_eq!(
-        change(independent, extra, |held| independent.resolve(held)),
+        change(pool, independent, extra, |held| independent.resolve(held)),
         Ok(7)
     );
-    for (receiver, holding) in path.into_iter().rev() {
+    for (_, holding) in path.into_iter().rev() {
         holding.release().unwrap();
-        receiver
-            .reclaim(holding.branch_id(), TurnMode::Slow)
-            .unwrap();
+        reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
     }
     parent.release().unwrap();
-    root.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
+    reclaim(pool, independent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }
 
 #[test]
 fn racing_derive_and_ancestor_close_has_one_protected_order() {
     use std::{sync::Barrier, thread};
 
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
     let receiver = place();
-    let (parent, revoke) = issue(original).unwrap();
+    let (parent, revoke) = issue(pool, original).unwrap();
     let start = Barrier::new(2);
     let outcome = thread::scope(|scope| {
         let issuer = scope.spawn(|| {
-            let mut workspace = TurnWorkspace::<2>::new();
-            let mut plan = workspace.plan();
+            local::supply::<8>();
+            let mut workspace = TurnWorkspace::<5>::new();
+            let mut pins = [const { None }; 1];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             parent.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
+            pool.plan_publication(&mut plan);
             start.wait();
-            plan.acquire(TurnMode::Slow, |held| receiver.derive(held, parent, 3))
-                .unwrap()
+            plan.acquire(TurnMode::Slow, |held| {
+                derive(pool, receiver, held, parent, 3)
+            })
+            .unwrap()
         });
         start.wait();
-        revoke.revoke().unwrap();
-        issuer.join().unwrap()
+        let verdict = revoke.revoke();
+        let outcome = issuer.join().unwrap();
+        match verdict {
+            Ok(_) => (),
+            Err(Error::Acquire(crate::metal::sync::treaty::TurnAcquireError::Busy)) => {
+                // Retry after the competing plan has released its real pin.
+                revoke.revoke().unwrap();
+            }
+            Err(error) => panic!("unexpected revoke verdict: {error:?}"),
+        }
+        outcome
     });
 
     match outcome {
         Ok((child, _)) => {
             assert_eq!(
-                change(child, receiver, |held| child.resolve(held)),
+                change(pool, child, receiver, |held| child.resolve(held)),
                 Err(Error::Revoked)
             );
             child.release().unwrap();
-            receiver.reclaim(child.branch_id(), TurnMode::Slow).unwrap();
+            reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
         }
         Err(Error::Revoked) => {
-            let (unrelated, _) = issue(receiver).unwrap();
+            let (unrelated, _) = issue(pool, receiver).unwrap();
             unrelated.release().unwrap();
+            reclaim(pool, unrelated.pend_id(), TurnMode::Slow).unwrap();
         }
         Err(other) => panic!("unexpected derive verdict: {other:?}"),
     }
     parent.release().unwrap();
-    original
-        .reclaim(parent.branch_id(), TurnMode::Slow)
-        .unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }
 
 #[test]
@@ -475,15 +871,18 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     use crate::metal::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
     let original = place();
     let child_slot = place();
-    let (parent, revoke) = issue(original).unwrap();
-    let (child, _) = change(parent, child_slot, |held| {
-        child_slot.derive(held, parent, 3)
+    let (parent, revoke) = issue(pool, original).unwrap();
+    let (child, _) = change(pool, parent, child_slot, |held| {
+        derive(pool, child_slot, held, parent, 3)
     })
     .unwrap();
-    let independent = change(parent, original, |held| {
-        parent.register_use(
+    let independent_owner = change(pool, parent, original, |held| {
+        let prepared = parent.prepare_use(
             held,
             UseTarget::new::<u8>(
                 ptr::from_ref(original).addr(),
@@ -491,24 +890,31 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 IdentitySlot::new(0).unwrap(),
                 Generation::FIRST,
             ),
-        )
+        )?;
+        Ok(prepared.publish(held))
     })
     .unwrap();
+    let independent = independent_owner.locator();
     parent.release().unwrap();
-    assert_eq!(change(child, child_slot, |held| child.resolve(held)), Ok(3));
+    assert_eq!(
+        change(pool, child, child_slot, |held| child.resolve(held)),
+        Ok(3)
+    );
     let sweep = revoke.revoke().unwrap();
     assert_eq!(
-        change(child, child_slot, |held| child.resolve(held)),
+        change(pool, child, child_slot, |held| child.resolve(held)),
         Err(Error::Revoked)
     );
     let (entered, waiting) = mpsc::channel();
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
-        child_slot
-            .state()
-            .acquire(|_| {
+        child
+            .0
+            .pend
+            .inspect(|_| {
                 entered.send(()).unwrap();
                 done.recv().unwrap();
+                Ok(())
             })
             .unwrap();
     });
@@ -526,18 +932,31 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         panic!("Busy child stopped an independent use");
     };
     assert!(candidate == independent);
-    change(parent, original, |held| {
+    change(pool, parent, original, |held| {
         assert!(candidate.check_handoff(held)?);
         candidate.acknowledge_handoff(held);
         candidate.unregister(held)
     })
     .unwrap();
-    assert!(child_slot.resume_revocation().unwrap().is_none());
+    drop(independent_owner);
+    assert!(
+        pool.test_record(child.pend_id())
+            .unwrap()
+            .resume_revocation()
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
     ));
-    assert!(child_slot.resume_revocation().unwrap().is_some());
+    assert!(
+        pool.test_record(child.pend_id())
+            .unwrap()
+            .resume_revocation()
+            .unwrap()
+            .is_some()
+    );
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
@@ -556,41 +975,63 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 })
             );
             assert_eq!(
-                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                reclaim(pool, child.pend_id(), TurnMode::Fast),
                 Err(Error::Installed)
             );
             assert_eq!(
-                original.reclaim(parent.branch_id(), TurnMode::Fast),
+                reclaim(pool, parent.pend_id(), TurnMode::Fast),
                 Err(Error::References)
             );
-            child_slot
-                .state()
-                .acquire(|slot| {
-                    let original_parent = slot.branch.parent.unwrap();
-                    assert_eq!(original_parent.branch.id(), parent.branch_id());
+            child
+                .0
+                .pend
+                .inspect(|node| {
+                    let original_parent = node.retirement_parent().unwrap();
+                    assert_eq!(original_parent.branch.id(), parent.pend_id());
                     assert!(!original_parent.indexed);
+                    Ok(())
                 })
                 .unwrap();
             child.release().unwrap();
             assert_eq!(
-                child_slot.advance_child_reclamation(TurnMode::Fast),
+                pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
                 Err(Error::References)
             );
         })
         .unwrap();
     assert_eq!(
-        child_slot.advance_child_reclamation(TurnMode::Fast),
-        Ok(true)
+        pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
+        Ok(RetirementProgress::Reclaimed(child.pend_id()))
     );
-    let (replacement, _) = issue(child_slot).unwrap();
-    assert_ne!(replacement.branch_id(), child.branch_id());
+    let (replacement, _) = issue(pool, child_slot).unwrap();
+    assert_ne!(replacement.pend_id(), child.pend_id());
     assert_eq!(
-        child_slot.advance_child_reclamation(TurnMode::Fast),
-        Ok(false)
+        pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
+        Ok(RetirementProgress::End)
     );
     assert_eq!(child.release(), Err(Error::Receiver));
     replacement.release().unwrap();
-    original
-        .reclaim(parent.branch_id(), TurnMode::Slow)
-        .unwrap();
+    reclaim(pool, replacement.pend_id(), TurnMode::Fast).unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn use_target_preserves_the_owner_kind_and_full_generation_width() {
+    use core::num::NonZeroU64;
+    let slot = crate::metal::identity::treaty::Slot::new(0).unwrap();
+    let wide = NonZeroU64::new(1 + u64::from(u32::MAX)).unwrap();
+    let first = UseTarget::new::<u8>(7, Generation::FIRST, slot, Generation::FIRST);
+    let later = UseTarget::new::<u8>(7, Generation::FIRST, slot, wide);
+    assert_ne!(first, later);
+    assert_eq!(
+        first.identity::<u8>(7, Generation::FIRST),
+        Some((slot, Generation::FIRST))
+    );
+    assert!(later.identity::<u8>(7, Generation::FIRST).is_none());
+    assert_ne!(
+        later,
+        UseTarget::new::<u16>(7, Generation::FIRST, slot, wide)
+    );
+    assert_ne!(later, UseTarget::new::<u8>(7, wide, slot, wide));
 }

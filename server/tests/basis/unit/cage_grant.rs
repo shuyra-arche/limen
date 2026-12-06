@@ -1,10 +1,11 @@
 //! Delegated creation rechecks the original BIND path at publication.
 
 use super::{dispatch, execution, finish};
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageRef, CageStorage, CageTarget},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
     cross::execution::{
@@ -19,10 +20,12 @@ use limen_server::{
     },
 };
 
+static HOME: CageStorage = CageStorage::new();
+static OBJECT: cage::ObjectSlot<cage::CageOwner> = cage::ObjectSlot::new();
 static SPACE: CageStorage = CageStorage::new();
-static SUPERVISOR: DirectSlot<UnitPermit> = DirectSlot::new();
-static ROOTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
-static GRANTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
+static SUPERVISOR: HoldingSlot<UnitPermit> = HoldingSlot::new();
+static ROOTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
+static GRANTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
 static REQUEST: CreateSlot = CreateSlot::new();
 static ENTRY: KernelStart = KernelStart::new(member);
 static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
@@ -56,8 +59,10 @@ fn creator(current: &mut Current) -> u64 {
             cage: Some(grant),
             context: None,
         };
+        super::trace_stack("delegated Cage prepare entered");
         let outcome = unsafe { current.prepare_delegated_child(key, request, permits) }.unwrap();
         assert!(matches!(outcome, Creation::Prepared(_)));
+        super::trace_stack("delegated Cage prepare returned");
         current.yield_now().unwrap();
     }
     83
@@ -77,16 +82,34 @@ fn member(current: &mut Current) -> u64 {
 pub(super) fn check() {
     let resident = execution();
     let units = &resident.units;
-    let owner = SPACE.create().unwrap();
-    let space = owner.reference();
-    let roots = ROOTS
-        .each_ref()
-        .map(|slot| owner.issue_bind(slot, Fast).unwrap());
-    let grants =
-        core::array::from_fn(|n| space.derive_bind(roots[n].0, &GRANTS[n], Fast).unwrap().0);
+    let home = HOME.create().unwrap();
+    let owner = home
+        .directory()
+        .publish_cage(&SPACE, &OBJECT, Fast)
+        .unwrap();
+    let space = owner.reference().unwrap();
+    let supply = super::cage_material::supply();
+    let roots = ROOTS.each_ref().map(|slot| {
+        owner
+            .issue_bind(RootSupply::new(supply, slot), Fast)
+            .unwrap()
+    });
+    let grants = core::array::from_fn(|n| {
+        space
+            .derive_bind(roots[n].0, supply, &GRANTS[n], Fast)
+            .unwrap()
+            .0
+    });
     let creator = unsafe { handoff::create(units, creator) }.unwrap();
-    let (supervisor, _) = units
-        .issue_permit(creator, UnitRights::ADMIT_MEMBER, &SUPERVISOR, Fast)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, creator_object) = UNIT_HOME.publish(units, creator);
+    let (supervisor, _) = creator_object
+        .issue_permit(
+            units,
+            UnitRights::ADMIT_MEMBER,
+            RootSupply::new(super::unit_material::supply(), &SUPERVISOR),
+            Fast,
+        )
         .unwrap();
     INPUT
         .acquire(|input| {
@@ -103,7 +126,9 @@ pub(super) fn check() {
         handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
     };
 
+    super::trace_stack("delegated Cage first dispatch");
     yield_creator();
+    super::trace_stack("delegated Cage first leave settled");
     let key = REQUEST.key().unwrap();
     assert_eq!(space.counts(), Ok((0, 1)));
     roots[0].1.revoke().unwrap();
@@ -123,7 +148,9 @@ pub(super) fn check() {
     assert_eq!(units.member(creator), Ok(None));
     key.acknowledge().unwrap();
 
+    super::trace_stack("delegated Cage second dispatch");
     yield_creator();
+    super::trace_stack("delegated Cage second leave settled");
     let key = REQUEST.key().unwrap();
     let token = key.take_over().unwrap();
     let published = creation::publish_unit(token)
@@ -141,13 +168,34 @@ pub(super) fn check() {
     finish(child, dispatch(child), 84);
     assert_eq!(space.counts(), Ok((0, 0)));
     assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));
-    assert_eq!(units.reap(creator), Ok(End::Returned { value: 83 }));
+    assert_eq!(
+        creator_object.reap(units, Fast),
+        Ok(End::Returned { value: 83 })
+    );
     supervisor.release().unwrap();
-    for ((root, _), grant) in roots.into_iter().zip(grants) {
+    super::unit_roots::discover(
+        &creator_object,
+        super::unit_material::supply(),
+        supervisor.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
+    for grant in grants {
         grant.release().unwrap();
+    }
+    super::cage_material::reclaim_children(2);
+    for (root, _) in roots {
         root.release().unwrap();
+        super::cage_material::reclaim_root(&owner, root.pend_id(), Fast);
     }
     INPUT.acquire(|input| *input = None).unwrap();
-    owner.begin_close().unwrap();
-    super::bound_cage::finish_close(&owner);
+    owner.revoke(Fast).unwrap();
+    assert_eq!(owner.advance(Fast).unwrap(), cage::ObjectProgress::Detached);
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let child = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    child.begin_close().unwrap();
+    super::bound_cage::finish_close(&child);
+    home.begin_close().unwrap();
+    super::bound_cage::finish_close(&home);
 }

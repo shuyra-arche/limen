@@ -33,9 +33,10 @@ static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static RESTORED: AccessPreparation = AccessPreparation::new();
 static WIDEN: AccessPreparation = AccessPreparation::new();
-static INSPECT: DirectSlot<ContextPermit> = DirectSlot::new();
-static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
-static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
+static INSPECT: HoldingSlot<ContextPermit> = HoldingSlot::new();
+static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
+static QUEUE_OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
 pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
 
 #[derive(Clone, Copy)]
@@ -51,7 +52,12 @@ struct Route {
 }
 pub(super) struct Eviction {
     route: Route,
-    owner: delivery::Owner,
+    close: delivery::Close,
+    publication: delivery::PublishedQueue,
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
     push: pend::HoldingAccess<delivery::Push>,
     second: nest::ProjectionId,
     original: RecoveryAttempt,
@@ -69,18 +75,34 @@ pub(super) fn start(
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     domain: InternalRange,
     address: u64,
+    context_supply: &'static PendPool<ContextPermit>,
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) -> (Eviction, NativeView) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
-    let (queue, queue_owner) = unsafe {
+    let (queue, queue_owner, close) = unsafe {
         (&mut *(&raw mut QUEUE))
             .write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
             .split()
     };
-    let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
-    let (pull, _) = queue_owner.issue_pull(&PULL, Fast).unwrap();
+    static HOME: CageStorage = CageStorage::new();
+    let home = HOME.create().unwrap();
+    let queue_publication = queue_owner
+        .publish_in(home.directory(), &QUEUE_OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, _) = queue_publication
+        .issue_push(RootSupply::new(delivery_supplies.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = queue_publication
+        .issue_pull(RootSupply::new(delivery_supplies.1, &PULL), Fast)
+        .unwrap();
     // Permanent closure of an already parked original span is independently
     // observable before the reservation is recycled for another Unit.
     let closing = owner
@@ -122,13 +144,20 @@ pub(super) fn start(
         limen_server::basis::unit::FaultReason::SourceShut,
     )));
     let qualification = owner.qualification().id();
+    let primary_context = owner.context();
     let select = |context, receiver| {
+        let physical = if context == primary_context {
+            grants.primary
+        } else {
+            assert_eq!(context, peer.0);
+            grants.peer
+        };
         fill.flat
-            .select_recoverable(
+            .select_recoverable_shared(
                 held,
                 publication,
                 &fill.select,
-                &RECOVERED_CELL,
+                physical,
                 fill.bytes,
                 cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
                 receiver,
@@ -240,6 +269,7 @@ pub(super) fn start(
         .derive_context(
             owner.id(),
             observer,
+            context_supply,
             &INSPECT,
             ContextRights::only(ContextOperation::Inspect),
             Fast,
@@ -250,7 +280,9 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    INSPECT.reclaim(revoke.branch_id(), Fast).unwrap();
+    super::super::context_authority::child(context_supply, revoke.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
     let decision = nest.cancel_recovery(retry, Fast).unwrap();
@@ -300,7 +332,9 @@ pub(super) fn start(
     (
         Eviction {
             route,
-            owner: queue_owner,
+            close,
+            publication: queue_publication,
+            supplies: delivery_supplies,
             push,
             second,
             original,
@@ -447,11 +481,11 @@ fn publish(
 ) -> ProjectionId {
     let access = fill
         .flat
-        .select_recoverable(
-            page.input.held,
+        .select_recoverable_shared(
+            page.held,
             page.publication,
             &fill.select,
-            &RECOVERED_CELL,
+            page.grants.peer,
             fill.bytes,
             cell::AccessRequest::for_admitted(route.context, route.qualification, Rights::READ),
             &RESTORED,
@@ -459,7 +493,7 @@ fn publish(
         )
         .unwrap();
     let input = RecoveryInput {
-        held: page.input.held,
+        held: page.held,
         publication: page.publication,
         access,
     };
@@ -536,7 +570,7 @@ pub(super) fn restore(
     assert!(OFFER.swap(share(fill), Ordering::Release).is_null());
     smp::run_pager(true);
     let claimed = evicted
-        .owner
+        .close
         .claim_at(0)
         .unwrap()
         .expect("departed Pager's claim");
@@ -578,13 +612,20 @@ pub(super) fn restore(
         projections::publish(r.context, attempt, input, &RESTORED, r.permit),
         Err(nest::Error::Gone)
     );
-    evicted.owner.shut().unwrap();
-    evicted.owner.close_route_at(0, Fast).unwrap();
-    assert_eq!(evicted.owner.drain_at(0), Ok(None));
+    evicted.close.shut().unwrap();
+    evicted.close.close_route_at(0, Fast).unwrap();
+    assert_eq!(evicted.close.drain_at(0), Ok(None));
     owner.nest().begin_release_span(r.span).unwrap();
     owner.finish_release_span(r.span).unwrap();
     evicted.push.release().unwrap();
     r.pull.release().unwrap();
+    limen_server::verification::retire_delivery(
+        evicted.publication,
+        &QUEUE_OBJECT,
+        evicted.supplies,
+        &[evicted.push.pend_id()],
+        r.pull.pend_id(),
+    );
     write(
         "PASS ram-pager original-writer=1 two-retirements=1 independent-receive=1 candidate-fill=1 restore=1 original-instruction=1 sentinel=1 replay=1 claim-takeover=1 cancelled-wait=1 source-closed=1 material-busy=1 failed-save-fill=1\n",
     );

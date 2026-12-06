@@ -1,6 +1,6 @@
 //! Copy's exact destination and independently retained result.
 
-use crate::basis::{copy::PayloadRef, pend::Installation};
+use crate::basis::{copy::PayloadRef, pend::PreparedPosition};
 use crate::{
     basis::copy::{Bytes, INLINE_BYTES, QueueId},
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -191,7 +191,7 @@ impl CopyDelivery {
     pub(crate) fn payload_positions(
         self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<[Installation; 2], Error> {
+    ) -> Result<[PreparedPosition; 2], Error> {
         let state = self.cage.locked(held)?;
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);

@@ -11,7 +11,10 @@ mod native;
 
 guest::entry! {
     platform: platform::Platform::native(4),
-    major: (32 * 1024, 10),
+    prepare: native::prepare_uefi,
+    // The mixed wait includes the separate Copy Holding and pooled Node,
+    // the original Unit Holding and Node, and their common Edge supply.
+    major: (32 * 1024, 16),
     test: |boot| {
         native::check(boot, guest::finish)
     },

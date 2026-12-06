@@ -30,6 +30,9 @@ mod reception;
 mod setup;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
@@ -44,7 +47,10 @@ struct Parked {
     leave: Occupancy,
 }
 
+pub(crate) use wait_material::prepare_uefi;
+
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
+    wait_material::prepare(&boot);
     setup::run(boot, schedule, complete)
 }
 
@@ -206,6 +212,7 @@ fn schedule(
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);
+    wait_material::finish();
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);

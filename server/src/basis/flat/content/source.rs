@@ -6,6 +6,7 @@ use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRol
 use crate::basis::{
     cell::CellRegion,
     flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    pend::first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.
@@ -38,8 +39,9 @@ impl Flat {
             source,
             select,
         };
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ BoundSource::TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         window.plan(&mut plan)?;
         plan.acquire(mode, |held| window.validate(held))??;
         Ok(window)
@@ -194,6 +196,11 @@ impl Flat {
 }
 
 impl BoundSource {
+    // Flat and two independently admitted founding roles. The Turn removes
+    // duplicate physical locks; each role still pays for its actual Node.
+    pub(crate) const TURNS: usize = 1 + 2 * RECEIPT_TURNS;
+    pub(crate) const PINS: usize = 2 * RECEIPT_PINS;
+
     fn flat(&self) -> Flat {
         Flat {
             id: self.flat,
@@ -226,12 +233,9 @@ impl BoundSource {
         Ok(&mut state.recovery_contract_mut()?.span)
     }
 
-    pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.validate(held)?;
-        if self.original(held)?.is_some()
-            || self.source.continuous(held)?.is_some()
-            || self.select.continuous(held)?.is_some()
-        {
+        if self.original(held)?.is_some() {
             return Err(Error::Capacity);
         }
         Ok(())
@@ -242,30 +246,39 @@ impl BoundSource {
         held: &mut TurnAccess<'_>,
         span: crate::basis::nest::SpanId,
         target: crate::basis::pend::UseTarget,
-    ) {
+        span_use: &crate::basis::pend::PreparedUse,
+    ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
+        // These are distinct, independently consented roles from the same issue.
+        let source = self.source.prepare_use(held, target)?;
+        let select = self.select.prepare_use(held, target)?;
+        crate::basis::pend::PreparedUse::check_group(
+            held,
+            [span_use, &source, &select].into_iter(),
+        )?;
         *self.original(held).expect("preflighted Flat") = Some(span);
-        *self
-            .source
-            .continuous(held)
-            .expect("preflighted RecoverySource") = Some(target);
-        *self.select.continuous(held).expect("preflighted Select") = Some(target);
+        Ok([source.publish(held), select.publish(held)])
     }
 
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
         span: crate::basis::nest::SpanId,
-        target: crate::basis::pend::UseTarget,
+        registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {
-        if *self.original(held)? != Some(span)
-            || *self.source.continuous(held)? != Some(target)
-            || *self.select.continuous(held)? != Some(target)
-        {
+        if *self.original(held)? != Some(span) {
             return Err(Error::Gone);
         }
+        for original in registrations {
+            if !original.registered(held)? {
+                return Err(Error::Gone);
+            }
+        }
+        for original in registrations {
+            original
+                .unregister(held)
+                .expect("original source registration");
+        }
         *self.original(held).expect("checked Flat") = None;
-        *self.source.continuous(held).expect("checked source") = None;
-        *self.select.continuous(held).expect("checked selection") = None;
         Ok(())
     }
 

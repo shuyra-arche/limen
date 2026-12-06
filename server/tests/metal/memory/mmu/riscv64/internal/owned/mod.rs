@@ -1,6 +1,6 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
-use limen_server::cross::mapping::internal::{Custody, RootCustody, Use};
+use limen_server::cross::mapping::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ProjectionStorage;
@@ -17,11 +17,12 @@ use limen_server::cross::delivery::{
 use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
-        cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
+        cell::{CellPermit, CellSlot},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, DirectSlot, Pend, RecordSlot,
+            self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
+            RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -29,9 +30,9 @@ use limen_server::{
     metal::{
         memory::{
             allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
-                MappedStorage, RamPurpose, Request, Search,
-                pool::{self, GroupId, GroupSlot, Pool, Retirement},
+                AllocationConstruction, AllocationId, Allocator, Allowance, Config,
+                LookupObservation, MappedStorage, RamPurpose, Request, Search,
+                pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
             },
             mmu::{
                 internal::riscv64::{
@@ -62,9 +63,14 @@ use memory::{extent, mapped, retirement};
 #[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
+mod cell_access;
+mod record_supply;
+use limen_server::basis::flat::FlatPermit;
 mod device;
 mod device_projection;
 mod direct_bytes;
+#[path = "../../../../../../basis/ordinary_ram/control.rs"]
+mod direct_control;
 mod distinct;
 mod fault;
 mod fault_delivery;
@@ -77,10 +83,21 @@ mod smp;
 
 #[path = "../../../internal/mapping.rs"]
 mod mapping;
+use mapping::{context_authority, reserve_authority::root as reserve_root};
 
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
+// Keep the independently mapped device test window at PEND_BASE + 2..4 pages free.
+const CELL_PEND_BASE: u64 = PEND_BASE + 4 * PAGE;
+const FLAT_PEND_BASE: u64 = PEND_BASE + 6 * PAGE;
+const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
+const MANAGEMENT_BASE: u64 = PEND_BASE + 10 * PAGE;
+const CONTEXT_BASE: u64 = PEND_BASE + 12 * PAGE;
+const CONTROL_BASE: u64 = PEND_BASE + 14 * PAGE;
+// The SMP fixture owns the intervening two pages at 0x8431_0000.
+const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
+const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -98,7 +115,7 @@ enum StandaloneRoot {
     CloseBeforeInstall,
 }
 const TABLE_SLOTS: usize = WORKING_SLOTS + StandaloneRoot::CloseBeforeInstall as usize + 1;
-const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 6;
+const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 9;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -120,26 +137,28 @@ static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
 static PEER_SOURCE: limen_server::cross::mapping::internal::Source =
     limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
-static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static SUCCESSOR_ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static LAST_ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 const SHARE_MEMBERS: usize = 2;
 static mut MEMBERS: nest::MemberStorage<SHARE_MEMBERS> = nest::MemberStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 const SHARE_VIEWS: usize = 3;
-const SHARE_TURNS: usize = 3 + SHARE_VIEWS * (4 + 2 * 4);
+const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
-static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
-static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
-static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
-type PendPool = Pool<'static, Pend<NestReserve>>;
-static mut PEND_GROUPS: [GroupSlot<'static, Pend<NestReserve>>; 1] = [GroupSlot::EMPTY];
-static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
-static mut POOLED_CHILD: MaybeUninit<DirectSlot<NestReserve>> = MaybeUninit::uninit();
-static mut POOLED_RECORDS: MaybeUninit<[RecordSlot<NestReserve>; 2]> = MaybeUninit::uninit();
+static SHARE_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
+static TRANSFER_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
+type RecordPool = Pool<'static, Stable<Pend<NestReserve>>>;
+static mut PEND_GROUPS: [GroupSlot<'static, Stable<Pend<NestReserve>>>; 1] = [GroupSlot::EMPTY];
+static mut PEND_POOL: MaybeUninit<RecordPool> = MaybeUninit::uninit();
+type EdgePool = Pool<'static, EdgeMaterial>;
+static mut EDGE_GROUPS: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
+static mut EDGE_POOL: MaybeUninit<EdgePool> = MaybeUninit::uninit();
+static mut PEND_SUPPLY: MaybeUninit<PendPool<NestReserve>> = MaybeUninit::uninit();
+static POOLED_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
 static EXTRA_SPACE: CageStorage = CageStorage::new();
 static RESERVE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
@@ -355,10 +374,19 @@ fn prepare_working_tree(
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
-    tree.identity(
-        extent(PEND_BASE, PEND_BASE + 2 * PAGE),
-        LeafAccess::ReadWrite,
-    );
+    for base in [
+        PEND_BASE,
+        CELL_PEND_BASE,
+        FLAT_PEND_BASE,
+        EDGE_BASE,
+        MANAGEMENT_BASE,
+        CONTEXT_BASE,
+        CONTROL_BASE,
+        PUSH_BASE,
+        PULL_BASE,
+    ] {
+        tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
+    }
 
     // The original firmware description stays readable through the switch.
     // Its whole pages belong to the retained, independently described RAM.
@@ -523,7 +551,13 @@ fn retained_node(tree: &Tree<'_>, slot: StandaloneRoot) -> (Node, QualifiedRoot<
 }
 
 #[inline(never)]
-fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, format: device::Sv39) {
+fn check_contexts(
+    nest: &Nest,
+    owner: &mut Custody<'_, '_>,
+    tree: &Tree<'_>,
+    format: device::Sv39,
+    context_supply: &'static PendPool<nest::ContextPermit>,
+) {
     let balance = tree.allowance.balance().unwrap();
     let primary = owner.context();
     let primary_view = nest.observe_context(primary).unwrap();
@@ -533,7 +567,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -547,7 +581,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
         Some(first.id)
     );
     assert_eq!(first_custody.advance_retirement(), Err(nest::Error::State));
-    static FILL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static FILL: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (other_root, _) = device_projection::empty_path(tree, format, 6);
     let (mut other_custody, other_admin, _) = unsafe {
         external::attach_owned(
@@ -555,7 +589,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
             other_root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&FILL, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &FILL), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -569,14 +603,14 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
     .unwrap();
     let other = other_custody.context();
     let device = device::Fixture::prepare(tree, format);
-    let device = device.reject_full(owner);
+    let device = device.reject_full(owner, context_supply);
     let (second, root) = retained_node(tree, StandaloneRoot::SecondContext);
     let (root, error) = owner
         .create_context(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&SUCCESSOR_ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -589,6 +623,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &INSPECT,
             nest::ContextRights::only(nest::ContextOperation::Inspect),
             Fast,
@@ -598,6 +633,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
         owner.nest().derive_context(
             owner.id(),
             inspect,
+            context_supply,
             &LAST_ADMIN,
             const {
                 nest::ContextRights::new(&[
@@ -653,7 +689,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -663,13 +699,14 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
     assert_eq!(root.id(), second.id);
     inspect.release().unwrap();
     admin.release().unwrap();
-    let old_device = device.check(nest, owner, tree);
+    context_authority::settle(nest, owner.id(), context_supply);
+    let old_device = device.check(nest, owner, tree, context_supply);
     let (mut next_custody, next_admin, _) = owner
         .create_projectable_context(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&SUCCESSOR_ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -680,6 +717,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
         owner.nest().derive_context(
             owner.id(),
             next_admin,
+            context_supply,
             &LAST_ADMIN,
             nest::ContextRights::only(nest::ContextOperation::Protect),
             Fast
@@ -720,6 +758,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
     }
     assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
+    context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     assert_eq!(nest.observe_context(primary), Ok(primary_view));
     limen_server::metal::platform::boot::treaty::write(
@@ -734,6 +773,7 @@ fn check_private_image(
     other: &Tree<'_>,
     peer: nest::ContextId,
     peer_root: PhysicalAddress,
+    supply: &'static PendPool<CellPermit>,
 ) {
     use limen_server::basis::cell::AccessStorage;
     static IMAGE: mapping::image::Image = mapping::image::Image::new();
@@ -757,6 +797,7 @@ fn check_private_image(
             slot,
             address,
             (table.store, table.id),
+            supply,
             |run| {
                 assert_eq!(
                     mapping::descriptor((other_leaf.store, other_leaf.id), address),
@@ -779,13 +820,22 @@ fn check_processor_context(
     boot: &Boot<'_>,
     range: PhysicalRange,
     bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
+    supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
+    delivery_supplies: (
+        &'static PendPool<nest::delivery::Push>,
+        &'static PendPool<nest::delivery::Pull>,
+    ),
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
-    static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static PAGER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let pager = owner
         .nest()
         .derive_context(
             owner.id(),
             bootstrap,
+            context_supply,
             &PAGER,
             const {
                 nest::ContextRights::new(&[
@@ -798,13 +848,21 @@ fn check_processor_context(
         )
         .unwrap()
         .0;
-    shared::check(owner, primary, boot, bootstrap);
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static CLOSED: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    shared::check(
+        owner,
+        primary,
+        boot,
+        bootstrap,
+        supply,
+        flat_supply,
+        reserve_supply,
+    );
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static BIND: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static CLOSED: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: CAPACITY,
@@ -821,7 +879,7 @@ fn check_processor_context(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::only(nest::ContextOperation::Unproject),
             Fast,
@@ -835,7 +893,7 @@ fn check_processor_context(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             const {
                 nest::ContextRights::new(&[
@@ -854,12 +912,13 @@ fn check_processor_context(
         .ok()
         .unwrap();
     let id = peer_custody.context();
-    static EDITS: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static EDITS: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (edits, _) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &EDITS,
             const {
                 nest::ContextRights::new(&[
@@ -881,6 +940,7 @@ fn check_processor_context(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &BIND,
             nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
             Fast,
@@ -891,6 +951,7 @@ fn check_processor_context(
         .derive_context(
             owner.id(),
             edits,
+            context_supply,
             &INSPECT,
             const {
                 nest::ContextRights::new(&[
@@ -906,6 +967,7 @@ fn check_processor_context(
         owner.nest().derive_context(
             owner.id(),
             inspect,
+            context_supply,
             &CHILD,
             nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
             Fast
@@ -917,6 +979,7 @@ fn check_processor_context(
         .derive_context(
             owner.id(),
             bind,
+            context_supply,
             &CLOSED,
             nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
             Fast,
@@ -927,6 +990,7 @@ fn check_processor_context(
         .derive_context(
             owner.id(),
             closing,
+            context_supply,
             &CHILD,
             nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
             Fast,
@@ -959,7 +1023,7 @@ fn check_processor_context(
         .range(ByteLength::new(PAGE))
         .unwrap();
     smp::check_fault(id, bind);
-    check_private_image(owner, primary, &peer, id, address);
+    check_private_image(owner, primary, &peer, id, address, supply);
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     unsafe {
         mapping::flat_recoverable::check(
@@ -970,17 +1034,25 @@ fn check_processor_context(
             (id, edits),
             primary.allowance,
             extent(data_start, data_start + 2 * PAGE),
+            extent(data_start - 4 * PAGE, data_start - PAGE),
             mapped,
             ALIAS + PAGE,
             &|at| (at as *const u64).read_volatile(),
             &|at, v| (at as *mut u64).write_volatile(v),
+            supply,
+            flat_supply,
+            reserve_supply,
+            context_supply,
+            delivery_supplies,
         );
     }
+    context_authority::settle(nest, owner.id(), context_supply);
     let (project, project_revoker) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &PROJECT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
@@ -996,8 +1068,11 @@ fn check_processor_context(
         edits,
         project_revoker,
         bootstrap,
+        supply,
+        reserve_supply,
+        context_supply,
         |owner, additional, change, input| {
-            smp::check_unit_commit(&owner.reserve_issuer(), window, id);
+            smp::check_unit_commit(owner, window, id, reserve_supply);
             let unit = smp::start_ending_unit(smp::UnitGrants {
                 id,
                 other: owner.execution_binding(),
@@ -1054,6 +1129,7 @@ fn check_processor_context(
     inspect.release().unwrap();
     bind.release().unwrap();
     admin.release().unwrap();
+    context_authority::settle(nest, owner.id(), context_supply);
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-cpu contexts=2 harts=2 concurrent-roots=1 delayed-refund=1 peer-withdrawn=1 primary-retained=1\n",
     );
@@ -1064,6 +1140,7 @@ fn check_processor_context(
 fn retain_other_context(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) -> (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>) {
     let (last, root) = retained_node(tree, StandaloneRoot::RetainedContext);
     let (last_context, last_admin, _) = owner
@@ -1071,7 +1148,7 @@ fn retain_other_context(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&LAST_ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &LAST_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -1087,8 +1164,9 @@ fn check_installation_close(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
-    static ADMIN: [DirectSlot<nest::ContextPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static ADMIN: [HoldingSlot<nest::ContextPermit>; 2] = [const { HoldingSlot::new() }; 2];
     static CLOSE: [ContextClose; 2] = [const { ContextClose::new() }; 2];
     let before = primary.allowance.balance().unwrap();
     for (index, claim_first) in [false, true].into_iter().enumerate() {
@@ -1111,7 +1189,10 @@ fn check_installation_close(
         let (mut custody, admin, _) = owner
             .create_context(
                 root,
-                ContextPublication::new(&ADMIN[index], &CLOSE[index]),
+                ContextPublication::new(
+                    RootSupply::new(context_supply, &ADMIN[index]),
+                    &CLOSE[index],
+                ),
                 Fast,
             )
             .ok()
@@ -1131,6 +1212,7 @@ fn check_installation_close(
             assert_eq!(node.store.locate(node.allocation), Ok(None));
         }
         admin.release().unwrap();
+        context_authority::settle(nest, owner.id(), context_supply);
         assert_eq!(primary.allowance.balance(), Ok(before));
     }
     limen_server::metal::platform::boot::treaty::write(
@@ -1144,6 +1226,8 @@ fn drain_last_context(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     other: (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>),
+    supply: &'static PendPool<CellPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
     let (last, mut last_custody, last_admin) = other;
     let last_context = last_custody.context();
@@ -1153,7 +1237,7 @@ fn drain_last_context(
         last_custody.observe_use(),
         Ok(Some(Use::Starting(smp::peer())))
     );
-    distinct::protect_during_close(owner, tree);
+    distinct::protect_during_close(owner, tree, supply);
     smp::check_closed_qualification(nest, last_context);
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
@@ -1175,6 +1259,7 @@ fn drain_last_context(
     }
     assert_eq!(nest.observe_context(last_context), Err(nest::Error::Gone));
     last_admin.release().unwrap();
+    context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(last.store.locate(last.allocation), Ok(None));
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
 }
@@ -1205,9 +1290,53 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     let pend_pool = unsafe { (&mut *(&raw mut PEND_POOL)).write(pend_pool) };
-    let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool)) };
+    let mut edge_material = None;
+    let mut edge_budget = None;
+    let mut edge_receipt = None;
+    let (edge_pool, edge_group, edge_source) = unsafe {
+        pool_material::install_at(
+            boot,
+            EDGE_BASE,
+            &mut *(&raw mut EDGE_GROUPS),
+            &mut edge_material,
+            &mut edge_budget,
+            &mut edge_receipt,
+        )
+    };
+    let edge_pool = unsafe { (&mut *(&raw mut EDGE_POOL)).write(edge_pool) };
+    let pend_supply =
+        unsafe { (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
+    let cell_supply = cell_access::Supply::install(boot, edge_pool);
+    let cell_pend = cell_supply.pend;
+    static mut FLAT_RECORDS: record_supply::Storage<FlatPermit> = record_supply::Storage::new();
+    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestManagement> =
+        record_supply::Storage::new();
+    let flat_supply =
+        unsafe { (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool) };
+    let flat_pend = flat_supply.pend;
+    let management_supply =
+        unsafe { (&mut *(&raw mut MANAGEMENT_RECORDS)).install(boot, MANAGEMENT_BASE, edge_pool) };
+    let management_pend = management_supply.pend;
+    static mut CONTEXT_RECORDS: record_supply::Storage<nest::ContextPermit> =
+        record_supply::Storage::new();
+    let context_funding =
+        unsafe { (&mut *(&raw mut CONTEXT_RECORDS)).install(boot, CONTEXT_BASE, edge_pool) };
+    let context_supply = context_funding.pend;
+    static mut CONTROL_RECORDS: record_supply::Storage<limen_server::basis::cell::direct::Permit> =
+        record_supply::Storage::new();
+    let control_funding =
+        unsafe { (&mut *(&raw mut CONTROL_RECORDS)).install(boot, CONTROL_BASE, edge_pool) };
+    let controls = control_funding.pend;
+    static mut PUSH_RECORDS: record_supply::Storage<nest::delivery::Push> =
+        record_supply::Storage::new();
+    static mut PULL_RECORDS: record_supply::Storage<nest::delivery::Pull> =
+        record_supply::Storage::new();
+    let push_funding =
+        unsafe { (&mut *(&raw mut PUSH_RECORDS)).install(boot, PUSH_BASE, edge_pool) };
+    let pull_funding =
+        unsafe { (&mut *(&raw mut PULL_RECORDS)).install(boot, PULL_BASE, edge_pool) };
+    let delivery_supplies = (push_funding.pend, pull_funding.pend);
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1266,8 +1395,15 @@ pub fn check(boot: &mut Boot<'_>) {
         nodes: [None; CAPACITY],
         count: 0,
     };
-    direct_bytes::check(&tree);
-    fixed::check(&tree, boot);
+    direct_bytes::check(&tree, cell_pend, controls);
+    fixed::check(
+        &tree,
+        boot,
+        cell_pend,
+        management_pend,
+        context_supply,
+        controls,
+    );
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -1282,6 +1418,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);
 
+    cell_supply.check(&tree, edge_pool);
     check_leaf(&mut active, witness, read_only, writable);
     limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
 
@@ -1324,7 +1461,7 @@ pub fn check(boot: &mut Boot<'_>) {
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
-    static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static BOOTSTRAP: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static CLOSE: ContextClose = ContextClose::new();
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<SHARE_VIEWS> =
         limen_server::cross::mapping::internal::Effects::new();
@@ -1335,12 +1472,23 @@ pub fn check(boot: &mut Boot<'_>) {
     static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
         limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<32> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
     let (active, effects, error) = nest
         .publish(
+            destination,
             active,
             effects,
             &CLOSED_SOURCE,
-            ContextPublication::new(&BOOTSTRAP, &CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
             Fast,
         )
         .err()
@@ -1351,52 +1499,95 @@ pub fn check(boot: &mut Boot<'_>) {
     let value: u64;
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);
-    let (mut owner, bootstrap, _) = nest
+    let (mut owner, bootstrap, _, _object) = nest
         .publish(
+            destination,
             active,
             effects,
             &PROCESSOR_SOURCE,
-            ContextPublication::new(&BOOTSTRAP, &CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
             Fast,
         )
         .ok()
         .unwrap();
-    distinct::check(&mut owner, &tree, boot, range);
+    distinct::check(
+        &mut owner,
+        &tree,
+        boot,
+        range,
+        cell_pend,
+        pend_supply,
+        management_pend,
+        context_supply,
+    );
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
-        check_contexts(nest, &mut owner, &tree, format);
-        device::check_binding(nest, &mut owner, &tree, format, source);
-        device_projection::check(nest, &mut owner, &tree, format, source, prior, || {
-            device::check_group_expansion(&device_tree, device_registers, source);
-        });
+        check_contexts(nest, &mut owner, &tree, format, context_supply);
+        device::check_binding(nest, &mut owner, &tree, format, source, context_supply);
+        device_projection::check(
+            nest,
+            &mut owner,
+            &tree,
+            format,
+            source,
+            prior,
+            cell_pend,
+            flat_pend,
+            context_supply,
+            || {
+                device::check_group_expansion(&device_tree, device_registers, source);
+            },
+        );
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap);
-    check_installation_close(nest, &mut owner, &tree, boot, range);
-    let other = retain_other_context(&mut owner, &tree);
+    let pager = check_processor_context(
+        nest,
+        &mut owner,
+        &tree,
+        boot,
+        range,
+        bootstrap,
+        cell_pend,
+        flat_pend,
+        pend_supply,
+        context_supply,
+        delivery_supplies,
+    );
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
+    check_installation_close(nest, &mut owner, &tree, boot, range, context_supply);
+    let other = retain_other_context(&mut owner, &tree, context_supply);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
-    assert!(data_start - PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
+    assert!(data_start - 4 * PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, dynamic_address);
-    check_pooled_pend(&mut owner, pooled_child, dynamic_address);
-    let pooled_records = unsafe {
-        (&mut *(&raw mut POOLED_RECORDS)).write([
-            RecordSlot::with_pool(pend_pool),
-            RecordSlot::with_pool(pend_pool),
-        ])
-    };
+    check_reserve_authority(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
+    );
+    check_pooled_pend(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
     check_cage_pooled_record(
         &owner,
         pend_pool,
         pend_group,
-        pooled_child,
-        pooled_records,
+        &POOLED_RECEIVER,
+        pend_supply,
         dynamic_address,
     );
     assert_eq!(
         pend_pool.capacity().unwrap().free,
         pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
     );
     let left = tree.node(1, dynamic_address);
     let left_leaf = tree.node(0, dynamic_address);
@@ -1419,6 +1610,9 @@ pub fn check(boot: &mut Boot<'_>) {
             allowance,
             extent(data_start, data_start + 2 * PAGE),
             extent(data_start - PAGE, data_start),
+            cell_pend,
+            flat_pend,
+            pend_supply,
             dynamic_address,
             &[left, right],
             &[
@@ -1443,6 +1637,14 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     assert_eq!(allowance.balance(), Ok(expanded));
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
+    );
     unsafe {
         mapping::check_pruning(
             &mut owner,
@@ -1461,7 +1663,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(nest, &mut owner, &tree, other);
+    drain_last_context(nest, &mut owner, &tree, other, cell_pend, context_supply);
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.
@@ -1478,30 +1680,31 @@ pub fn check(boot: &mut Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
-    let budget = pend_budget.as_ref().unwrap();
-    assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
-    assert_eq!(
-        pend_pool.shut(pend_group),
-        Ok(pool_material::group_extent_at(PEND_BASE))
+    // All real supplies remain mapped until the owning translation has
+    // returned to Bare. Retire each original charge independently.
+    pull_funding.refund();
+    push_funding.refund();
+    control_funding.refund();
+    context_funding.refund();
+    management_supply.refund();
+    flat_supply.refund();
+    cell_supply.refund();
+    refund_pool(
+        pend_pool,
+        pend_group,
+        pend_source,
+        pend_budget.as_ref().unwrap(),
+        pend_receipt.as_ref().unwrap(),
+        PEND_BASE,
     );
-    // The actual owning translation has returned to Bare and all Pend
-    // users and the typed ledger have settled.
-    unsafe { pend_pool.begin_return(pend_group, Fast) }.unwrap();
-    let Retirement::Returning(recovered) = pend_pool.retirement(&mut 0, 1).unwrap() else {
-        panic!("missing original Pend Pool return");
-    };
-    let refund = pend_source
-        .finish_return(pend_storage.retirement, Fast)
-        .unwrap();
-    assert_eq!(refund.allocation, pend_storage.allocation);
-    assert_eq!(refund.physical, pool_material::group_extent_at(PEND_BASE));
-    assert_eq!(pend_pool.finish_return(recovered, Fast), Ok(refund));
-    assert_eq!(budget.balance().unwrap().occupied().get(), 0);
-    pend_receipt
-        .as_ref()
-        .unwrap()
-        .acknowledge(pend_pool)
-        .unwrap();
+    refund_pool(
+        edge_pool,
+        edge_group,
+        edge_source,
+        edge_budget.as_ref().unwrap(),
+        edge_receipt.as_ref().unwrap(),
+        EDGE_BASE,
+    );
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
@@ -1510,7 +1713,37 @@ pub fn check(boot: &mut Boot<'_>) {
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
+fn refund_pool<T>(
+    pool: &Pool<'_, T>,
+    group: GroupId,
+    source: &Allocator,
+    budget: &Allowance,
+    receipt: &GroupReceipt,
+    base: u64,
+) {
+    let original = pool.supply(group).unwrap();
+    assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
+    assert_eq!(pool.shut(group), Ok(pool_material::group_extent_at(base)));
+    // The caller already restored Bare and settled the actual objects.
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    let Retirement::Returning(recovered) = pool.retirement(&mut 0, 1).unwrap() else {
+        panic!("missing original Pool return");
+    };
+    let refund = source.finish_return(original.retirement, Fast).unwrap();
+    assert_eq!(refund.allocation, original.allocation);
+    assert_eq!(refund.physical, pool_material::group_extent_at(base));
+    assert_eq!(pool.finish_return(recovered, Fast), Ok(refund));
+    assert_eq!(budget.balance().unwrap().occupied().get(), 0);
+    receipt.acknowledge(pool).unwrap();
+}
+
+#[inline(never)]
+fn check_reserve_authority(
+    owner: &mut Custody<'_, '_>,
+    receiver: &'static HoldingSlot<NestReserve>,
+    supply: &'static PendPool<NestReserve>,
+    start: u64,
+) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1521,7 +1754,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     let window = page(start);
     let (original, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_eq!(
         owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
@@ -1542,10 +1775,13 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
+    reserve_root(owner, supply, original.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     let (reissued, _) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
@@ -1567,16 +1803,28 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         .share_reserve(reissued, &SHARE_RECEIVER, Fast)
         .unwrap();
     assert_eq!(reissued.pend_id(), shared.pend_id());
-    let moved =
-        transfer_reserve_to_cage(&owner.reserve_issuer(), shared, &space, receive, Fast).unwrap();
+    assert!(matches!(
+        owner
+            .reserve_issuer()
+            .transfer_reserve(shared, receiver, Fast),
+        Err(nest::Error::Pend(pend::Error::Installed))
+    ));
+    let direct = owner
+        .reserve_issuer()
+        .transfer_reserve(shared, &TRANSFER_RECEIVER, Fast)
+        .unwrap();
+    assert_eq!(reissued.pend_id(), direct.pend_id());
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
+    let moved =
+        transfer_reserve_to_cage(&owner.reserve_issuer(), direct, &space, receive, Fast).unwrap();
+    assert_eq!(direct.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
         derive_reserve_to_cage(
             &owner.reserve_issuer(),
             reissued,
-            &SPACE_CHILD,
+            supply,
             &space,
             child_receive,
             page(start + PAGE).into(),
@@ -1588,7 +1836,7 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
     let (child, child_revocation) = derive_reserve_to_cage(
         &owner.reserve_issuer(),
         reissued,
-        &SPACE_CHILD,
+        supply,
         &space,
         child_receive,
         window.into(),
@@ -1633,10 +1881,15 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         ))),
     );
     let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
-    let child_id = child_revocation.revoke().unwrap().branch_id();
+    let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
-    let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
-    assert_eq!(sweep.branch_id(), child_id);
+    let mut cursor = RecordCursor::default();
+    let RecordDiscovery::Found(record) = supply.discover_child(&mut cursor, 64).unwrap() else {
+        panic!("the actual pool retains the derived branch");
+    };
+    assert_eq!(record.pend_id(), child_id);
+    let sweep = record.resume_revocation().unwrap().unwrap();
+    assert_eq!(sweep.pend_id(), child_id);
     assert_eq!(
         owner.nest().advance_revoke(owner.id(), &sweep, Fast),
         Ok(nest::RevocationProgress::Pending),
@@ -1653,8 +1906,11 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
-    SPACE_CHILD.reclaim(child_id, Fast).unwrap();
+    record.reclaim(Fast).unwrap();
     reissued.release().unwrap();
+    reserve_root(owner, supply, reissued.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",
     );
@@ -1663,19 +1919,21 @@ fn check_reserve_authority(owner: &mut Custody<'_, '_>, start: u64) {
 #[inline(never)]
 fn check_pooled_pend(
     owner: &mut Custody<'_, '_>,
-    pooled: &'static DirectSlot<NestReserve>,
+    receiver: &'static HoldingSlot<NestReserve>,
+    supply: &'static PendPool<NestReserve>,
     start: u64,
 ) {
     let address = InternalAddress::new(start);
     let window = address.range(ByteLength::new(PAGE)).unwrap();
     let (holding, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(pooled, window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(window.into(), holding, Fast)
         .unwrap();
     let sweep = revoker.revoke().unwrap();
+    let root = reserve_root(owner, supply, holding.pend_id());
     holding
         .with_borrow(Fast, |borrow| {
             assert_eq!(
@@ -1692,30 +1950,29 @@ fn check_pooled_pend(
             );
             assert!(borrow.observe().unwrap().revoked);
             holding.release().unwrap();
-            assert_eq!(
-                pooled.reclaim(sweep.branch_id(), Fast),
-                Err(pend::Error::References)
-            );
+            assert_eq!(root.reclaim(Fast), Err(pend::Error::References));
         })
         .unwrap();
-    pooled.reclaim(sweep.branch_id(), Fast).unwrap();
+    root.reclaim(Fast).unwrap();
     let (next, _) = owner
         .reserve_issuer()
-        .issue_reserve(pooled, window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
-    pooled.reclaim(next.branch_id(), Fast).unwrap();
+    reserve_root(owner, supply, next.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 }
 
 #[inline(never)]
 fn check_cage_pooled_record(
     owner: &Custody<'_, '_>,
-    pool: &'static PendPool,
+    pool: &'static RecordPool,
     group: GroupId,
-    parent_slot: &'static DirectSlot<NestReserve>,
-    child_slots: &'static [RecordSlot<NestReserve>; 2],
+    receiver: &'static HoldingSlot<NestReserve>,
+    supply: &'static PendPool<NestReserve>,
     start: u64,
 ) {
     let slots = pool.capacity().unwrap().free;
@@ -1724,19 +1981,18 @@ fn check_cage_pooled_record(
         .unwrap();
     let (parent, parent_revoker) = owner
         .reserve_issuer()
-        .issue_reserve(parent_slot, window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
     let receive = cage.reserve().unwrap();
-    let child_slot = &child_slots[1];
 
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
             derive_reserve_to_cage(
                 &owner.reserve_issuer(),
                 parent,
-                child_slot,
+                supply,
                 &cage,
                 receive,
                 window.into(),
@@ -1750,10 +2006,10 @@ fn check_cage_pooled_record(
     });
     assert_eq!(pool.capacity().unwrap().free + 1, slots);
 
-    // Exhaust real prepaid ledger supply while preserving the exact pending
-    // receipt, parent holding and vacant record anchor for a later retry.
+    // Exhaust the actual shared supply while preserving the pending
+    // receive and original parent holding for a later retry.
     let mut reservations =
-        [const { None }; PAGE as usize / core::mem::size_of::<Pend<NestReserve>>()];
+        [const { None }; PAGE as usize / core::mem::size_of::<Stable<Pend<NestReserve>>>()];
     for reservation in &mut reservations[..slots - 1] {
         pool.reserve(reservation).unwrap();
     }
@@ -1762,7 +2018,7 @@ fn check_cage_pooled_record(
         derive_reserve_to_cage(
             &owner.reserve_issuer(),
             parent,
-            child_slot,
+            supply,
             &cage,
             receive,
             window.into(),
@@ -1773,35 +2029,59 @@ fn check_cage_pooled_record(
         ))))
     ));
     assert_eq!(observer.result(receive), Ok(None));
-    assert!(child_slot.resume_revocation().unwrap().is_none());
+    assert!(matches!(
+        supply.discover_child(&mut RecordCursor::default(), 64),
+        Ok(RecordDiscovery::End)
+    ));
     assert_eq!(pool.capacity().unwrap().free, 0);
     for reservation in reservations.into_iter().flatten() {
         reservation.cancel().ok().unwrap();
     }
-    let (handle, _) = derive_reserve_to_cage(
+    let (handle, revoker) = derive_reserve_to_cage(
         &owner.reserve_issuer(),
         parent,
-        child_slot,
+        supply,
         &cage,
         receive,
         window.into(),
         Fast,
     )
     .unwrap();
+    let child_id = revoker.pend_id();
+    drop(revoker);
     assert_eq!(observer.result(receive), Ok(Some(handle)));
     assert_eq!(pool.capacity().unwrap().free + 2, slots);
-    assert_eq!(child_slot.advance_child_reclamation(Fast), Ok(false));
+    let recover = || {
+        let mut cursor = RecordCursor::default();
+        // One actual group: this bound covers every slot and the end.
+        for _ in 0..slots + 2 {
+            match supply.advance_child_reclamation(&mut cursor, 64, Fast)? {
+                RetirementProgress::Reclaimed(id) => {
+                    assert_eq!(id, child_id);
+                    return Ok(1);
+                }
+                RetirementProgress::End => return Ok(0),
+                RetirementProgress::More => {}
+            }
+        }
+        panic!("bounded recovery did not finish its pass")
+    };
+    assert_eq!(recover(), Ok(0));
     assert_eq!(pool.shut(group), Err(pool::Error::Busy));
 
-    // Resume each step from the root slot. The only child identities are in
-    // the supplying inventory and the Cage that still owns the holding.
+    // Resume the original root sweep. The child has no record receipt;
+    // its original pool and the Cage's held contribution keep it discoverable.
     parent_revoker.revoke().unwrap();
+    drop(parent_revoker);
     for expected in [
         nest::RevocationProgress::Pending,
         nest::RevocationProgress::Pending,
         nest::RevocationProgress::Settled,
     ] {
-        let sweep = parent_slot.resume_revocation().unwrap().unwrap();
+        let sweep = reserve_root(owner, supply, parent.pend_id())
+            .resume_revocation()
+            .unwrap()
+            .unwrap();
         assert_eq!(
             owner.nest().advance_revoke(owner.id(), &sweep, Fast),
             Ok(expected)
@@ -1809,17 +2089,10 @@ fn check_cage_pooled_record(
     }
     parent.release().unwrap();
     assert_eq!(
-        parent_slot.reclaim(parent.branch_id(), Fast),
+        reserve_root(owner, supply, parent.pend_id()).reclaim(Fast),
         Err(pend::Error::References)
     );
 
-    let recover = || {
-        let mut reclaimed = 0;
-        for slot in child_slots {
-            reclaimed += usize::from(slot.advance_child_reclamation(Fast)?);
-        }
-        Ok(reclaimed)
-    };
     assert_eq!(recover(), Err(pend::Error::Installed));
     CageSource::from_owner(&cage).release(handle, Fast).unwrap();
     smp::with_pend_pool_held(pool, || {
@@ -1829,7 +2102,9 @@ fn check_cage_pooled_record(
     assert_eq!(recover(), Ok(1));
     assert_eq!(recover(), Ok(0));
     assert_eq!(pool.capacity().unwrap().free + 1, slots);
-    parent_slot.reclaim(parent.branch_id(), Fast).unwrap();
+    reserve_root(owner, supply, parent.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(pool.capacity().unwrap().free, slots);
     observer.forget(receive).unwrap();
     cage.begin_close().unwrap();

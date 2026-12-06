@@ -1,11 +1,12 @@
 use super::*;
-use crate::basis::flat::{DirectSlot, FlatIssuer, FlatRight, HoldingStorage, Phase};
+use crate::basis::flat::{FlatRight, HoldingStorage, Phase};
+use crate::basis::pend::{HoldingSlot, RootSupply};
 use std::boxed::Box;
 
 #[test]
 fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
         let owner = Box::leak(Box::new(FlatRetirement::new()));
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
@@ -16,10 +17,16 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let content = Box::leak(Box::new(ContentStorage::<2>::new()));
         let pages = PageCount::new(2);
         let granule = PageSize::new(4096).unwrap();
+        let (home, object) =
+            crate::basis::flat::FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
         let pending = slot
-            .prepare_recoverable(pages, granule, false, content)
+            .prepare_recoverable(home.directory(), object, pages, granule, false, content)
             .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
-        let issuer = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        let funding = crate::metal::memory::allocator::fund_pend_pool();
+        let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
+        let free = funding.records.capacity().unwrap().free;
         let offer = pending.offer(&issuer).unwrap();
         let participants: [_; DELETE_POSITION] = core::array::from_fn(|_| {
             Box::leak(Box::new(RecoveryReceiver::new()))
@@ -48,13 +55,135 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert!(owner.resume().unwrap().is_none());
         wrong_delete.withdraw(wrong).unwrap();
 
+        let spare = Box::leak(Box::new(ContentStorage::<2>::new()));
+        let address = core::ptr::from_mut(&mut *spare).addr();
+        let competing = slot
+            .prepare_recoverable(home.directory(), object, pages, granule, false, spare)
+            .ok()
+            .unwrap();
+        assert_eq!(competing.id(), pending.id());
+        assert!(matches!(
+            competing.offer(&issuer),
+            Err(Error::Pend(crate::basis::pend::Error::Installed))
+        ));
+        assert_eq!(pending.offer(&issuer).unwrap().id(), offer.id());
+        let other = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
+        assert!(pending.offer(&other).is_err());
+        let abandoned = competing.offer(&other).unwrap();
+        let spare = competing.into_storage().ok().unwrap();
+        assert_eq!(core::ptr::from_mut(&mut *spare).addr(), address);
+        let replacement = slot
+            .prepare_recoverable(home.directory(), object, pages, granule, false, spare)
+            .ok()
+            .unwrap();
+        assert!(replacement.offer(&other).is_err());
+        other.withdraw(abandoned).unwrap();
+        assert_ne!(replacement.offer(&other).unwrap().id(), abandoned.id());
+
         let mut consents = consents;
         consents[DELETE_POSITION] = recovery_delete
             .consent(offer, id, delete_permit, mode)
             .unwrap();
-        let (flat, _original_delete, receipts) = pending
+        assert_eq!(
+            replacement.publish(&issuer, offer, consents, owner, mode),
+            Err(Error::Scope)
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+
+        // The original object has enough Root positions. Refuse the group
+        // solely because the actual Pend supply is one record short.
+        assert!(free >= RECOVERY_ROLE_COUNT);
+        let mut reservations = std::vec::Vec::new();
+        for _ in (RECOVERY_ROLE_COUNT - 1)..free {
+            let mut reservation = None;
+            funding.records.reserve(&mut reservation).unwrap();
+            reservations.push(reservation.unwrap());
+        }
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            RECOVERY_ROLE_COUNT - 1
+        );
+        assert_eq!(
+            pending.publish(&issuer, offer, consents, owner, mode),
+            Err(Error::Pend(crate::basis::pend::Error::Pool(
+                crate::metal::memory::allocator::treaty::pool::Error::Full
+            )))
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+        assert!(object.returned().unwrap().is_none());
+        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        for (receiver, consent) in participants.iter().zip(consents) {
+            assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
+            assert!(receiver.read(consent.id()).is_err());
+        }
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            RECOVERY_ROLE_COUNT - 1
+        );
+        for reservation in reservations {
+            reservation.cancel().ok().unwrap();
+        }
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+
+        // All logical and physical material is now available. The actual
+        // local executor is the only participant still one node short.
+        // Reject the same complete group without consuming any owner.
+        let refused = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>(
+                    );
+                    pending.publish(&issuer, offer, consents, owner, mode)
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(
+            refused,
+            Err(Error::Acquire(
+                crate::metal::sync::treaty::TurnAcquireError::Capacity
+            ))
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+        assert!(object.returned().unwrap().is_none());
+        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+        for (receiver, consent) in participants.iter().zip(consents) {
+            assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
+            assert!(receiver.read(consent.id()).is_err());
+        }
+
+        // Eighteen actual local nodes suffice for the direct owner, with
+        // no enlarged stack and no split publication.
+        let receipts = pending
             .publish(&issuer, offer, consents, owner, mode)
             .unwrap();
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            free - RECOVERY_ROLE_COUNT
+        );
+        let (flat, _original_delete) = owner.resume().unwrap().unwrap();
+        let pending = pending
+            .into_storage()
+            .err()
+            .expect("published constructor retains its receipt");
+        let mut swapped = consents;
+        swapped.swap(0, 1);
+        assert!(
+            pending
+                .publish(&issuer, offer, swapped, owner, mode)
+                .is_err()
+        );
+        assert!(
+            pending
+                .publish(&issuer, offer, consents, wrong_owner, mode)
+                .is_err()
+        );
         assert_eq!(flat.id(), id);
         assert_eq!(offer.receipt(), Ok(Some(receipts)));
         assert_eq!(flat.phase(), Ok(Phase::Open));
@@ -116,27 +245,190 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             ),
             Err(Error::Scope)
         );
-        let ordinary = FlatIssuer { flat: id, pages };
-        let recipient = Box::leak(Box::new(DirectSlot::new()));
+        // Only the genuine constructor of an ordinary Flat can issue its roles.
+        let other = Box::leak(Box::new(
+            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+        ));
+        let ordinary_home = Box::leak(Box::new(crate::basis::cage::CageStorage::new()))
+            .create()
+            .unwrap();
+        let (_, ordinary, _) = other
+            .publish_in(
+                ordinary_home.directory(),
+                Box::leak(Box::new(crate::basis::flat::FlatObjectSlot::new())),
+                pages,
+                granule,
+                mode,
+            )
+            .unwrap();
+        let ordinary_funding = crate::metal::memory::allocator::fund_pend_pool();
+        let recipient = Box::leak(Box::new(HoldingSlot::new()));
+        let before = ordinary_funding.records.capacity().unwrap();
         assert!(matches!(
-            ordinary.issue(&flat, recipient, extent, FlatRight::Hold, mode),
+            ordinary.issue(
+                &flat,
+                RootSupply::new(ordinary_funding.supply, recipient),
+                extent,
+                FlatRight::Hold,
+                mode
+            ),
             Err(Error::Scope)
         ));
+        assert_eq!(ordinary_funding.records.capacity().unwrap(), before);
+        ordinary_funding.finish();
 
-        let (recovered, delete) = owner.resume().unwrap().unwrap();
+        home.begin_close().unwrap();
+        for _ in 0..128 {
+            home.advance_close(mode).unwrap();
+            if object.returned().unwrap().is_some() {
+                break;
+            }
+        }
+        let returned = object
+            .returned()
+            .unwrap()
+            .expect("original Cage returned its private Flat");
+        assert!(matches!(
+            flat.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
+            Err(Error::Pend(crate::basis::pend::Error::Revoked))
+        ));
+        let (recovered, delete) = returned.take().unwrap().into_parts();
         assert_eq!(recovered.id(), flat.id());
+        assert!(returned.retire(mode).is_err());
         recovered.begin_delete(delete, mode).unwrap();
-        assert_eq!(recovered.advance_retirement(delete, mode), Ok(None));
+        assert_eq!(
+            recovered.advance_retirement(delete, mode),
+            Ok(crate::basis::flat::RetirementProgress::Retired)
+        );
         let receipt = delete.receipt().unwrap().unwrap();
         assert_eq!(receipt.flat(), id);
         delete.acknowledge(receipt, mode).unwrap();
-        let (later, _, _) = slot.publish(pages, granule, owner, mode).unwrap();
+        for (receiver, receipt) in participants.iter().zip(receipts) {
+            let (holding, _) = receiver.read(receipt).unwrap().unwrap();
+            holding.release().unwrap();
+            receiver.acknowledge(receipt).unwrap();
+        }
+        returned.retire(mode).unwrap();
+        let mut cursor = crate::basis::pend::RecordCursor::default();
+        let mut reclaimed = 0;
+        for _ in 0..64 {
+            match funding
+                .supply
+                .advance_detached_reclamation(&mut cursor, 64)
+                .unwrap()
+            {
+                crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
+                crate::basis::pend::RetirementProgress::More => {}
+                crate::basis::pend::RetirementProgress::End => break,
+            }
+        }
+        assert_eq!(reclaimed, RECOVERY_ROLE_COUNT);
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+        let (later, _) = slot
+            .create_private(pages, granule, owner, mode)
+            .unwrap()
+            .into_parts();
         assert_ne!(later.id(), flat.id());
+        // The original resource and its DELETE receiver have both been reused.
+        // Replay needs only constructor and issuer history, even after revocation.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    crate::metal::processor::executor::local::supply::<2>();
+                    assert_eq!(
+                        pending.publish(&issuer, offer, consents, owner, mode),
+                        Ok(receipts)
+                    );
+                })
+                .join()
+                .unwrap();
+        });
+        assert_eq!(owner.resume().unwrap().unwrap().0.id(), later.id());
+        issuer.acknowledge(offer, receipts).unwrap();
+        assert!(
+            pending
+                .publish(&issuer, offer, consents, owner, mode)
+                .is_err()
+        );
         assert_eq!(flat.phase(), Err(Error::Gone));
         assert_eq!(
             later.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
             Err(Error::Scope)
         );
+        funding.finish();
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn a_short_original_root_preserves_the_entire_private_group() {
+    std::thread::spawn(|| {
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+        let mode = TurnMode::Fast;
+        let slot = Box::leak(Box::new(
+            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+        ));
+        let (home, object) = FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT - 1 }>();
+        let storage = Box::leak(Box::new(ContentStorage::<1>::new()));
+        let address = core::ptr::from_mut(&mut *storage).addr();
+        let construction = slot
+            .prepare_recoverable(
+                home.directory(),
+                object,
+                PageCount::new(1),
+                PageSize::new(4096).unwrap(),
+                false,
+                storage,
+            )
+            .ok()
+            .unwrap();
+        let funding = crate::metal::memory::allocator::fund_pend_pool();
+        let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
+        let free = funding.records.capacity().unwrap().free;
+        let offer = construction.offer(&issuer).unwrap();
+        let retirement = Box::leak(Box::new(FlatRetirement::new()));
+        let delete = retirement.claim_recoverable().unwrap();
+        let receivers: [_; DELETE_POSITION] = core::array::from_fn(|_| {
+            Box::leak(Box::new(RecoveryReceiver::new()))
+                .claim()
+                .unwrap()
+        });
+        let accepted = core::array::from_fn(|index| {
+            let (flat, permit) = offer.terms(index).unwrap();
+            if index == DELETE_POSITION {
+                delete.consent(offer, flat, permit, mode).unwrap()
+            } else {
+                receivers[index]
+                    .consent(offer, index, flat, permit, mode)
+                    .unwrap()
+            }
+        });
+        assert!(matches!(
+            construction.publish(&issuer, offer, accepted, retirement, mode),
+            Err(Error::Cage(crate::basis::cage::Error::Pend(
+                crate::basis::pend::Error::Capacity
+            )))
+        ));
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(retirement.resume().unwrap().is_none());
+        assert!(object.returned().unwrap().is_none());
+        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        for (receiver, consent) in receivers.iter().zip(accepted) {
+            assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
+            assert!(receiver.read(consent.id()).is_err());
+            receiver.withdraw(consent).unwrap();
+        }
+        delete.withdraw(accepted[DELETE_POSITION]).unwrap();
+        issuer.withdraw(offer).unwrap();
+        assert_eq!(
+            core::ptr::from_mut(construction.into_storage().ok().unwrap()).addr(),
+            address
+        );
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+        funding.finish();
     })
     .join()
     .unwrap();

@@ -1,14 +1,13 @@
 //! Exact holding observations and counted storage borrows.
 
-use core::sync::atomic::Ordering;
-
 use crate::metal::sync::treaty::TurnPlan;
 use crate::metal::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
 use super::{
     Error,
+    branch::Node,
     holding::PositionRef,
-    record::{PendId, PendLocator},
+    location::{PendId, PendLocator, Probe},
 };
 
 /// An exact observation of a position, its generation and its installed
@@ -61,7 +60,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
-        self.pend.branch().plan_chain(plan)
+        self.pend.plan_chain(plan)
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -74,8 +73,8 @@ impl<Permit: Copy> HoldingLocator<Permit> {
 
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
-        self.pend.branch().check_chain(held)?;
-        self.pend.ledger::<Permit>(held)?.resolve()
+        self.pend.check_chain(held)?;
+        self.pend.authority::<Permit>(held)
     }
 }
 
@@ -103,11 +102,16 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         // snapshot that races later closure conservatively leaves the grant for
         // the next inspection. No operation is authorized by these samples.
         let mut current = self.0;
-        for level in 0..self.0.depth {
-            match current.storage.grant_parent(current.generation, level == 0) {
-                Ok(Some(parent)) => current = parent.0,
-                Ok(None) if level + 1 == self.0.depth => return Ok(true),
-                Ok(None) => return Err(Error::Protection),
+        for level in 0..super::branch::MAX_DEPTH {
+            let probe = Probe::Grant {
+                require_holding: level == 0,
+            };
+            match current.ancestry(probe) {
+                Ok(super::branch::AncestryLocator::Derived(parent)) => current = parent,
+                Ok(super::branch::AncestryLocator::Origin(origin)) => {
+                    return origin.usable();
+                }
+                Ok(super::branch::AncestryLocator::Private) => return Ok(true),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -116,8 +120,15 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
     }
 }
 
+/// One actual storage contribution to the exact published Pend. An installed
+/// holding owns one of these; a scoped observation can own another. Neither
+/// a locator nor a receipt contributes to this account.
+pub(super) struct PendRef(
+    pub(super) crate::metal::memory::allocator::treaty::pool::ProjectedReference<'static, Node>,
+);
+
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
-pub struct StorageBorrow(PendLocator);
+pub struct StorageBorrow(PendRef);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecordObservation {
@@ -125,41 +136,23 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
-const REFERENCE_LIMIT: usize = 64;
-
-impl PendLocator {
-    pub(super) fn check_retain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.branch().get(held)?;
-        if self.storage.references().load(Ordering::Relaxed) == REFERENCE_LIMIT {
-            return Err(Error::References);
-        }
-        Ok(())
+impl PendRef {
+    pub(super) fn locator(&self) -> PendLocator {
+        self.0.get().locator
     }
 
-    /// Requires the same record Turn after a successful retention check.
-    pub(super) fn retain(self) {
-        self.storage.references().fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(super) fn release(self) {
-        self.storage.references().fetch_sub(1, Ordering::Release);
+    /// New contributions are admitted under the exact Node Turn.
+    pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
+        original.retain(held)
     }
 }
 
 impl StorageBorrow {
     pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
-        original.check_retain(held)?;
-        original.retain();
-        Ok(Self(original))
+        Ok(Self(PendRef::retain(original, held)?))
     }
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
-        self.0.storage.observe(self.0.generation)
-    }
-}
-
-impl Drop for StorageBorrow {
-    fn drop(&mut self) {
-        self.0.release();
+        self.0.0.get().observe()
     }
 }

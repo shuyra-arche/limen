@@ -114,6 +114,7 @@ impl From<GrantError> for Error {
         match error {
             GrantError::Tick(error) => error.into(),
             GrantError::Pend(error) => error.into(),
+            GrantError::Cage(error) => error.into(),
             GrantError::Rights => Self::Denied,
         }
     }
@@ -154,7 +155,7 @@ impl From<unit::Error> for Error {
             unit::Error::NotEnded => Self::UnitNotEnded,
             unit::Error::MembersRemaining | unit::Error::Inspected => Self::Busy,
             unit::Error::Inspection(error) => error.into(),
-            unit::Error::PageSize | unit::Error::WaitResult => Self::State,
+            unit::Error::Custody | unit::Error::PageSize | unit::Error::WaitResult => Self::State,
         }
     }
 }

@@ -4,7 +4,9 @@ use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
         nest::{self, NestReserve, SpanId},
-        pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
+        pend::{
+            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
+        },
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -45,7 +47,10 @@ impl From<nest::Error> for Error {
 
 impl From<pend::Error> for Error {
     fn from(error: pend::Error) -> Self {
-        Self::Pend(error)
+        match error {
+            pend::Error::Acquire(TurnAcquireError::Busy) => Self::Acquire(TurnAcquireError::Busy),
+            other => Self::Pend(other),
+        }
     }
 }
 
@@ -120,7 +125,8 @@ impl ReserveDelivery {
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
         let mut workspace = TurnWorkspace::<{ 2 + CAGE_HOLDING_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         issuer.plan_reserve_issuer(&mut plan)?;
         self.source.plan(&mut plan)?;
         self.destination.plan(&mut plan);
@@ -132,12 +138,12 @@ impl ReserveDelivery {
     }
 }
 
-/// Jointly publish a narrowed child in separately supplied record storage
-/// and install its first holding in the exact internal receiving slot.
+/// Jointly publish a narrowed child from the actual record supply and
+/// install its first holding in the exact internal receiving slot.
 pub fn derive_reserve_to_cage(
     issuer: &ReserveIssuer<'_, '_, '_>,
     source: HoldingAccess<NestReserve>,
-    storage: &'static RecordSlot<NestReserve>,
+    pool: &'static PendPool<NestReserve>,
     owner: &CageOwner,
     receive: LocalReceive,
     window: NestRange,
@@ -145,14 +151,15 @@ pub fn derive_reserve_to_cage(
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
     let delivery = owner.delivery(receive)?;
     let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
-    storage.plan_publication(&mut plan);
+    pool.plan_publication(&mut plan);
     plan.acquire(mode, |held| {
         let narrowed = issuer.check_reserve_derivation(held, source, window)?;
-        Ok(delivery.derive(held, source, storage, narrowed)?)
+        Ok(delivery.derive(held, source, pool, narrowed)?)
     })?
 }
 
@@ -165,7 +172,8 @@ pub fn reserve_nest_span(
     nest.check_span_reservation(range)?;
     let source = HoldingSource::from(source).discover()?;
     let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+    let mut plan = work.plan_with_pins(&mut pins);
     nest.plan_span_reservation(&mut plan);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

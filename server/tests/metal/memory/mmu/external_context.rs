@@ -1,6 +1,9 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
+#[path = "../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 use core::mem::MaybeUninit;
+use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{ContextOperation, ContextRights, ProjectionStorage};
 use limen_server::cross::mapping::external::{
@@ -9,13 +12,16 @@ use limen_server::cross::mapping::external::{
 use limen_server::metal::memory::access::treaty::command::Direction;
 use limen_server::{
     basis::{
-        cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
+        cell::{
+            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
+            CellSlot, Rights,
+        },
         nest::{
             self, ContextPermit, ContextStorage, MappingRetirement, MappingStorage, Nest,
             NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             SpanStorage,
         },
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
@@ -28,12 +34,18 @@ use limen_treaty::model::{
 };
 use uefi::Status;
 
+#[path = "../../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "external_material.rs"]
 mod material;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
-#[path = "../../../basis/ordinary_ram.rs"]
+#[path = "../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
+#[path = "../../../basis/pend/supply.rs"]
+mod pend_supply;
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
 
@@ -48,8 +60,11 @@ static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
-static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
+static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
+static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
+static ADMIN: HoldingSlot<ContextPermit> = HoldingSlot::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
+static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
 static CONTEXT_CLOSE: ContextClose = ContextClose::new();
 
@@ -84,12 +99,12 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
                 regions: 1,
                 grains: 32,
                 roots: 8,
-                allocations: 6,
-                returns: 6,
+                allocations: 12,
+                returns: 12,
                 allowances: 1,
                 edits: 128,
             },
-            4 * PAGE,
+            10 * PAGE,
             budget,
             &mut [],
         )
@@ -132,8 +147,12 @@ fn transfer(
     slot: &'static CellSlot,
     direction: Direction,
     close_parent: bool,
+    supply: &'static PendPool<CellPermit>,
 ) -> RequesterAssociation {
-    static SOURCE: CellOrigin = CellOrigin::new();
+    static CELL_HOME: CageStorage = CageStorage::new();
+    static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+    static CELL_RETURN: CellReturn = CellReturn::new();
+    static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
@@ -142,44 +161,31 @@ fn transfer(
     static VIEW: ProjectionRetirement = ProjectionRetirement::new();
     let before = allowance.balance().unwrap();
     let read = direction == Direction::ReadMemory;
-    let (cell, allocation) = if read {
-        unsafe {
-            ordinary_ram::publish_initialized(
-                allowance,
-                target,
-                memory::mapped,
-                slot,
-                &READ,
-                &ALLOCATIONS[0],
-                &SOURCE,
-                Some(&WORD.to_le_bytes()),
-            )
-        }
-    } else {
-        unsafe {
-            ordinary_ram::publish_data(
-                allowance,
-                target,
-                memory::mapped,
-                slot,
-                &WRITE,
-                &ALLOCATIONS[1],
-                &SOURCE,
-            )
-        }
+    let home = CELL_HOME.create().unwrap();
+    let image = WORD.to_le_bytes();
+    let (object, cell, allocation) = unsafe {
+        ordinary_ram::publish_shared(
+            allowance,
+            target,
+            memory::mapped,
+            slot,
+            if read { &READ } else { &WRITE },
+            &ALLOCATIONS[usize::from(!read)],
+            &home,
+            &CELL_OBJECT,
+            &CELL_RETURN,
+            read.then_some(image.as_slice()),
+        )
     };
     let context = grants.context;
     let reserve = source.reserve(context).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
-    let access = SOURCE
-        .prepare(
-            cell,
-            ByteOffset::new(0).range(target.length()).unwrap(),
-            AccessRequest::for_requester(context, source.id(), rights),
-            &INPUT,
-            Fast,
-        )
+    let bytes = ByteOffset::new(0).range(target.length()).unwrap();
+    let request = AccessRequest::for_requester(context, source.id(), rights);
+    let (physical, _) = object
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
+    let access = INPUT.prepare(physical, bytes, request, Fast).unwrap();
     let view = owner
         .map_reserved(
             grants.management,
@@ -261,10 +267,22 @@ fn transfer(
         grants.nest.settle_requester_exclusion(exclusion, source),
         Err(nest::Error::Gone)
     );
-    SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release_grant(cell).unwrap();
+    physical.release().unwrap();
+    cell_authority::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    custody.release(Fast).ok().unwrap();
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    assert_eq!(CELL_RETURN.observe(), Ok(Some(cell)));
     let mut retired = None;
-    unsafe { SOURCE.retire(cell, &mut retired, Fast) }.unwrap();
+    unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
     let retired = retired.unwrap();
     assert_eq!(retired.physical(), target);
     // The Cell has surrendered its last mapping, the device is drained, and
@@ -291,6 +309,30 @@ pub(crate) fn check(
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     let (allowance, start) = prepare_ram(boot);
     let baseline = allowance.balance().unwrap();
+    let funding = unsafe {
+        cell_supply::fund(
+            allowance,
+            memory::extent(start + 14 * PAGE, start + 16 * PAGE),
+            memory::mapped,
+        )
+    };
+    let supply = funding.pend;
+    let management_funding = unsafe {
+        (&mut *(&raw mut MANAGEMENT_SUPPLY)).fund(
+            allowance,
+            memory::extent(start + 16 * PAGE, start + 18 * PAGE),
+            memory::mapped,
+        )
+    };
+    let management_supply = management_funding.pend;
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            allowance,
+            memory::extent(start + 18 * PAGE, start + 20 * PAGE),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {
         material::tree(
@@ -320,8 +362,20 @@ pub(crate) fn check(
     static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
-    let (id, management, _) = nest
-        .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
+    let home = HOME.create().unwrap();
+    let nest::NestPublication {
+        id,
+        management,
+        object,
+        ..
+    } = nest
+        .publish_empty(
+            home.directory(),
+            domain.into(),
+            RootSupply::new(management_supply, &CONTROL),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
@@ -330,7 +384,7 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
             ContextRights::new(&[ContextOperation::Inspect]).unwrap(),
             Fast,
         )
@@ -346,7 +400,7 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
             ContextRights::new(&[
                 ContextOperation::Inspect,
                 ContextOperation::Shut,
@@ -384,6 +438,7 @@ pub(crate) fn check(
         slot,
         Direction::ReadMemory,
         false,
+        supply,
     );
     let second = transfer(
         &mut owner,
@@ -394,6 +449,7 @@ pub(crate) fn check(
         slot,
         Direction::WriteMemory,
         true,
+        supply,
     );
     assert_ne!(first, second);
     assert_eq!(
@@ -413,11 +469,28 @@ pub(crate) fn check(
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
     CONTEXT_CLOSE.acknowledge(nest, context, Fast).unwrap();
-    CLOSE.shut(nest, id, Fast).unwrap();
+    let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
+    custody.shut(Fast).unwrap();
     management.release().unwrap();
     assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
-    CLOSE.acknowledge(nest, id, Fast).unwrap();
+    custody.acknowledge(Fast).unwrap();
+    retirement_owner::root(admin.pend_id(), |cursor| {
+        returned.discover_root(context_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
+    retirement_owner::root(management.pend_id(), |cursor| {
+        returned.discover_root(management_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
+    returned.retire(Fast).unwrap();
     pages.settle();
+    unsafe {
+        context_funding.finish();
+        management_funding.finish();
+        funding.finish();
+    }
     assert_eq!(allowance.balance(), Ok(baseline));
     limen_server::metal::platform::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",

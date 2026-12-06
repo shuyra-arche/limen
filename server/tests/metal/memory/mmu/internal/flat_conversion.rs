@@ -1,25 +1,29 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            self, AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellSlot, Rights,
+            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
+            CellSlot, PrivateCell, Rights,
         },
         flat::MaintenanceRequest,
         flat::{
             self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
             FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
-        nest::ProjectionProgress,
-        pend::{DirectSlot, initial::InitialSpend},
+        nest::{ProjectionPhase, ProjectionProgress},
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     metal::{
         memory::{
             access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, Allowance},
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         },
         platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
@@ -30,25 +34,32 @@ use limen_treaty::model::{
     PhysicalRange,
 };
 
-use super::{publish_data, range};
+#[path = "../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
+use super::{cell_authority, flat_authority, range, retire_flat};
 
 const PAGE: u64 = 4096;
 const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CONSTRUCTION: CellOrigin = CellOrigin::new();
+static CELL_HOME: CageStorage = CageStorage::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static CELL_RETURN: CellReturn = CellReturn::new();
+static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();
 static mut ACCESS_STORES: [AccessStorage<1>; 4] = [const { AccessStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() }; 4];
 static mut HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-static SPLIT: DirectSlot<FlatPermit> = DirectSlot::new();
-static MERGE: DirectSlot<FlatPermit> = DirectSlot::new();
-static CONTROLS: [[DirectSlot<FlatPermit>; 2]; 3] = [const { [const { DirectSlot::new() }; 2] }; 3];
+static SELECT: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static SPLIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static MERGE: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static CONTROLS: [[HoldingSlot<FlatPermit>; 2]; 3] =
+    [const { [const { HoldingSlot::new() }; 2] }; 3];
 static MAINTENANCE: [MaintenanceRequest; 3] = [const { MaintenanceRequest::new() }; 3];
 static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
@@ -56,51 +67,64 @@ static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
 #[path = "../../../../basis/flat/conversion_fixture.rs"]
 mod fixture;
-use fixture::{begin_maintenance, cell_slots, converted, grant, quiesce};
+use fixture::{Control, begin_maintenance, cell_slots, converted, quiesce};
 
-/// The guest retains the real coherent identity mapping and owns all
-/// independent accesses to this RAM. The prior test released this exact
-/// two-page range and left its native table paths resident.
+fn grant(
+    flat: &flat::Flat,
+    issuer: &flat::FlatIssuer,
+    flat_supply: &'static PendPool<FlatPermit>,
+    window: PageRange,
+    role: FlatRight,
+    slot: &'static HoldingSlot<FlatPermit>,
+) -> Control {
+    issuer
+        .issue(flat, RootSupply::new(flat_supply, slot), window, role, Fast)
+        .unwrap()
+        .0
+}
+
+/// Retire the actual shared native access before recovering the local
+/// disposition. A placed object would retain its original return duty and
+/// would not become an input to private conversion.
 #[inline(never)]
-pub(super) unsafe fn check(
+unsafe fn native_private(
     owner: &mut Custody<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    slot: &'static CellSlot,
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
-) {
-    write("BEGIN flat conversion\n");
-    let before = allowance.balance().unwrap();
-    let [input_slot, left_slot, right_slot, merged_slot] =
-        unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
-    let halves = [left_slot, right_slot];
-    let (original, allocation) = unsafe {
-        publish_data(
-            allowance,
-            physical,
-            mapped,
-            input_slot,
-            &SPENDING,
-            &ALLOCATION,
-            &CONSTRUCTION,
-        )
-    };
+    supply: &'static PendPool<CellPermit>,
+) -> (PrivateCell, AllocationId, HoldingAccess<CellPermit>) {
+    let (material, spending, closing) =
+        unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &ALLOCATION) };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let original = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = CELL_HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &CELL_OBJECT, &CELL_RETURN, Fast)
+        .ok()
+        .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let access = CONSTRUCTION
-        .prepare(
-            original,
+    let request = AccessRequest::for_admitted(
+        owner.context(),
+        owner.qualification().id(),
+        Rights::READ_WRITE,
+    );
+    let (old, _) = object
+        .issue_access(
+            RootSupply::new(supply, &PHYSICAL_GRANT),
             bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &ACCESS,
+            request,
             Fast,
         )
         .unwrap();
+    let access = ACCESS.prepare(old, bytes, request, Fast).unwrap();
     let span = owner
         .reserve_span(range(address, address + 2 * PAGE).into())
         .unwrap();
@@ -120,10 +144,103 @@ pub(super) unsafe fn check(
         assert_eq!(load(address), witness);
     }
 
+    old.release().unwrap();
+    assert!(
+        cell_authority::root(supply, &object, old.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
+    object.revoke(Fast).unwrap();
+    let mut removing = false;
+    for _ in 0..32 {
+        match object.advance(Fast).unwrap() {
+            ObjectProgress::AwaitUse(sweep) => {
+                owner
+                    .nest()
+                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .unwrap();
+            }
+            ObjectProgress::Pending => {}
+            ObjectProgress::Detached => panic!("native use detached before withdrawal"),
+        }
+        if owner.nest().observe_projection(mapping).unwrap().phase == ProjectionPhase::Removing {
+            removing = true;
+            break;
+        }
+    }
+    assert!(removing);
+    assert!(CELL_OBJECT.returned().unwrap().is_none());
+    assert_eq!(CELL_RETURN.reservation(), Ok(Some(original)));
+    assert_eq!(
+        unsafe { owner.advance_projection(mapping, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
+    assert!(CELL_OBJECT.returned().unwrap().is_none());
+    assert_eq!(
+        unsafe { owner.advance_projection(mapping, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    assert!((0..32).any(|_| match object.advance(Fast).unwrap() {
+        ObjectProgress::AwaitUse(sweep) => {
+            owner
+                .nest()
+                .advance_revoke(owner.id(), &sweep, Fast)
+                .unwrap();
+            false
+        }
+        ObjectProgress::Pending => false,
+        ObjectProgress::Detached => true,
+    }));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let private = returned.take().unwrap().into_private(Fast).ok().unwrap();
+    assert_eq!(private.id(), original);
+    cell_authority::root(supply, &object, old.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    returned.retire(Fast).unwrap();
+    assert_eq!(CELL_RETURN.reservation(), Ok(None));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    (private, allocation, old)
+}
+
+/// The guest retains the real coherent identity mapping and owns all
+/// independent accesses to this RAM. The prior test released this exact
+/// two-page range and left its native table paths resident.
+#[inline(never)]
+pub(super) unsafe fn check(
+    owner: &mut Custody<'_, '_>,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    address: u64,
+    load: &impl Fn(u64) -> u64,
+    store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
+) {
+    write("BEGIN flat conversion\n");
+    let before = allowance.balance().unwrap();
+    let [input_slot, left_slot, right_slot, merged_slot] =
+        unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
+    let halves = [left_slot, right_slot];
+    let (private, allocation, old) = unsafe {
+        native_private(
+            owner, allowance, physical, mapped, input_slot, address, load, store, supply,
+        )
+    };
+    let original = private.id();
+    let mut private = Some(private);
+
     let slot: &'static FlatSlot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
-    let (flat, issuer, delete) = slot
-        .publish(
+    let (home, position) = flat_home::supply!(4 + 3 * 2);
+    let (flat, issuer, publication, delete) = slot
+        .publish_supervised(
+            home.directory(),
+            position,
             PageCount::new(2),
             PageSize::new(PAGE).unwrap(),
             &RETIREMENT,
@@ -135,62 +252,79 @@ pub(super) unsafe fn check(
     let end = PageOffset::new(2);
     let windows =
         [(start, end), (start, cut), (cut, end)].map(|(a, b)| PageRange::new(a, b).unwrap());
-    let hold = grant(&flat, &issuer, windows[0], FlatRight::Hold, &HOLD);
+    let hold = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Hold,
+        &HOLD,
+    );
     let holding_request = HOLD_REQUEST
         .prepare(
-            HoldingOperation::Hold {
+            HoldingOperation::HoldPrivate {
                 target: flat.id(),
                 at: start,
                 hold: hold.reference(),
-                construction: &CONSTRUCTION,
                 cell: original,
             },
             Fast,
         )
         .unwrap();
     let held = flat
-        .hold(start, &CONSTRUCTION, original, hold, holding_request, Fast)
+        .hold_private(start, &mut private, original, hold, holding_request, Fast)
         .unwrap();
+    assert!(private.is_none());
     let receipt = holding_request.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     holding_request.acknowledge(receipt).unwrap();
     hold.release().unwrap();
+    flat_authority::root(flat_supply, &publication, hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let controls: [[fixture::Control; 2]; 3] = core::array::from_fn(|index| {
-        [&CONTROLS[index][0], &CONTROLS[index][1]]
-            .map(|slot| grant(&flat, &issuer, windows[index], FlatRight::Maintain, slot))
+        [&CONTROLS[index][0], &CONTROLS[index][1]].map(|slot| {
+            grant(
+                &flat,
+                &issuer,
+                flat_supply,
+                windows[index],
+                FlatRight::Maintain,
+                slot,
+            )
+        })
     });
-    let split = grant(&flat, &issuer, windows[0], FlatRight::Split, &SPLIT);
-    let merge = grant(&flat, &issuer, windows[0], FlatRight::Merge, &MERGE);
+    let select = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Select,
+        &SELECT,
+    );
+    let split = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Split,
+        &SPLIT,
+    );
+    let merge = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Merge,
+        &MERGE,
+    );
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Cell(limen_server::basis::cell::Error::Access))
     );
     assert_eq!(FIRST_SPLIT.observe(), Ok(None));
     assert_eq!(flat.inspect(start).unwrap().unwrap().held, held);
-    let mut cursor = flat.maintenance_accesses(held, source.round, Fast).unwrap();
-    assert_eq!(
-        cursor.advance(Fast),
-        Ok(AccessDiscovery::Accepted {
-            consumer: mapping.consumer(),
-            access
-        })
-    );
-    owner
-        .nest()
-        .accept_closed_access(owner.id(), &mut cursor, mapping.consumer(), access, Fast)
-        .unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
-    assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Pending)
-    );
-    assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Removed)
-    );
-    owner.nest().begin_release_span(span).unwrap();
-    owner.finish_release_span(span).unwrap();
     unsafe { quiesce(&flat, source) };
 
     let split_receipt = flat
@@ -213,11 +347,14 @@ pub(super) unsafe fn check(
     assert_ne!(left.held, held);
     assert_eq!(flat.inspect(start), Ok(Some(left)));
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
-    assert_eq!(
-        CONSTRUCTION.prepare(left.cell, bytes, Rights::READ, &ACCESS, Fast),
-        Err(cell::Error::Scope)
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let request =
+        AccessRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
+    assert!(
+        flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
+            .is_err()
     );
-    CONSTRUCTION.forget_retired(original, Fast).unwrap();
+    assert_eq!(ACCESS.observe(), Ok(None));
     converted(source, false);
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), before.occupied().get() + 2 * PAGE);
@@ -272,7 +409,10 @@ pub(super) unsafe fn check(
     let receiver = delete.receiver();
     let mut ids = [None; 2];
     for ((part, witness), id) in parts.into_iter().zip(WITNESSES).zip(&mut ids) {
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(part.cell)));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::LocalReturn(part.cell))
+        );
         let mut retired = None;
         unsafe { receiver.retire(part.cell, &mut retired, Fast) }.unwrap();
         let retired = retired.unwrap();
@@ -297,16 +437,23 @@ pub(super) unsafe fn check(
         receipt.acknowledge().unwrap();
     }
     assert_ne!(ids[0], ids[1]);
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     assert_eq!(SECOND_SPLIT.observe(), Ok(Some(final_receipt)));
     SECOND_SPLIT.acknowledge(final_receipt).unwrap();
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
-    for root in controls.into_iter().flatten().chain([split, merge]) {
+    for root in controls.into_iter().flatten().chain([select, split, merge]) {
         root.release().unwrap();
+        flat_authority::root(flat_supply, &publication, root.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     assert_eq!(allowance.balance(), Ok(before));
+    retire_flat(&home, position, &publication);
     write("PASS flat-conversion split=2 merge=1 native-drain=1 witness=2 return=2 stale=1\n");
 }

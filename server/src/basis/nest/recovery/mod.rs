@@ -23,7 +23,7 @@ pub use request::{
 /// Fixed source bindings and request/result records occupy independent
 /// prepaid storage. Neither is an address reservation or a native effect.
 pub(super) struct RecoveryState {
-    sources: &'static mut [Option<Recovery>],
+    sources: &'static mut [Option<Recovery<pend::RegisteredUse>>],
     requests: &'static mut [request::Entry],
 }
 
@@ -37,11 +37,26 @@ impl RecoveryState {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Recovery {
+pub(crate) struct Recovery<Grant = pend::Registration> {
     pub(super) route: Option<delivery::route::FaultRoute>,
     pub(crate) id: SpanId,
     pub(crate) source: BoundSource,
+    draining: bool,
+    grants: [Grant; 2],
     pub(crate) ceiling: Rights,
+}
+
+impl Recovery<pend::RegisteredUse> {
+    fn locator(&self) -> Recovery {
+        Recovery {
+            route: self.route,
+            id: self.id,
+            source: self.source,
+            draining: self.draining,
+            grants: self.grants.each_ref().map(pend::RegisteredUse::locator),
+            ceiling: self.ceiling,
+        }
+    }
 }
 
 /// A checked logical content unit and its page in the bound Flat window.
@@ -83,10 +98,10 @@ impl RecoveryExtent {
     }
 }
 
-pub struct RecoveryStorage<const N: usize>([Option<Recovery>; N]);
+pub struct RecoveryStorage<const N: usize>([Option<Recovery<pend::RegisteredUse>>; N]);
 impl<const N: usize> RecoveryStorage<N> {
     pub const fn new() -> Self {
-        Self([None; N])
+        Self([const { None }; N])
     }
 }
 impl<const N: usize> Default for RecoveryStorage<N> {
@@ -131,6 +146,7 @@ impl Nest {
                 .sources
                 .get(position)
                 .ok_or(Error::Capacity)?
+                .as_ref()
                 .map(|r| RecoveryObservation {
                     span: r.id,
                     flat: r.source.flat_id(),
@@ -171,7 +187,7 @@ impl ContextRef {
         {
             return Err(Error::Scope);
         }
-        source.preflight(held).map_err(Error::Flat)?;
+        source.check_vacant(held).map_err(Error::Flat)?;
         let at = held
             .access(self.state())
             .expect("original Nest")
@@ -180,12 +196,17 @@ impl ContextRef {
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
-        let id = self.reserve_span_held(held, range, grant)?;
-        source.register(held, id, NestId::use_target::<SpanId>(id.0));
+        let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
+            source
+                .register(held, id, NestId::use_target::<SpanId>(id.0), span)
+                .map_err(Error::Flat)
+        })?;
         let state = held.access(self.state()).expect("reserved Nest");
         state.address.spans.mark_recoverable(id);
         state.recovery.sources[at] = Some(Recovery {
             route: None,
+            grants,
+            draining: false,
             id,
             source,
             ceiling,
@@ -205,22 +226,30 @@ impl ContextRef {
                 .sources
                 .iter()
                 .enumerate()
-                .find_map(|(i, r)| r.filter(|r| r.id == id).map(|r| (i, r.source)))
+                .find_map(|(i, r)| r.as_ref().filter(|r| r.id == id).map(|r| (i, r.source)))
                 .ok_or(Error::Gone)
         })??;
-        let mut space = TurnWorkspace::<4>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         original.plan(&mut plan).map_err(Error::Flat)?;
         let pending = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            if state.recovery.sources[at].is_none_or(|r| r.id != id) {
+            if state.recovery.sources[at]
+                .as_ref()
+                .is_none_or(|r| r.id != id)
+            {
                 return Err(Error::Gone);
             }
             let span = state.address.spans.observe(id)?;
             let open =
                 span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Open;
-            if open && original.open(held).map_err(Error::Flat)? {
+            let draining = state.recovery.sources[at]
+                .as_ref()
+                .expect("original source")
+                .draining;
+            if open && !draining && original.open(held).map_err(Error::Flat)? {
                 return Err(Error::Busy);
             }
             let state = held.access(binding.state()).expect("original Nest");
@@ -231,12 +260,19 @@ impl ContextRef {
                 state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
             }
-            if state.recovery.sources[at].is_some_and(|r| r.route.is_some()) {
+            if state.recovery.sources[at]
+                .as_ref()
+                .is_some_and(|r| r.route.is_some())
+            {
                 return Ok(SourceExit::DetachRoute);
             }
-            original
-                .unregister(held, id, NestId::use_target::<SpanId>(id.0))
-                .map_err(Error::Flat)?;
+            let grants = state.recovery.sources[at]
+                .as_ref()
+                .expect("original source")
+                .grants
+                .each_ref()
+                .map(pend::RegisteredUse::locator);
+            original.unregister(held, id, grants).map_err(Error::Flat)?;
             held.access(binding.state())
                 .expect("original Nest")
                 .recovery
@@ -258,6 +294,22 @@ impl ContextRef {
 }
 
 impl super::State {
+    pub(super) fn drain_recovery_source(
+        &mut self,
+        span: SpanId,
+        grant: pend::Registration,
+    ) -> Result<(), Error> {
+        let source = self
+            .recovery
+            .sources
+            .iter_mut()
+            .flatten()
+            .find(|r| r.id == span && r.grants.iter().any(|original| original.locator() == grant))
+            .ok_or(Error::Scope)?;
+        source.draining = true;
+        Ok(())
+    }
+
     pub(crate) fn has_recoverable_contents(
         &mut self,
         placement: super::Placement,
@@ -290,7 +342,7 @@ impl super::State {
             .iter()
             .flatten()
             .find(|r| r.id == id)
-            .copied()
+            .map(Recovery::locator)
             .ok_or(Error::Shut)
     }
     pub(super) fn check_recovery_address(

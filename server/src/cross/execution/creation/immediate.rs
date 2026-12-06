@@ -2,12 +2,12 @@
 
 use core::ops::Range;
 
-use super::{UNIT_PROJECTION_TURNS, materials::Materials};
+use super::{UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
         cage::{CageOwner, CageRef, CageTarget},
         nest::{ContextId, ContextPermit},
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{ExecutionMemory, KernelProfile, Origin, Queue, UnitId},
     },
@@ -460,7 +460,8 @@ fn publish_context<'a, const N: usize>(
         return Err(Error::Unsupported);
     }
     let views = memory.logical.unit_views(memory.qualification())?;
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; UNIT_PROJECTION_PINS + HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     views.plan(&mut plan)?;
     plan.insert(&units.state).expect("Unit owner");
     if let Some((room, _)) = creator {
@@ -531,6 +532,5 @@ fn commit_binding(
             return Err(error);
         }
     };
-    let receipt = materials.publish(held, units, binding, memory, origin);
-    Ok((receipt.unit, receipt.fresh_cage))
+    Ok(materials.publish(held, units, binding, memory, origin))
 }

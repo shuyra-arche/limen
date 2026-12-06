@@ -1,6 +1,8 @@
 //! Publication of an Internal address domain before native installation.
 use super::*;
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
+use crate::basis::pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply};
+use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
 
 /// Initial authority to create logical Contexts, attach the installed profile
@@ -19,15 +21,58 @@ impl NestManagement {
 
 /// A stable, prepaid successor position. Publication installs the original
 /// close duty here before any ordinary rights can be exercised.
-pub struct NestClose(TurnLock<Option<NestId>>);
+pub struct NestClose {
+    original: TurnLock<Option<NestId>>,
+    object: ObjectSlot<NestOwner>,
+}
+
+/// Sole fallback close qualification, delivered to the supplier on detachment.
+pub struct NestOwner {
+    nest: &'static Nest,
+    id: NestId,
+    close: &'static NestClose,
+}
+
+impl NestOwner {
+    pub fn id(&self) -> NestId {
+        self.id
+    }
+    pub fn shut(&self, mode: TurnMode) -> Result<(), Error> {
+        self.close.shut(self.nest, self.id, mode)
+    }
+    pub fn acknowledge(&self, mode: TurnMode) -> Result<(), Error> {
+        self.close.acknowledge(self.nest, self.id, mode)
+    }
+}
+
+pub struct NestPublication {
+    pub id: NestId,
+    pub management: HoldingAccess<NestManagement>,
+    pub revoker: BranchRevoker,
+    pub object: Published<NestOwner>,
+}
 
 impl NestClose {
+    pub const fn with_roots<const N: usize>(roots: &'static mut ObjectRoots<N>) -> Self {
+        Self {
+            original: TurnLock::new(None),
+            object: ObjectSlot::with_roots(roots),
+        }
+    }
+
     pub const fn new() -> Self {
-        Self(TurnLock::new(None))
+        Self {
+            original: TurnLock::new(None),
+            object: ObjectSlot::new(),
+        }
     }
 
     pub fn original(&self) -> Result<Option<NestId>, Error> {
-        Ok(self.0.acquire(|original| *original)?)
+        Ok(self.original.acquire(|original| *original)?)
+    }
+
+    pub fn returned(&'static self) -> Result<Option<ReturnedObject<NestOwner>>, Error> {
+        Ok(self.object.returned()?)
     }
 
     fn with_original<R>(
@@ -39,14 +84,14 @@ impl NestClose {
     ) -> Result<R, Error> {
         let mut space = TurnWorkspace::<2>::new();
         let mut plan = space.plan();
-        plan.insert(&self.0).expect("original close duty");
+        plan.insert(&self.original).expect("original close duty");
         plan.insert(&nest.state).expect("original Nest");
         plan.acquire(mode, |held| {
             if id.scope != ptr::from_ref(nest).addr() {
                 return Err(Error::Scope);
             }
             let (original, state) = held
-                .access_pair(&self.0, &nest.state)
+                .access_pair(&self.original, &nest.state)
                 .expect("paid close duty and Nest");
             if *original != Some(id) {
                 return Err(Error::Gone);
@@ -55,12 +100,12 @@ impl NestClose {
         })?
     }
 
-    pub fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
+    fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |_, state| state.shut_nest(id))
     }
 
     /// Only retirement of the original generation frees this position.
-    pub fn acknowledge(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
+    fn acknowledge(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |original, state| {
             if state.record(id).is_ok() {
                 return Err(Error::Busy);
@@ -99,52 +144,129 @@ impl State {
             generation: Generation::next(self.generation).ok_or(Error::Exhausted)?,
         })
     }
+}
 
-    pub(crate) fn publish_nest(&mut self, id: NestId, domain: Option<NestRange>) {
-        self.generation = Some(id.generation);
-        self.record = Some(Record {
+/// Directory and prepaid successor supplied together by the actual publisher.
+#[derive(Clone, Copy)]
+pub struct NestDestination<'a> {
+    directory: Directory<'a>,
+    close: &'static NestClose,
+}
+
+impl<'a> NestDestination<'a> {
+    pub fn new(directory: Directory<'a>, close: &'static NestClose) -> Self {
+        Self { directory, close }
+    }
+
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.close.object.plan_publication(self.directory, plan);
+        plan.insert(&self.close.original)
+            .expect("original close position");
+    }
+
+    pub(super) fn publish_first<P: Copy + Send + Sync>(
+        self,
+        nest: &'static Nest,
+        held: &mut TurnAccess<'_>,
+        id: NestId,
+        domain: Option<NestRange>,
+        issue: impl FnOnce(
+            &mut TurnAccess<'_>,
+            crate::basis::pend::RootRef,
+        ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
+    ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
+        let close = self.close;
+        if held
+            .access(&close.original)
+            .expect("original close position")
+            .is_some()
+        {
+            return Err(Error::Busy);
+        }
+        let (object, (grant, revoker)) =
+            close
+                .object
+                .publish_group(self.directory, held, 1, |held, origin| {
+                    let first = issue(held, origin)?;
+                    Ok::<_, Error>((NestOwner { nest, id, close }, first))
+                })?;
+        object.origin().attach_first(held, grant);
+        let state = held.access(&nest.state).expect("original Nest");
+        state.generation = Some(id.generation);
+        state.record = Some(Record {
             id,
             domain,
+            origin: object.origin(),
             phase: Phase::Open,
             recoverable_refs: 0,
         });
+        *held
+            .access(&close.original)
+            .expect("original close position") = Some(id);
+        Ok((object, grant, revoker))
     }
 }
 
 impl Nest {
-    /// Publish a page-aligned Internal domain and its first grant in one Turn.
+    /// A native owner can create another Context without the Nest management
+    /// grant. Include the same original Origin in that owner's final Turn.
+    pub(crate) fn plan_origin(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(origin) = self
+            .state
+            .acquire(|state| state.record.as_ref().map(|r| r.origin))?
+        {
+            origin.plan(plan);
+        }
+        Ok(())
+    }
+
+    pub(super) fn origin_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: NestId,
+    ) -> Result<crate::basis::pend::RootRef, Error> {
+        Ok(held
+            .access(&self.state)
+            .ok_or(Error::Pend(crate::basis::pend::Error::Protection))?
+            .record(id)?
+            .origin)
+    }
+
+    /// Publish the logical address domain, its first management grant and
+    /// the actual fallback close owner under one Turn.
     pub fn publish_empty(
         &'static self,
+        destination: Directory<'_>,
         domain: NestRange,
-        receiver: &'static DirectSlot<NestManagement>,
+        supply: RootSupply<NestManagement>,
         close: &'static NestClose,
         mode: TurnMode,
-    ) -> Result<(NestId, HoldingAccess<NestManagement>, BranchRevoker), Error> {
-        let mut space = TurnWorkspace::<4>::new();
+    ) -> Result<NestPublication, Error> {
+        // Directory and its authority, custody, Origin, Nest, close receiver,
+        // independent management holding and actual Pend pool.
+        let mut space = TurnWorkspace::<8>::new();
         let mut plan = space.plan();
+        let destination = NestDestination::new(destination, close);
+        destination.plan(&mut plan);
         plan.insert(&self.state).expect("original Nest");
-        receiver.plan_publication(&mut plan);
-        plan.insert(&close.0).expect("original close position");
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if held
-                .access(&close.0)
-                .expect("prepaid close position")
-                .is_some()
-            {
-                return Err(Error::Busy);
-            }
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
                 .next_nest(self)?;
-            let (grant, revoker) = receiver
-                .publish(held, NestManagement(id))
-                .map_err(Error::Pend)?;
-            held.access(&self.state)
-                .expect("original Nest")
-                .publish_nest(id, Some(domain));
-            *held.access(&close.0).expect("preflighted close position") = Some(id);
-            Ok((id, grant, revoker))
+            let (object, management, revoker) =
+                destination.publish_first(self, held, id, Some(domain), |held, origin| {
+                    supply
+                        .install(held, origin, NestManagement(id))
+                        .map_err(Error::Pend)
+                })?;
+            Ok(NestPublication {
+                id,
+                management,
+                revoker,
+                object,
+            })
         })?
     }
 
@@ -156,17 +278,22 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         management.plan(&mut plan).map_err(Error::Pend)?;
         initial.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let nest = management.resolve(held).map_err(Error::Pend)?.0;
+            let nest = management
+                .resolve_distribution(held)
+                .map_err(Error::Pend)?
+                .0;
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
                 .prepare_context(nest)?;
-            let (grant, revoker) = initial.publish(held, ContextPermit::empty_management(id))?;
+            let (grant, revoker) =
+                initial.publish(self, held, ContextPermit::empty_management(id))?;
             held.access(&self.state)
                 .expect("original Nest")
                 .publish_empty_context(id);
@@ -186,7 +313,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -219,3 +347,7 @@ impl Nest {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/construction.rs"]
+mod tests;

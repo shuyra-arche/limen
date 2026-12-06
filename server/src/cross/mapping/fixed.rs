@@ -7,7 +7,7 @@ use crate::{
             NestLocator, NestManagement, Phase, Placement, Progress, ProjectionId, ProjectionPhase,
             ProjectionProgress,
         },
-        pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
         identity::treaty::Slot,
@@ -55,14 +55,15 @@ pub unsafe fn attach<'control, 'scope>(
     if native.root().is_some() || !native.is_current() {
         return Err(Error::Scope);
     }
-    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
+    let mut pins = [const { None }; 1 * HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&nest.state).expect("original Nest");
     management.plan(&mut plan).map_err(Error::Pend)?;
     initial.plan(&mut plan);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {
-        let grant = management.resolve(held).map_err(Error::Pend)?;
+        let grant = management.resolve_distribution(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
         let id = state.prepare_context(grant.id())?;
         let association = state.prepare_association()?;
@@ -70,7 +71,7 @@ pub unsafe fn attach<'control, 'scope>(
         if control.current() != Some(native) || !native.is_current() {
             return Err(Error::Scope);
         }
-        let (permit, revoker) = initial.publish(held, ContextPermit::fixed_management(id))?;
+        let (permit, revoker) = initial.publish(nest, held, ContextPermit::fixed_management(id))?;
         original.publish(held);
         original.install(held, native);
         let local = Slot::new(0).expect("one original path");
@@ -217,7 +218,8 @@ impl Custody<'_, '_> {
         }
         let binding = self.locator();
         let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 1 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         self.payload.source.source.plan(&mut plan)?;
@@ -285,7 +287,7 @@ impl Custody<'_, '_> {
         if context != self.context() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let physical = input.physical();
         if address.get() != physical.start().get()
             || !matches!(input.rights(), Rights::READ | Rights::READ_WRITE)
@@ -295,10 +297,11 @@ impl Custody<'_, '_> {
         let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
         let binding = self.locator();
         let qualification = self.payload.source.source.qualification();
-        let mut ws = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest");
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         self.payload.source.source.plan(&mut plan)?;
         management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
@@ -357,8 +360,9 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
-        let mut workspace = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest owner");
         self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;
@@ -410,8 +414,9 @@ impl Custody<'_, '_> {
         })??;
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
-        let mut ws = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH }>::new();
-        let mut plan = ws.plan();
+        let mut ws = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest");
         self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;

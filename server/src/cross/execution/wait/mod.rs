@@ -20,7 +20,7 @@ use crate::{
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
 };
 
 use crate::cross::holding::CAGE_HOLDING_TURNS;
@@ -34,7 +34,7 @@ pub use service::{
     WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
     withdraw_wait,
 };
-use source::{Link, Pending, Prepared};
+use source::{Link, LinkLocator, Pending, Prepared};
 pub use source::{QueueRegistrations, QueueSource, TickSource, WaitSource};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
@@ -49,6 +49,7 @@ struct Preparation<const M: usize> {
 struct Scratch<const M: usize> {
     candidates: [Candidate; M],
     workspace: TurnWorkspace<'static, ARM_TURNS_PER_SOURCE, M>,
+    pins: [[Option<TurnPin<'static>>; ARM_TURNS_PER_SOURCE]; M],
     len: usize,
 }
 
@@ -85,6 +86,7 @@ impl<const M: usize> Preparation<M> {
             storage: UnsafeCell::new(Scratch {
                 candidates: [const { Candidate::new() }; M],
                 workspace: TurnWorkspace::new(),
+                pins: [const { [const { None }; ARM_TURNS_PER_SOURCE] }; M],
                 len: 0,
             }),
         }
@@ -159,7 +161,7 @@ impl<const C: usize, const M: usize> WaitSet<C, M> {
                 scope: None,
                 routes: [const {
                     Roster {
-                        links: [None; M],
+                        links: [const { None }; M],
                         len: 0,
                         cursor: 0,
                     }

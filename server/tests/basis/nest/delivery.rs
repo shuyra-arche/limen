@@ -12,11 +12,16 @@ use core::{
 
 use crate::{
     basis::{
+        cage::{CageStorage, ObjectProgress, ObjectSlot},
+        flat::BoundSource,
         nest::{
             self, ContextPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
             RevocationProgress, delivery,
         },
-        pend::{self, DirectSlot, HoldingAccess},
+        pend::{
+            self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
+            RootSupply,
+        },
         room::{Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
     },
@@ -28,7 +33,10 @@ use crate::{
 };
 use limen_treaty::model::InternalAddress;
 
-const TURNS: usize = 10 + 3 * pend::MAX_DEPTH;
+// The logical notice uses the original source, reservation, Context and
+// delivery grants. Unlike the native dispatcher it has no Unit/fault Turn.
+const TURNS: usize = 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS;
+const PINS: usize = BoundSource::PINS + 3 * pend::HOLDING_PINS;
 const DEADLINE: u64 = 0x1122_3344_5566_7788;
 
 struct DescriptionSample {
@@ -113,7 +121,8 @@ fn publish(
     assert_eq!(target.terms, terms);
     let request = binding.logical.owner().prepare_request(terms, permit)?;
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan)?;
     target.plan(&mut plan)?;
     request.plan(&mut plan)?;
@@ -137,7 +146,8 @@ fn publish(
 fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::Error> {
     let retry = binding.logical.owner().prepare_fault_retry(original)?;
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan)?;
     retry.plan(&mut plan)?;
     plan.acquire(Fast, |held| {
@@ -163,23 +173,38 @@ pub fn check_delivery(
     terms: RecoveryAddress,
     permit: HoldingAccess<ContextPermit>,
     reserve: HoldingAccess<NestReserve>,
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
-    static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
-    static NEXT_PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
-    static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
+    static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+    static NEXT_PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+    static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
     let binding = custody.execution_binding();
     assert_eq!(binding.context(), terms.context);
     let nest = custody.nest();
     let (sample, occupancy) =
         description_sample(crate::metal::processor::treaty::try_current_processor().unwrap());
-    let (queue, owner) = unsafe {
+    let (queue, owner, close) = unsafe {
         (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
     }
     .split();
-    let (push, revoker) = owner.issue_push(&PUSH, Fast).unwrap();
-    let (pull, _) = owner.issue_pull(&PULL, Fast).unwrap();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
+    let home = HOME.create().unwrap();
+    let publication = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, revoker) = publication
+        .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = publication
+        .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
+        .unwrap();
     assert_eq!(requests(nest, terms.context), [None; 3]);
     assert_eq!(
         publish(binding, terms, permit, occupancy),
@@ -234,7 +259,7 @@ pub fn check_delivery(
     ] {
         assert_eq!(FaultNotice { cause, ..first }.descriptor(1)[1], encoding);
     }
-    assert_eq!(owner.claim_at(0), Ok(Some(claim)));
+    assert_eq!(close.claim_at(0), Ok(Some(claim)));
     queue.release_claim(claim).unwrap();
     let (takeover, same) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_ne!(takeover, claim);
@@ -304,7 +329,9 @@ pub fn check_delivery(
     }
     assert!(settled);
 
-    let (next_push, _) = owner.issue_push(&NEXT_PUSH, Fast).unwrap();
+    let (next_push, _) = publication
+        .issue_push(RootSupply::new(supplies.0, &NEXT_PUSH), Fast)
+        .unwrap();
     nest.configure_fault_route(terms.span, reserve, next_push, Fast)
         .unwrap();
     assert_eq!(
@@ -312,7 +339,8 @@ pub fn check_delivery(
         Err(nest::Error::Busy)
     );
     let mut space = TurnWorkspace::<TURNS>::new();
-    let mut plan = space.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan).unwrap();
     stale_route.plan(&mut plan).unwrap();
     assert_eq!(
@@ -320,9 +348,9 @@ pub fn check_delivery(
             .unwrap(),
         Err(nest::Error::Shut)
     );
-    assert_eq!(owner.close_route_at(0, Fast), Err(nest::Error::Busy));
+    assert_eq!(close.close_route_at(0, Fast), Err(nest::Error::Busy));
 
-    owner.shut().unwrap();
+    close.shut().unwrap();
     assert_eq!(queue.claim(pull, Fast), Err(delivery::Error::Shut));
     assert_eq!(
         retry(binding, next),
@@ -330,15 +358,15 @@ pub fn check_delivery(
     );
     // The queue owner independently settles the replacement route while an
     // original claim is still retained. Neither action consumes the request.
-    owner.close_route_at(0, Fast).unwrap();
-    owner.close_route_at(0, Fast).unwrap();
+    close.close_route_at(0, Fast).unwrap();
+    close.close_route_at(0, Fast).unwrap();
     assert_eq!(
         nest.settle_fault_route(terms.span, Fast),
         Err(nest::Error::Gone)
     );
     assert_eq!(queue.receive(retained_claim), Ok(next));
     assert_eq!(queue.receive(retained_claim), Err(delivery::Error::Gone));
-    assert_eq!(owner.drain_at(0), Ok(None));
+    assert_eq!(close.drain_at(0), Ok(None));
     assert_eq!(
         nest.cancel_recovery(next.attempt, Fast),
         Ok(RecoveryDecision::Cancelled)
@@ -349,6 +377,13 @@ pub fn check_delivery(
     push.release().unwrap();
     next_push.release().unwrap();
     pull.release().unwrap();
+    retire_delivery(
+        publication,
+        &OBJECT,
+        supplies,
+        &[push.pend_id(), next_push.pend_id()],
+        pull.pend_id(),
+    );
 
     // Keep the description's original logical identity. This fixture never
     // entered hardware and therefore does not invent a machine Leave to refund it.
@@ -365,4 +400,45 @@ pub fn check_delivery(
     crate::metal::platform::boot::treaty::write(
         "PASS logical-fault-delivery queue=1 full-atomic=1 delivered-retry=1 stale-attempt=1 claim-takeover=1 revoked-route=1 stale-route=1 closed-claim=1 independent-cleanup=1 native-capture=0\n",
     );
+}
+
+/// Only native fixture callers use this exact original supply settlement.
+pub fn retire_delivery(
+    publication: delivery::PublishedQueue,
+    slot: &'static ObjectSlot<delivery::Owner>,
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
+    push: &[PendId],
+    pull: PendId,
+) {
+    let object = publication.publication();
+    object.revoke(Fast).unwrap();
+    assert!((0..32).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = slot.returned().unwrap().unwrap();
+    returned.take().unwrap().settle().ok().unwrap();
+    fn root<P: Copy + Send + Sync>(
+        returned: &crate::basis::cage::ReturnedObject<delivery::Owner>,
+        supply: &'static PendPool<P>,
+        id: PendId,
+    ) {
+        let mut cursor = RecordCursor::default();
+        for _ in 0..64 {
+            match returned.discover_root(supply, &mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(record) if record.pend_id() == id => {
+                    record.reclaim(Fast).unwrap();
+                    return;
+                }
+                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        panic!("original delivery root remains discoverable");
+    }
+    for id in push {
+        root(&returned, supplies.0, *id);
+    }
+    root(&returned, supplies.1, pull);
+    returned.retire(Fast).unwrap();
 }

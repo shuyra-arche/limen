@@ -7,7 +7,7 @@ use limen_server::{
     basis::{
         cage::CageStorage,
         copy::{CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, QueueId, Rights},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         sign::WaitOutcome,
         unit::End,
     },
@@ -21,9 +21,15 @@ use limen_server::{
 use super::{dispatch, empty, finish, park, vacate};
 
 static SET: WaitSet<2, 1> = WaitSet::new();
+use limen_server::basis::{
+    cage::{CopyDelivery, ObjectSlot},
+    copy::QueueOwner,
+};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static WAITS: CopyWaits<2> = CopyWaits::new();
-static GRANTS: [DirectSlot<Permit>; 3] = [const { DirectSlot::new() }; 3];
+static GRANTS: [HoldingSlot<Permit>; 3] = [const { HoldingSlot::new() }; 3];
 static CAGE: CageStorage = CageStorage::new();
 static PULL: PullSlot = PullSlot::new();
 static INPUT: TurnLock<Option<(QueueId, [HoldingAccess<Permit>; 2])>> = TurnLock::new(None);
@@ -94,11 +100,32 @@ pub(super) fn check(runtime: &'static Resident) {
             queued_bytes: 2,
         })
         .unwrap();
+    let home = HOME.create().unwrap();
+    let owner = owner
+        .publish_in(home.directory(), &OBJECT, Slow)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let id = owner.id();
-    let (first_grant, revoke) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();
-    let (second_grant, _) = owner.issue(Rights::PULL, &GRANTS[1], Slow).unwrap();
+    let (first_grant, revoke) = owner
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[0]),
+            Slow,
+        )
+        .unwrap();
+    let (second_grant, _) = owner
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[1]),
+            Slow,
+        )
+        .unwrap();
     let (sender, _) = owner
-        .issue(Rights::PUSH.union(Rights::DELETE), &GRANTS[2], Slow)
+        .issue(
+            Rights::PUSH.union(Rights::DELETE),
+            RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
+            Slow,
+        )
         .unwrap();
     INPUT
         .acquire(|input| *input = Some((id, [first_grant, second_grant])))
@@ -216,5 +243,11 @@ pub(super) fn check(runtime: &'static Resident) {
     assert_ne!(reused.id(), id);
     finish(runtime, ending, 1);
     empty(runtime);
+    first_grant.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), first_grant.pend_id(), Slow);
+    second_grant.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), second_grant.pend_id(), Slow);
+    sender.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), sender.pend_id(), Slow);
     write("PASS copy-observation fifo=1 revocation=1 leave=1 close=1 reuse=1 withdraw=1 stop=1\n");
 }

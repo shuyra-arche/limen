@@ -2,15 +2,32 @@
 
 use super::{Error, Record, Records, UnitId};
 use crate::{
-    basis::{pend::Registration, sign::Member},
+    basis::{
+        pend::{RegisteredUse, Registration},
+        sign::Member,
+    },
     metal::identity::treaty::Slot,
 };
 
 /// The original Unit retains this Tock member and its INSPECT use.
-#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Observation {
     pub(crate) member: Member,
+    pub(crate) grant: RegisteredUse,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct ObservationLocator {
+    pub(crate) member: Member,
     pub(crate) grant: Registration,
+}
+
+impl Observation {
+    fn locator(&self) -> ObservationLocator {
+        ObservationLocator {
+            member: self.member,
+            grant: self.grant.locator(),
+        }
+    }
 }
 
 pub(super) enum Position {
@@ -130,12 +147,14 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
         unit: UnitId,
         slot: Slot,
         member: Member,
-    ) -> Result<Observation, Error> {
+    ) -> Result<ObservationLocator, Error> {
         let index = slot.index();
         let observation = match &self.record(unit)?.inspection.observers {
-            Observers::Inline(original) if index == 0 => *original,
+            Observers::Inline(original) if index == 0 => {
+                original.as_ref().map(Observation::locator)
+            }
             Observers::Supplied { positions, .. } => match positions.get(index) {
-                Some(Position::Accepted(original)) => Some(*original),
+                Some(Position::Accepted(original)) => Some(original.locator()),
                 _ => None,
             },
             _ => None,
@@ -145,7 +164,12 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn remove_observation(&mut self, unit: UnitId, slot: Slot, original: Observation) {
+    pub(crate) fn remove_observation(
+        &mut self,
+        unit: UnitId,
+        slot: Slot,
+        original: ObservationLocator,
+    ) {
         assert!(self.unit_observation(unit, slot, original.member) == Ok(original));
         match &mut self
             .record(unit)

@@ -16,7 +16,10 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget},
+        pend::{
+            CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration,
+            UseTarget,
+        },
     },
     metal::{
         identity::treaty::{Key, Slot},
@@ -25,7 +28,8 @@ use crate::{
 };
 pub use admission::ProjectRequest;
 pub(crate) use admission::{
-    ContextViews, PROJECTION_TURNS, ProjectPosition, ProjectionAdmission, UNIT_VIEW_LIMIT,
+    ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, ContextViews, PROJECTION_PINS, PROJECTION_TURNS,
+    ProjectPosition, ProjectionAdmission, UNIT_VIEW_LIMIT,
 };
 use core::ptr;
 pub(super) use index::ProjectionIndex;
@@ -237,7 +241,7 @@ pub(crate) struct Projection {
     current: RevisionAccess,
     stage: ProjectionStage<Protection>,
     pub(crate) retirement: Option<&'static ProjectionRetirement>,
-    pub(crate) authorization: Option<Registration>,
+    authorization: Option<RegisteredUse>,
     pub(crate) qualification: &'static Qualification,
     // The owning Context supplies the custody position and the Projection supplies the generation.
     effect: EffectPosition,
@@ -247,7 +251,7 @@ impl Projection {
     fn installing(
         rights: Rights,
         access: AcceptedAccess,
-        authorization: Option<Registration>,
+        authorization: Option<RegisteredUse>,
         effect: EffectPosition,
         qualification: &'static Qualification,
     ) -> Self {
@@ -275,7 +279,7 @@ impl Projection {
         custody: CustodyPosition,
         effect: Option<Slot>,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
-    ) -> Result<(Self, Option<Registration>), Error> {
+    ) -> Result<(Self, Option<RegisteredUse>), Error> {
         if custody.context() != id.context() {
             return Err(Error::Scope);
         }
@@ -296,7 +300,12 @@ impl Projection {
             .transpose()
             .map_err(Error::Pend)?;
         let access = input
-            .accept(held, id.consumer(), audience)
+            .accept_after(
+                held,
+                id.consumer(),
+                audience,
+                &[span.as_ref(), context.as_ref()],
+            )
             .map_err(Error::Cell)?;
         let span = span.map(|prepared| prepared.publish(held));
         let context = context.map(|prepared| prepared.publish(held));
@@ -559,7 +568,8 @@ impl Nest {
     ) -> Result<(), Error> {
         let binding = NestLocator::new(self, id.mapping().nest());
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {

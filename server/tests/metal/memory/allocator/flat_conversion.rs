@@ -1,21 +1,27 @@
 use super::{
     ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
     InitialSpend, LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange,
-    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_grant,
-    flat_retirement, flat_slot, holding_request, pages, place_cell, source,
+    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_retirement,
+    flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
+        cage::{
+            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
+            Published,
+        },
         cell::{
-            AccessPreparation, AccessStorage, CellOrigin, CellReturn, CellSlot, Error as CellError,
-            MaintenanceMode, MaintenancePhase, Rights,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
+            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
+            MaintenancePhase, PrivateCell, Rights, direct::ByteRequest,
         },
         flat::ConversionSource,
         flat::{
-            self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
+            self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject,
+            FlatPermit, FlatRight, HeldAt, HoldingOperation,
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
-        pend::HoldingAccess,
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     metal::{
         memory::allocator::treaty::{
@@ -25,6 +31,60 @@ use crate::{
     },
 };
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+
+fn publish<const HOLDINGS: usize>(
+    count: u64,
+) -> (
+    Flat,
+    FlatIssuer,
+    FlatDelete,
+    CageOwner,
+    &'static ObjectSlot<FlatObject<()>>,
+    Published<FlatObject<()>>,
+) {
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let roots = Box::leak(Box::new(ObjectRoots::<8>::new()));
+    let position = Box::leak(Box::new(ObjectSlot::with_roots(roots)));
+    let (flat, issuer, object, delete) = flat_slot::<HOLDINGS>()
+        .publish_supervised(
+            home.directory(),
+            position,
+            PageCount::new(count),
+            PageSize::new(PAGE).unwrap(),
+            flat_retirement(),
+            Fast,
+        )
+        .unwrap();
+    (flat, issuer, delete, home, position, object)
+}
+
+fn grant_flat(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    supply: &'static PendPool<FlatPermit>,
+    range: PageRange,
+    right: FlatRight,
+) -> HoldingAccess<FlatPermit> {
+    let receiver = Box::leak(Box::new(HoldingSlot::new()));
+    issuer
+        .issue(flat, RootSupply::new(supply, receiver), range, right, Fast)
+        .unwrap()
+        .0
+}
+
+fn close_flat(
+    home: CageOwner,
+    position: &'static ObjectSlot<FlatObject<()>>,
+    object: Published<FlatObject<()>>,
+) {
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = position.returned().unwrap().unwrap();
+    let _ = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+}
 
 fn cell_slot() -> &'static CellSlot {
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
@@ -158,6 +218,62 @@ fn refund(
     assert_eq!(receiver.observe(), Ok(None));
 }
 
+// A private transfer is itself a request with an exact terminal receipt.
+// Replaying the operation does not require reconstructing the consumed Cell.
+fn place_private(
+    flat: &Flat,
+    at: PageOffset,
+    mut private: Option<PrivateCell>,
+    hold: HoldingAccess<flat::FlatPermit>,
+) -> HeldAt {
+    let id = private.as_ref().unwrap().id();
+    let outside = PageOffset::new(u64::MAX);
+    let rejected = holding_request()
+        .prepare(
+            HoldingOperation::HoldPrivate {
+                target: flat.id(),
+                at: outside,
+                hold: hold.reference(),
+                cell: id,
+            },
+            Fast,
+        )
+        .unwrap();
+    assert_eq!(
+        flat.hold_private(outside, &mut private, id, hold, rejected, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(private.as_ref().unwrap().id(), id);
+    assert_eq!(rejected.receipt(), Ok(None));
+    rejected.cancel().unwrap();
+    assert_eq!(flat.inspect(at), Ok(None));
+
+    let request = holding_request()
+        .prepare(
+            HoldingOperation::HoldPrivate {
+                target: flat.id(),
+                at,
+                hold: hold.reference(),
+                cell: id,
+            },
+            Fast,
+        )
+        .unwrap();
+    let held = flat
+        .hold_private(at, &mut private, id, hold, request, Fast)
+        .unwrap();
+    assert!(private.is_none());
+    assert_eq!(
+        flat.hold_private(at, &mut private, id, hold, request, Fast),
+        Ok(held)
+    );
+    assert!(private.is_none());
+    request
+        .acknowledge(request.receipt().unwrap().unwrap())
+        .unwrap();
+    held
+}
+
 fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     local::supply::<NODES>();
     let (source, allowance) = source(&mut None, 8 * PAGE);
@@ -173,40 +289,115 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         .ok()
         .unwrap();
     let initial_slot = cell_slot();
-    let bytes = Box::leak(Box::new(CellOrigin::new()));
-    let original_cell = bytes
-        .publish(initial_slot, spending, material, Fast)
+    let private = initial_slot
+        .create_private(spending, material, Fast)
         .ok()
         .unwrap();
+    let original_cell = private.id();
     close_spending.revoke().unwrap();
     spending.release().unwrap();
-    let occupied = allowance.balance().unwrap();
-    let (flat, issuer, delete) = flat_slot::<HOLDINGS>()
-        .publish(
-            PageCount::new(2),
-            PageSize::new(PAGE).unwrap(),
-            flat_retirement(),
+    // Exercise the exact old shared grant, then restore the still-local
+    // private disposition before assigning it to the converting Flat.
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let position = Box::leak(Box::new(ObjectSlot::<CellObject>::new()));
+    let original_return = Box::leak(Box::new(CellReturn::new()));
+    let object = private
+        .publish_in(home.directory(), position, original_return, Fast)
+        .ok()
+        .unwrap();
+    let consumer = Box::leak(Box::new(ByteRequest::new()));
+    let request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let grant = Box::leak(Box::new(HoldingSlot::new()));
+    let (old, _) = object
+        .issue_access(
+            RootSupply::new(funding.supply, grant),
+            byte_range,
+            request,
             Fast,
         )
         .unwrap();
+    // An unaccepted preparation is not a live authorization or a physical
+    // disposition. It must nevertheless be cancelled before conversion.
+    let pending: &'static AccessPreparation = Box::leak(Box::new(AccessPreparation::new()));
+    let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
+    old.release().unwrap();
+    funding.root(&object, old.pend_id()).reclaim(Fast).unwrap();
+    funding.finish();
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = position.returned().unwrap().unwrap();
+    let private = returned.take().unwrap().into_private(Fast).ok().unwrap();
+    returned.retire(Fast).unwrap();
+    assert_eq!(original_return.reservation(), Ok(None));
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+
+    let occupied = allowance.balance().unwrap();
+    let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<HOLDINGS>(2);
+    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let supply = flat_funding.supply;
+    let original_capacity = flat_funding.records.capacity().unwrap();
     let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
     let window = PageRange::new(start, end).unwrap();
-    let (split_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Split);
-    let (merge_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Merge);
-    let (release, _) = flat_grant(&flat, &issuer, window, FlatRight::Release);
-    let (hold, _) = flat_grant(&flat, &issuer, window, FlatRight::Hold);
-    let (select, _) = flat_grant(&flat, &issuer, window, FlatRight::Select);
-    let (left_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
-    let (right_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
-    let (successor, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
-    let held = place_cell(&flat, start, bytes, original_cell, hold).unwrap();
+    let split_permit = grant_flat(&flat, &issuer, supply, window, FlatRight::Split);
+    let merge_permit = grant_flat(&flat, &issuer, supply, window, FlatRight::Merge);
+    let release = grant_flat(&flat, &issuer, supply, window, FlatRight::Release);
+    let hold = grant_flat(&flat, &issuer, supply, window, FlatRight::Hold);
+    let select = grant_flat(&flat, &issuer, supply, window, FlatRight::Select);
+    let left_control = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let right_control = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let successor = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let held = place_private(&flat, start, Some(private), hold);
     let original_info = flat.inspect(start).unwrap().unwrap();
-    let boundary = quiesce(&flat, held, left_control, successor);
+    assert_eq!(pending.observe(), Ok(Some(old_access)));
+    let (maintenance_request, round) = begin_flat_maintenance(
+        &flat,
+        held,
+        MaintenanceMode::ReadOnly,
+        left_control,
+        successor,
+        Box::leak(Box::new(MaintenanceRequest::new())),
+    );
+    let boundary = ConversionSource {
+        held,
+        round,
+        after: None,
+        request: maintenance_request,
+        control: left_control,
+    };
     let outputs = [cell_slot(), cell_slot()];
     let split_receipt = Box::leak(Box::new(FlatConversion::new()));
     let returning = Box::leak(Box::new(CellReturn::new()));
 
-    let outcome = if NODES < 10 || HOLDINGS < 2 {
+    // Test the access barrier only when the conversion's own lock and
+    // output capacities are sufficient. The other cases test those limits.
+    if NODES >= 14 && HOLDINGS >= 2 {
+        assert_eq!(
+            flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
+            Err(flat::Error::Cell(CellError::Access))
+        );
+        assert_eq!(split_receipt.observe(), Ok(None));
+        assert_eq!(flat.inspect(start), Ok(Some(original_info)));
+        assert_eq!(allocation_at(source, id, physical), Some(initial_key));
+        assert_eq!(allowance.balance(), Ok(occupied));
+    }
+    assert_eq!(pending.observe(), Ok(Some(old_access)));
+    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(pending.observe(), Ok(None));
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+
+    let outcome = if NODES < 14 || HOLDINGS < 2 {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
         flat::interleave_split(
@@ -219,8 +410,8 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
     };
-    if NODES < 10 || HOLDINGS < 2 {
-        let expected = if NODES < 10 {
+    if NODES < 14 || HOLDINGS < 2 {
+        let expected = if NODES < 14 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
         } else {
             flat::Error::Capacity
@@ -272,26 +463,25 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         assert_ne!(identities[0].1, identities[1].1);
         assert_eq!(allowance.balance(), Ok(occupied));
 
-        let request = Box::leak(Box::new(AccessPreparation::new()));
-        let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-        assert_eq!(
-            flat.select_access(
+        let input = Box::leak(Box::new(AccessPreparation::new()));
+        assert!(
+            flat.select_shared(
                 split_outputs[0].held,
                 select,
-                bytes,
+                old,
                 byte_range,
-                Rights::READ,
                 request,
-                Fast
-            ),
-            Err(flat::Error::Cell(CellError::Scope))
+                input,
+                Fast,
+            )
+            .is_err()
         );
-        assert_eq!(request.observe(), Ok(None));
+        assert_eq!(input.observe(), Ok(None));
 
         let left = quiesce(&flat, split_outputs[0].held, left_control, successor);
         let right = quiesce(&flat, split_outputs[1].held, right_control, successor);
         let merge_receipt = Box::leak(Box::new(FlatConversion::new()));
-        let outcome = if NODES < 12 {
+        let outcome = if NODES < 17 {
             flat.merge(
                 [left, right],
                 initial_slot,
@@ -309,7 +499,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
                 Fast,
             )
         };
-        if NODES < 12 {
+        if NODES < 17 {
             assert_eq!(
                 outcome,
                 Err(flat::Error::Acquire(TurnAcquireError::Capacity))
@@ -393,30 +583,51 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         source.finish_return(initial_key.1, Fast),
         Err(Error::Stale)
     ));
-    bytes.forget_retired(original_cell, Fast).unwrap();
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+    for authority in [
+        split_permit,
+        merge_permit,
+        release,
+        hold,
+        select,
+        left_control,
+        right_control,
+        successor,
+    ] {
+        authority.release().unwrap();
+        flat_funding
+            .root(&flat_object, authority.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
+    assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+    flat_funding.finish();
+    close_flat(flat_home, flat_position, flat_object);
 }
 
 #[test]
 fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
-    std::thread::spawn(round_trip::<9, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<12, 1>).join().unwrap();
+    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<17, 1>).join().unwrap();
 }
 
 #[test]
 fn flat_conversion_retains_original_results_and_exact_refunds() {
-    std::thread::spawn(round_trip::<10, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<12, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<14, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<17, 2>).join().unwrap();
 }
 
 #[test]
 fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
     std::thread::spawn(|| {
-        local::supply::<15>();
+        local::supply::<18>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
         let before = allowance.balance().unwrap();
         let (allocation, spending, revoke) =
@@ -433,32 +644,28 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let material = unsafe { MappedStorage::prepare(allocation, mapped) }
             .ok()
             .unwrap();
-        let physical_owner = Box::leak(Box::new(CellOrigin::new()));
         let original_slot = cell_slot();
-        let original_cell = physical_owner
-            .publish(original_slot, spending, material, Fast)
+        let private = original_slot
+            .create_private(spending, material, Fast)
             .ok()
             .unwrap();
+        let original_cell = private.id();
         revoke.revoke().unwrap();
         spending.release().unwrap();
         let occupied = allowance.balance().unwrap();
 
-        let (flat, issuer, delete) = flat_slot::<3>()
-            .publish(
-                PageCount::new(4),
-                PageSize::new(PAGE).unwrap(),
-                flat_retirement(),
-                Fast,
-            )
-            .unwrap();
+        let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<3>(4);
+        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let supply = flat_funding.supply;
+        let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, first, third, end] = [0, 1, 3, 4].map(PageOffset::new);
         let full = PageRange::new(start, end).unwrap();
-        let (hold, _) = flat_grant(&flat, &issuer, full, FlatRight::Hold);
-        let (split, _) = flat_grant(&flat, &issuer, full, FlatRight::Split);
-        let (merge, _) = flat_grant(&flat, &issuer, full, FlatRight::Merge);
-        let (control, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
-        let (successor, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
-        let original = place_cell(&flat, start, physical_owner, original_cell, hold).unwrap();
+        let hold = grant_flat(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant_flat(&flat, &issuer, supply, full, FlatRight::Split);
+        let merge = grant_flat(&flat, &issuer, supply, full, FlatRight::Merge);
+        let control = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let original = place_private(&flat, start, Some(private), hold);
         let source = quiesce(&flat, original, control, successor);
         let oversized = Box::leak(Box::new(FlatConversion::<33>::new()));
         let unused = cell_slot();
@@ -521,8 +728,14 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         assert_ne!(new_allocation.0, allocation_id);
 
         flat.begin_delete(delete, Fast).unwrap();
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
-        assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::LocalReturn(output.cell))
+        );
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
         let mut retired = None;
         unsafe { delete.receiver().retire(output.cell, &mut retired, Fast) }.unwrap();
         let refund = begin_return(retired.unwrap());
@@ -535,7 +748,153 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         assert_eq!(allowance.balance(), Ok(before));
         assert_eq!(merge_receipt.observe(), Ok(Some(result)));
         merge_receipt.acknowledge(result).unwrap();
-        physical_owner.forget_retired(original_cell, Fast).unwrap();
+        for authority in [hold, split, merge, control, successor] {
+            authority.release().unwrap();
+            flat_funding
+                .root(&flat_object, authority.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
+        assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+        flat_funding.finish();
+        close_flat(flat_home, flat_position, flat_object);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn conversion_cannot_cancel_an_original_shared_return() {
+    std::thread::spawn(|| {
+        local::supply::<19>();
+        let (allocator, allowance) = source(&mut None, 8 * PAGE);
+        let before = allowance.balance().unwrap();
+        let (allocation, spending, revoke) =
+            allocate(allocator, &allowance, ByteLength::new(2 * PAGE));
+        let id = allocation.id();
+        let physical = allocation.physical();
+        let original_key = allocation_at(allocator, id, physical).unwrap();
+        let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+        let mapping = unsafe { MappedRange::new(physical, &mut mapped.0) }.unwrap();
+        let material = unsafe { MappedStorage::prepare(allocation, mapping) }
+            .ok()
+            .unwrap();
+        let private = cell_slot()
+            .create_private(spending, material, Fast)
+            .ok()
+            .unwrap();
+        let cell = private.id();
+        revoke.revoke().unwrap();
+        spending.release().unwrap();
+        let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let position = Box::leak(Box::new(ObjectSlot::<CellObject>::new()));
+        let returning = Box::leak(Box::new(CellReturn::new()));
+        let object = private
+            .publish_in(home.directory(), position, returning, Fast)
+            .ok()
+            .unwrap();
+        let occupied = allowance.balance().unwrap();
+        let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<2>(2);
+        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let supply = flat_funding.supply;
+        let original_capacity = flat_funding.records.capacity().unwrap();
+        let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
+        let full = PageRange::new(start, end).unwrap();
+        let hold = grant_flat(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant_flat(&flat, &issuer, supply, full, FlatRight::Split);
+        let control = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let release = grant_flat(&flat, &issuer, supply, full, FlatRight::Release);
+        let ticket = holding_request()
+            .prepare(
+                HoldingOperation::HoldShared {
+                    target: flat.id(),
+                    at: start,
+                    hold: hold.reference(),
+                    publication: object.publication_id(),
+                    cell,
+                },
+                Fast,
+            )
+            .unwrap();
+        let held = flat
+            .hold_shared(start, &object, cell, hold, ticket, Fast)
+            .unwrap();
+        ticket
+            .acknowledge(ticket.receipt().unwrap().unwrap())
+            .unwrap();
+        let original = flat.inspect(start).unwrap().unwrap();
+        let boundary = quiesce(&flat, held, control, successor);
+        let receipt = Box::leak(Box::new(FlatConversion::new()));
+        let outputs = [cell_slot(), cell_slot()];
+        let reject = || {
+            assert_eq!(
+                flat.split(boundary, cut, outputs, split, receipt, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(receipt.observe(), Ok(None));
+            assert_eq!(flat.inspect(start), Ok(Some(original)));
+            assert_eq!(returning.reservation(), Ok(Some(cell)));
+            assert_eq!(allocation_at(allocator, id, physical), Some(original_key));
+            assert_eq!(allowance.balance(), Ok(occupied));
+        };
+        reject();
+        object.revoke(Fast).unwrap();
+        assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+        let returned = position.returned().unwrap().unwrap();
+        let custody = returned.take().unwrap();
+        returned.retire(Fast).unwrap();
+        home.begin_close().unwrap();
+        assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        reject();
+
+        let wrong = Box::leak(Box::new(CellReturn::new()));
+        assert!(
+            flat.release_maintained(
+                held,
+                boundary.round,
+                boundary.after,
+                boundary.request,
+                control,
+                release,
+                wrong,
+                Fast,
+            )
+            .is_err()
+        );
+        assert_eq!(wrong.observe(), Ok(None));
+        assert_eq!(flat.inspect(start), Ok(Some(original)));
+        flat.release_maintained(
+            held,
+            boundary.round,
+            boundary.after,
+            boundary.request,
+            control,
+            release,
+            custody.placed_return().unwrap(),
+            Fast,
+        )
+        .unwrap();
+        refund(returning, original, original_key);
+        assert_eq!(allowance.balance(), Ok(before));
+        flat.begin_delete(delete, Fast).unwrap();
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(flat::RetirementProgress::Retired)
+        );
+        delete
+            .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+            .unwrap();
+        for authority in [hold, split, control, successor, release] {
+            authority.release().unwrap();
+            flat_funding
+                .root(&flat_object, authority.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
+        assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+        flat_funding.finish();
+        close_flat(flat_home, flat_position, flat_object);
     })
     .join()
     .unwrap();

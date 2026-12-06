@@ -12,11 +12,15 @@ use group::{Chain, Group, Links};
 use group::GroupRecord;
 pub use group::{Geometry, Retirement, Supply};
 pub use growth::Growth;
-use slot::{Claim, Completion, SlotPosition, State};
+use slot::{Claim, Completion, Publication, SlotPosition, State};
 pub use slot::{
     DestructionReceipt, Occupied, Prepared, ReleaseCursor, ReleaseProgress, Reservation,
 };
-pub use slot::{Detached, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner};
+pub use slot::{
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
+    StableLocator, StableOwner,
+};
+pub(crate) use slot::{ManagedCursor, ManagedDiscovery, StablePhase};
 
 /// Largest value supported by this increment's by-value initializer.
 pub const VALUE_BYTES: usize = 512;
@@ -123,6 +127,7 @@ pub(super) struct Directory<'storage, T> {
     pub(super) capacity: usize,
     pub(super) free: usize,
     next_completion: Completion,
+    next_publication: Publication,
     empty: Option<GroupId>,
     partial: Option<GroupId>,
 }
@@ -144,11 +149,13 @@ impl<'storage, T> Pool<'storage, T> {
     }
 
     /// Bound open, retiring, and preparing material by one shared byte ceiling.
+    /// Every admitted directory position must fit a stable lookup coordinate.
     pub fn bounded(
         groups: &'storage mut [GroupSlot<'storage, T>],
         limit: usize,
     ) -> Result<Self, Error> {
         if groups.is_empty()
+            || u32::try_from(groups.len() - 1).is_err()
             || groups.iter().any(|entry| {
                 entry.record.is_some() || entry.growth.is_some() || entry.next.is_some()
             })
@@ -172,6 +179,7 @@ impl<'storage, T> Pool<'storage, T> {
                 capacity: 0,
                 free: 0,
                 next_completion: Completion::FIRST,
+                next_publication: Publication::FIRST,
                 empty: None,
                 partial: None,
             }),
@@ -312,6 +320,13 @@ impl<'storage, T> Pool<'storage, T> {
 }
 
 impl<'storage, T> Directory<'storage, T> {
+    pub(super) fn check_slots(&self, count: usize) -> Result<(), Error> {
+        if self.free < count {
+            return Err(Error::Full);
+        }
+        Ok(())
+    }
+
     fn release(&mut self, position: SlotPosition, expected: State) -> Result<(), Error> {
         let SlotPosition { group: id, index } = position;
         let GroupRecord::Open(group) = self.entry(id)? else {

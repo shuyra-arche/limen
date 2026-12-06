@@ -1,33 +1,35 @@
 //! The original fault route and both discoverable sides of its registration.
 use super::super::*;
-use super::{Owner, Push, Queue};
-use crate::basis::pend::{HoldingAccess, Registration, UseTarget};
+use super::{Close, Push, Queue, QueuePhase};
+use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
 use crate::metal::sync::treaty::TurnAccess;
 
-#[derive(Clone, Copy)]
+/// The exact delivery position owns the PUSH registration; the Nest
+/// keeps only the matching route locator.
 pub(super) struct RouteUse {
     pub(super) nest: &'static Nest,
     pub(super) span: SpanId,
-    pub(super) grant: Registration,
+    grant: RegisteredUse,
 }
 
-impl Owner {
+impl Close {
     pub fn close_route_at(
         &self,
         at: usize,
         mode: TurnMode,
     ) -> Result<(), crate::basis::nest::Error> {
         let route = self.queue.0.acquire(|s| {
-            if s.open {
+            if s.phase != QueuePhase::Shut {
                 return Err(crate::basis::nest::Error::Busy);
             }
-            s.routes
+            Ok(s.routes
                 .get(at)
-                .copied()
-                .ok_or(crate::basis::nest::Error::Capacity)
+                .ok_or(crate::basis::nest::Error::Capacity)?
+                .as_ref()
+                .map(|r| (r.nest, r.span, r.grant.locator())))
         })??;
-        if let Some(r) = route {
-            r.nest.settle_delivery_route(r.span, r.grant, mode)?;
+        if let Some((nest, span, grant)) = route {
+            nest.settle_delivery_route(span, grant, mode)?;
         }
         Ok(())
     }
@@ -52,26 +54,33 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; pend::HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         push.plan(&mut plan).map_err(Error::Pend)?;
         let queue = plan.acquire(mode, |held| {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
-        let mut work = TurnWorkspace::<{ 8 + 2 * HOLDING_TURNS + pend::MAX_DEPTH }>::new();
-        let mut plan = work.plan();
+        let mut work = TurnWorkspace::<
+            { 5 + BoundSource::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; 1 + BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");
         if let Some(prior) = source.route {
             plan.insert(&prior.queue.0).expect("original queue");
-            prior.grant.plan_branch(&mut plan);
+            prior
+                .grant
+                .plan_retirement(&mut plan)
+                .map_err(Error::Pend)?;
         }
         source.source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
             .state
             .acquire(|s| s.address.spans.authorization(span))??
             .ok_or(Error::State)?;
-        if reservation.branch_id() != reserve.branch_id() {
+        if reservation.pend_id() != reserve.pend_id() {
             return Err(Error::Scope);
         }
         reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -98,7 +107,7 @@ impl Nest {
                 return Err(Error::Busy);
             }
             let queue_state = held.access(&queue.0).expect("original queue");
-            if !queue_state.open {
+            if queue_state.phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
             let index = match source.route {
@@ -112,18 +121,20 @@ impl Nest {
             if let Some(prior) = source.route {
                 let record = held.access(&prior.queue.0).expect("original queue").routes
                     [prior.index]
+                    .as_ref()
                     .ok_or(Error::Gone)?;
-                if record.grant != prior.grant || record.span != span {
+                if record.grant.locator() != prior.grant || record.span != span {
                     return Err(Error::Gone);
                 }
-                if prior.grant.branch_id() == push.branch_id() && core::ptr::eq(prior.queue, queue)
-                {
+                if prior.grant.pend_id() == push.pend_id() && core::ptr::eq(prior.queue, queue) {
                     return Ok(());
                 }
             }
-            let grant = push
-                .register_use(held, NestId::use_target::<FaultRoute>(span.0))
+            let prepared = push
+                .prepare_use(held, NestId::use_target::<FaultRoute>(span.0))
                 .map_err(Error::Pend)?;
+            let grant = prepared.publish(held);
+            let locator = grant.locator();
             if let Some(prior) = source.route {
                 prior
                     .grant
@@ -141,7 +152,7 @@ impl Nest {
                 .recovery_mut(span)?
                 .route = Some(FaultRoute {
                 queue,
-                grant,
+                grant: locator,
                 index,
                 closing: false,
             });
@@ -178,11 +189,15 @@ impl Nest {
         route: FaultRoute,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
+        let mut work = TurnWorkspace::<4>::new();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&route.queue.0).expect("original queue");
-        route.grant.plan_branch(&mut plan);
+        route
+            .grant
+            .plan_retirement(&mut plan)
+            .map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if held
                 .access(&self.state)
@@ -195,7 +210,8 @@ impl Nest {
             }
             let queue_state = held.access(&route.queue.0).expect("original queue");
             if queue_state.routes[route.index]
-                .is_none_or(|r| r.span != span || r.grant != route.grant)
+                .as_ref()
+                .is_none_or(|r| r.span != span || r.grant.locator() != route.grant)
             {
                 return Err(Error::Gone);
             }
@@ -225,7 +241,7 @@ impl Nest {
     }
 }
 impl super::super::super::State {
-    fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery, Error> {
+    fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery<RegisteredUse>, Error> {
         self.recovery
             .sources
             .iter_mut()

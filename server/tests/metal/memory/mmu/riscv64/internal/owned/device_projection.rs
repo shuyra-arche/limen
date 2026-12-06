@@ -8,9 +8,15 @@ use limen_server::metal::{
 };
 #[path = "device_group.rs"]
 mod group;
+#[path = "shared_device.rs"]
+mod shared_device;
 use limen_server::{
     basis::{
-        cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellOrigin, Rights},
+        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
+        cell::{
+            self, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
+            CellReturn, Rights, derive_access,
+        },
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
     metal::memory::mmu::{
@@ -18,7 +24,12 @@ use limen_server::{
         table::{TableBranch, TableStore},
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageSize};
+
+#[path = "../../../../../../basis/ordinary_ram/closing.rs"]
+mod closing;
+#[path = "../../../../../../basis/ordinary_ram/shared.rs"]
+mod ordinary_ram;
 
 const ADDRESS: u64 = PEND_BASE + 3 * PAGE;
 type Table = TableStore<CellPage, Sv39>;
@@ -27,6 +38,45 @@ static mut NODES: [MaybeUninit<Table>; 9] = [const { MaybeUninit::uninit() }; 9]
 static mut LINKS: [[Link; 1]; 9] = [const { [Link::EMPTY] }; 9];
 static BUILD: [AllocationConstruction; 9] = [const { AllocationConstruction::new() }; 9];
 static CELLS: [CellSlot; 9] = [const { CellSlot::for_table() }; 9];
+static CELL_HOME: CageStorage = CageStorage::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static CELL_RETURN: CellReturn = CellReturn::new();
+static CPU_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static DEVICE_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static ALTERNATE_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static THIRD_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static QUALIFIED_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static FROZEN_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static CHILD_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+
+#[inline(never)]
+fn return_object(home: CageOwner, object: Published<CellObject>, cell: CellId) -> CellObject {
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    custody
+}
+
+#[inline(never)]
+fn refund_cell(cell: CellId, allocation: AllocationId, range: PhysicalRange) {
+    assert_eq!(CELL_RETURN.observe(), Ok(Some(cell)));
+    let mut material = None;
+    unsafe { CELL_RETURN.retire(cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    let refunded = receipt.finish(Fast).unwrap();
+    assert_eq!(refunded.allocation, allocation);
+    assert_eq!(refunded.physical, range);
+    receipt.acknowledge().unwrap();
+}
 
 pub(super) fn empty_path(
     tree: &Tree<'_>,
@@ -62,17 +112,19 @@ fn third_view(
     tree: &Tree<'_>,
     format: Sv39,
     mapping: nest::ProjectionId,
-    construction: &'static CellOrigin,
+    object: &Published<CellObject>,
     bytes: ByteRange,
-    cell: cell::CellId,
     source: &'static external::RequesterSlot,
+    supply: &'static PendPool<CellPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) -> (
     external::Custody,
     pend::HoldingAccess<nest::ContextPermit>,
     nest::ProjectionId,
     *const u64,
+    pend::HoldingAccess<CellPermit>,
 ) {
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static ACCESS: AccessPreparation = AccessPreparation::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
@@ -81,7 +133,7 @@ fn third_view(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -97,15 +149,16 @@ fn third_view(
     .ok()
     .unwrap();
     let context = native.context();
-    let access = construction
-        .prepare(
-            cell,
+    let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
+    let (physical, _) = object
+        .issue_access(
+            RootSupply::new(supply, &THIRD_PHYSICAL),
             bytes,
-            AccessRequest::for_requester(context, source.id(), Rights::READ),
-            &ACCESS,
+            request,
             Fast,
         )
         .unwrap();
+    let access = ACCESS.prepare(physical, bytes, request, Fast).unwrap();
     let id = native
         .project(
             mapping.mapping(),
@@ -121,7 +174,7 @@ fn third_view(
         native.advance_projection(id, Fast),
         Ok(ProjectionProgress::Active)
     );
-    (native, admin, id, pte)
+    (native, admin, id, pte, physical)
 }
 
 pub(super) fn check(
@@ -131,11 +184,13 @@ pub(super) fn check(
     format: Sv39,
     source: &'static external::RequesterSlot,
     prior: nest::RequesterSlotId,
+    supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     check_group_expansion: impl FnOnce(),
 ) {
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static SOURCE: CellOrigin = CellOrigin::new();
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -152,7 +207,7 @@ pub(super) fn check(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -173,6 +228,7 @@ pub(super) fn check(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &PROJECT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
@@ -183,21 +239,62 @@ pub(super) fn check(
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    let (cell, allocation) = unsafe {
-        mapping::publish_data(
+    shared_device::check(
+        owner,
+        &mut native,
+        tree,
+        slot,
+        range,
+        source,
+        admin,
+        pte,
+        supply,
+    );
+    let home = CELL_HOME.create().unwrap();
+    let (object, cell, allocation) = unsafe {
+        ordinary_ram::publish_shared(
             tree.allowance,
             range,
             mapped,
             slot,
             &SPEND,
             &ALLOCATION,
-            &SOURCE,
+            &home,
+            &CELL_OBJECT,
+            &CELL_RETURN,
+            None,
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
     let other = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let va = InternalAddress::new(ADDRESS);
-    let prepare = |bytes, request| SOURCE.prepare(cell, bytes, request, &DEVICE, Fast).unwrap();
+    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+    let cpu_request = AccessRequest::for_admitted(
+        owner.context(),
+        owner.qualification().id(),
+        Rights::READ_WRITE,
+    );
+    let (cpu_physical, _) = object
+        .issue_access(
+            RootSupply::new(supply, &CPU_PHYSICAL),
+            full,
+            cpu_request,
+            Fast,
+        )
+        .unwrap();
+    let (device_physical, _) = object
+        .issue_access(
+            RootSupply::new(supply, &DEVICE_PHYSICAL),
+            full,
+            AccessRequest::for_requester(context, source.id(), Rights::READ_WRITE),
+            Fast,
+        )
+        .unwrap();
+    let prepare = |bytes, request| {
+        DEVICE
+            .prepare(device_physical, bytes, request, Fast)
+            .unwrap()
+    };
     let device_access = |id| AccessRequest::for_requester(context, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
@@ -209,19 +306,8 @@ pub(super) fn check(
         // This native provider accepts one base page per leaf effect. Rejecting
         // a wider logical Mapping must return its prepaid effect position while
         // preserving the caller's original Cell preparation for cancellation.
-        let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-        let primary = SOURCE
-            .prepare(
-                cell,
-                full,
-                AccessRequest::for_admitted(
-                    owner.context(),
-                    owner.qualification().id(),
-                    Rights::READ_WRITE,
-                ),
-                &PRIMARY,
-                Fast,
-            )
+        let primary = PRIMARY
+            .prepare(cpu_physical, full, cpu_request, Fast)
             .unwrap();
         let wide = unsafe {
             owner.map(
@@ -265,18 +351,8 @@ pub(super) fn check(
         }
         assert!(removed, "uninstalled original wide Mapping must settle");
     }
-    let primary = SOURCE
-        .prepare(
-            cell,
-            bytes,
-            AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &PRIMARY,
-            Fast,
-        )
+    let primary = PRIMARY
+        .prepare(cpu_physical, bytes, cpu_request, Fast)
         .unwrap();
     let mapping = unsafe { owner.map(Placement::Standalone, va, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapping;
@@ -294,7 +370,15 @@ pub(super) fn check(
         (bytes, device_access(prior), wrong_audience),
         (other, device_access(source.id()), nest::Error::Scope),
     ] {
-        let access = prepare(range, request);
+        let (alternate, _) = object
+            .issue_access(
+                RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+                range,
+                request,
+                Fast,
+            )
+            .unwrap();
+        let access = DEVICE.prepare(alternate, range, request, Fast).unwrap();
         assert_eq!(
             native.project(
                 mapping.mapping(),
@@ -309,6 +393,10 @@ pub(super) fn check(
         );
         assert_eq!(DEVICE.observe(), Ok(Some(access)));
         DEVICE.cancel(access, Fast).unwrap();
+        alternate.release().unwrap();
+        cell_access::root(supply, &object, alternate.pend_id())
+            .reclaim(Fast)
+            .unwrap();
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
     let project = |native: &mut external::Custody, permit, rights| {
@@ -335,7 +423,18 @@ pub(super) fn check(
         .observe_projection_retirement(first, original.revision, &FIRST_REMOVAL, Fast)
         .unwrap();
     // Reusing the issuer's receiver cannot change an already accepted grant.
-    let unrelated = prepare(bytes, device_access(prior));
+    let prior_request = device_access(prior);
+    let (alternate, _) = object
+        .issue_access(
+            RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+            bytes,
+            prior_request,
+            Fast,
+        )
+        .unwrap();
+    let unrelated = DEVICE
+        .prepare(alternate, bytes, prior_request, Fast)
+        .unwrap();
     assert_eq!(native.projection_requester(first), Ok(source.id()));
     assert_eq!(
         native.advance_projection(first, Fast),
@@ -359,8 +458,17 @@ pub(super) fn check(
             .next_mapping_projection(mapping.mapping(), Some(first)),
         Ok(None)
     );
-    let (mut other_custody, other_admin, third, other_pte) =
-        third_view(owner, tree, format, mapping, &SOURCE, bytes, cell, source);
+    let (mut other_custody, other_admin, third, other_pte, third_physical) = third_view(
+        owner,
+        tree,
+        format,
+        mapping,
+        &object,
+        bytes,
+        source,
+        supply,
+        context_supply,
+    );
     let other = other_custody.context();
     assert_eq!(
         owner.nest().mapping_projection_counts(mapping.mapping()),
@@ -413,6 +521,10 @@ pub(super) fn check(
     let read = arm(&mut native, first, admin, source);
     assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
     DEVICE.cancel(unrelated, Fast).unwrap();
+    alternate.release().unwrap();
+    cell_access::root(supply, &object, alternate.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let size = ByteLength::new(4);
     use Direction::{ReadMemory, WriteMemory};
     assert_eq!(
@@ -561,6 +673,10 @@ pub(super) fn check(
     }
     assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
+    third_physical.release().unwrap();
+    cell_access::root(supply, &object, third_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     // The independently stopped peer writes back its own EDU data. The primary
     // will do the same under a fresh reservation after this projection retires.
     let witness = project(&mut native, admin, Rights::READ_WRITE);
@@ -568,23 +684,25 @@ pub(super) fn check(
         native.advance_projection(witness, Fast),
         Ok(ProjectionProgress::Active)
     );
-    static SUCCESSOR: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static SUCCESSOR: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (successor, _) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &SUCCESSOR,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
         )
         .unwrap();
-    static CLOSING: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CLOSING: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (closing, stop) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &CLOSING,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
@@ -679,7 +797,15 @@ pub(super) fn check(
         ),
         Err(cell::Error::Scope)
     );
-    let foreign_access = prepare(bytes, foreign);
+    let (alternate, _) = object
+        .issue_access(
+            RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+            bytes,
+            foreign,
+            Fast,
+        )
+        .unwrap();
+    let foreign_access = DEVICE.prepare(alternate, bytes, foreign, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
             mapping.mapping(),
@@ -696,16 +822,45 @@ pub(super) fn check(
     assert_eq!(DEVICE.observe(), Ok(Some(foreign_access)));
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     DEVICE.cancel(foreign_access, Fast).unwrap();
+    alternate.release().unwrap();
+    cell_access::root(supply, &object, alternate.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert!(selected.narrow(closed).is_err());
     assert!(closed.narrow(qualified).is_err());
-    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let original_grant = SOURCE.grant(cell, full, qualified, Fast).unwrap();
-    let frozen = original_grant.narrow(bytes, closed).unwrap();
-    assert!(frozen.narrow(full, selected).is_err());
-    assert!(frozen.narrow(bytes, qualified).is_err());
-    assert!(frozen.narrow(bytes, Rights::READ.into()).is_err());
-    let child = frozen.narrow(bytes, selected).unwrap();
-    let access = child.prepare(&DEVICE, Fast).unwrap();
+    device_physical.release().unwrap();
+    cell_access::root(supply, &object, device_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    let (original_grant, _) = object
+        .issue_access(
+            RootSupply::new(supply, &QUALIFIED_PHYSICAL),
+            full,
+            qualified,
+            Fast,
+        )
+        .unwrap();
+    let (frozen, _) = derive_access(
+        original_grant,
+        supply,
+        &FROZEN_PHYSICAL,
+        bytes,
+        closed,
+        Fast,
+    )
+    .unwrap();
+    for (range, request) in [
+        (full, selected),
+        (bytes, qualified),
+        (bytes, Rights::READ.into()),
+    ] {
+        assert!(matches!(
+            derive_access(frozen, supply, &CHILD_PHYSICAL, range, request, Fast),
+            Err(cell::Error::Scope)
+        ));
+    }
+    let (child, _) = derive_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
+    let access = DEVICE.prepare(child, bytes, selected, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
             mapping.mapping(),
@@ -798,6 +953,10 @@ pub(super) fn check(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
     );
+    cpu_physical.release().unwrap();
+    cell_access::root(supply, &object, cpu_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     nest.shut_context_authorized(admin, Fast).unwrap();
@@ -835,22 +994,39 @@ pub(super) fn check(
         }
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
+    context_authority::settle(nest, owner.id(), context_supply);
     RECEIPT
         .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();
     assert_eq!(owner.nest().mapping_at(owner.id(), va.into()), Ok(None));
-    SOURCE.shut(cell, Fast).unwrap();
-    assert_eq!(child.prepare(&DEVICE, Fast), Err(cell::Error::Shut));
-    SOURCE.release_grant(cell).unwrap();
-    let mut material = None;
-    unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
-    let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }
-        .ok()
+    closing::close_shared(
+        &object,
+        cell,
+        &CELL_RETURN,
+        PageCount::new(2),
+        PageSize::new(PAGE).unwrap(),
+        flat_supply,
+    );
+    assert_eq!(
+        DEVICE.prepare(child, bytes, selected, Fast),
+        Err(cell::Error::Shut)
+    );
+    for holding in [child, frozen] {
+        holding.release().unwrap();
+        cell_access::child(supply, holding.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
+    original_grant.release().unwrap();
+    cell_access::root(supply, &object, original_grant.pend_id())
+        .reclaim(Fast)
         .unwrap();
-    let receipt = receipt.unwrap();
-    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
-    receipt.acknowledge().unwrap();
+    let custody = return_object(home, object, cell);
+    assert!(core::ptr::eq(
+        custody.placed_return().unwrap(),
+        &CELL_RETURN
+    ));
+    refund_cell(cell, allocation, range);
     assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
     // A logical reservation may coexist with the old native exclusion.
     // Table supply / new effects must still honor that exact exclusion.
@@ -861,7 +1037,7 @@ pub(super) fn check(
     );
     // Reallocate the returned bytes under a fresh Cell identity. The old
     // exclusion must still block the actual Map, not just the table query.
-    static REOPEN_SOURCE: CellOrigin = CellOrigin::new();
+    static REOPEN_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static REOPEN_SPEND: InitialSpend = InitialSpend::for_cells();
     static REOPEN_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static REOPEN_ACCESS: AccessPreparation = AccessPreparation::new();
@@ -871,30 +1047,34 @@ pub(super) fn check(
         (&mut *(&raw mut REOPEN_SLOT))
             .write(CellSlot::for_ordinary(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
     };
-    let (next_cell, next_allocation) = unsafe {
-        mapping::publish_data(
+    let home = CELL_HOME.create().unwrap();
+    let (object, next_cell, next_allocation) = unsafe {
+        ordinary_ram::publish_shared(
             tree.allowance,
-            extent(start, start + 2 * PAGE),
+            range,
             mapped,
             reopened,
             &REOPEN_SPEND,
             &REOPEN_ALLOCATION,
-            &REOPEN_SOURCE,
+            &home,
+            &CELL_OBJECT,
+            &CELL_RETURN,
+            None,
         )
     };
     assert_ne!(cell, next_cell);
-    let access = REOPEN_SOURCE
-        .prepare(
-            next_cell,
+    assert_ne!(allocation, next_allocation);
+    assert!(DEVICE.prepare(child, bytes, selected, Fast).is_err());
+    let (physical, _) = object
+        .issue_access(
+            RootSupply::new(supply, &REOPEN_PHYSICAL),
             bytes,
-            AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &REOPEN_ACCESS,
+            cpu_request,
             Fast,
         )
+        .unwrap();
+    let access = REOPEN_ACCESS
+        .prepare(physical, bytes, cpu_request, Fast)
         .unwrap();
     assert_eq!(
         unsafe {
@@ -947,17 +1127,15 @@ pub(super) fn check(
         unsafe { owner.advance_projection(next, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    REOPEN_SOURCE.shut(next_cell, Fast).unwrap();
-    REOPEN_SOURCE.release_grant(next_cell).unwrap();
-    let mut material = None;
-    unsafe { REOPEN_SOURCE.retire(next_cell, &mut material, Fast) }.unwrap();
-    let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }
+    physical.release().unwrap();
+    cell_access::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    return_object(home, object, next_cell)
+        .release(Fast)
         .ok()
         .unwrap();
-    let receipt = receipt.unwrap();
-    assert_eq!(receipt.finish(Fast).unwrap().allocation, next_allocation);
-    receipt.acknowledge().unwrap();
+    refund_cell(next_cell, next_allocation, range);
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));

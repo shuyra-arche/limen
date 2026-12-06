@@ -1,4 +1,5 @@
 use guest::execution::Resident;
+use limen_server;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
@@ -13,9 +14,13 @@ mod bound_cage;
 mod buddy;
 #[path = "../../unit/cage_grant.rs"]
 mod cage_grant;
+#[path = "../../cage/material.rs"]
+mod cage_material;
 #[path = "../../unit/control.rs"]
 mod control;
 mod copy;
+#[path = "../../copy/material.rs"]
+mod copy_material;
 #[path = "../../unit/creation.rs"]
 mod creation;
 #[cfg(target_arch = "riscv64")]
@@ -29,6 +34,8 @@ mod memory_waits;
 mod observation;
 #[path = "../../room/participation.rs"]
 mod participation;
+#[path = "../../pend/material.rs"]
+mod pend_material;
 #[path = "../../unit/permits.rs"]
 mod permits;
 #[cfg(target_arch = "riscv64")]
@@ -36,11 +43,21 @@ mod pool;
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
+#[path = "../../copy/queue_material.rs"]
+mod queue_material;
 mod retirement;
 #[path = "../../unit/supervision.rs"]
 mod supervision;
 #[path = "../tick.rs"]
 mod tick;
+#[path = "../../unit/derived.rs"]
+mod unit_derived;
+#[path = "../../unit/founding.rs"]
+mod unit_founding;
+#[path = "../../unit/material.rs"]
+mod unit_material;
+#[path = "../../unit/roots.rs"]
+mod unit_roots;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
@@ -48,6 +65,7 @@ mod window;
 mod withdrawal;
 
 use core::{
+    fmt::Write,
     hint::black_box,
     mem::{MaybeUninit, size_of},
     ops::Range,
@@ -75,11 +93,39 @@ static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 static FIRST_STACK: AtomicUsize = AtomicUsize::new(0);
 static SECOND_STACK: AtomicUsize = AtomicUsize::new(0);
+static ROOT_SPACE: CageStorage = CageStorage::new();
 static PEND_SPACE: CageStorage = CageStorage::new();
 
 fn execution() -> &'static Resident {
     // The trusted platform initializes this once before entering any Unit.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
+}
+
+// A diagnostic sample, not an assertion of remaining stack capacity. The
+// enclosing storage ranges distinguish Unit and Dispatcher after relocation.
+#[inline(never)]
+fn trace_stack(stage: &str) {
+    let mark = black_box(0usize);
+    let sample = core::ptr::from_ref(black_box(&mark)).addr();
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        let _ = writeln!(console, "TRACE {stage} stack-sample={sample:#x}");
+    }
+}
+
+#[inline(never)]
+fn trace_storage() {
+    let units = (&raw const STACKS).addr();
+    let unit_end = units + size_of::<Stacks>();
+    let dispatcher = (&raw const DISPATCHERS).addr();
+    let dispatcher_end =
+        dispatcher + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
+    let anchor = run_lifecycle as *const () as usize;
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        let _ = writeln!(
+            console,
+            "TRACE storage units={units:#x}..{unit_end:#x} dispatcher={dispatcher:#x}..{dispatcher_end:#x} anchor={anchor:#x}"
+        );
+    }
 }
 
 fn stack_address(value: &usize) -> usize {
@@ -291,6 +337,15 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Err(Error::Unsupported)
     );
     let empty = PEND_SPACE.create().unwrap();
+    let seed = boot.take_root_cage_seed().expect("original root Cage seed");
+    assert!(boot.take_root_cage_seed().is_none());
+    let Err((seed, cage::Error::Installed)) = seed.publish(&PEND_SPACE) else {
+        panic!("occupied namespace consumed the founding seed");
+    };
+    let root = seed
+        .publish(&ROOT_SPACE)
+        .map_err(|(_, error)| error)
+        .unwrap();
     let old = empty.reference();
     assert_eq!(old.counts(), Ok((0, 0)));
     empty.begin_close().unwrap();
@@ -391,6 +446,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     interrupt::install(&boot);
 
     let initial = Initial {
+        root,
         scratch,
         major_stack,
         a,
@@ -407,6 +463,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
 }
 
 struct Initial {
+    root: CageOwner,
     scratch: &'static retirement::Scratch,
     major_stack: Range<usize>,
     a: UnitId,
@@ -422,9 +479,21 @@ fn schedule(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
-    let (allowance, region, physical) = initial.scratch.settle();
+    let (allowance, region, physical, cell_supply, flat_supply) = initial.scratch.settle();
+    trace_storage();
     run_lifecycle(execution, initial);
-    memory_waits::check(execution, &allowance, physical);
+    trace_stack("lifecycle returned");
+    memory_waits::check(
+        execution,
+        &allowance,
+        physical,
+        &initial.root,
+        cell_supply.pend,
+        flat_supply.pend,
+    );
+    flat_supply.finish();
+    cell_supply.finish();
+    pend_material::finish();
     allowance.shut(Some(region), Fast).unwrap();
     allowance.reclaim(Fast).ok().unwrap();
     (initial.complete)()
@@ -579,14 +648,25 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
         replaced.processor(),
     ));
+    trace_stack("creation returned");
+    queue_material::finish();
+    copy_material::finish();
+    trace_stack("Copy supply returned");
     permits::check();
+    trace_stack("direct permits returned");
     control::check();
+    trace_stack("control returned");
     supervision::check();
+    trace_stack("supervision returned");
     bound_cage::check();
+    trace_stack("bound Cage returned");
     cage_grant::check();
+    cage_material::finish();
+    trace_stack("Cage grants returned");
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
     observation::check();
+    unit_material::finish();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(

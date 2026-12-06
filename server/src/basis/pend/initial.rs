@@ -1,9 +1,8 @@
-//! The founding kernel allocator's fixed spending and revocation positions.
+//! The founding kernel allocator's private spending and revocation positions.
 
 use limen_treaty::model::{Alignment, ByteLength};
 
 use crate::metal::{
-    identity::treaty::Generation,
     memory::allocator::treaty::{
         self as allocator, AllocationConstruction, AllocationId, AllocationPermit,
         AllocationPermitSlot, Allowance, Candidate, InitialAccess, LayoutLimit, MappedStorage,
@@ -12,14 +11,94 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Error, LeafSlot};
+use super::Error;
 
-/// A permanent, preallocated position for the kernel's initial spending Pend.
-/// Its sole holding position is never reused. The initial branch has no parent,
-/// descendants or persistent uses. Its gate and holding share this Turn.
+#[derive(Clone, Copy)]
+enum Admission {
+    Open,
+    Shut,
+}
+
+enum State {
+    Vacant,
+    Held {
+        permit: AllocationPermit,
+        admission: Admission,
+    },
+    Exhausted {
+        admission: Admission,
+    },
+}
+
+impl State {
+    fn publish(&mut self, permit: AllocationPermit) -> Result<(), Error> {
+        match self {
+            Self::Vacant => {
+                *self = Self::Held {
+                    permit,
+                    admission: Admission::Open,
+                };
+                Ok(())
+            }
+            Self::Held { .. } => Err(Error::Installed),
+            Self::Exhausted { .. } => Err(Error::Exhausted),
+        }
+    }
+
+    fn resolve(&self) -> Result<AllocationPermit, Error> {
+        match self {
+            Self::Vacant => Err(Error::Receiver),
+            Self::Held {
+                permit,
+                admission: Admission::Open,
+            } => Ok(*permit),
+            Self::Held {
+                admission: Admission::Shut,
+                ..
+            } => Err(Error::Revoked),
+            Self::Exhausted { .. } => Err(Error::Exhausted),
+        }
+    }
+
+    fn revoke(&mut self) -> Result<(), Error> {
+        match self {
+            Self::Vacant => Err(Error::Receiver),
+            Self::Held { admission, .. } | Self::Exhausted { admission } => {
+                *admission = Admission::Shut;
+                Ok(())
+            }
+        }
+    }
+
+    fn revoked(&self) -> Result<bool, Error> {
+        match self {
+            Self::Vacant => Err(Error::Receiver),
+            Self::Held { admission, .. } | Self::Exhausted { admission } => {
+                Ok(matches!(admission, Admission::Shut))
+            }
+        }
+    }
+
+    fn release(&mut self) -> Result<(), Error> {
+        match self {
+            Self::Vacant => Err(Error::Receiver),
+            Self::Held { admission, .. } => {
+                *self = Self::Exhausted {
+                    admission: *admission,
+                };
+                Ok(())
+            }
+            Self::Exhausted { .. } => Err(Error::Exhausted),
+        }
+    }
+}
+
+/// A permanent, preallocated private spending position for the kernel.
+/// Its sole holding is never reused. It has no shared authorization root,
+/// descendants or persistent uses. Admission and holding share this Turn.
 pub struct InitialSpend {
     permit_slot: AllocationPermitSlot,
-    record: TurnLock<LeafSlot<AllocationPermit>>,
+    record: TurnLock<State>,
 }
 
 /// Preallocated receiving fields of the actual spending and close owners.
@@ -55,11 +134,11 @@ impl InitialSpend {
     const fn with_permit(permit_slot: AllocationPermitSlot) -> Self {
         Self {
             permit_slot,
-            record: TurnLock::new(LeafSlot::EMPTY),
+            record: TurnLock::new(State::Vacant),
         }
     }
 
-    /// Install the first root and its two distinct roles in one commit.
+    /// Publish the fixed spending position and its two distinct roles in one commit.
     ///
     /// # Safety
     ///
@@ -86,14 +165,7 @@ impl InitialSpend {
         plan.acquire(mode, |held| {
             let permit = allowance.issue_initial_permit(held, &self.permit_slot, limit)?;
             let receiver = held.access(&self.record).expect("initial InitialSpend");
-            if let Some(root) = &receiver.record {
-                return Err(if root.is_held() {
-                    Error::Installed
-                } else {
-                    Error::Exhausted
-                });
-            }
-            receiver.publish(Generation::FIRST, permit);
+            receiver.publish(permit)?;
             *roles.spending = Some(Handle { position: self });
             *roles.closing = Some(Revoker { position: self });
             Ok(())
@@ -107,23 +179,18 @@ impl Default for InitialSpend {
     }
 }
 
-/// Close authority for this exact root, independently retained after Release.
+/// Close authority for the exact spending position, retained after Release.
 pub struct Revoker {
     position: &'static InitialSpend,
 }
 
 impl Revoker {
     pub fn revoke(&self) -> Result<(), Error> {
-        self.position.record.acquire(|root| {
-            root.get_mut(Generation::FIRST)?.shut();
-            Ok(())
-        })?
+        self.position.record.acquire(|state| state.revoke())?
     }
 
     pub fn revoked(&self) -> Result<bool, Error> {
-        self.position
-            .record
-            .acquire(|root| Ok(root.get(Generation::FIRST)?.is_shut()))?
+        self.position.record.acquire(|state| state.revoked())?
     }
 }
 
@@ -136,15 +203,12 @@ pub struct Handle {
 
 impl Handle {
     fn discover(self) -> Result<AllocationPermit, Error> {
-        self.position
-            .record
-            .acquire(|root| root.get(Generation::FIRST)?.resolve())?
+        self.position.record.acquire(|state| state.resolve())?
     }
 
     fn resolve(self, held: &mut TurnAccess<'_>) -> Result<AllocationPermit, Error> {
         held.access(&self.position.record)
             .ok_or(Error::Protection)?
-            .get(Generation::FIRST)?
             .resolve()
     }
 
@@ -190,7 +254,7 @@ impl Handle {
         )?;
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
-            // The original holding, its root branch, source and receiver are
+            // The original spending position, source and receiver are
             // all protected by this plan. Nothing from discovery authorizes.
             Ok(unsafe { permit.source().reserve(held, candidate, permit, receiver) }?)
         })?
@@ -216,7 +280,7 @@ impl Handle {
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
             // The allocator matches the original spending position before
-            // issuing. A different Pend over the same share cannot substitute.
+            // issuing. A different spender over the same share cannot substitute.
             Ok(unsafe { permit.source().issue(held, receiver, permit) }?)
         })?
     }
@@ -224,9 +288,6 @@ impl Handle {
     /// End the one external holding. Existing Allocator obligations remain
     /// in their original construction and source records.
     pub fn release(self) -> Result<(), Error> {
-        self.position.record.acquire(|root| {
-            root.get_mut(Generation::FIRST)?.consume()?;
-            Ok(())
-        })?
+        self.position.record.acquire(|state| state.release())?
     }
 }

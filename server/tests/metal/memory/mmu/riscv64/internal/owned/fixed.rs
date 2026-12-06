@@ -1,14 +1,17 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
+#[path = "../../../../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 use super::*;
 use guest::execution::Resident;
+use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Published};
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::{
     basis::{
         cell::{
-            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
-            Rights,
-            direct::{ByteRequest, Operation, Outcome, Permit},
+            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellObject,
+            CellPermit, CellReturn, Rights,
+            direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
         },
         unit::End,
     },
@@ -20,13 +23,22 @@ use limen_server::{
 };
 use limen_treaty::model::ByteOffset;
 
+#[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
+mod allocation;
+
 const END: u64 = BASE + PAGES as u64 * PAGE;
 const START: u64 = END - PAGE;
 const BYTE: u64 = START + 11;
 const NEIGHBOR: u64 = BYTE - 1;
-static DATA: CellOrigin = CellOrigin::new();
+static CELL_HOME: CageStorage = CageStorage::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static CELL_RETURN: CellReturn = CellReturn::new();
+static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static DIRECT_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static NEIGHBOR_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
+static DIRECT_CONTROL: ObjectSlot<ControlOwner> = ObjectSlot::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
 type BytePermit = pend::HoldingAccess<Permit>;
 static QUALIFICATION: nest::Qualification = nest::Qualification::new();
@@ -34,7 +46,12 @@ static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
 
 pub(super) struct Input {
     nest: &'static Nest,
-    cell: CellId,
+    object: Published<CellObject>,
+    supply: &'static PendPool<CellPermit>,
+    management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
+    controls: &'static PendPool<Permit>,
+    control: PublishedControl,
     firmware: core::ops::Range<usize>,
 }
 
@@ -55,16 +72,21 @@ fn retain_byte(current: &mut Current) -> u64 {
     panic!("Unit with a closed Fixed qualification resumed")
 }
 
+static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
-static MANAGE: DirectSlot<nest::NestManagement> = DirectSlot::new();
-static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static GRANT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
 static WITHDRAW: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 struct Fixed<'control, 'scope> {
+    object: limen_server::basis::cage::Published<nest::NestOwner>,
     custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static Nest,
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     context: nest::ContextId,
     permit: pend::HoldingAccess<nest::ContextPermit>,
 }
@@ -74,11 +96,24 @@ fn open<'control, 'scope>(
     control: &'control limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
 ) -> Fixed<'control, 'scope> {
     let nest = input.nest;
+    let context_supply = input.context_supply;
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (owner, management, _) = nest
-        .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
+    let home = HOME.create().unwrap();
+    let nest::NestPublication {
+        id: owner,
+        management,
+        object,
+        ..
+    } = nest
+        .publish_empty(
+            home.directory(),
+            window.into(),
+            RootSupply::new(input.management_supply, &MANAGE),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     let (custody, permit, _) = unsafe {
         fixed_path::attach(
@@ -86,7 +121,7 @@ fn open<'control, 'scope>(
             management,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&GRANT, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
             },
             control,
             &PROCESSOR_SOURCE,
@@ -103,45 +138,55 @@ fn open<'control, 'scope>(
     let context = custody.context();
     assert_eq!(custody.observe_context(context).unwrap().root, None);
     Fixed {
+        object,
         custody,
         nest,
         owner,
         management,
+        management_supply: input.management_supply,
+        context_supply,
         context,
         permit,
     }
 }
-fn prepare_byte(cell: CellId, rights: Rights) -> AccessId {
+fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> AccessId {
     let region = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
-    DATA.prepare(
-        cell,
-        region,
-        AccessRequest::for_direct_bytes(&DIRECT, rights),
-        &BYTE_INPUT,
-        Fast,
-    )
-    .unwrap()
+    BYTE_INPUT
+        .prepare(
+            physical,
+            region,
+            AccessRequest::for_direct_bytes(&DIRECT, rights),
+            Fast,
+        )
+        .unwrap()
 }
 
 #[inline(never)]
-fn seed_byte(fixed: &Fixed<'_, '_>, cell: CellId) -> BytePermit {
-    static CONTROL: DirectSlot<Permit> = DirectSlot::new();
-    let (permit, _) = unsafe { DIRECT.issue(&CONTROL, Fast) }.unwrap();
-    let write = prepare_byte(cell, Rights::READ_WRITE);
+fn seed_byte(
+    fixed: &Fixed<'_, '_>,
+    direct: pend::HoldingAccess<CellPermit>,
+    physical: pend::HoldingAccess<CellPermit>,
+    control: &PublishedControl,
+    controls: &'static PendPool<Permit>,
+) -> BytePermit {
+    static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
+    let (permit, _) = control
+        .issue(RootSupply::new(controls, &CONTROL), Fast)
+        .unwrap();
+    let write = prepare_byte(direct, Rights::READ_WRITE);
     DIRECT
-        .submit(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
+        .submit_prepared(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
         .unwrap();
     let region = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
     assert_eq!(
-        DATA.prepare(
-            cell,
+        INPUT.prepare(
+            physical,
             region,
             AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE),
-            &INPUT,
             Fast
         ),
         Err(cell::Error::Occupied)
@@ -155,7 +200,7 @@ fn seed_byte(fixed: &Fixed<'_, '_>, cell: CellId) -> BytePermit {
 #[inline(never)]
 fn map(
     fixed: &Fixed<'_, '_>,
-    cell: CellId,
+    physical: pend::HoldingAccess<CellPermit>,
 ) -> (
     nest::ProjectionId,
     limen_server::basis::cell::AccessId,
@@ -167,23 +212,22 @@ fn map(
         permit,
         ..
     } = *fixed;
-    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (project, revoke) = nest
         .derive_context(
             fixed.owner,
             permit,
+            fixed.context_supply,
             &PROJECT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
         )
         .unwrap();
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-    let access = DATA
+    let access = INPUT
         .prepare(
-            cell,
+            physical,
             region,
             AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
-            &INPUT,
             Fast,
         )
         .unwrap();
@@ -286,6 +330,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
 #[inline(never)]
 fn withdraw(
     revoke: pend::BranchRevoker,
+    physical: pend::BranchRevoker,
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
     mapping: nest::ProjectionId,
@@ -322,11 +367,17 @@ fn withdraw(
         fixed.custody.settle_exclusion(exclusion),
         Err(nest::Error::Busy)
     );
-    let sweep = revoke.revoke().unwrap();
+    let physical_sweep = physical.revoke().unwrap();
     assert!(matches!(
         enter(),
         Err(handoff::Error::Nest(nest::Error::Shut))
     ));
+    assert_ne!(
+        nest.advance_revoke(fixed.owner, &physical_sweep, Fast),
+        Ok(nest::RevocationProgress::Settled)
+    );
+    // The independent Context branch still owns its original registration.
+    let sweep = revoke.revoke().unwrap();
     assert_eq!(
         nest.unproject_observed(view, 2, permit, &WITHDRAW, Fast),
         Err(nest::Error::State)
@@ -343,7 +394,7 @@ fn withdraw(
     );
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
@@ -360,13 +411,18 @@ fn withdraw(
         (0..32).any(|_| nest.advance_revoke(fixed.owner, &sweep, Fast).unwrap()
             == nest::RevocationProgress::Settled)
     );
+    assert!((0..32).any(|_| {
+        nest.advance_revoke(fixed.owner, &physical_sweep, Fast)
+            .unwrap()
+            == nest::RevocationProgress::Settled
+    }));
     exclusion
 }
 #[inline(never)]
 fn retire(
     fixed: &mut Fixed<'_, '_>,
     execution: &'static Resident,
-    cell: CellId,
+    physical: pend::HoldingAccess<CellPermit>,
     mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
     exclusion: nest::Exclusion,
@@ -382,12 +438,11 @@ fn retire(
     let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     assert_eq!(nest.exclusion_at(owner, 0), Ok(Some(exclusion)));
-    let retry = DATA
+    let retry = INPUT
         .prepare(
-            cell,
+            physical,
             region,
             AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
-            &INPUT,
             Fast,
         )
         .unwrap();
@@ -484,7 +539,8 @@ fn retire(
     nest.shut_context_authorized(permit, Fast).unwrap();
     assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
     management.release().unwrap();
-    CLOSE.shut(nest, owner, Fast).unwrap();
+    let (close_owner, metadata) = retirement_owner::detach(&fixed.object, &CLOSE);
+    close_owner.shut(Fast).unwrap();
     let mut returned = false;
     for _ in 0..8 {
         if !returned {
@@ -509,8 +565,31 @@ fn retire(
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
     assert_eq!((withdrawn.access, withdrawn.revision), (access, 1));
     WITHDRAW.acknowledge(withdrawn).unwrap();
-    CLOSE.acknowledge(nest, owner, Fast).unwrap();
+    close_owner.acknowledge(Fast).unwrap();
+    retirement_owner::root(management.pend_id(), |cursor| {
+        metadata.discover_root(fixed.management_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
+    assert!(matches!(
+        metadata.retire(Fast),
+        Err(limen_server::basis::cage::Error::Pend(
+            pend::Error::References
+        ))
+    ));
+    assert!(matches!(
+        fixed
+            .context_supply
+            .advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
+        Ok(RetirementProgress::Reclaimed(_))
+    ));
     permit.release().unwrap();
+    retirement_owner::root(permit.pend_id(), |cursor| {
+        metadata.discover_root(fixed.context_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
+    metadata.retire(Fast).unwrap();
     assert_eq!(Context::current(), Some(Context::BARE));
 }
 
@@ -519,18 +598,17 @@ fn retire(
 #[inline(never)]
 fn map_neighbor(
     fixed: &Fixed<'_, '_>,
-    cell: CellId,
+    physical: pend::HoldingAccess<CellPermit>,
 ) -> (nest::ProjectionId, limen_server::basis::cell::AccessId) {
     static ADMIT: AccessPreparation = AccessPreparation::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
         .unwrap();
-    let access = DATA
+    let access = ADMIT
         .prepare(
-            cell,
+            physical,
             bytes,
             AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
-            &ADMIT,
             Fast,
         )
         .unwrap();
@@ -611,7 +689,7 @@ fn settle_neighbor(
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
-    // publish_data initialized the whole original Cell to zero. Only BYTE
+    // Private Cell construction initialized the whole original Cell to zero. Only BYTE
     // was granted to the old Unit for its single volatile write.
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 0 }));
     fixed
@@ -629,6 +707,7 @@ fn settle_neighbor(
 }
 
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
+    let supply = input.supply;
     let firmware = unsafe {
         core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
     };
@@ -637,37 +716,121 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let cpu = cpus.cpu(smp::peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let mut fixed = open(&input, &control);
-    let permit = seed_byte(&fixed, input.cell);
-    let (mapping, access, revoke) = map(&fixed, input.cell);
-    let (neighbor, neighbor_access) = map_neighbor(&fixed, input.cell);
-    let read = prepare_byte(input.cell, Rights::READ);
+    let bytes = ByteOffset::new(BYTE - START)
+        .range(ByteLength::new(1))
+        .unwrap();
+    let request =
+        AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE);
+    let (physical, physical_revoke) = input
+        .object
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
+        .unwrap();
+    let (direct, _) = input
+        .object
+        .issue_access(
+            RootSupply::new(supply, &DIRECT_PHYSICAL),
+            bytes,
+            AccessRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
+            Fast,
+        )
+        .unwrap();
+    let neighbor_bytes = ByteOffset::new(NEIGHBOR - START)
+        .range(ByteLength::new(1))
+        .unwrap();
+    let (neighbor_physical, _) = input
+        .object
+        .issue_access(
+            RootSupply::new(supply, &NEIGHBOR_PHYSICAL),
+            neighbor_bytes,
+            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
+            Fast,
+        )
+        .unwrap();
+    let permit = seed_byte(&fixed, direct, physical, &input.control, input.controls);
+    let (mapping, access, revoke) = map(&fixed, physical);
+    let (neighbor, neighbor_access) = map_neighbor(&fixed, neighbor_physical);
+    let read = prepare_byte(direct, Rights::READ);
+    physical.release().unwrap();
+    neighbor_physical.release().unwrap();
+    assert!(
+        cell_access::root(supply, &input.object, physical.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
+    assert!(
+        cell_access::root(supply, &input.object, neighbor_physical.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     let unit = run(&fixed, execution);
-    let exclusion = withdraw(revoke, &fixed, execution, mapping, unit, (read, permit));
+    let exclusion = withdraw(
+        revoke,
+        physical_revoke,
+        &fixed,
+        execution,
+        mapping,
+        unit,
+        (read, permit),
+    );
+    cell_access::root(supply, &input.object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     // Direct ownership covers the entire original Cell. Its neighbor still
     // has a retained grant after the first projection has retired.
     assert_eq!(
-        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
-    retire(
-        &mut fixed, execution, input.cell, mapping, access, exclusion,
-    );
+    cell_access::root(supply, &input.object, neighbor_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    let (next, _) = input
+        .object
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
+        .unwrap();
+    retire(&mut fixed, execution, next, mapping, access, exclusion);
+    next.release().unwrap();
+    cell_access::root(supply, &input.object, next.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     DIRECT
-        .submit(&BYTE_INPUT, read, permit, Operation::Read, Fast)
+        .submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast)
         .unwrap();
     assert_eq!(DIRECT.advance(read, Fast), Ok(Outcome::Read(0x4a)));
     DIRECT.forget(read).unwrap();
     permit.release().unwrap();
     DIRECT.shut().unwrap();
+    direct_control::finish(
+        input.control,
+        &DIRECT_CONTROL,
+        input.controls,
+        &[permit.pend_id()],
+    );
+    direct.release().unwrap();
+    cell_access::root(supply, &input.object, direct.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    input.object.revoke(Fast).unwrap();
+    assert!((0..32).any(|_| input.object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let original = CELL_OBJECT.returned().unwrap().unwrap();
+    original.take().unwrap().release(Fast).ok().unwrap();
+    original.retire(Fast).unwrap();
 }
 
 #[inline(never)]
-pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
+pub(super) fn check(
+    tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    supply: &'static PendPool<CellPermit>,
+    management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
+    controls: &'static PendPool<Permit>,
+) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
@@ -676,17 +839,25 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    let (cell, allocation) = unsafe {
-        mapping::publish_data(
+    let (material, spending, closing) = unsafe {
+        allocation::allocate(
             tree.allowance,
             extent(START, END),
             mapped,
-            slot,
             &SPEND,
             &ALLOCATION,
-            &DATA,
         )
     };
+    let allocation = material.id();
+    let private = slot.create_private(spending, material, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+    let home = CELL_HOME.create().unwrap();
+    let object = private
+        .publish_in(home.directory(), &CELL_OBJECT, &CELL_RETURN, Fast)
+        .ok()
+        .unwrap();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<2> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<2> = ProjectionStorage::new();
@@ -709,15 +880,21 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     };
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
+    let control = unsafe { DIRECT.publish_in(home.directory(), &DIRECT_CONTROL, Fast) }.unwrap();
     smp::run_fixed(Input {
         nest,
-        cell,
+        object,
+        supply,
+        management_supply,
+        context_supply,
+        controls,
+        control,
         firmware: boot.device_tree().unwrap(),
     });
-    DATA.shut(cell, Fast).unwrap();
-    DATA.release_grant(cell).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let mut material = None;
-    unsafe { DATA.retire(cell, &mut material, Fast) }.unwrap();
+    unsafe { CELL_RETURN.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;
     unsafe { material.unwrap().begin_return(&mut receipt) }
         .ok()

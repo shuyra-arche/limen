@@ -12,6 +12,18 @@ use crate::{
 use super::execution::{Current, UnitPool};
 use crate::basis::{cage::CageBinding, unit::UnitId};
 
+#[cfg(limen_target)]
+impl crate::entry::boot::RootCageSeed {
+    /// Establish the trusted image's root in its prepaid namespace. Failed
+    /// admission returns the same unspent seed for use after recovery.
+    pub fn publish(
+        self,
+        storage: &'static cage::CageStorage,
+    ) -> Result<CageOwner, (Self, cage::Error)> {
+        storage.create().map_err(|error| (self, error))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
     Protection,
@@ -139,9 +151,10 @@ impl CageSource<'_> {
     pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), SourceError> {
         let release = self.reference().prepare_release(handle)?;
         let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
-        release.plan(&mut plan);
+        release.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let origin = self.origin(held)?;
             Ok(release.settle(held, origin)?)

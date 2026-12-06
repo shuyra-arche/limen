@@ -4,29 +4,35 @@ mod branch;
 pub mod first_issue;
 mod holding;
 pub mod initial;
-mod leaf;
+mod location;
 mod record;
 mod reference;
+mod root;
+mod supply;
+pub(super) use location::PendLocator;
+pub use root::RootIndex;
+pub(super) use root::{DistributionGate, Root, RootRef};
 
-pub(crate) use branch::Registration;
+#[cfg(test)]
+pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
-pub(super) use branch::derive;
-pub use branch::{BranchId, BranchRevoker, Sweep};
-pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
-pub(crate) use branch::{ShutBranch, ShutObservation};
+pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
+pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
+pub(crate) use branch::{
+    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
+};
+pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
-pub use holding::HoldingAccess;
-pub(crate) use holding::Installation;
-pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
-pub(super) use holding::{ErasedHoldingRef, HoldingPosition, PositionAccess, PositionRef};
-pub(crate) use leaf::LeafAuthorization;
-use leaf::LeafSlot;
-use record::Admission;
-pub(super) use record::RecordStorage;
-pub use record::{DirectSlot, Pend, PendId, RecordSlot};
+pub(crate) use holding::PreparedPosition;
+pub(crate) use holding::{DeliveryMode, HOLDING_PINS, HOLDING_TURNS};
+pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
+pub use holding::{HoldingAccess, HoldingSlot};
+pub use location::{PendId, PendPool};
+pub use record::Pend;
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
+pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 
@@ -35,6 +41,7 @@ pub enum Error {
     Receiver,
     Installed,
     Revoked,
+    DistributionClosed,
     Exhausted,
     Capacity,
     References,

@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
-    RecoveryInput,
+    RecoveryInput, delivery,
 };
 use limen_server::cross::mapping::internal::Custody;
 
@@ -17,11 +17,17 @@ pub(super) fn check(
     flat: &Flat,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
     address: u64,
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
+    context_supply: &'static PendPool<ContextPermit>,
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
@@ -54,7 +60,7 @@ pub(super) fn check(
             Err(nest::Error::Scope)
         ));
     }
-    limen_server::verification::check_delivery(owner, terms, pager, reserve);
+    limen_server::verification::check_delivery(owner, terms, pager, reserve, delivery_supplies);
     #[cfg(target_arch = "riscv64")]
     super::super::super::fault_delivery::check(
         nest,
@@ -75,11 +81,11 @@ pub(super) fn check(
                 held,
                 publication,
                 access: flat
-                    .select_recoverable(
+                    .select_recoverable_shared(
                         held,
                         publication,
                         &select,
-                        &RECOVERED_CELL,
+                        grants.peer,
                         bytes,
                         cell::AccessRequest::for_admitted(
                             context,
@@ -126,6 +132,7 @@ pub(super) fn check(
             .unwrap();
         },
         INITIAL_WORD,
+        delivery_supplies,
     );
     check_publication(
         nest,
@@ -136,6 +143,7 @@ pub(super) fn check(
         flat,
         held,
         publication,
+        grants,
         select,
         bytes,
         page,
@@ -143,6 +151,7 @@ pub(super) fn check(
         load,
         terms,
         span,
+        context_supply,
     );
 }
 
@@ -155,6 +164,7 @@ fn check_publication(
     flat: &Flat,
     held: HeldAt,
     publication: ContentPublication,
+    grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
     page: u64,
@@ -162,6 +172,7 @@ fn check_publication(
     load: &impl Fn(u64) -> u64,
     terms: RecoveryAddress,
     span: SpanId,
+    context_supply: &'static PendPool<ContextPermit>,
 ) {
     static INPUT: AccessPreparation = AccessPreparation::new();
     static SECOND: AccessPreparation = AccessPreparation::new();
@@ -183,11 +194,11 @@ fn check_publication(
     assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
     let qualification = owner.qualification().id();
     let prepare = |slot| {
-        flat.select_recoverable(
+        flat.select_recoverable_shared(
             held,
             publication,
             &select,
-            &RECOVERED_CELL,
+            grants.primary,
             bytes,
             cell::AccessRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
             slot,
@@ -237,11 +248,11 @@ fn check_publication(
             .unwrap();
         let peer_input = RecoveryInput {
             access: flat
-                .select_recoverable(
+                .select_recoverable_shared(
                     held,
                     publication,
                     &select,
-                    &RECOVERED_CELL,
+                    grants.peer,
                     bytes,
                     cell::AccessRequest::for_admitted(
                         context,
@@ -283,11 +294,11 @@ fn check_publication(
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         assert!(nest.recovery_ready(retry, Fast).unwrap());
         let replacement = flat
-            .select_recoverable(
+            .select_recoverable_shared(
                 held,
                 publication,
                 &select,
-                &RECOVERED_CELL,
+                grants.peer,
                 bytes,
                 cell::AccessRequest::for_admitted(
                     context,
@@ -332,12 +343,13 @@ fn check_publication(
     );
     assert_eq!(SECOND.observe(), Ok(Some(other.access)));
     assert!(nest.recovery_ready(second, Fast).unwrap());
-    static CONSUMER: DirectSlot<ContextPermit> = DirectSlot::new();
+    static CONSUMER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     let (consumer, close) = owner
         .nest()
         .derive_context(
             owner.id(),
             pager,
+            context_supply,
             &CONSUMER,
             nest::ContextRights::only(nest::ContextOperation::Recover),
             Fast,
@@ -408,11 +420,11 @@ fn check_publication(
             .unwrap();
         let offered = RecoveryInput {
             access: flat
-                .select_recoverable(
+                .select_recoverable_shared(
                     held,
                     publication,
                     &select,
-                    &RECOVERED_CELL,
+                    grants.peer,
                     bytes,
                     cell::AccessRequest::for_admitted(
                         context,

@@ -2,9 +2,10 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        pend::DirectSlot,
+        pend::{HoldingSlot, RootSupply},
         room::Occupancy,
         sign::{Sign, Tick, WaitOutcome},
         unit::{End, Lifecycle, UnitPermit, UnitRights},
@@ -264,7 +265,7 @@ pub(super) fn check<T>(
     multiple::check(runtime, clock, timer, service_multiple, receive);
 }
 
-static STOP: DirectSlot<UnitPermit> = DirectSlot::new();
+static STOP: HoldingSlot<UnitPermit> = HoldingSlot::new();
 
 fn parked(current: &mut Current) -> u64 {
     let (clock, sign) = super::tick_sources();
@@ -278,13 +279,21 @@ fn parked(current: &mut Current) -> u64 {
 }
 
 fn stop_pure(runtime: &'static Resident) {
+    let records = super::wait_material::unit::supply();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let (clock, sign) = super::tick_sources();
     let other = LocalSign::new(clock);
     for already_left in [false, true] {
         let unit = unsafe { execution::create_stoppable(units, parked) }.unwrap();
-        let (grant, role) = units
-            .issue_permit(unit, UnitRights::STOP, &STOP, Slow)
+        static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
+        let (_home, unit_object) = UNIT_HOME[usize::from(already_left)].publish(units, unit);
+        let (grant, role) = unit_object
+            .issue_permit(
+                units,
+                UnitRights::STOP,
+                RootSupply::new(records, &STOP),
+                Slow,
+            )
             .unwrap();
         execution::submit(units, room, unit).unwrap();
         let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
@@ -313,8 +322,10 @@ fn stop_pure(runtime: &'static Resident) {
             execution::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         execution::finish_end(units, room, unit).unwrap();
-        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         grant.release().unwrap();
-        STOP.reclaim(role.branch_id(), Slow).unwrap();
+        super::wait_material::unit_roots::discover(&unit_object, records, role.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
 }

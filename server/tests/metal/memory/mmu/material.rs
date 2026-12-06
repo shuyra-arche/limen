@@ -125,7 +125,7 @@ fn with_pages(check: impl FnOnce(&Allowance, Handle)) {
     spending.release().unwrap();
 }
 
-fn page(allowance: &Allowance, spending: Handle) -> Page {
+fn prepared_page(allowance: &Allowance, spending: Handle) -> Page {
     let request = Request::new(
         ByteLength::new(PAGE),
         Alignment::new(PAGE).unwrap(),
@@ -162,9 +162,6 @@ fn page(allowance: &Allowance, spending: Handle) -> Page {
     let slot = Box::leak(Box::new(CellSlot::for_table()));
     let table = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let id = publish(table, slot, spending, storage, Fast).ok().unwrap();
-    table.prepare(id, Fast).unwrap();
-    table.accept(id, Fast).unwrap();
-    table.initialize(id, Fast).unwrap();
     Page {
         table,
         slot,
@@ -172,6 +169,14 @@ fn page(allowance: &Allowance, spending: Handle) -> Page {
         allocation,
         address,
     }
+}
+
+fn page(allowance: &Allowance, spending: Handle) -> Page {
+    let page = prepared_page(allowance, spending);
+    page.table.prepare(page.id, Fast).unwrap();
+    page.table.accept(page.id, Fast).unwrap();
+    page.table.initialize(page.id, Fast).unwrap();
+    page
 }
 
 fn return_page(page: Page) {
@@ -188,6 +193,34 @@ fn return_page(page: Page) {
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().allocation, page.allocation);
     receipt.acknowledge().unwrap();
+}
+
+#[test]
+fn shut_private_preparation_preserves_the_original_return() {
+    with_pages(|allowance, spending| {
+        for prepared in [false, true] {
+            let page = prepared_page(allowance, spending);
+            let original = page.table.material(page.id).unwrap();
+            if prepared {
+                page.table.prepare(page.id, Fast).unwrap();
+                page.table.prepare(page.id, Fast).unwrap();
+            }
+            page.table.shut(page.id).unwrap();
+            page.table.shut(page.id).unwrap();
+            assert_eq!(
+                page.table.prepare(page.id, Fast),
+                Err(TableError::Material(MaterialError::Cell(CellError::Shut)))
+            );
+            assert_eq!(
+                page.table.accept(page.id, Fast),
+                Err(TableError::Material(MaterialError::Cell(CellError::Shut)))
+            );
+            assert_eq!(page.table.material(page.id), Ok(original));
+            assert_eq!(page.table.locate(page.allocation), Ok(Some(page.id)));
+            assert_eq!(page.table.initialize(page.id, Fast), Err(TableError::State));
+            return_page(page);
+        }
+    });
 }
 
 #[test]

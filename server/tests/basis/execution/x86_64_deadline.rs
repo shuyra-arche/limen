@@ -41,6 +41,9 @@ mod hardware;
 mod native_stop;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 const VECTOR: u8 = 0xf2;
 const EARLY: Duration = Duration::from_millis(200);
@@ -105,7 +108,10 @@ struct Parked {
     leave: Occupancy,
 }
 
+pub(crate) use wait_material::prepare_uefi;
+
 pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
+    wait_material::prepare(&boot);
     uefi_fixture::check_handoff(&boot, None);
     let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
     let range = description.registers();
@@ -320,6 +326,7 @@ fn schedule(initial: &'static Initial) -> ! {
                     },
                 );
                 native_stop::check(execution);
+                wait_material::finish();
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
                 );

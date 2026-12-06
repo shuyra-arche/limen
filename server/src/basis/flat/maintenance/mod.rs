@@ -5,7 +5,7 @@ use limen_treaty::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            AccessId, CellOrigin, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
+            AccessId, CellPermit, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
             MaintenanceMode, maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess},
@@ -89,7 +89,7 @@ struct ObservedSlice {
     round: MaintenanceId,
     after: Option<AccessId>,
     control: ControlRef,
-    authority: &'static CellOrigin,
+    authority: HoldingAccess<CellPermit>,
     range: ByteRange,
 }
 
@@ -112,7 +112,7 @@ pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: C,
-    pub authority: &'static CellOrigin,
+    pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
 }
 

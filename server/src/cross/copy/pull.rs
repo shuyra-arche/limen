@@ -7,7 +7,7 @@ use crate::{
             Claim, Message, Permit, PullKey, PullOutcome, PullSlot, PullState, QueueId, Receipt,
             Rights,
         },
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -24,7 +24,8 @@ impl<const N: usize> Queue<N> {
     ) -> Result<PullKey, Error> {
         let destination = owner.copy_delivery(receive)?;
         let mut work = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         request.plan(&mut plan);
         authority.plan(&mut plan)?;
@@ -58,7 +59,8 @@ impl<const N: usize> Queue<N> {
         };
         let id = message.queue();
         let mut work = TurnWorkspace::<{ 8 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         request.plan(&mut plan);
         claim.destination.plan(&mut plan);
@@ -105,7 +107,8 @@ impl<const N: usize> Queue<N> {
             return Ok(false);
         };
         let mut work = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         claim.request.plan(&mut plan);
         claim.destination.plan(&mut plan);

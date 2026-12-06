@@ -2,7 +2,10 @@
 
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    basis::pend::{
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
+        PendPool, RootSupply,
+    },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 use limen_treaty::model::{PageCount, PageRange};
@@ -11,7 +14,6 @@ use limen_treaty::model::{PageCount, PageRange};
 pub enum FlatRight {
     Maintain,
     Release,
-    Delete,
     Select,
     Hold,
     Transfer,
@@ -33,38 +35,46 @@ pub struct FlatPermit {
 pub struct FlatIssuer {
     pub(super) flat: FlatId,
     pub(super) pages: PageCount,
+    pub(super) origin: crate::basis::pend::RootRef,
 }
 
 impl FlatIssuer {
+    /// The original publisher issues a typed record independently of its holding.
     pub fn issue(
         &self,
         flat: &Flat,
-        receiver: &'static DirectSlot<FlatPermit>,
+        supply: RootSupply<FlatPermit>,
         range: PageRange,
         right: FlatRight,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        if self.flat != flat.id
-            || range.end().get() > self.pages.get()
-            || right == FlatRight::Delete
-        {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<3>::new();
+        let permit = self.permit(flat, range, right)?;
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&flat.slot.state).expect("original Flat issuer");
-        receiver.plan_publication(&mut plan);
-        let permit = FlatPermit {
+        self.origin.plan(&mut plan);
+        supply.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            self.check_ordinary(flat, held)?;
+            Ok(supply.issue(held, self.origin, permit)?)
+        })?
+    }
+
+    fn permit(&self, flat: &Flat, range: PageRange, right: FlatRight) -> Result<FlatPermit, Error> {
+        if self.flat != flat.id || range.end().get() > self.pages.get() {
+            return Err(Error::Scope);
+        }
+        Ok(FlatPermit {
             flat: self.flat,
             range,
             right,
-        };
-        plan.acquire(mode, |held| {
-            let state = flat.locked(held)?;
-            state.check_open()?;
-            state.check_ordinary()?;
-            Ok(receiver.publish(held, permit)?)
-        })?
+        })
+    }
+
+    fn check_ordinary(&self, flat: &Flat, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = flat.locked(held)?;
+        state.check_open()?;
+        state.check_ordinary()
     }
 }
 
@@ -106,26 +116,28 @@ impl Flat {
 }
 
 impl FlatIssuer {
-    /// Publish a narrower maintenance grant under the original live grant.
-    /// The recipient obtains one independent holding. Revoking an ancestor
-    /// still closes the whole descendant chain.
+    /// Derive from the original live branch using its actual edge supply.
     pub fn derive_maintenance(
         &self,
         flat: &Flat,
         source: HoldingAccess<FlatPermit>,
-        receiver: &'static DirectSlot<FlatPermit>,
+        pool: &'static PendPool<FlatPermit>,
+        receiver: &'static HoldingSlot<FlatPermit>,
         range: PageRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
         let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan_maintenance_delivery(flat, &mut plan);
         source.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        pool.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.check_maintenance_delivery(flat, held, source)?;
             permit.verify_range(flat.id, range, FlatRight::Maintain)?;
-            Ok(receiver.derive(held, source, FlatPermit { range, ..permit })?)
+            let receiver = receiver.prepare(held)?;
+            Ok(pool.derive(source, held, receiver, FlatPermit { range, ..permit })?)
         })?
     }
 
@@ -143,9 +155,7 @@ impl FlatIssuer {
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<FlatPermit>,
     ) -> Result<FlatPermit, Error> {
-        let state = flat.locked(held)?;
-        state.check_open()?;
-        state.check_ordinary()?;
+        self.check_ordinary(flat, held)?;
         let permit = source.resolve(held)?;
         if self.flat != flat.id || permit.flat != flat.id || permit.right != FlatRight::Maintain {
             return Err(Error::Scope);

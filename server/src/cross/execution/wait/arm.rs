@@ -81,6 +81,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         candidates,
         len,
         workspace,
+        pins,
     } = preparation.storage();
     for source in sources {
         let (earlier, vacant) = candidates.split_at_mut(*len);
@@ -99,7 +100,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             return Err(Error::State);
         }
     }
-    let mut plan = workspace.plan();
+    let mut plan = workspace.plan_with_pins(pins.as_flattened_mut());
     set.plan(
         &mut plan,
         current.units,
@@ -251,6 +252,12 @@ fn reserve_members(
             &mut candidate.grant,
         )?;
     }
+    crate::basis::pend::PreparedUse::check_group(
+        held,
+        candidates
+            .iter()
+            .filter_map(|candidate| candidate.grant.as_ref()),
+    )?;
     Ok(())
 }
 
@@ -296,6 +303,8 @@ fn rollback_members<const C: usize, const M: usize>(
                 },
             );
         }
+        // The private registration has not published an edge.
+        candidate.grant = None;
     }
     let state = held.access(&set.state).expect("Tock owner");
     state.tocks.unarm(wait, original).expect("private Tock");

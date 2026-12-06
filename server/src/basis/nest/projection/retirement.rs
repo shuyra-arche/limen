@@ -51,8 +51,9 @@ impl NestLocator {
                     state.projection_grants(id)?,
                 ))
             })??;
-        let mut workspace = TurnWorkspace::<7>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<13>::new();
+        let mut pins = [const { None }; 4];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(receiver) = retirement {
@@ -65,7 +66,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         for grant in grants.into_iter().flatten() {
-            grant.plan_branch(&mut plan);
+            grant.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
@@ -74,6 +75,9 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             let last = mapping.views.counts().1 == 1;
+            if state.projection_grants(id)? != grants {
+                return Err(Error::Busy);
+            }
             let custody = state.custody_position(id.context())?;
             let view = state.refresh_view(id)?;
             if custody != Some(view.projection.effect_position().custody)
@@ -114,18 +118,25 @@ impl NestLocator {
                     })
                 })
                 .transpose()?;
+            for grant in grants.into_iter().flatten() {
+                if !grant.registered(held).map_err(Error::Pend)? {
+                    return Err(Error::State);
+                }
+            }
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.refresh_view(id)?;
             finish(view.projection, &mut cell)?;
-            state.unlink_projection(id);
-            if last {
-                state.settle_mapping_origin(mapping_id);
-                state.address.mappings.settle(mapping_id);
-            }
+            // Keep the original accepted registrations until their edges settle.
             for grant in grants.into_iter().flatten() {
                 grant
                     .unregister(held)
                     .expect("original Projection registration");
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            state.unlink_projection(id);
+            if last {
+                state.settle_mapping_origin(mapping_id);
+                state.address.mappings.settle(mapping_id);
             }
             if let Some((ticket, receiver)) = protect_result {
                 receiver.complete(held, ticket, ProtectOutcome::Withdrawn(ticket));
@@ -143,7 +154,7 @@ impl NestLocator {
 
 use crate::basis::{
     nest::{ContextPermit, Nest},
-    pend::{HOLDING_TURNS, HoldingAccess},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
 impl Nest {
@@ -158,7 +169,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest owner");
         receipt.plan(&mut plan);
         permit.plan(&mut plan).map_err(Error::Pend)?;

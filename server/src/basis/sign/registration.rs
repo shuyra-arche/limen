@@ -3,8 +3,7 @@
 use core::{num::NonZeroU64, ptr};
 
 use super::{Member, WaitError};
-use crate::basis::pend::Registration;
-use crate::basis::pend::UseTarget;
+use crate::basis::pend::{RegisteredUse, Registration, UseTarget};
 
 /// One incarnation of the source using this table. A Copy observation supply
 /// can be attached to a different queue once every original link has settled.
@@ -25,7 +24,7 @@ pub(crate) struct RegistrationId {
 enum Slot {
     Free(Option<usize>),
     Reserved(Member),
-    Linked(Member, Option<Registration>),
+    Linked(Member, Option<RegisteredUse>),
     Exhausted,
 }
 
@@ -100,8 +99,10 @@ impl<const N: usize> Registrations<N> {
         member: Member,
     ) -> Result<Option<Registration>, WaitError> {
         let record = self.original(local)?;
-        match record.slot {
-            Slot::Linked(original, grant) if original == member => Ok(grant),
+        match &record.slot {
+            Slot::Linked(original, grant) if *original == member => {
+                Ok(grant.as_ref().map(RegisteredUse::locator))
+            }
             _ => Err(WaitError::Gone),
         }
     }
@@ -121,9 +122,10 @@ impl<const N: usize> Registrations<N> {
     }
 
     pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
-        UseTarget::source_observation(
-            ptr::from_ref(&self.records[local.slot]).addr(),
+        UseTarget::new::<RegistrationId>(
+            ptr::from_ref(self).addr(),
             self.source.expect("reserved source").generation,
+            local.slot,
             local.generation,
         )
     }
@@ -132,7 +134,7 @@ impl<const N: usize> Registrations<N> {
         &mut self,
         local: RegistrationId,
         member: Member,
-        grant: Option<Registration>,
+        grant: Option<RegisteredUse>,
     ) {
         self.check_reserved(local, member);
         self.records[local.slot].slot = Slot::Linked(member, grant);
@@ -174,7 +176,7 @@ pub(crate) trait LocalTable {
         local: RegistrationId,
         member: Member,
     ) -> Result<Option<Registration>, WaitError>;
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<Registration>);
+    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>);
     fn rollback(&mut self, local: RegistrationId, member: Member);
     fn retire(&mut self, local: RegistrationId, member: Member);
 }
@@ -192,7 +194,7 @@ impl<const N: usize> LocalTable for Registrations<N> {
         self.linked_grant(local, member)
     }
 
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<Registration>) {
+    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>) {
         self.publish(local, member, grant);
     }
 

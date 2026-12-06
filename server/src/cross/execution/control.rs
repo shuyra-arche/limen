@@ -3,7 +3,7 @@ use super::Error;
 use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
-        pend::{self, DeliveryMode, HoldingAccess},
+        pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess},
         room::Room,
         unit::{End, Lifecycle, MemberPage, Pool, UnitId, UnitPermit, UnitRights},
     },
@@ -50,7 +50,8 @@ pub(super) fn with_permit<'a, Binding, Material, Supply, R>(
 ) -> Result<R, Error> {
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 2 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("target Unit");
     if let Some(room) = room {
         room.check_scope(units.scope)?;
@@ -166,7 +167,8 @@ fn deliver<'a, Binding, Material, Supply>(
     let receiver = owner.delivery(receive)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     receiver.plan(&mut plan);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

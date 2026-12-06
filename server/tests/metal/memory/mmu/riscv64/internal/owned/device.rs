@@ -43,8 +43,8 @@ static PRIOR_QUALIFICATION: Qualification = Qualification::new();
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellSlot = CellSlot::for_table();
-static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static RECEIVER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static RECEIVER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 
 pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let mut hosts = tree.nodes().filter(|node| {
@@ -459,7 +459,11 @@ impl Fixture {
         }
     }
 
-    pub(super) fn reject_full(mut self, owner: &mut Custody<'_, '_>) -> Self {
+    pub(super) fn reject_full(
+        mut self,
+        owner: &mut Custody<'_, '_>,
+        context_supply: &'static PendPool<nest::ContextPermit>,
+    ) -> Self {
         let id = self.root.id();
         let (root, error) = unsafe {
             external::attach_owned(
@@ -467,7 +471,7 @@ impl Fixture {
                 self.root,
                 {
                     static CLOSE: ContextClose = ContextClose::new();
-                    ContextPublication::new(&ADMIN, &CLOSE)
+                    ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
                 },
                 nest::ContextRights::new(&[
                     nest::ContextOperation::Inspect,
@@ -490,6 +494,7 @@ impl Fixture {
         nest: &Nest,
         owner: &mut Custody<'_, '_>,
         tree: &Tree<'_>,
+        context_supply: &'static PendPool<nest::ContextPermit>,
     ) -> nest::ContextId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
         let original = self.root.id();
@@ -500,7 +505,7 @@ impl Fixture {
                 self.root,
                 {
                     static CLOSE: ContextClose = ContextClose::new();
-                    ContextPublication::new(&ADMIN, &CLOSE)
+                    ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
                 },
                 nest::ContextRights::new(&[
                     nest::ContextOperation::Inspect,
@@ -520,6 +525,7 @@ impl Fixture {
             owner.nest().derive_context(
                 owner.id(),
                 admin,
+                context_supply,
                 &RECEIVER,
                 nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
                 Fast
@@ -531,6 +537,7 @@ impl Fixture {
             .derive_context(
                 owner.id(),
                 admin,
+                context_supply,
                 &RECEIVER,
                 nest::ContextRights::only(nest::ContextOperation::Inspect),
                 Fast,
@@ -562,6 +569,7 @@ impl Fixture {
         assert_eq!(nest.inspect_context(inspect, Fast), Err(nest::Error::Gone));
         inspect.release().unwrap();
         admin.release().unwrap();
+        context_authority::settle(nest, owner.id(), context_supply);
         limen_server::metal::platform::boot::treaty::write(
             "PASS nest-device-context shared-directory=1 capacity-return=1 unit-refused=1 exact-refund=1\n",
         );
@@ -575,13 +583,14 @@ pub(super) fn check_binding(
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static external::RequesterSlot,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
     static CELL: CellSlot = CellSlot::for_table();
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static BIND: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let before = tree.allowance.balance().unwrap();
     let page = Fixture::allocate(
         tree,
@@ -597,7 +606,7 @@ pub(super) fn check_binding(
             page.root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -616,6 +625,7 @@ pub(super) fn check_binding(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &BIND,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
@@ -626,6 +636,7 @@ pub(super) fn check_binding(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &INSPECT,
             nest::ContextRights::only(nest::ContextOperation::Inspect),
             Fast,
@@ -694,13 +705,14 @@ pub(super) fn check_binding(
     assert_eq!(native.observe_context(id).unwrap().root, Some(original));
     // An accepted continuous use outlives its caller. Its exact original
     // branch remains registered while the hardware withdrawal is pending.
-    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static LATE: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static LATE: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (child, child_revoker) = owner
         .nest()
         .derive_context(
             owner.id(),
             bind,
+            context_supply,
             &CHILD,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
@@ -783,6 +795,7 @@ pub(super) fn check_binding(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &LATE,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
@@ -849,6 +862,7 @@ pub(super) fn check_binding(
     }
     assert_eq!(nest.inspect_context(inspect, Fast), Err(nest::Error::Gone));
     inspect.release().unwrap();
+    context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(page.store.locate(page.allocation), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(

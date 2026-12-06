@@ -5,7 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
-    basis::pend::{LeafAuthorization, Registration},
+    basis::pend::{RegisteredUse, Registration},
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -34,9 +34,10 @@ struct Span {
     mapping_cursor: usize,
     id: SpanId,
     range: NestRange,
+    // The owning Nest serializes this local gate. Shared authorization
+    // dependencies are registered separately against the actual source Pend.
     phase: SpanPhase,
-    root: LeafAuthorization<SpanId>,
-    authorization: Option<Registration>,
+    authorization: Option<RegisteredUse>,
 }
 
 pub struct SpanStorage<const CAPACITY: usize> {
@@ -122,7 +123,7 @@ impl SpanIndex {
         position: Insertion,
         id: SpanId,
         range: NestRange,
-        authorization: Option<Registration>,
+        authorization: Option<RegisteredUse>,
     ) {
         let reservation = self.entries.reserve().expect("preflighted Span");
         let key = reservation.key();
@@ -134,7 +135,6 @@ impl SpanIndex {
             id,
             range,
             phase: SpanPhase::Open,
-            root: LeafAuthorization::held(id),
             authorization,
         };
         assert!(self.entries.publish(reservation, span).is_ok());
@@ -168,7 +168,11 @@ impl SpanIndex {
     }
 
     pub(crate) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
-        Ok(self.original(id)?.authorization)
+        Ok(self
+            .original(id)?
+            .authorization
+            .as_ref()
+            .map(RegisteredUse::locator))
     }
 
     pub(crate) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {
@@ -180,7 +184,7 @@ impl SpanIndex {
 
     pub(crate) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
         let span = self.original(id)?;
-        if span.phase != SpanPhase::Open || span.root.resolve().ok() != Some(id) {
+        if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
         if !span.range.covers(range) {
@@ -192,8 +196,6 @@ impl SpanIndex {
     pub(crate) fn close(&mut self, id: SpanId) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase == SpanPhase::Open {
-            assert_eq!(span.root.resolve().expect("original open root"), id);
-            span.root.shut();
             span.phase = SpanPhase::Shutting;
         }
         Ok(())
@@ -204,8 +206,6 @@ impl SpanIndex {
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        let original = span.root.consume().expect("original root holding");
-        assert_eq!(original, id);
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Span");
@@ -255,3 +255,7 @@ impl super::super::Nest {
         self.state.acquire(|state| state.address.spans.close(id))?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/span.rs"]
+mod tests;

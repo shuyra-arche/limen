@@ -4,8 +4,8 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        nest::projection::PROJECTION_TURNS,
-        pend::{self, MAX_DEPTH},
+        nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+        pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
         sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -22,7 +22,7 @@ use super::super::{
     DeadlineError, DeadlineProgress, Stop, check_dispatchers, control::authorize, stop::prior_stop,
 };
 use super::{
-    Error, Link, UnitPool, WaitSet,
+    Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
     park::deliver_result,
 };
@@ -177,7 +177,12 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                 .tocks
                 .includes(member, original)
                 .expect("original Tock")
-                .then(|| roster.links[index].expect("original source route"));
+                .then(|| {
+                    roster.links[index]
+                        .as_ref()
+                        .expect("original source route")
+                        .locator()
+                });
             let decided = state
                 .tocks
                 .decision(wait, original)
@@ -216,7 +221,7 @@ fn service_source<const C: usize, const M: usize>(
     set: &WaitSet<C, M>,
     member: Member,
     original: Occupancy,
-    link: Link,
+    link: LinkLocator,
     decided: bool,
     retire: bool,
 ) -> Result<bool, Error> {
@@ -232,10 +237,11 @@ fn service_source<const C: usize, const M: usize>(
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + MAX_DEPTH }>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + CHAIN_TURNS }>::new();
+    let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
-    link.plan(&mut plan);
+    link.plan(&mut plan)?;
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
@@ -255,11 +261,18 @@ fn service_source<const C: usize, const M: usize>(
         }
     }
     plan.acquire(TurnMode::Slow, |held| {
-        let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
-        if tocks.includes(member, original) != Ok(true) {
+        let state = held.access(&set.state).expect("Tock owner");
+        if state.tocks.includes(member, original) != Ok(true) {
             return Ok(false);
         }
-        let decided = tocks.decision(member.wait, original)?.is_some();
+        let route = &state.routes[member.wait.slot()].links[usize::from(member.index)];
+        if !route
+            .as_ref()
+            .is_some_and(|route| route.locator().same(&link))
+        {
+            return Err(Error::Gone);
+        }
+        let decided = state.tocks.decision(member.wait, original)?.is_some();
         link.check(held, member, grant)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
@@ -279,11 +292,15 @@ fn service_source<const C: usize, const M: usize>(
         if !retire {
             return Ok(true);
         }
-        link.retire(held, member, grant);
         let state = held.access(&set.state).expect("Tock owner");
-        state.tocks.release_member(member, original);
-        let route = &mut state.routes[member.wait.slot()].links[usize::from(member.index)];
-        assert!(route.take().is_some_and(|route| route.same(&link)));
+        let route = state.routes[member.wait.slot()].links[usize::from(member.index)]
+            .take()
+            .expect("validated original source route");
+        route.retire(held, member, grant);
+        held.access(&set.state)
+            .expect("Tock owner")
+            .tocks
+            .release_member(member, original);
         Ok(true)
     })?
 }
@@ -391,7 +408,8 @@ pub fn stop_wait_with_permit<'a, const C: usize, const M: usize>(
     room.check_scope(units.scope)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+    let mut plan = work.plan_with_pins(&mut pins);
     set.plan::<0>(&mut plan, units, room, None);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

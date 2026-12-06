@@ -21,7 +21,17 @@ guest::entry! {
     // The nested Debug recovery and maintenance fixtures used all but 464
     // bytes of the original 128 KiB major stack in a native high-water check.
     // The separate resident Pager Unit has its own prepaid stack.
-    major: (192 * 1024, 14),
+    // A shared Candidate needs 19 distinct nodes. Shared recovery Protect
+    // also joins four resource Turns (Nest, qualification, Cell, preparation),
+    // seven for the Recovery source (Flat, two receiver/Node pairs, Origin,
+    // Edge Pool), four for the Pager and Reserve branches (three resident
+    // records and their common Nest Origin), and five for the old/new physical
+    // grants (two Nodes, one holding, common Cell Origin and Edge Pool).
+    // The ordinary two-sided Copy joins five resources, a depth-four
+    // Flat path (seven Turns), a shallow Flat path and two Cell roots
+    // (three additional Turns each; all share the same Edge Pool).
+    // Fund the 21 distinct participants without enlarging the stack.
+    major: (192 * 1024, 21),
     test: |mut boot| {
         let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
             .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });

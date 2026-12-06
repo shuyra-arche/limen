@@ -6,13 +6,15 @@ use crate::{
             self, AccessId, AccessPreparation, PreparedAccess, Rights,
             table::{CellPage, TableError},
         },
+        flat::BoundSource,
         nest::{
             ContextPermit, ContextRef, CustodyPosition, Error, MappingSource, Placement, Progress,
             ProjectRequest, ProjectionId, ProjectionPhase, ProjectionProgress, ProtectCompletion,
             ProtectId, ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision,
-            RecoveryInput, SpanId, projection::Projection,
+            RecoveryInput, SpanId,
+            projection::{PROJECTION_PINS, PROJECTION_TURNS, Projection},
         },
-        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     cross::mapping::{
         effect::{
@@ -200,7 +202,10 @@ pub(super) fn projection_input(
     receiver: &'static AccessPreparation,
     access: AccessId,
 ) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
-    let input = receiver.discover(access)?;
+    projection_leaf(receiver.discover_access(access)?)
+}
+
+fn projection_leaf(input: PreparedAccess) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
@@ -231,7 +236,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 5 + MAX_DEPTH }>(
+            self.map_checked::<{ 5 + CHAIN_TURNS + HOLDING_TURNS }, { 2 * HOLDING_PINS }>(
                 placement.into(),
                 address,
                 receiver,
@@ -242,7 +247,7 @@ impl Custody<'_, '_> {
         }
     }
 
-    pub(crate) unsafe fn map_checked<const TURNS: usize>(
+    pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
         &mut self,
         placement: Placement,
         address: InternalAddress,
@@ -253,7 +258,7 @@ impl Custody<'_, '_> {
     ) -> Result<ProjectionId, Error> {
         unsafe {
             self.projection_editor()
-                .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
+                .map_checked::<TURNS, PINS>(placement, address, receiver, access, source, mode)
         }
     }
 }
@@ -281,7 +286,8 @@ impl Editor<'_, '_, '_> {
         recoverable: bool,
         mode: TurnMode,
     ) -> Result<MapInput, Error> {
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
+        let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
         let range: limen_treaty::model::NestRange =
             address.range(physical.length()).ok_or(Error::Scope)?.into();
@@ -336,7 +342,7 @@ impl Editor<'_, '_, '_> {
     ) -> Result<(), Error> {
         plan.insert(self.binding.state()).expect("original Nest");
         input.qualification.plan(plan)?;
-        input.access.plan(plan);
+        input.access.plan_access(plan).map_err(Error::Cell)?;
         if let Some(source) = source {
             source.plan(plan)?;
         }
@@ -422,7 +428,7 @@ impl Editor<'_, '_, '_> {
         )
     }
 
-    pub(crate) unsafe fn map_checked<const TURNS: usize>(
+    pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
         &mut self,
         placement: Placement,
         address: InternalAddress,
@@ -433,7 +439,8 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ProjectionId, Error> {
         let candidate = self.map_input(placement, address, receiver, access, false, mode)?;
         let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.stage_map(&candidate, source, &mut plan, mode)?;
         let result = plan
             .acquire(mode, |held| {
@@ -648,7 +655,7 @@ impl Editor<'_, '_, '_> {
             }
             return nest.finish_protect(id, qualification, mode, |original, cell| {
                 if original.projection.phase() != ProjectionPhase::Protecting {
-                    return Ok(ProjectionProgress::Pending);
+                    return Ok((ProjectionProgress::Pending, None));
                 }
                 let target = original.projection.target().ok_or(Error::State)?;
                 let translation = self.work.editing(ticket);
@@ -663,14 +670,14 @@ impl Editor<'_, '_, '_> {
                 {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                original.projection.apply_protection(
+                let retired = original.projection.apply_protection(
                     cell,
                     id,
                     translation.physical(),
                     rights(translation.access()),
                 )?;
                 self.work.complete();
-                Ok(ProjectionProgress::Active)
+                Ok((ProjectionProgress::Active, retired))
             });
         }
 
@@ -750,13 +757,15 @@ impl Editor<'_, '_, '_> {
             .acquire(|s| s.placement_source(relation.placement))??;
         let effect = self.work.free_effect()?;
         let physical = input.physical();
-        let mut space =
-            TurnWorkspace::<{ 8 + HOLDING_TURNS + 2 * crate::basis::pend::MAX_DEPTH }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<
+            { 4 + 2 * BoundSource::TURNS + 3 * HOLDING_TURNS + 2 * CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; 2 * BoundSource::PINS + 5 * HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         if let Some(publish) = publish {
             MappingSource::plan(publish, &mut plan)?;
         }
@@ -865,7 +874,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.projection_editor()
-            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
+            .begin_protect::<{ 3 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                 id,
                 revision,
                 rights,
@@ -886,17 +895,17 @@ impl Custody<'_, '_> {
         receiver: &'static ProtectCompletion,
         mode: TurnMode,
     ) -> Result<ProtectId, Error> {
-        let revision = self
-            .projection_editor()
-            .begin_protect::<{ 9 + 2 * MAX_DEPTH }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                Some(receiver),
-                mode,
-            )?;
+        let revision =
+            self.projection_editor()
+                .begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
+                    id,
+                    revision,
+                    rights,
+                    replacement,
+                    None,
+                    Some(receiver),
+                    mode,
+                )?;
         Ok(ProtectId {
             projection: id,
             revision,
@@ -911,7 +920,7 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 9 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
+        self.begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + 2 * HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,
@@ -1024,11 +1033,14 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding.locator();
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 13 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<
+            { 3 + PROJECTION_TURNS + BoundSource::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; PROJECTION_PINS + BoundSource::PINS + 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
-        input.plan(&mut plan);
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
         admission.plan(&mut plan)?;
         publish.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -1103,7 +1115,9 @@ impl Editor<'_, '_, '_> {
         let (source, extent) = binding
             .state()
             .acquire(|s| s.checked_recovery_extent(original.terms))??;
-        let prepared = receiver.discover(input.access).map_err(Error::Cell)?;
+        let prepared = receiver
+            .discover_access(input.access)
+            .map_err(Error::Cell)?;
         let existing = binding
             .state()
             .acquire(|state| state.mapping_at(extent.range.start()))?;
@@ -1143,9 +1157,10 @@ impl Editor<'_, '_, '_> {
             mode,
         )?;
         let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
-            { 8 + 2 * MAX_DEPTH + HOLDING_TURNS },
+            { 5 + BoundSource::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
         >::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; BoundSource::PINS + 4 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.stage_map(&candidate, Some(&work), &mut plan, mode)?;
         let result = plan
             .acquire(mode, |held| {

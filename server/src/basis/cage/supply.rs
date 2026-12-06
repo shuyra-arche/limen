@@ -5,8 +5,8 @@ use core::ptr;
 use crate::metal::memory::allocator::treaty::pool::{self, Pool};
 
 use super::{
-    CageOwner, CageRef, CloseProgress, Error, Phase, SUPPLIED_BINDINGS, SUPPLIED_HANDLES,
-    SUPPLIED_RECEIVES, Tables, TurnMode, TurnWorkspace,
+    CageOwner, CageRef, CloseProgress, Error, Phase, ReceiveState, SUPPLIED_BINDINGS,
+    SUPPLIED_HANDLES, SUPPLIED_RECEIVES, Tables, TurnMode, TurnWorkspace,
 };
 
 /// A bounded set of additional identity positions. One such segment may
@@ -35,20 +35,13 @@ impl CageOwner {
             if state.supplied.is_some() {
                 return Err(Error::Capacity);
             }
-            pool.reserve_held(held, &reference.storage.state, |state| &mut state.preparing)
-                .map_err(Error::Pool)?;
-            let original = reference
-                .locked(held)?
-                .preparing
-                .take()
-                .expect("original allocation");
-            let prepared = original.initialize(segment);
-            assert!(
-                prepared
-                    .publish_held(held, &reference.storage.state, |state| &mut state.supplied)
-                    .is_ok()
-            );
-            Ok(())
+            pool.occupy_held(
+                held,
+                &reference.storage.state,
+                |state| &mut state.supplied,
+                segment,
+            )
+            .map_err(|(_, error)| Error::Pool(error))
         })?
     }
 }
@@ -63,19 +56,39 @@ impl CageRef {
         let mut plan = work.plan();
         self.plan(&mut plan);
         let _ = pool.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let original = self
-                .locked(held)?
-                .supplied
-                .take()
-                .expect("original segment");
-            assert!(ptr::eq(original.pool(), pool));
-            if let Err((original, error)) = original.release_trivial_held(held) {
-                self.locked(held)?.supplied = Some(original);
-                return Err(Error::Pool(error));
+        let segment = plan.acquire(mode, |held| {
+            let state = self.locked(held)?;
+            if state.phase != Phase::Shutting {
+                return Err(Error::NotShutting);
             }
+            let original = state.supplied.as_ref().ok_or(Error::Gone)?;
+            if !ptr::eq(original.pool(), pool) {
+                return Err(Error::Gone);
+            }
+            // A Segment now owns linear holding references. Return it only
+            // after its actual positions have settled, never by skipping Drop.
+            let segment = &original.get().0;
+            if segment.handles.iter().any(|slot| !slot.is_vacant())
+                || segment
+                    .receives
+                    .iter()
+                    .any(|slot| !matches!(slot.state, ReceiveState::Vacant))
+                || segment.binding_slots.iter().any(|slot| slot.is_bound())
+            {
+                return Err(Error::References);
+            }
+            let original = state.supplied.take().expect("validated original segment");
+            let segment = match original.take_held(held) {
+                Ok(segment) => segment,
+                Err((original, error)) => {
+                    self.locked(held)?.supplied = Some(original);
+                    return Err(Error::Pool(error));
+                }
+            };
             self.locked(held)?.phase = Phase::Vacant;
-            Ok(CloseProgress::Retired)
-        })?
+            Ok(segment)
+        })??;
+        drop(segment);
+        Ok(CloseProgress::Retired)
     }
 }

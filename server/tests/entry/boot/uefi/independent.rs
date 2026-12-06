@@ -13,7 +13,7 @@ use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgres
 use limen_server::{
     basis::{
         nest::{self, ContextStorage, MappingStorage, Nest, Progress, SpanStorage},
-        pend::DirectSlot,
+        pend::{HoldingSlot, RootSupply},
     },
     entry::boot::{Boot, Retirement},
     metal::{
@@ -25,6 +25,10 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+#[path = "../../../basis/pend/supply.rs"]
+mod pend_supply;
+#[path = "../../../basis/nest/retirement_owner.rs"]
+mod retirement_owner;
 #[path = "../../../metal/memory/mmu/internal/owned.rs"]
 mod tree;
 pub(super) const PAGES: usize = tree::PAGES;
@@ -38,7 +42,8 @@ static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
-static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static GRANT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<nest::ContextPermit> = pend_supply::Storage::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut SLOT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
 
@@ -116,7 +121,7 @@ fn actual_root() -> u64 {
 pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Retirement) {
     let (mut control, format) = unsafe { admit(boot.processor()) };
     let predecessor = control.current().unwrap();
-    let mut tree = unsafe { tree::Tree::prepare(boot, range, evidence, format, 4) };
+    let mut tree = unsafe { tree::Tree::prepare(boot, range, evidence, format, 6) };
     #[cfg(target_arch = "x86_64")]
     let (branch, address) = {
         let old = firmware(&control);
@@ -148,6 +153,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, branch]);
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            extent(range.end().get() - 2 * PAGE, range.end().get()),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let primary_charge = tree.allowance.balance().unwrap();
     let nodes: [tree::Node; 4] = core::array::from_fn(|level| {
         let start = range.start().get() + (6 + level as u64) * PAGE;
@@ -202,21 +215,32 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    static INITIAL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static INITIAL: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
         limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
     static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
         limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let (mut owner, initial, _) = nest
+    use limen_server::basis::{
+        cage::{CageStorage, ObjectRoots},
+        nest::{NestClose, NestDestination},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();
+    // The guest lends these permanent positions exclusively to this Nest.
+    static NEST_CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    let home = HOME.create().unwrap();
+    let destination = NestDestination::new(home.directory(), &NEST_CLOSE);
+    let (mut owner, initial, _, object) = nest
         .publish(
+            destination,
             active,
             effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&INITIAL, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &INITIAL), &CLOSE)
             },
             Fast,
         )
@@ -231,7 +255,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             remote_tree,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&GRANT, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
             },
             Fast,
         )
@@ -281,6 +305,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(actual_root(), major_root);
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 303);
     grant.release().unwrap();
+    initial.release().unwrap();
+    for original in [grant, initial] {
+        retirement_owner::root(original.pend_id(), |cursor| {
+            object.discover_root(context_supply, cursor, 64)
+        })
+        .reclaim(Fast)
+        .unwrap();
+    }
+    unsafe { context_funding.finish() };
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     for _ in 0..64 {

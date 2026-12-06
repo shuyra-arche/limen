@@ -15,7 +15,9 @@ guest::entry! {
         sstc: platform::Setting::Off,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // The mixed wait includes the separate Copy Holding and pooled Node,
+    // the original Unit Holding and Node, and their common Edge supply.
+    major: (32 * 1024, 16),
     test: |boot| {
         let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
         native::check(boot, Some(service), guest::finish)

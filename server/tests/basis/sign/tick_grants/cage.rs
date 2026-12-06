@@ -3,33 +3,62 @@ use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
-        cage::{CageStorage, CloseProgress},
-        pend::DirectSlot,
-        sign::{SignPermit, SignRights, Tick, TickGrants},
+        cage::{CageStorage, CloseProgress, ObjectSlot},
+        pend::{HoldingSlot, RootSupply},
+        sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication},
     },
     cross::{cage::CageSource, sign::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 
 static CAGE: CageStorage = CageStorage::new();
-static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
-static CHILD: DirectSlot<SignPermit> = DirectSlot::new();
-static OTHER_ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
+static OTHER_SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
+static ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
+static CHILD: HoldingSlot<SignPermit> = HoldingSlot::new();
+static OTHER_ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
 static mut OTHER_GRANTS: TickGrants<1> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 static mut OTHER: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 
 pub(super) fn check() {
+    let records = super::wait_material::sign::supply();
     // Each inventory is installed once, before any holder can name its Tick.
-    let tick = unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
-    let other =
-        unsafe { (&mut *(&raw mut OTHER)).write(Tick::with_grants(&mut *(&raw mut OTHER_GRANTS))) };
-    let (id, source, root) = tick.create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
-    let (other_id, other_source, other_root) = other
-        .create_tick(SignRights::ALL, &OTHER_ROOT, Slow)
-        .unwrap();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
+    let tick = supply.source();
+    let other_supply =
+        unsafe { Tick::with_grants(&mut *(&raw mut OTHER), &mut *(&raw mut OTHER_GRANTS)) };
+    let other = other_supply.source();
     let owner = CAGE.create().unwrap();
+    let TickPublication {
+        object,
+        id,
+        holding: source,
+        revoker: root,
+    } = supply
+        .create_tick(
+            owner.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow,
+        )
+        .unwrap();
+    let TickPublication {
+        object: other_object,
+        id: other_id,
+        holding: other_source,
+        revoker: other_root,
+    } = other_supply
+        .create_tick(
+            owner.directory(),
+            &OTHER_SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &OTHER_ROOT),
+            Slow,
+        )
+        .unwrap();
     let cage = CageSource::from_owner(&owner);
     let receipts = owner.receipts();
     let first = owner.reserve().unwrap();
@@ -53,7 +82,7 @@ pub(super) fn check() {
     assert_eq!(receipts.result(second), Ok(None));
 
     let (child, role) = tick
-        .derive_permit((cage, handle), &CHILD, SignRights::RAISE, Slow)
+        .derive_permit((cage, handle), records, &CHILD, SignRights::RAISE, Slow)
         .unwrap();
     let moved = tick
         .transfer_permit_to_cage((cage, handle), &owner, second, Slow)
@@ -74,14 +103,24 @@ pub(super) fn check() {
     root.revoke().unwrap();
     assert!(tick.raise_with_permit(child, Slow).is_err());
     tick.collect_grants(id, 2).unwrap();
-    tick.retire_tick(id).unwrap();
+    let returned = super::publication::detach(&object, &SLOT);
+    returned.take().unwrap().retire().unwrap();
     child.release().unwrap();
-    CHILD.reclaim(role.branch_id(), Slow).unwrap();
-    ROOT.reclaim(root.branch_id(), Slow).unwrap();
+    super::derived::discover(records, role.pend_id())
+        .reclaim(Slow)
+        .unwrap();
+    super::publication::root(&object, records, root.pend_id())
+        .reclaim(Slow)
+        .unwrap();
+    returned.retire(Slow).unwrap();
     other_source.release().unwrap();
     other.collect_grants(other_id, 1).unwrap();
-    other.retire_tick(other_id).unwrap();
-    OTHER_ROOT.reclaim(other_root.branch_id(), Slow).unwrap();
+    let returned = super::publication::detach(&other_object, &OTHER_SLOT);
+    returned.take().unwrap().retire().unwrap();
+    super::publication::root(&other_object, records, other_root.pend_id())
+        .reclaim(Slow)
+        .unwrap();
+    returned.retire(Slow).unwrap();
 
     owner.begin_close().unwrap();
     for _ in 0..16 {

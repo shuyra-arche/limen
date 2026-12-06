@@ -46,10 +46,15 @@ guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
     // UEFI guests also publish and retire independent processor Contexts.
-    // Retain the full joint-operation Turn supply and dispatcher stack.
+    // Recoverable publication joins 18 nodes. A shared Candidate needs
+    // nine resource owners, four receiver/Node pairs and the shared
+    // Recovery Origin and Edge Pool (19). Ordinary Copy joins five resource
+    // Turns and four authority paths (depth-four Flat, shallow Flat and two
+    // Cell roots), with independent Flat and Cell Edge Pools: 22 total.
+    // Retain both original stack bounds and the non-UEFI local supply.
     major: (
         if cfg!(target_os = "uefi") { 128 * 1024 } else { 32 * 1024 },
-        if cfg!(target_os = "uefi") { 14 } else { 5 }
+        if cfg!(target_os = "uefi") { 22 } else { 5 }
     ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]

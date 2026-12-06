@@ -3,7 +3,7 @@
 use core::num::NonZeroUsize;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::basis::pend::first_issue::{IssueId, ReceiveId};
+use crate::basis::pend::first_issue::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
@@ -138,8 +138,9 @@ impl Flat {
             Ok(cell) => cell,
             Err(error) => return replay()?.ok_or(error),
         };
-        let mut workspace = TurnWorkspace::<6>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 6 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         cell.slot().plan(&mut plan);
@@ -162,25 +163,27 @@ impl Flat {
             let (content, holding) = state.content_and_holding(boundary.held)?;
             let preparation =
                 content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
-            let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-            let mut completed = None;
-            issue_plan.publish(|held, issue| {
-                let state = self.locked(held).expect("preflighted content owner");
-                let (content, holding) = state
-                    .content_and_holding_mut(boundary.held)
-                    .expect("preflighted content and Holding");
-                let decision =
-                    content.publish_prepared(turn, boundary.held, holding, preparation, issue);
-                let result = ContentConfirmationReceipt {
-                    issue,
-                    spec,
-                    decision,
-                    evidence,
-                };
-                *receipt.locked(held) = Some(result);
-                completed = Some(result);
-            });
-            Ok(completed.expect("published original confirmation"))
+            let origin = self.locked(held)?.recovery_contract()?.origin;
+            origin.issue_with(held, |held| {
+                let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
+                let (_, result) = issue_plan.publish(Some(origin), |held, issue, [grant]| {
+                    let state = self.locked(held).expect("preflighted content owner");
+                    let (content, holding) = state
+                        .content_and_holding_mut(boundary.held)
+                        .expect("preflighted content and Holding");
+                    let decision =
+                        content.publish_prepared(turn, boundary.held, holding, preparation, issue);
+                    let result = ContentConfirmationReceipt {
+                        issue,
+                        spec,
+                        decision,
+                        evidence,
+                    };
+                    *receipt.locked(held) = Some(result);
+                    (grant, result)
+                });
+                Ok(result)
+            })
         })?
     }
 
@@ -192,8 +195,9 @@ impl Flat {
         decision: ContentDecisionId,
         mode: TurnMode,
     ) -> Result<ContentDecision, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -220,8 +224,9 @@ impl Flat {
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -246,8 +251,9 @@ impl Flat {
         expected: ContentDecision,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;

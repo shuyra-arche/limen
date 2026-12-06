@@ -68,7 +68,8 @@ pub fn select_payload(
 ) -> Result<HeldAt, Error> {
     let select = HoldingSource::<FlatPermit>::from((recipient, result.select)).discover()?;
     let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; pend::HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     select.plan(&mut plan)?;
     result.original.plan(&mut plan);
     plan.acquire(mode, |held| {
@@ -90,7 +91,8 @@ pub fn read_payload(
 ) -> Result<(), Error> {
     let read = HoldingSource::<CellPermit>::from((recipient, result.read)).discover()?;
     let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; pend::HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     read.plan(&mut plan)?;
     result.original.plan_read(&mut plan)?;
     plan.acquire(mode, |held| {

@@ -3,7 +3,10 @@
 use limen_treaty::model::PageRange;
 
 use crate::{
-    basis::cell::{MaintenanceId, MaintenanceMode},
+    basis::{
+        cell::{MaintenanceId, MaintenanceMode},
+        pend::first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
+    },
     metal::sync::treaty::{TurnAccess, TurnMode},
 };
 
@@ -45,7 +48,7 @@ impl Flat {
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -87,7 +90,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
+        self.with_holding_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -124,7 +127,7 @@ impl Flat {
         let control::ControlObservation::Recovery(successor, original_issue) = original else {
             return Err(Error::Scope);
         };
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -172,7 +175,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
+        self.with_holding_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -211,12 +214,12 @@ impl Flat {
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<(MaintenanceRequestId, MaintenanceId), Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
                 delete.plan(plan);
-                settlement.plan(plan).expect("prepaid settlement role Turn");
+                settlement.plan(plan)?;
                 request.plan(plan);
                 Ok(())
             },

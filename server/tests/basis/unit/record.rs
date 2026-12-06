@@ -1,5 +1,9 @@
 use super::*;
+use crate as limen_server;
 use std::boxed::Box;
+
+#[path = "roots.rs"]
+mod unit_roots;
 
 type Material = Box<u64>;
 type TestRecords = Records<u8, Material, Option<Material>>;
@@ -9,6 +13,24 @@ fn records<const N: usize>() -> (TestRecords, *const u64) {
     let address = core::ptr::from_ref(&*material);
     let storage = Box::leak(Box::new([const { Record::EMPTY }; N]));
     (Records::initialize(Some(material), storage), address)
+}
+
+fn publish<B: 'static, M: 'static, S>(
+    pool: &Pool<B, M, S>,
+    unit: UnitId,
+) -> crate::basis::unit::PublishedUnit {
+    use crate::{
+        basis::cage::{CageStorage, ObjectSlot},
+        metal::sync::treaty::TurnMode,
+    };
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    pool.publish_in(
+        unit,
+        home.directory(),
+        Box::leak(Box::new(ObjectSlot::new())),
+        TurnMode::Slow,
+    )
+    .unwrap()
 }
 
 fn reserve(records: &mut TestRecords) -> Result<Reservation<Material>, Error> {
@@ -61,9 +83,14 @@ fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
 
 #[test]
 fn the_same_pool_retains_ended_records_for_inspect_grants() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
-        basis::{pend::DirectSlot, unit::UnitRights},
-        metal::sync::treaty::TurnMode,
+        basis::{
+            pend::{self, HoldingSlot, RootSupply},
+            unit::{PermitError, UnitRights},
+        },
+        metal::{memory::allocator::treaty::pool, sync::treaty::TurnMode},
     };
     let (mut units, _) = records::<2>();
     let preparation = reserve(&mut units).unwrap();
@@ -71,9 +98,35 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     let id = units.commit_reserved(preparation, 9, Origin::default());
     let pool = Pool::new(units, KernelProfile::Direct);
     assert!(pool.profile() == KernelProfile::Direct);
-    let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, revoker) = pool
-        .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
+    let root = Box::leak(Box::new(HoldingSlot::new()));
+    let published = publish(&pool, id);
+    let capacity = funding.records.capacity().unwrap().free;
+    let mut reservations = std::vec::Vec::new();
+    for _ in 0..capacity {
+        let mut reservation = None;
+        funding.records.reserve(&mut reservation).unwrap();
+        reservations.push(reservation.unwrap());
+    }
+    assert!(matches!(
+        published.issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        ),
+        Err(PermitError::Pend(pend::Error::Pool(pool::Error::Full)))
+    ));
+    for reservation in reservations {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+    let (grant, revoker) = published
+        .issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        )
         .unwrap();
     pool.state
         .acquire(|units| {
@@ -89,19 +142,28 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
         pool.lifecycle(id),
         Ok(Lifecycle::Ended(End::Returned { value: 5 }))
     );
-    assert_eq!(pool.reap(id), Err(Error::Inspected));
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
     grant.release().unwrap();
-    assert_eq!(pool.reap(id), Ok(End::Returned { value: 5 }));
-    root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
+    assert_eq!(
+        published.reap(&pool, TurnMode::Slow),
+        Ok(End::Returned { value: 5 })
+    );
+    unit_roots::discover(&published, funding.supply, revoker.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+    funding.finish();
 }
 
 #[test]
 fn accepted_completion_retains_record_after_last_external_grant() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
         basis::{
-            pend::{DirectSlot, HOLDING_TURNS, UseTarget},
+            pend::{HOLDING_PINS, HOLDING_TURNS, HoldingSlot, RootSupply, UseTarget},
             sign::{Member, Tocks, WaitSetId},
-            unit::{Observation, UnitRights},
+            unit::{Observation, ObservationLocator, UnitRights},
         },
         metal::{
             identity::treaty::Generation,
@@ -113,14 +175,21 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let preparation = reserve(&mut units).unwrap();
     let id = units.commit_reserved(preparation, 19, Origin::default());
     let pool = Pool::new(units, KernelProfile::Direct);
-    let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, revoker) = pool
-        .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
+    let root = Box::leak(Box::new(HoldingSlot::new()));
+    let published = publish(&pool, id);
+    let (grant, revoker) = published
+        .issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        )
         .unwrap();
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 7).unwrap();
     let member = Member { wait, index: 0 };
     let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&pool.state).unwrap();
     grant.plan(&mut plan).unwrap();
     let (position, original) = plan
@@ -131,12 +200,18 @@ fn accepted_completion_retains_record_after_last_external_grant() {
                 .prepare_observation(id)
                 .unwrap();
             let target = UseTarget::new::<Member>(19, Generation::FIRST, slot, Generation::FIRST);
-            let grant = grant.register_use(held, target).unwrap();
-            let observation = Observation { member, grant };
-            held.access(&pool.state)
-                .unwrap()
-                .install_observation(id, slot, observation);
-            (slot, observation)
+            let prepared = grant.prepare_use(held, target).unwrap();
+            let grant = prepared.publish(held);
+            let locator = ObservationLocator {
+                member,
+                grant: grant.locator(),
+            };
+            held.access(&pool.state).unwrap().install_observation(
+                id,
+                slot,
+                Observation { member, grant },
+            );
+            (slot, locator)
         })
         .unwrap();
 
@@ -151,12 +226,13 @@ fn accepted_completion_retains_record_after_last_external_grant() {
         })
         .unwrap();
     grant.release().unwrap();
-    assert_eq!(pool.reap(id), Err(Error::Inspected));
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
 
-    let mut work = TurnWorkspace::<2>::new();
-    let mut plan = work.plan();
+    let mut work = TurnWorkspace::<3>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&pool.state).unwrap();
-    original.grant.plan_branch(&mut plan);
+    original.grant.plan_retirement(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&pool.state).unwrap();
         let other = Member { index: 1, ..member };
@@ -175,8 +251,11 @@ fn accepted_completion_retains_record_after_last_external_grant() {
         assert_eq!(units.prepare_observation(id), Ok(position));
     })
     .unwrap();
-    assert_eq!(pool.reap(id), Ok(End::Cancelled));
-    root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
+    assert_eq!(published.reap(&pool, TurnMode::Slow), Ok(End::Cancelled));
+    unit_roots::discover(&published, funding.supply, revoker.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    funding.finish();
 }
 
 /// Actual logical identities for Room tests; no native execution material or receipt.
@@ -216,9 +295,11 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
 
 #[test]
 fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
         basis::{
-            pend::{self, DirectSlot},
+            pend::{self, HoldingSlot, RootSupply},
             unit::{ExecutionFault, FaultReason, UnitRights},
         },
         cross::{
@@ -232,19 +313,20 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
     let reservation = reserve(&mut records).unwrap();
     let unit = records.commit_reserved(reservation, 9, Origin::default());
     let units = Pool::new(records, KernelProfile::Direct);
-    let (inspect, revoker) = units
+    let published = publish(&units, unit);
+    let (inspect, revoker) = published
         .issue_permit(
-            unit,
+            &units,
             UnitRights::INSPECT,
-            Box::leak(Box::new(DirectSlot::new())),
+            RootSupply::new(funding.supply, Box::leak(Box::new(HoldingSlot::new()))),
             Slow,
         )
         .unwrap();
-    let (stop, _) = units
+    let (stop, _) = published
         .issue_permit(
-            unit,
+            &units,
             UnitRights::STOP,
-            Box::leak(Box::new(DirectSlot::new())),
+            RootSupply::new(funding.supply, Box::leak(Box::new(HoldingSlot::new()))),
             Slow,
         )
         .unwrap();
@@ -286,4 +368,233 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
             pend::Error::Revoked
         )))
     );
+    inspect.release().unwrap();
+    stop.release().unwrap();
+    for holding in [inspect, stop] {
+        unit_roots::discover(&published, funding.supply, holding.pend_id())
+            .reclaim(Slow)
+            .unwrap();
+    }
+    funding.finish();
+}
+
+#[test]
+fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() {
+    use crate::basis::{
+        cage::{self, CageStorage, ObjectSlot},
+        pend,
+        unit::{
+            UnitRights,
+            first_issue::{IssueError, UnitGrant, UnitIssues, UnitReceivers},
+        },
+    };
+    use crate::metal::{
+        memory::allocator::{treaty::pool, with_pend_pool},
+        processor::executor::local,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    };
+
+    std::thread::spawn(|| {
+        local::supply::<8>();
+        with_pend_pool(|supply, material| {
+            let outer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+            let child = outer
+                .directory()
+                .publish_cage(
+                    Box::leak(Box::new(CageStorage::new())),
+                    Box::leak(Box::new(ObjectSlot::new())),
+                    TurnMode::Slow,
+                )
+                .unwrap();
+            let recipient = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+            let receivers =
+                UnitReceivers::reserve(&recipient, &[UnitRights::STOP, UnitRights::SUBMIT])
+                    .unwrap();
+            let grants = [
+                UnitGrant::new(&recipient, receivers, 0).unwrap(),
+                UnitGrant::new(&recipient, receivers, 1).unwrap(),
+            ];
+            let object = Box::leak(Box::new(ObjectSlot::new()));
+            let issues =
+                UnitIssues::new(child.directory().unwrap(), object, supply, grants).unwrap();
+            let free = material.capacity().unwrap().free;
+            assert!(free >= 2);
+            let mut reserved = std::vec::Vec::new();
+            for _ in 1..free {
+                let mut claim = None;
+                material.reserve(&mut claim).unwrap();
+                reserved.push(claim.unwrap());
+            }
+            let mut work = TurnWorkspace::<8>::new();
+            let mut plan = work.plan();
+            issues.plan(&mut plan);
+            assert_eq!(
+                plan.acquire(TurnMode::Slow, |held| issues.check(held))
+                    .unwrap(),
+                Err(IssueError::Pend(pend::Error::Pool(pool::Error::Full)))
+            );
+            assert_eq!(material.capacity().unwrap().free, 1);
+            assert_eq!(
+                recipient.receipts().initial_result(receivers.receipt()),
+                Ok(None)
+            );
+            for claim in reserved {
+                claim.cancel().ok().unwrap();
+            }
+            assert_eq!(material.capacity().unwrap().free, free);
+            let (records, _) = records::<1>();
+            let pool = Pool::new(records, KernelProfile::Direct);
+            let mut work = TurnWorkspace::<8>::new();
+            let mut plan = work.plan();
+            issues.plan(&mut plan);
+            let mut consumed = false;
+            plan.acquire(TurnMode::Slow, |held| {
+                issues.check(held).unwrap();
+                std::thread::scope(|s| s.spawn(|| outer.begin_close()).join().unwrap()).unwrap();
+                let result = issues.publish_with(held, &pool, |_| {
+                    consumed = true;
+                    Err::<(UnitId, ()), _>(cage::Error::Pending)
+                });
+                assert!(matches!(
+                    result,
+                    Err(cage::Error::Pend(pend::Error::DistributionClosed))
+                ));
+            })
+            .unwrap();
+            assert!(!consumed);
+            assert!(object.returned().unwrap().is_none());
+            recipient.receipts().cancel(receivers.receipt()).unwrap();
+            assert_eq!(material.capacity().unwrap().free, free);
+        });
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
+    use crate::{
+        basis::{
+            cage::{self, CageStorage, ObjectProgress, ObjectSlot},
+            pend::{self, RecordCursor, RecordDiscovery},
+            unit::{
+                UnitRights,
+                first_issue::{UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
+            },
+        },
+        cross::{
+            cage::{CageSource, SourceError},
+            execution::{self, Inspection, inspect_with_permit, share_permit_to_cage},
+        },
+        metal::{
+            memory::allocator::with_pend_pool,
+            processor::executor::local,
+            sync::treaty::{TurnMode::Slow, TurnWorkspace},
+        },
+    };
+
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+        let object = Box::leak(Box::new(ObjectSlot::new()));
+        let issuer = Box::leak(Box::new(UnitRevocationSlot::new()));
+        let receive = UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap();
+        let (grant, revocation) = UnitGrant::revocable(issuer, &owner, receive, 0).unwrap();
+        let issues = UnitIssues::new(owner.directory(), object, supply, [grant]).unwrap();
+        let (mut records, _) = records::<1>();
+        let reservation = reserve(&mut records).unwrap();
+        let candidate = reservation.id;
+        let units = Pool::new(records, KernelProfile::Direct);
+        let capacity = material.capacity().unwrap().free;
+        let mut work = TurnWorkspace::<8>::new();
+        let mut plan = work.plan();
+        plan.insert(&units.state).unwrap();
+        issues.plan(&mut plan);
+        let (unit, (), publication) = plan
+            .acquire(Slow, |held| {
+                issues.check(held).unwrap();
+                issues.check_capacity(held, &units, candidate).unwrap();
+                issues.publish_with(held, &units, |held| {
+                    let state = held.access(&units.state).unwrap();
+                    state.check_origin(Origin::default()).unwrap();
+                    Ok::<_, cage::Error>((
+                        state.commit_reserved(reservation, 9, Origin::default()),
+                        (),
+                    ))
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(unit, candidate);
+        assert_eq!(material.capacity().unwrap().free, capacity - 1);
+
+        let original = owner
+            .receipts()
+            .initial_result(receive.receipt())
+            .unwrap()
+            .unwrap()
+            .as_slice()[0];
+        let source = CageSource::from_owner(&owner);
+        let peer_source = CageSource::from_owner(&peer);
+        assert_eq!(
+            inspect_with_permit(&units, (source, original), Slow),
+            Ok(Inspection::Live)
+        );
+        let target = peer.reserve().unwrap();
+        let shared = share_permit_to_cage(&units, (source, original), &peer, target, Slow).unwrap();
+        assert_eq!(material.capacity().unwrap().free, capacity - 1);
+        assert_eq!(
+            inspect_with_permit(&units, (peer_source, shared), Slow),
+            Ok(Inspection::Live)
+        );
+
+        let sweep = revocation.take().unwrap().revoke().unwrap();
+        for (source, handle) in [(source, original), (peer_source, shared)] {
+            assert_eq!(
+                inspect_with_permit(&units, (source, handle), Slow),
+                Err(execution::Error::Source(SourceError::Pend(
+                    pend::Error::Revoked
+                )))
+            );
+            source.release(handle, Slow).unwrap();
+        }
+        owner.receipts().forget(receive.receipt()).unwrap();
+        peer.receipts().forget(target).unwrap();
+
+        units
+            .state
+            .acquire(|state| {
+                state.begin_end(unit, End::Cancelled).unwrap();
+                state
+                    .finish_with(unit, |supply, material| *supply = Some(material))
+                    .unwrap();
+            })
+            .unwrap();
+        publication.object.revoke(Slow).unwrap();
+        let mut detached = false;
+        for _ in 0..32 {
+            match publication.object.advance(Slow).unwrap() {
+                ObjectProgress::Pending => {}
+                ObjectProgress::Detached => {
+                    detached = true;
+                    break;
+                }
+                ObjectProgress::AwaitUse(_) => panic!("the grant has no registered use"),
+            }
+        }
+        assert!(detached);
+        let returned = object.returned().unwrap().unwrap();
+        assert_eq!(returned.take().unwrap().reap(&units), Ok(End::Cancelled));
+        let RecordDiscovery::Found(record) = returned
+            .discover_root(supply, &mut RecordCursor::default(), 64)
+            .unwrap()
+        else {
+            panic!("the exact retired root remains in the actual pool");
+        };
+        assert_eq!(record.pend_id(), sweep.pend_id());
+        record.reclaim(Slow).unwrap();
+        returned.retire(Slow).unwrap();
+        assert_eq!(material.capacity().unwrap().free, capacity);
+    });
 }

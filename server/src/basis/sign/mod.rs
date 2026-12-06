@@ -6,7 +6,9 @@ mod registration;
 pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
 mod tick;
 mod tock;
-pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
+pub use grant::{
+    GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,
+};
 pub use tick::{Tick, TickError, TickId};
 pub(crate) use tock::DEADLINE_MEMBER;
 pub(crate) use tock::Member;

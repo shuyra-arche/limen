@@ -4,7 +4,9 @@ use super::{HoldingSource, cage::SourceError, holding::CAGE_HOLDING_TURNS};
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
-        pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HoldingAccess},
+        pend::{
+            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HoldingAccess, HoldingSlot, PendPool,
+        },
         sign::{GrantError, SignPermit, SignRights, Tick, TickError},
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
@@ -57,6 +59,7 @@ impl From<GrantError> for Error {
         match error {
             GrantError::Tick(error) => error.into(),
             GrantError::Pend(error) => error.into(),
+            GrantError::Cage(error) => error.into(),
             GrantError::Rights => Self::Rights,
         }
     }
@@ -97,7 +100,8 @@ impl<const N: usize> Tick<N> {
     pub fn derive_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        pool: &'static PendPool<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         rights: SignRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), Error> {
@@ -105,8 +109,13 @@ impl<const N: usize> Tick<N> {
             source.into(),
             Some(rights),
             mode,
-            |plan| receiver.plan_publication(plan),
-            |holding, permit, held| Ok(self.derive_held(held, holding, permit, receiver, rights)?),
+            |plan| {
+                pool.plan_publication(plan);
+                receiver.plan(plan);
+            },
+            |holding, permit, held| {
+                Ok(self.derive_held(held, holding, permit, pool, receiver, rights)?)
+            },
         )
     }
 
@@ -114,7 +123,7 @@ impl<const N: usize> Tick<N> {
     pub fn share_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
         self.deliver_direct(source.into(), receiver, DeliveryMode::Share, mode)
@@ -124,7 +133,7 @@ impl<const N: usize> Tick<N> {
     pub fn transfer_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
         self.deliver_direct(source.into(), receiver, DeliveryMode::Transfer, mode)
@@ -133,7 +142,7 @@ impl<const N: usize> Tick<N> {
     fn deliver_direct(
         &self,
         source: HoldingSource<'_, SignPermit>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         delivery: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
@@ -142,7 +151,10 @@ impl<const N: usize> Tick<N> {
             None,
             mode,
             |plan| receiver.plan(plan),
-            |holding, _, held| Ok(holding.deliver(held, receiver, delivery)?),
+            |holding, _, held| {
+                let receiver = receiver.prepare(held)?;
+                Ok(holding.deliver_to(held, receiver, delivery)?)
+            },
         )
     }
 
@@ -202,9 +214,10 @@ impl<const N: usize> Tick<N> {
         ) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let source = source.discover()?;
-        // A pooled child can add both a record and its original pool.
+        // The Tick, receiving position and typed record supply are distinct.
         let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Tick");
         source.plan(&mut plan)?;
         plan_destination(&mut plan);

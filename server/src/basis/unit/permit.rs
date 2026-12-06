@@ -2,7 +2,10 @@
 
 use super::{Error, Pool, Records, UnitId};
 use crate::{
-    basis::pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
+    basis::pend::{
+        self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+        PendPool,
+    },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
@@ -51,6 +54,13 @@ pub enum PermitError {
     Unit(Error),
     Pend(pend::Error),
     Rights,
+    Cage(crate::basis::cage::Error),
+}
+
+impl From<crate::basis::cage::Error> for PermitError {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<Error> for PermitError {
@@ -72,7 +82,11 @@ impl From<TurnAcquireError> for PermitError {
 }
 
 impl<B: 'static, M: 'static, S> Records<B, M, S> {
-    fn check_grant_capacity(&mut self, unit: UnitId, rights: UnitRights) -> Result<(), Error> {
+    pub(super) fn check_grant_capacity(
+        &mut self,
+        unit: UnitId,
+        rights: UnitRights,
+    ) -> Result<(), Error> {
         let inspection = &self.record(unit)?.inspection;
         if rights.contains(UnitRights::INSPECT) && inspection.available() == 0 {
             return Err(Error::Capacity);
@@ -91,45 +105,21 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
 }
 
 impl<B: 'static, M: 'static, S> Pool<B, M, S> {
-    /// Appoint a fresh root holding from the trusted Unit pool. Each branch
-    /// carrying INSPECT reserves its result retention before it becomes usable.
-    pub fn issue_permit(
-        &self,
-        unit: UnitId,
-        rights: UnitRights,
-        receiver: &'static DirectSlot<UnitPermit>,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("Unit owner");
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let units = held.access(&self.state).expect("Unit owner");
-            units.require_live(unit)?;
-            units.check_grant_capacity(unit, rights)?;
-            let result = receiver.publish(held, UnitPermit::new(unit, rights))?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&self.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
-        })?
-    }
-
     pub fn derive_permit(
         &self,
         source: HoldingAccess<UnitPermit>,
-        receiver: &'static DirectSlot<UnitPermit>,
+        records: &'static PendPool<UnitPermit>,
+        receiver: &'static HoldingSlot<UnitPermit>,
         rights: UnitRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Unit owner");
         source.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        records.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let original = source.resolve(held)?;
             if !original.rights.contains(rights) {
@@ -139,7 +129,8 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
             held.access(&self.state)
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
-            let result = receiver.derive(held, source, UnitPermit::new(unit, rights))?;
+            let receiver = receiver.prepare(held)?;
+            let result = records.derive(source, held, receiver, UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&self.state)
                     .expect("Unit owner")
@@ -152,7 +143,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     pub fn share_permit(
         &self,
         source: HoldingAccess<UnitPermit>,
-        receiver: &'static DirectSlot<UnitPermit>,
+        receiver: &'static HoldingSlot<UnitPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<UnitPermit>, PermitError> {
         self.deliver_permit(source, receiver, DeliveryMode::Share, mode)
@@ -161,7 +152,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     pub fn transfer_permit(
         &self,
         source: HoldingAccess<UnitPermit>,
-        receiver: &'static DirectSlot<UnitPermit>,
+        receiver: &'static HoldingSlot<UnitPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<UnitPermit>, PermitError> {
         self.deliver_permit(source, receiver, DeliveryMode::Transfer, mode)
@@ -170,19 +161,21 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     fn deliver_permit(
         &self,
         source: HoldingAccess<UnitPermit>,
-        receiver: &'static DirectSlot<UnitPermit>,
+        receiver: &'static HoldingSlot<UnitPermit>,
         operation: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<UnitPermit>, PermitError> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         source.plan(&mut plan)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             if source.resolve(held)?.unit.scope() != self.scope {
                 return Err(Error::Gone.into());
             }
-            Ok(source.deliver(held, receiver, operation)?)
+            let receiver = receiver.prepare(held)?;
+            Ok(source.deliver_to(held, receiver, operation)?)
         })?
     }
 }

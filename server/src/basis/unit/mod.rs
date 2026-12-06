@@ -19,6 +19,8 @@ mod inspection;
 mod members;
 mod observation;
 mod permit;
+mod publication;
+pub use publication::PublishedUnit;
 mod record;
 mod stack;
 
@@ -28,13 +30,13 @@ pub use execution::{KernelPool, UnitRecord};
 pub(crate) use execution::{UnitReservation, Units};
 pub use inspection::InspectionStorage;
 pub use members::{MemberPage, MemberStorage};
-pub(crate) use observation::Observation;
 pub use observation::ObserverStorage;
+pub(crate) use observation::{Observation, ObservationLocator};
 pub use permit::{PermitError, UnitPermit, UnitRights};
 pub(crate) use record::Records;
 #[cfg(test)]
 pub(crate) use record::room_units;
-pub use record::{Pool, Record};
+pub use record::{Pool, Record, UnitCustody};
 pub use stack::Stacks;
 
 use super::room::FundId;
@@ -69,6 +71,7 @@ pub enum Error {
     PageSize,
     WaitResult,
     Inspected,
+    Custody,
     Inspection(crate::basis::pend::Error),
 }
 

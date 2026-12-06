@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, CellOrigin, CellRef, MaintenanceId, Rights},
-        pend::HOLDING_TURNS,
+        cell::{AccessId, AccessRequest, CellPermit, CellRef, MaintenanceId, Rights},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
@@ -19,6 +19,11 @@ pub struct MaintenanceZero(pub(super) Operation<1>);
 impl MaintenanceZero {
     pub const fn new() -> Self {
         Self(Operation::new())
+    }
+
+    /// Select this exact zero receiver and maintenance round for WRITE.
+    pub fn access_request(&'static self, round: MaintenanceId) -> AccessRequest {
+        AccessRequest::for_maintenance(round, MaintenanceReceiver::Zero(self).id(), Rights::WRITE)
     }
 
     pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
@@ -39,18 +44,6 @@ impl MaintenanceZero {
 
     fn slice(&self, access: AccessId) -> Result<ObservedSlice, Error> {
         Ok(self.0.slices([access])?[0])
-    }
-
-    fn replay(
-        &self,
-        at: HeldAt,
-        round: MaintenanceId,
-        access: AccessId,
-        cancel: bool,
-    ) -> Result<bool, Error> {
-        self.0.replay([access], cancel, |[side]| {
-            side.held == at && side.round == round
-        })
     }
 
     /// Perform the original accepted write outside all ordinary Turns.
@@ -78,17 +71,19 @@ impl Flat {
         &self,
         expected: HeldAt,
         control: MaintenanceControl,
-        authority: &CellOrigin,
+        authority: HoldingAccess<CellPermit>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {
                 control.plan(plan)?;
-                authority.plan_disposition(plan);
+                authority
+                    .plan(plan)
+                    .map_err(crate::basis::cell::Error::from)?;
                 receiver.plan(plan);
                 Ok(())
             },
@@ -99,7 +94,7 @@ impl Flat {
         )
     }
 
-    /// Prepare one bounded zero operation under the real current direct
+    /// Prepare one bounded zero operation under the real current physical
     /// byte grant. It consumes the old stable boundary and reserves the
     /// original exception slot, without exposing any storage.
     pub fn prepare_zero(
@@ -135,7 +130,7 @@ impl Flat {
         )
     }
 
-    /// Accept the exact prepared zero only while the original direct
+    /// Accept the exact prepared zero only while the original physical
     /// byte grant is still live. The receiver retains the actual mapping.
     pub fn accept_zero(
         &self,
@@ -208,35 +203,12 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        if receiver.replay(expected, id, access, cancel)? {
-            return Ok(());
-        }
-        let attempt = (|| {
-            let original = receiver.slice(access)?;
-            if original.held != expected || original.round != id {
-                return Err(Error::Scope);
-            }
-            self.with_holding_plan::<3, _>(
-                expected,
-                mode,
-                |plan| {
-                    receiver.plan(plan);
-                    Ok(())
-                },
-                |held, cell| {
-                    Ok(receiver.0.settle(
-                        held,
-                        [cell],
-                        [access],
-                        MaintenanceReceiver::Zero(receiver),
-                        cancel,
-                    )?)
-                },
-            )
-        })();
-        if attempt.is_err() && receiver.replay(expected, id, access, cancel)? {
-            return Ok(());
-        }
-        attempt
+        receiver.0.settle::<5>(
+            [access],
+            MaintenanceReceiver::Zero(receiver),
+            cancel,
+            mode,
+            |[side]| side.held == expected && side.round == id,
+        )
     }
 }
