@@ -2,9 +2,36 @@
 
 use super::{BINDINGS, CageRef, Error, Generation, State, TurnAccess};
 
-pub(super) struct BindingPosition {
-    pub(super) generation: Option<Generation>,
-    pub(super) active: bool,
+pub(super) enum BindingPosition {
+    Vacant(Option<Generation>),
+    Bound(Generation),
+    Retired,
+}
+
+impl BindingPosition {
+    fn next_generation(&self) -> Option<Generation> {
+        match self {
+            Self::Vacant(previous) => Generation::next(*previous),
+            Self::Bound(_) | Self::Retired => None,
+        }
+    }
+
+    pub(super) fn is_bound(&self) -> bool {
+        matches!(self, Self::Bound(_))
+    }
+
+    fn matches(&self, generation: Generation) -> bool {
+        matches!(self, Self::Bound(current) if *current == generation)
+    }
+
+    fn unbind(&mut self, generation: Generation) {
+        assert!(self.matches(generation));
+        *self = if generation.exhausted() {
+            Self::Retired
+        } else {
+            Self::Vacant(Some(generation))
+        };
+    }
 }
 
 impl State {
@@ -21,7 +48,7 @@ impl State {
             let index = binding.slot.checked_sub(BINDINGS)?;
             self.supplied.as_ref()?.get().0.binding_slots.get(index)
         });
-        slot.is_some_and(|slot| slot.generation == Some(binding.generation) && slot.active)
+        slot.is_some_and(|slot| slot.matches(binding.generation))
     }
 }
 
@@ -36,13 +63,13 @@ impl CageRef {
         let (slot, position, generation) = state
             .binding_positions()
             .enumerate()
-            .filter(|(_, position)| !position.active)
             .find_map(|(slot, position)| {
-                Generation::next(position.generation).map(|generation| (slot, position, generation))
+                position
+                    .next_generation()
+                    .map(|generation| (slot, position, generation))
             })
             .ok_or(Error::Capacity)?;
-        position.generation = Some(generation);
-        position.active = true;
+        *position = BindingPosition::Bound(generation);
         state.bindings += 1;
         Ok(CageBinding(CageBindingRef {
             reference: self,
@@ -103,7 +130,11 @@ impl CageBinding {
             .binding_positions()
             .nth(binding.slot)
             .expect("original binding")
-            .active = false;
+            .unbind(binding.generation);
         state.bindings -= 1;
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/cage/binding.rs"]
+mod tests;

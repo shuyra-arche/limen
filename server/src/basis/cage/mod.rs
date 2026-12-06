@@ -7,7 +7,7 @@ use core::{
 
 use crate::metal::{
     identity::treaty::Generation,
-    memory::allocator::treaty::pool::{self, Occupied, Reservation},
+    memory::allocator::treaty::pool::{self, Occupied},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -103,12 +103,7 @@ struct Tables<const H: usize, const R: usize, const B: usize> {
 
 impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
     const EMPTY: Self = Self {
-        binding_slots: [const {
-            BindingPosition {
-                generation: None,
-                active: false,
-            }
-        }; B],
+        binding_slots: [const { BindingPosition::Vacant(None) }; B],
         handles: [const { HoldingPosition::EMPTY }; H],
         receives: [const {
             ReceivePosition {
@@ -126,7 +121,6 @@ struct State {
     bindings: usize,
     resident: Tables<HANDLES, RECEIVES, BINDINGS>,
     supplied: Option<Occupied<'static, 'static, Segment>>,
-    preparing: Option<Reservation<'static, 'static, Segment>>,
     closing_at: usize,
     objects: [Option<object::Entry>; object::OBJECTS],
     next_object: usize,
@@ -139,7 +133,6 @@ impl State {
         bindings: 0,
         resident: Tables::EMPTY,
         supplied: None,
-        preparing: None,
         closing_at: 0,
         objects: [None; object::OBJECTS],
         next_object: 0,

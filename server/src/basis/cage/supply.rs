@@ -35,20 +35,13 @@ impl CageOwner {
             if state.supplied.is_some() {
                 return Err(Error::Capacity);
             }
-            pool.reserve_held(held, &reference.storage.state, |state| &mut state.preparing)
-                .map_err(Error::Pool)?;
-            let original = reference
-                .locked(held)?
-                .preparing
-                .take()
-                .expect("original allocation");
-            let prepared = original.initialize(segment);
-            assert!(
-                prepared
-                    .publish_held(held, &reference.storage.state, |state| &mut state.supplied)
-                    .is_ok()
-            );
-            Ok(())
+            pool.occupy_held(
+                held,
+                &reference.storage.state,
+                |state| &mut state.supplied,
+                segment,
+            )
+            .map_err(|(_, error)| Error::Pool(error))
         })?
     }
 }
@@ -80,7 +73,7 @@ impl CageRef {
                     .receives
                     .iter()
                     .any(|slot| !matches!(slot.state, ReceiveState::Vacant))
-                || segment.binding_slots.iter().any(|slot| slot.active)
+                || segment.binding_slots.iter().any(|slot| slot.is_bound())
             {
                 return Err(Error::References);
             }
