@@ -229,8 +229,9 @@ impl ContextRef {
                 .find_map(|(i, r)| r.as_ref().filter(|r| r.id == id).map(|r| (i, r.source)))
                 .ok_or(Error::Gone)
         })??;
-        let mut space = TurnWorkspace::<5>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         original.plan(&mut plan).map_err(Error::Flat)?;
         let pending = plan.acquire(mode, |held| {

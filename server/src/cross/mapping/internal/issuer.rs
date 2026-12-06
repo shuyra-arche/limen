@@ -3,8 +3,12 @@
 use crate::{
     basis::{
         cell::table::CellPage,
+        flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
-        pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, RootSupply},
+        pend::{
+            BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+            RootSupply,
+        },
     },
     metal::{
         memory::mmu::internal::Usage,
@@ -222,8 +226,8 @@ impl super::Custody<'_, '_> {
             return Err(Error::Scope);
         }
         let source = window.for_extent(range.length()).map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;

@@ -224,8 +224,9 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let admission = self.prepare_request(terms, permit)?;
-        let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
-        let mut pins = [const { None }; 2 * (pend::CHAIN_TURNS - 2)];
+        let mut space =
+            TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         admission.plan(&mut plan)?;
         plan.acquire(mode, |held| admission.commit(held))?
@@ -369,8 +370,8 @@ impl Nest {
             // its new descriptor in the same commit as this generation.
             return Err(Error::Scope);
         }
-        let mut space = TurnWorkspace::<{ 5 + 2 * pend::CHAIN_TURNS }>::new();
-        let mut pins = [const { None }; 2 * (pend::CHAIN_TURNS - 2)];
+        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + 2 * pend::CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
         plan.acquire(mode, |held| retry.commit(held, false))?

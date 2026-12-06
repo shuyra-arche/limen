@@ -39,8 +39,8 @@ impl Flat {
             source,
             select,
         };
-        let mut workspace = TurnWorkspace::<{ 1 + 2 * RECEIPT_TURNS }>::new();
-        let mut pins = [const { None }; 2 * RECEIPT_PINS];
+        let mut workspace = TurnWorkspace::<{ BoundSource::TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         window.plan(&mut plan)?;
         plan.acquire(mode, |held| window.validate(held))??;
@@ -196,6 +196,11 @@ impl Flat {
 }
 
 impl BoundSource {
+    // Flat and two independently admitted founding roles. The Turn removes
+    // duplicate physical locks; each role still pays for its actual Node.
+    pub(crate) const TURNS: usize = 1 + 2 * RECEIPT_TURNS;
+    pub(crate) const PINS: usize = 2 * RECEIPT_PINS;
+
     fn flat(&self) -> Flat {
         Flat {
             id: self.flat,

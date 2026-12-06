@@ -126,7 +126,7 @@ impl Flat {
                 _ => Err(Error::Scope),
             })?;
         };
-        self.with_holding_plan::<3, _>(
+        self.with_holding_plan::<3, 0, _>(
             expected,
             mode,
             |plan| {
