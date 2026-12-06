@@ -584,7 +584,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
     let tree =
-        unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 6) };
+        unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 9) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(memory::extent(witness, witness + 4096)));
@@ -759,7 +759,9 @@ fn check_memory(installed: Installed) -> Prepared {
     let data_start = (spare_start + 3 * 4096).next_multiple_of(8192);
     let data = memory::extent(data_start, data_start + 8192);
     let staging = memory::extent(physical.end().get() - 4096, physical.end().get());
-    assert!(physical.covers(data) && !data.overlaps(staging));
+    let issue_material =
+        memory::extent(physical.end().get() - 4 * 4096, physical.end().get() - 4096);
+    assert!(physical.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
         let start = spare_start + index as u64 * 4096;
         unsafe {
@@ -780,6 +782,7 @@ fn check_memory(installed: Installed) -> Prepared {
             tree.allowance,
             data,
             staging,
+            issue_material,
             alias + (1 << 30) + (1 << 21) - 4096,
             &[head],
             &[
