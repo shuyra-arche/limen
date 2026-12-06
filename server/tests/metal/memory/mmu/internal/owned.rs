@@ -33,7 +33,7 @@ use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
 type TableStore = OwnedTable<CellPage>;
 type TableBranch = OwnedBranch<CellPage>;
 
-pub(super) const PAGES: usize = 14;
+pub(super) const PAGES: usize = 18;
 const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 

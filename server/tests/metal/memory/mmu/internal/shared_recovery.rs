@@ -188,6 +188,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
             action: ContentAction::Restore(version),
         },
         4,
+        fill.evidence_supply,
     );
     flat.open_content(
         boundary,
@@ -504,6 +505,7 @@ unsafe fn retire(
             action: ContentAction::Preserve(version),
         },
         5,
+        fill.evidence_supply,
     );
     flat.release_content(
         boundary,

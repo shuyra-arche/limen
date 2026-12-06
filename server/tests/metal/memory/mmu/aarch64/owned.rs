@@ -82,7 +82,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 6) };
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 9) };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -286,7 +286,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);
     let data = extent(data_start, data_start + 2 * PAGE);
     let staging = extent(range.end().get() - PAGE, range.end().get());
-    assert!(range.covers(data) && !data.overlaps(staging));
+    let issue_material = extent(range.end().get() - 4 * PAGE, range.end().get() - PAGE);
+    assert!(range.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
         let start = spare_start + index as u64 * PAGE;
         unsafe {
@@ -313,6 +314,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             tree.allowance,
             data,
             staging,
+            issue_material,
             dynamic_address,
             &[head],
             &[

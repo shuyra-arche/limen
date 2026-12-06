@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) struct Fill<'a> {
+    pub evidence_supply: &'static PendPool<ContentEvidencePermit>,
     pub flat: &'a Flat,
     pub stage: &'a Flat,
     pub backing: Maintained,
@@ -198,6 +199,7 @@ impl Fill<'_> {
                 action: ContentAction::Restore(version),
             },
             2 * cycle,
+            self.evidence_supply,
         );
         let publication = ContentPublication {
             decision: restore.decision,

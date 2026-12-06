@@ -27,7 +27,7 @@ use limen_server::{
         },
         nest::{ProjectionId, ProjectionProgress, SpanId},
         pend::{
-            self, DirectSlot, HoldingAccess,
+            self, DirectSlot, HoldingAccess, PendPool,
             first_issue::{ReceiveId, Receiver},
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
@@ -59,6 +59,8 @@ mod recovery_fill;
 mod recovery_publish;
 #[path = "recovery_source.rs"]
 mod recovery_source;
+#[path = "issue_supply.rs"]
+mod issue_supply;
 #[path = "shared_recovery.rs"]
 mod shared_recovery;
 
@@ -157,8 +159,9 @@ fn confirm(
     authority: &RecoveryHolding,
     spec: ContentSpec,
     index: usize,
+    supply: &'static PendPool<ContentEvidencePermit>,
 ) -> Confirmation {
-    let issuer = EVIDENCE[index].claim().unwrap();
+    let issuer = EVIDENCE[index].claim(supply).unwrap();
     let recipient = PROOFS[index].claim().unwrap();
     let offer = flat
         .offer_content_evidence(authority, spec, &issuer, Fast)
@@ -635,7 +638,11 @@ struct Recovery {
 }
 
 #[inline(never)]
-fn publish_recovery(recovery_slot: &'static FlatSlot, recovery_pages: PageCount) -> Recovery {
+fn publish_recovery(
+    recovery_slot: &'static FlatSlot,
+    recovery_pages: PageCount,
+    supply: &'static PendPool<flat::RecoveryPermit>,
+) -> Recovery {
     let granule = PageSize::new(PAGE).unwrap();
     static RECOVERY_HOME: limen_server::basis::cage::CageStorage =
         limen_server::basis::cage::CageStorage::new();
@@ -654,7 +661,7 @@ fn publish_recovery(recovery_slot: &'static FlatSlot, recovery_pages: PageCount)
             unsafe { &mut *(&raw mut CONTENT) },
         )
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
-    let issuer = RECOVERY_ISSUE.claim().unwrap();
+    let issuer = RECOVERY_ISSUE.claim(supply).unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());
     let delete_receiver = RECOVERY_RETURN.claim_recoverable().unwrap();
     let offer = pending.offer(&issuer).unwrap();
@@ -710,14 +717,16 @@ pub(crate) unsafe fn check(
     ),
     allowance: &Allowance,
     physical: PhysicalRange,
+    issue_material: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
 ) {
     write("BEGIN recoverable flat\n");
-    recovery_source::closures(owner, address);
     let before = allowance.balance().unwrap();
+    let funding = unsafe { issue_supply::fund(allowance, issue_material, mapped) };
+    recovery_source::closures(owner, address, funding.recovery);
     use limen_server::basis::nest::{Error as NestError, NestReserve};
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let domain = range(address, address + 2 * PAGE);
@@ -769,7 +778,7 @@ pub(crate) unsafe fn check(
         recipients,
         receipts,
         roles,
-    } = publish_recovery(recovery_slot, recovery_pages);
+    } = publish_recovery(recovery_slot, recovery_pages, funding.recovery);
     let [
         authority,
         source,
@@ -797,6 +806,7 @@ pub(crate) unsafe fn check(
     let mut previous = None;
     for cycle in 0..2 {
         let mut offer = recovery_fill::Fill {
+            evidence_supply: funding.evidence,
             flat: &flat,
             stage: &stage,
             backing,
@@ -1309,6 +1319,7 @@ pub(crate) unsafe fn check(
                 action: ContentAction::Preserve(version),
             },
             2 * cycle + 1,
+            funding.evidence,
         );
         let balance_before_release = allowance.balance().unwrap();
         assert!(
@@ -1466,6 +1477,7 @@ pub(crate) unsafe fn check(
     stage_delete
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+    unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(before));
     write(
         "PASS resident-roundtrip native-copies=4 same-physical=1 new-cell=1 stale-publication-denied=1 updated-bytes=1 exact-refunds=3\n",

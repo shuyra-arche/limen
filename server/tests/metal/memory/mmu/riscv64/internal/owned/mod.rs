@@ -101,7 +101,7 @@ enum StandaloneRoot {
     CloseBeforeInstall,
 }
 const TABLE_SLOTS: usize = WORKING_SLOTS + StandaloneRoot::CloseBeforeInstall as usize + 1;
-const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 6;
+const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 9;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -973,6 +973,7 @@ fn check_processor_context(
             (id, edits),
             primary.allowance,
             extent(data_start, data_start + 2 * PAGE),
+            extent(data_start - 4 * PAGE, data_start - PAGE),
             mapped,
             ALIAS + PAGE,
             &|at| (at as *const u64).read_volatile(),
@@ -1403,7 +1404,7 @@ pub fn check(boot: &mut Boot<'_>) {
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
-    assert!(data_start - PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
+    assert!(data_start - 4 * PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;

@@ -334,6 +334,7 @@ pub(super) unsafe fn check(
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
+    #[cfg(not(target_arch = "riscv64"))] issue_material: PhysicalRange,
     address: u64,
     roots: &[Table],
     links: &[(Table, usize, Table)],
@@ -381,7 +382,8 @@ pub(super) unsafe fn check(
     #[cfg(not(target_arch = "riscv64"))]
     unsafe {
         flat_recoverable::check(
-            owner, nest, pager, allowance, physical, mapped, address, &load, &store,
+            owner, nest, pager, allowance, physical, issue_material, mapped, address, &load,
+            &store,
         )
     };
     static IMAGE: image::Image = image::Image::new();

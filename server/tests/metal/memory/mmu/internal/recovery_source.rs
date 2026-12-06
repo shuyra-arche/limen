@@ -32,7 +32,11 @@ impl Funding {
 }
 
 #[inline(never)]
-pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
+pub(super) fn closures(
+    owner: &mut Custody<'_, '_>,
+    address: u64,
+    supply: &'static PendPool<flat::RecoveryPermit>,
+) {
     static mut FUNDING: [Funding; 3] = [const { Funding::new() }; 3];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);
@@ -56,7 +60,7 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
             )
             .map_err(|(e, _)| e)
             .unwrap();
-        let founding = fund.issue.claim().unwrap();
+        let founding = fund.issue.claim(supply).unwrap();
         let offer = construct.offer(&founding).unwrap();
         let delete = fund.retire.claim_recoverable().unwrap();
         let receivers = fund.roles.each_ref().map(|r| r.claim().unwrap());
@@ -154,6 +158,7 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
         }
         owner.nest().begin_release_span(span).unwrap();
         owner.finish_release_span(span).unwrap();
+        assert_eq!(issue_supply::drain(supply), RECOVERY_ROLE_COUNT);
     }
     grant.release().unwrap();
     write(
