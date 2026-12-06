@@ -18,7 +18,10 @@ use crate::{
             self, ContextPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
             RevocationProgress, delivery,
         },
-        pend::{self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery, RootSupply},
+        pend::{
+            self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
+            RootSupply,
+        },
         room::{Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
     },
@@ -170,7 +173,10 @@ pub fn check_delivery(
     terms: RecoveryAddress,
     permit: HoldingAccess<ContextPermit>,
     reserve: HoldingAccess<NestReserve>,
-    supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
@@ -189,9 +195,16 @@ pub fn check_delivery(
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
     let home = HOME.create().unwrap();
-    let publication = owner.publish_in(home.directory(), &OBJECT, Fast).ok().unwrap();
-    let (push, revoker) = publication.issue_push(RootSupply::new(supplies.0, &PUSH), Fast).unwrap();
-    let (pull, _) = publication.issue_pull(RootSupply::new(supplies.1, &PULL), Fast).unwrap();
+    let publication = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, revoker) = publication
+        .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = publication
+        .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
+        .unwrap();
     assert_eq!(requests(nest, terms.context), [None; 3]);
     assert_eq!(
         publish(binding, terms, permit, occupancy),
@@ -316,7 +329,9 @@ pub fn check_delivery(
     }
     assert!(settled);
 
-    let (next_push, _) = publication.issue_push(RootSupply::new(supplies.0, &NEXT_PUSH), Fast).unwrap();
+    let (next_push, _) = publication
+        .issue_push(RootSupply::new(supplies.0, &NEXT_PUSH), Fast)
+        .unwrap();
     nest.configure_fault_route(terms.span, reserve, next_push, Fast)
         .unwrap();
     assert_eq!(
@@ -362,7 +377,13 @@ pub fn check_delivery(
     push.release().unwrap();
     next_push.release().unwrap();
     pull.release().unwrap();
-    retire_delivery(publication, &OBJECT, supplies, &[push.pend_id(), next_push.pend_id()], pull.pend_id());
+    retire_delivery(
+        publication,
+        &OBJECT,
+        supplies,
+        &[push.pend_id(), next_push.pend_id()],
+        pull.pend_id(),
+    );
 
     // Keep the description's original logical identity. This fixture never
     // entered hardware and therefore does not invent a machine Leave to refund it.
@@ -385,7 +406,10 @@ pub fn check_delivery(
 pub fn retire_delivery(
     publication: delivery::PublishedQueue,
     slot: &'static ObjectSlot<delivery::Owner>,
-    supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
     push: &[PendId],
     pull: PendId,
 ) {

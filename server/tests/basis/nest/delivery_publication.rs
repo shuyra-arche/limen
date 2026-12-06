@@ -24,7 +24,12 @@ fn rejected_queue_publication_keeps_owner_and_both_roles_share_one_origin() {
         .err()
         .unwrap();
     assert_eq!(error, Error::Cage(cage::Error::Shutting));
-    assert!(queue.0.acquire(|state| state.phase == QueuePhase::Private).unwrap());
+    assert!(
+        queue
+            .0
+            .acquire(|state| state.phase == QueuePhase::Private)
+            .unwrap()
+    );
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let publication = owner
         .publish_in(home.directory(), slot, TurnMode::Slow)
@@ -33,19 +38,31 @@ fn rejected_queue_publication_keeps_owner_and_both_roles_share_one_origin() {
     let push_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let pull_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let (push, _) = publication
-        .issue_push(RootSupply::new(senders.supply, push_receiver), TurnMode::Slow)
+        .issue_push(
+            RootSupply::new(senders.supply, push_receiver),
+            TurnMode::Slow,
+        )
         .unwrap();
     let (pull, _) = publication
-        .issue_pull(RootSupply::new(receivers.supply, pull_receiver), TurnMode::Slow)
+        .issue_pull(
+            RootSupply::new(receivers.supply, pull_receiver),
+            TurnMode::Slow,
+        )
         .unwrap();
     assert_eq!(queue.claim(pull, TurnMode::Slow), Ok(None));
     home.begin_close().unwrap();
     assert!(matches!(
-        publication.issue_push(RootSupply::new(senders.supply, push_receiver), TurnMode::Slow),
+        publication.issue_push(
+            RootSupply::new(senders.supply, push_receiver),
+            TurnMode::Slow
+        ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     assert!(matches!(
-        publication.issue_pull(RootSupply::new(receivers.supply, pull_receiver), TurnMode::Slow),
+        publication.issue_pull(
+            RootSupply::new(receivers.supply, pull_receiver),
+            TurnMode::Slow
+        ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     assert_eq!(queue.claim(pull, TurnMode::Slow), Ok(None));

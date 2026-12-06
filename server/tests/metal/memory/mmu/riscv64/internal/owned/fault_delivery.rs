@@ -362,7 +362,10 @@ pub(super) fn check(
     page: u64,
     mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,
-    supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();

@@ -40,8 +40,10 @@ use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
-static mut PUSH_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Push> = records::Storage::new();
-static mut PULL_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Pull> = records::Storage::new();
+static mut PUSH_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Push> =
+    records::Storage::new();
+static mut PULL_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Pull> =
+    records::Storage::new();
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;

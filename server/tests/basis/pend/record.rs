@@ -1,9 +1,6 @@
 use super::*;
+use crate::basis::pend::{BranchRevoker, HoldingAccess, holding::PositionRef};
 use std::boxed::Box;
-use crate::basis::pend::{
-    BranchRevoker, HoldingAccess,
-    holding::PositionRef,
-};
 
 // Only the old resident representation contracts still exercise this
 // fixture entrance. No domain consumer can publish a resident branch.

@@ -751,7 +751,10 @@ pub(crate) unsafe fn check(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<limen_server::basis::nest::ContextPermit>,
-    delivery_supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();

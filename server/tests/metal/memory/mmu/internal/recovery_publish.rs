@@ -24,7 +24,10 @@ pub(super) fn check(
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
     context_supply: &'static PendPool<ContextPermit>,
-    delivery_supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;

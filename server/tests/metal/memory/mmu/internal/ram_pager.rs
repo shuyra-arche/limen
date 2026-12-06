@@ -54,7 +54,10 @@ pub(super) struct Eviction {
     route: Route,
     close: delivery::Close,
     publication: delivery::PublishedQueue,
-    supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
     push: pend::HoldingAccess<delivery::Push>,
     second: nest::ProjectionId,
     original: RecoveryAttempt,
@@ -76,7 +79,10 @@ pub(super) fn start(
     domain: InternalRange,
     address: u64,
     context_supply: &'static PendPool<ContextPermit>,
-    delivery_supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
 ) -> (Eviction, NativeView) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
