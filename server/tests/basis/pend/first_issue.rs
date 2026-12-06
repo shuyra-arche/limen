@@ -181,7 +181,27 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
             Err(Error::Receiver)
         );
         assert_eq!(observe(offer.id(), SOURCE, Permit::Content), Ok(()));
+        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::Receiver));
+
+        let target = crate::basis::pend::UseTarget::new::<u32>(
+            ptr::from_ref(&domain).addr(),
+            Generation::FIRST,
+            crate::metal::identity::treaty::Slot::new(0).unwrap(),
+            Generation::FIRST,
+        );
+        let registered = {
+            let mut work = TurnWorkspace::<RECEIPT_TURNS>::new();
+            let mut pins = [const { None }; RECEIPT_PINS];
+            let mut plan = work.plan_with_pins(&mut pins);
+            hold_content.plan(&mut plan).unwrap();
+            plan.acquire(TurnMode::Fast, |held| {
+                hold_content.prepare_use(held, target).unwrap().publish(held)
+            })
+            .unwrap()
+        };
+        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::References));
         content_revoker.revoke().unwrap();
+        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::References));
         assert_eq!(
             observe(offer.id(), SOURCE, Permit::Content),
             Err(Error::Revoked)
@@ -196,6 +216,20 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         );
 
         hold_content.release().unwrap();
+        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::References));
+        let registration = registered.locator();
+        {
+            let mut work = TurnWorkspace::<2>::new();
+            let mut pins = [const { None }; 1];
+            let mut plan = work.plan_with_pins(&mut pins);
+            registration.plan_retirement(&mut plan).unwrap();
+            plan.acquire(TurnMode::Fast, |held| registration.unregister(held))
+                .unwrap()
+                .unwrap();
+        }
+        // Removing the effect edge does not return its retained reference.
+        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::References));
+        drop(registered);
         assert_eq!(hold_content.release(), Err(Error::Exhausted));
         assert!(receiver.read(ids[0]).unwrap().is_none());
         assert_eq!(

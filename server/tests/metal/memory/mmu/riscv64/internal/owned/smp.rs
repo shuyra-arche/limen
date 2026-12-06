@@ -55,10 +55,11 @@ use super::{
 type CagePool = Pool<'static, Segment>;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-// The native scenarios already fund 17 nodes for reserved Project and
-// recovery admission. Shared fault Wake/Resume additionally plan the actual
-// physical DirectSlot and its original CellObject Root (two distinct locks).
-static MINOR_LOCAL: LocalStorage<{ 17 + 2 }> = LocalStorage::new(Supply::new());
+// Shared fault Wake/Resume previously funded 17 original participants
+// and two physical grant locks. The original Recovery source now joins
+// two independent pooled Nodes and their common Edge Pool, in addition
+// to the original receiver and Origin locks. Retain the existing stack.
+static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);

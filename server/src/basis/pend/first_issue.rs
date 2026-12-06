@@ -821,8 +821,16 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             let state = self.0.protected(held)?;
             self.check(id, state)?;
             if !matches!(state.record, ReceiveRecord::Published { root: original, .. } if original == root)
-                || !state.position.is_vacant()
             {
+                return Err(Error::Receiver);
+            }
+            let vacant = state.position.is_vacant();
+            // Preserve the receipt contract: unsettled domain relationships
+            // take precedence over a still installed receiving holding.
+            if !already_settled && !root.0.pend.get(held)?.can_reclaim() {
+                return Err(Error::References);
+            }
+            if !vacant {
                 return Err(Error::Receiver);
             }
             if !already_settled {
