@@ -1,12 +1,11 @@
 //! One shared ordinary RAM Cell accessed by its actual CPU consumer before paging.
 use super::*;
-use limen_server::basis::pend::DirectSlot;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
         AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error,
         Rights, derive_access,
-        direct::{ByteRequest, Operation, Outcome, Permit},
+        direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit},
     },
 };
 use limen_treaty::model::ByteOffset;
@@ -15,7 +14,11 @@ use limen_treaty::model::ByteOffset;
 mod allocation;
 
 #[inline(never)]
-pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
+pub(super) fn check(
+    tree: &Tree<'_>,
+    supply: &'static PendPool<CellPermit>,
+    controls: &'static PendPool<Permit>,
+) {
     static RETURN: CellReturn = CellReturn::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
@@ -29,10 +32,10 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     static OWNER: ByteRequest = ByteRequest::new();
     static WRONG: ByteRequest = ByteRequest::new();
     static CLOSING: ByteRequest = ByteRequest::new();
-    static CONTROL: DirectSlot<Permit> = DirectSlot::new();
-    static NEXT: DirectSlot<Permit> = DirectSlot::new();
-    static LAST: DirectSlot<Permit> = DirectSlot::new();
-    static CLOSING_CONTROL: DirectSlot<Permit> = DirectSlot::new();
+    static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
+    static NEXT: HoldingSlot<Permit> = HoldingSlot::new();
+    static LAST: HoldingSlot<Permit> = HoldingSlot::new();
+    static CLOSING_CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 
@@ -86,8 +89,15 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
             Fast,
         )
         .unwrap();
-    let (permit, revoke) = unsafe { OWNER.issue(&CONTROL, Fast) }.unwrap();
-    let (closing, _) = unsafe { CLOSING.issue(&CLOSING_CONTROL, Fast) }.unwrap();
+    static CONTROL_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
+    static CLOSING_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
+    let control = unsafe { OWNER.publish_in(home.directory(), &CONTROL_OBJECT, Fast) }.unwrap();
+    let closing_control =
+        unsafe { CLOSING.publish_in(home.directory(), &CLOSING_OBJECT, Fast) }.unwrap();
+    let (permit, revoke) = control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
+    let (closing, _) = closing_control
+        .issue(RootSupply::new(controls, &CLOSING_CONTROL), Fast)
+        .unwrap();
 
     assert_eq!(
         OWNER.submit(wrong, byte, permit, Operation::Write(12), Fast),
@@ -208,7 +218,7 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     assert_eq!(OWNER.advance(cancelled, Fast), Ok(Outcome::Cancelled));
     OWNER.forget(cancelled).unwrap();
 
-    let (next, _) = unsafe { OWNER.issue(&NEXT, Fast) }.unwrap();
+    let (next, _) = control.issue(RootSupply::new(controls, &NEXT), Fast).unwrap();
     let accepted = PREPARATION
         .prepare(physical, byte, read_request, Fast)
         .unwrap();
@@ -240,7 +250,7 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
-    let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
+    let (last, _) = control.issue(RootSupply::new(controls, &LAST), Fast).unwrap();
     let pending = PREPARATION.prepare(physical, byte, request, Fast).unwrap();
     OWNER
         .submit_prepared(&PREPARATION, pending, last, Operation::Write(0x44), Fast)
@@ -292,6 +302,18 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         .unwrap();
     returned.retire(Fast).unwrap();
     OWNER.shut().unwrap();
+    direct_control::finish(
+        control,
+        &CONTROL_OBJECT,
+        controls,
+        &[permit.pend_id(), next.pend_id(), last.pend_id()],
+    );
+    direct_control::finish(
+        closing_control,
+        &CLOSING_OBJECT,
+        controls,
+        &[closing.pend_id()],
+    );
     home.begin_close().unwrap();
     for _ in 0..16 {
         if home.advance_close(Fast).unwrap() == CloseProgress::Retired {

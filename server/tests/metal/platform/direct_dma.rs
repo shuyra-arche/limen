@@ -11,7 +11,7 @@ use limen_server::{
         cell::{
             AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject,
             CellPermit, CellReturn, CellSlot, Error, Rights,
-            direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
+            direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
         },
         flat::{
             Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt,
@@ -19,10 +19,10 @@ use limen_server::{
             RetirementProgress,
         },
         pend::{
-            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
         },
     },
-    cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
+    cross::access::{CoherentWindow, Command, Outcome, Owner},
     entry::boot::Boot,
     metal::{
         memory::{
@@ -43,6 +43,8 @@ mod aperture;
 mod cell_authority;
 #[path = "../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
+#[path = "../../basis/ordinary_ram/control.rs"]
+mod direct_control;
 #[path = "../../../verify/guest/pci/edu_request.rs"]
 mod edu;
 #[path = "../../basis/flat/native_authority.rs"]
@@ -363,7 +365,7 @@ fn cpu_word(
     physical: HoldingAccess<CellPermit>,
     offset: u64,
     write: Option<u32>,
-    permit: limen_server::basis::pend::HoldingAccess<CpuPermit>,
+    permit: limen_server::basis::pend::HoldingAccess<Permit>,
 ) -> u32 {
     static INPUT: AccessPreparation = AccessPreparation::new();
     let mut bytes = write.unwrap_or_default().to_le_bytes();
@@ -409,7 +411,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
     static INPUT: AccessPreparation = AccessPreparation::new();
     static OTHER: AccessPreparation = AccessPreparation::new();
-    static CONTROL: DirectSlot<Permit> = DirectSlot::new();
+    static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
         limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(
             &boot.device_tree_description().unwrap(),
@@ -437,12 +439,12 @@ pub(super) fn check(boot: &Boot<'_>) {
                 regions: 1,
                 grains: 64,
                 roots: 8,
-                allocations: 7,
-                returns: 7,
+                allocations: 9,
+                returns: 9,
                 allowances: 1,
                 edits: 128,
             },
-            5 * PAGE,
+            7 * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -467,6 +469,15 @@ pub(super) fn check(boot: &Boot<'_>) {
             memory::mapped,
         )
     };
+    static mut CONTROLS: pend_supply::Storage<Permit> = pend_supply::Storage::new();
+    let control_funding = unsafe {
+        (&mut *(&raw mut CONTROLS)).fund(
+            allowance,
+            memory::extent(START + 12 * PAGE, START + 14 * PAGE),
+            memory::mapped,
+        )
+    };
+    let controls = control_funding.pend;
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
@@ -503,7 +514,11 @@ pub(super) fn check(boot: &Boot<'_>) {
             Fast,
         )
         .unwrap();
-    let (permit, revoke) = admin.issue(&CONTROL, Fast).unwrap();
+    static DMA_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
+    static CPU_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
+    let dma_control = admin.publish_in(home.directory(), &DMA_OBJECT, Fast).unwrap();
+    let cpu_control = unsafe { CPU.publish_in(home.directory(), &CPU_OBJECT, Fast) }.unwrap();
+    let (permit, revoke) = dma_control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
     let prepare = |byte, rights| {
         INPUT
             .prepare(
@@ -514,8 +529,8 @@ pub(super) fn check(boot: &Boot<'_>) {
             )
             .unwrap()
     };
-    static CPU_CONTROL: DirectSlot<CpuPermit> = DirectSlot::new();
-    let (cpu, _) = unsafe { CPU.issue(&CPU_CONTROL, Fast) }.unwrap();
+    static CPU_CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
+    let (cpu, _) = cpu_control.issue(RootSupply::new(controls, &CPU_CONTROL), Fast).unwrap();
     const WORD: u32 = 0x1db4_915e;
     cpu_word(cpu_physical, 8, Some(WORD), cpu);
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), 0);
@@ -554,8 +569,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 0);
     assert_eq!(INPUT.observe(), Ok(Some(read)));
-    static EXPIRED: DirectSlot<Permit> = DirectSlot::new();
-    let (expired, branch) = admin.issue(&EXPIRED, Fast).unwrap();
+    static EXPIRED: HoldingSlot<Permit> = HoldingSlot::new();
+    let (expired, branch) = dma_control.issue(RootSupply::new(controls, &EXPIRED), Fast).unwrap();
     let stale = branch.revoke().unwrap();
     assert!(matches!(
         owner.submit(&INPUT, read, expired, Direction::ReadMemory, Fast),
@@ -595,6 +610,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(cpu_word(cpu_physical, 20, None, cpu), 0);
     cpu.release().unwrap();
     CPU.shut().unwrap();
+    direct_control::finish(cpu_control, &CPU_OBJECT, controls, &[cpu.pend_id()]);
     cpu_physical.release().unwrap();
     cell_authority::root(supply, &object, cpu_physical.pend_id())
         .reclaim(Fast)
@@ -686,6 +702,8 @@ pub(super) fn check(boot: &Boot<'_>) {
         &CELL_RETURN
     ));
     returned.retire(Fast).unwrap();
+    direct_control::finish(dma_control, &DMA_OBJECT, controls, &[permit.pend_id(), expired.pend_id()]);
+    unsafe { control_funding.finish() };
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     unsafe { CELL_RETURN.retire(cell, &mut material, Fast) }.unwrap();

@@ -11,9 +11,8 @@ use limen_server::{
         cell::{
             self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellObject,
             CellPermit, CellReturn, Rights,
-            direct::{ByteRequest, Operation, Outcome, Permit},
+            direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
         },
-        pend::DirectSlot,
         unit::End,
     },
     cross::{
@@ -39,6 +38,7 @@ static DIRECT_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static NEIGHBOR_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
+static DIRECT_CONTROL: ObjectSlot<ControlOwner> = ObjectSlot::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
 type BytePermit = pend::HoldingAccess<Permit>;
 static QUALIFICATION: nest::Qualification = nest::Qualification::new();
@@ -50,6 +50,8 @@ pub(super) struct Input {
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
     context_supply: &'static PendPool<nest::ContextPermit>,
+    controls: &'static PendPool<Permit>,
+    control: PublishedControl,
     firmware: core::ops::Range<usize>,
 }
 
@@ -166,9 +168,11 @@ fn seed_byte(
     fixed: &Fixed<'_, '_>,
     direct: pend::HoldingAccess<CellPermit>,
     physical: pend::HoldingAccess<CellPermit>,
+    control: &PublishedControl,
+    controls: &'static PendPool<Permit>,
 ) -> BytePermit {
-    static CONTROL: DirectSlot<Permit> = DirectSlot::new();
-    let (permit, _) = unsafe { DIRECT.issue(&CONTROL, Fast) }.unwrap();
+    static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
+    let (permit, _) = control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
     let write = prepare_byte(direct, Rights::READ_WRITE);
     DIRECT
         .submit_prepared(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
@@ -740,7 +744,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
             Fast,
         )
         .unwrap();
-    let permit = seed_byte(&fixed, direct, physical);
+    let permit = seed_byte(&fixed, direct, physical, &input.control, input.controls);
     let (mapping, access, revoke) = map(&fixed, physical);
     let (neighbor, neighbor_access) = map_neighbor(&fixed, neighbor_physical);
     let read = prepare_byte(direct, Rights::READ);
@@ -799,6 +803,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     DIRECT.forget(read).unwrap();
     permit.release().unwrap();
     DIRECT.shut().unwrap();
+    direct_control::finish(input.control, &DIRECT_CONTROL, input.controls, &[permit.pend_id()]);
     direct.release().unwrap();
     cell_access::root(supply, &input.object, direct.pend_id())
         .reclaim(Fast)
@@ -817,6 +822,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
     context_supply: &'static PendPool<nest::ContextPermit>,
+    controls: &'static PendPool<Permit>,
 ) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
@@ -867,12 +873,15 @@ pub(super) fn check(
     };
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
+    let control = unsafe { DIRECT.publish_in(home.directory(), &DIRECT_CONTROL, Fast) }.unwrap();
     smp::run_fixed(Input {
         nest,
         object,
         supply,
         management_supply,
         context_supply,
+        controls,
+        control,
         firmware: boot.device_tree().unwrap(),
     });
     home.begin_close().unwrap();

@@ -69,6 +69,8 @@ use limen_server::basis::flat::FlatPermit;
 mod device;
 mod device_projection;
 mod direct_bytes;
+#[path = "../../../../../../basis/ordinary_ram/control.rs"]
+mod direct_control;
 mod distinct;
 mod fault;
 mod fault_delivery;
@@ -92,6 +94,7 @@ const FLAT_PEND_BASE: u64 = PEND_BASE + 6 * PAGE;
 const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
 const MANAGEMENT_BASE: u64 = PEND_BASE + 10 * PAGE;
 const CONTEXT_BASE: u64 = PEND_BASE + 12 * PAGE;
+const CONTROL_BASE: u64 = PEND_BASE + 14 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -375,6 +378,7 @@ fn prepare_working_tree(
         EDGE_BASE,
         MANAGEMENT_BASE,
         CONTEXT_BASE,
+        CONTROL_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -1309,6 +1313,11 @@ pub fn check(boot: &mut Boot<'_>) {
     let context_funding =
         unsafe { (&mut *(&raw mut CONTEXT_RECORDS)).install(boot, CONTEXT_BASE, edge_pool) };
     let context_supply = context_funding.pend;
+    static mut CONTROL_RECORDS: record_supply::Storage<limen_server::basis::cell::direct::Permit> =
+        record_supply::Storage::new();
+    let control_funding =
+        unsafe { (&mut *(&raw mut CONTROL_RECORDS)).install(boot, CONTROL_BASE, edge_pool) };
+    let controls = control_funding.pend;
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1367,8 +1376,8 @@ pub fn check(boot: &mut Boot<'_>) {
         nodes: [None; CAPACITY],
         count: 0,
     };
-    direct_bytes::check(&tree, cell_pend);
-    fixed::check(&tree, boot, cell_pend, management_pend, context_supply);
+    direct_bytes::check(&tree, cell_pend, controls);
+    fixed::check(&tree, boot, cell_pend, management_pend, context_supply, controls);
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -1646,6 +1655,7 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(original));
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    control_funding.refund();
     context_funding.refund();
     management_supply.refund();
     flat_supply.refund();

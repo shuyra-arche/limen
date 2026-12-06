@@ -13,6 +13,8 @@ guest::entry! {
     platform: platform::Platform::native(1).device(platform::Device::Edu {
         slot: 6, function: 0, dma_mask: platform::DmaMask::Full32,
     }),
-    major: (96 * 1024, 14),
+    // The actual submission gate, pooled Node, independent Holding and Edge
+    // Pool replace the old resident control lock; the original stack stays.
+    major: (96 * 1024, 14 + 3),
     test: |boot| { scenario::check(&boot); },
 }

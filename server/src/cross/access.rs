@@ -2,13 +2,17 @@
 use crate::basis::{
     cell::{
         AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, Error, Rights,
+        direct::{Control, ControlOwner, Permit, PublishedControl},
     },
     pend,
 };
 use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, RegisteredUse},
+    basis::{
+        cage::{Directory, ObjectSlot},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse},
+    },
     metal::platform::pci::EcamBusMaster,
 };
 use core::cell::{Ref, RefCell, RefMut};
@@ -51,9 +55,6 @@ impl CoherentWindow {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Permit(usize);
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Outcome {
     Pending,
@@ -83,13 +84,15 @@ struct Controller {
     driver: &'static mut dyn CommandControl,
     path: CoherentWindow,
     request: Request,
-    closed: bool,
     order: fn(),
 }
 
 /// A prepaid, processor-local command owner. Its original platform owner
 /// retains this position independently of every request and control holding.
-pub struct Command(RefCell<Option<Controller>>);
+pub struct Command {
+    native: RefCell<Option<Controller>>,
+    control: Control,
+}
 
 impl Command {
     /// Select this exact qualified source as the physical access audience.
@@ -119,14 +122,16 @@ impl Command {
         if function.enabled() != Ok(false) || !driver.drained() {
             return Err((function, driver, Error::Occupied));
         }
-        Ok(Self(RefCell::new(Some(Controller {
-            function,
-            driver,
-            path,
-            request: Request::Free,
-            closed: false,
-            order,
-        }))))
+        Ok(Self {
+            native: RefCell::new(Some(Controller {
+                function,
+                driver,
+                path,
+                request: Request::Free,
+                order,
+            })),
+            control: Control::new(),
+        })
     }
 
     /// Bind the unique original platform holder to this permanent position.
@@ -135,12 +140,12 @@ impl Command {
     }
 
     fn controller(&self) -> Result<Ref<'_, Controller>, Error> {
-        let slot = self.0.try_borrow().map_err(|_| Error::Occupied)?;
+        let slot = self.native.try_borrow().map_err(|_| Error::Occupied)?;
         Ref::filter_map(slot, Option::as_ref).map_err(|_| Error::Shut)
     }
 
     fn controller_mut(&self) -> Result<RefMut<'_, Controller>, Error> {
-        let slot = self.0.try_borrow_mut().map_err(|_| Error::Occupied)?;
+        let slot = self.native.try_borrow_mut().map_err(|_| Error::Occupied)?;
         RefMut::filter_map(slot, Option::as_mut).map_err(|_| Error::Shut)
     }
 
@@ -176,7 +181,7 @@ impl Command {
         mode: TurnMode,
     ) -> Result<Outcome, Error> {
         let mut state = self.controller_mut()?;
-        if state.closed {
+        if self.control.is_shut()? {
             return Err(Error::Shut);
         }
         if !matches!(state.request, Request::Free) {
@@ -201,14 +206,17 @@ impl Command {
         if state.function.enabled().map_err(|_| Error::Access)? || !state.driver.drained() {
             return Err(Error::Occupied);
         }
-        let mut ws = TurnWorkspace::<{ 2 + 2 * HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; 2 * HOLDING_TURNS];
+        let mut ws = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
         let mut plan = ws.plan_with_pins(&mut pins);
         input.plan_access(&mut plan)?;
         authority.plan(&mut plan)?;
+        self.control.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let owner = ptr::from_ref(self).addr();
-            if authority.resolve(held)?.0 != owner {
+            if !self.control.open_held(held) {
+                return Err(Error::Shut);
+            }
+            if !authority.resolve(held)?.admits(&self.control) {
                 return Err(Error::Scope);
             }
             let target = Self::target(id);
@@ -371,11 +379,11 @@ impl Owner {
     ) -> Result<(EcamBusMaster<'static>, &'static mut dyn CommandControl), Error> {
         let mut slot = self
             .original
-            .0
+            .native
             .try_borrow_mut()
             .map_err(|_| Error::Occupied)?;
         let state = slot.as_mut().ok_or(Error::Shut)?;
-        if !state.closed
+        if !self.original.control.is_shut()?
             || !matches!(state.request, Request::Free)
             || !state.driver.drained()
             || state.function.enabled().map_err(|_| Error::Access)?
@@ -386,27 +394,21 @@ impl Owner {
         Ok((original.function, original.driver))
     }
 
-    /// Grant submission authority for this original endpoint.
-    pub fn issue(
+    /// Publish the sole submission control. Native device custody never
+    /// crosses processors or enters the shared Cage object.
+    pub fn publish_in(
         &self,
-        slot: &'static DirectSlot<Permit>,
+        directory: Directory<'_>,
+        slot: &'static ObjectSlot<ControlOwner>,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let state = self.original.controller()?;
-        if state.closed {
-            return Err(Error::Shut);
-        }
-        let mut ws = TurnWorkspace::<2>::new();
-        let mut plan = ws.plan();
-        slot.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            Ok(slot.publish(held, Permit(ptr::from_ref(self.original).addr()))?)
-        })?
+    ) -> Result<PublishedControl, Error> {
+        let _native = self.original.controller()?;
+        self.original.control.publish_in(directory, slot, mode)
     }
 
     pub fn shut(&self) -> Result<(), Error> {
-        self.original.controller_mut()?.closed = true;
-        Ok(())
+        let _native = self.original.controller_mut()?;
+        self.original.control.shut()
     }
 
     pub fn forget(&self, id: AccessId) -> Result<(), Error> {
