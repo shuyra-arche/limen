@@ -233,6 +233,8 @@ impl RootRef {
     }
 
     /// Include a domain's preflight and original receipt in a single funded grant.
+    /// The free-position search examines at most the original RootIndex capacity,
+    /// under the Root Turn. A larger supplied index explicitly increases this bound.
     pub(in crate::basis) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
         self,
         held: &mut TurnAccess<'_>,
@@ -319,6 +321,9 @@ impl RootRef {
         self.state(held).map(|_| ())
     }
 
+    /// Retirement examines at most the original RootIndex capacity. Even
+    /// after sweep removed the active entry, the exact record settles its
+    /// retained contribution once; no new slot or index material is required.
     pub(in crate::basis) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
         let s = self.state(held).expect("protected Root");
         if let Some(entry) = s.roots.entries().iter_mut().find(|e| **e == Some(root)) {

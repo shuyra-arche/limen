@@ -36,10 +36,7 @@ static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::St
 
 #[cfg(target_os = "uefi")]
 pub fn prepare() -> Result<(), uefi::Status> {
-    if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
-        WINDOW.prepare()?;
-    }
-    Ok(())
+    WINDOW.prepare()
 }
 
 pub fn check(boot: &Boot<'_>) {
@@ -167,11 +164,18 @@ pub fn check(boot: &Boot<'_>) {
             assert_eq!(CLOSE.original(), Ok(None));
             assert_eq!(owner.observe(id), Err(Error::Gone));
             let persistent = size_of::<Nest>() + size_of::<ContextStorage<$contexts>>()
+                + size_of::<SpanStorage<0>>() + size_of::<MappingStorage<0>>()
+                + size_of::<ProjectionStorage<0>>() + size_of::<AssociationStorage<0>>()
                 + size_of::<HoldingSlot<NestManagement>>() + size_of::<NestClose>() + size_of::<CageStorage>()
                 + $contexts * (size_of::<HoldingSlot<ContextPermit>>() + size_of::<ContextClose>());
+            let shared_fixture = size_of::<pend_supply::Storage<NestManagement>>()
+                + size_of::<pend_supply::Storage<ContextPermit>>()
+                + size_of::<Option<Allowance>>();
             let mut output = limen_server::metal::platform::boot::treaty::console().unwrap();
             writeln!(output, "zero-native,C={},M=0,P=0,S=0,A=0,sources=0,I=0,effects=0,direct=0,holding={},close={},persistent={},shared-pool-bytes={}",
                 $contexts, 1+$contexts, 1+$contexts, persistent, 4*PAGE).unwrap();
+            writeln!(output, "zero-native-shared,C={},fixture-bytes={},allocator-backing-extent-bytes={}",
+                $contexts, shared_fixture, 6*PAGE).unwrap();
         }};
     }
     sample!(0);
