@@ -550,21 +550,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.reclaim_resident(sequence, parent, mode)
     }
 
-    /// Settle a prepaid resident root under its enclosing object's Turn.
-    pub(in crate::basis) fn reclaim_resident_root(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        original: PendId,
-    ) -> Result<(), Error>
-    where
-        Permit: Send + Sync,
-    {
-        if self.pool.is_some() || original.scope != self.identity_scope() {
-            return Err(Error::Receiver);
-        }
-        self.reclaim_locked(held, original.sequence, None)
-    }
-
     /// Recover one child record after its revocation edge has detached.
     ///
     /// The supplier's inventory retains the issue receipt. The actual
@@ -744,21 +729,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 }
 
 impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
-    /// Preflight the precise next generation of a prepaid resident founding
-    /// record. A pooled record would still need a fallible allocation.
-    pub(in crate::basis) fn resident_root_generation(
-        &self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<Generation, Error> {
-        if self.pool.is_some() {
-            return Err(Error::Protection);
-        }
-        held.access(&self.state)
-            .ok_or(Error::Protection)?
-            .next_record(self.references.load(Ordering::Acquire))
-    }
-
-    pub(in crate::basis) fn issue_root(
+    fn issue_root(
         &'static self,
         held: &mut TurnAccess<'_>,
         receiver: super::holding::PreparedPosition,

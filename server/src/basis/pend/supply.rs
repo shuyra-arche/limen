@@ -173,6 +173,21 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         Ok((holding, BranchRevoker::issued(original)))
     }
 
+    /// A private domain owns the lifetime of the exact root, not its
+    /// backing record. The caller preflights the actual typed supply and
+    /// the receiving position before publishing the joint delivery.
+    pub(in crate::basis) fn issue_private_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        permit: Permit,
+    ) -> Result<PendLocator, Error> {
+        let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
+        let original = reference.locator();
+        receiver.install::<Permit>(held, HeldPend(reference));
+        Ok(original)
+    }
+
     #[inline(never)]
     pub(super) fn publish_record(
         &'static self,

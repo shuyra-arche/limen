@@ -353,7 +353,10 @@ impl PendLocator {
 
     /// A founding root has no parent. Its retirement joins its actual
     /// storage directory, Node and publishing Origin, without a new edge.
-    pub(super) fn plan_root_retirement(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(in crate::basis) fn plan_root_retirement(
+        self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
         if let Some(location) = self.pooled_location() {
             location.scope.records.plan_directory(plan);
         }
@@ -365,7 +368,10 @@ impl PendLocator {
         Ok(())
     }
 
-    pub(super) fn detach_empty_root(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis) fn detach_empty_root(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
         let location = self.pooled_location().ok_or(Error::Protection)?;
         let node = self.get(held)?;
         if node.parent().is_some() {

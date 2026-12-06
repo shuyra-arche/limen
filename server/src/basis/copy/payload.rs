@@ -9,7 +9,7 @@ use crate::{
             FlatPermit, FlatRetirement, FlatSlot, Phase,
             snapshot::{Placement, Snapshot},
         },
-        pend::{self, PendId, RecordSlot, initial::Handle},
+        pend::{self, PendLocator, PendPool, initial::Handle},
     },
     metal::{
         memory::allocator::treaty::{MappedStorage, Retired},
@@ -29,8 +29,8 @@ use super::{
 pub struct PayloadSlot {
     state: TurnLock<State>,
     placement: Placement,
-    select: RecordSlot<FlatPermit>,
-    read: RecordSlot<CellPermit>,
+    select: &'static PendPool<FlatPermit>,
+    read: &'static PendPool<CellPermit>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,8 +57,8 @@ enum State {
 
 #[derive(Clone, Copy)]
 struct PublishedGrants {
-    select: Option<PendId>,
-    read: Option<PendId>,
+    select: Option<PendLocator>,
+    read: Option<PendLocator>,
 }
 
 impl PayloadSlot {
@@ -66,6 +66,8 @@ impl PayloadSlot {
         flat: &'static FlatSlot,
         cell: &'static CellSlot,
         retirement: &'static FlatRetirement,
+        select: &'static PendPool<FlatPermit>,
+        read: &'static PendPool<CellPermit>,
     ) -> Self {
         Self {
             state: TurnLock::new(State::Vacant),
@@ -74,8 +76,8 @@ impl PayloadSlot {
                 cell,
                 retirement,
             },
-            select: RecordSlot::resident(()),
-            read: RecordSlot::resident(()),
+            select,
+            read,
         }
     }
 
@@ -281,20 +283,17 @@ impl PayloadRef {
             .expect("original Payload slot");
     }
 
-    fn plan_grants(self, plan: &mut TurnPlan<'_, '_>) {
-        self.plan(plan);
-        self.slot.select.plan(plan);
-        self.slot.read.plan(plan);
-    }
-
     pub(crate) fn plan_delivery(
         self,
         plan: &mut TurnPlan<'_, '_>,
         bytes: bool,
     ) -> Result<(), Error> {
-        self.plan_grants(plan);
+        self.plan(plan);
         if bytes {
             self.discover()?.plan_read(plan);
+        } else {
+            self.slot.select.plan_publication(plan);
+            self.slot.read.plan_publication(plan);
         }
         Ok(())
     }
@@ -366,21 +365,21 @@ impl PayloadRef {
             }
             _ => return Err(Error::Gone),
         };
-        self.slot.select.resident_root_generation(held)?;
-        self.slot.read.resident_root_generation(held)?;
-        let (_, select) = self
+        self.slot.select.check_publications(held, 1)?;
+        self.slot.read.check_publications(held, 1)?;
+        let select = self
             .slot
             .select
-            .issue_root(held, select, logical, None)
-            .expect("prepaid Flat grant");
-        let (_, read) = self
+            .issue_private_root(held, select, logical)
+            .expect("preflighted Flat grant supply");
+        let read = self
             .slot
             .read
-            .issue_root(held, read, physical, None)
-            .expect("prepaid Cell grant");
+            .issue_private_root(held, read, physical)
+            .expect("preflighted Cell grant supply");
         Ok(PublishedGrants {
-            select: Some(select.pend_id()),
-            read: Some(read.pend_id()),
+            select: Some(select),
+            read: Some(read),
         })
     }
 
@@ -448,40 +447,59 @@ impl PayloadRef {
         }
     }
 
+    // Settle one exact grant before the original physical retirement.
+    // Actual Record return belongs to its typed Pool and may run later.
+    #[inline(never)]
     fn advance_grants(self, mode: TurnMode) -> Result<Option<Snapshot>, Error> {
+        let original = self.slot.state.acquire(|state| match *state {
+            State::Delivered(found, _, grants) if found == self => {
+                Ok(grants.select.or(grants.read))
+            }
+            State::Retiring(found, _) if found == self => Ok(None),
+            _ => Err(Error::Gone),
+        })??;
         let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
-        self.plan_grants(&mut plan);
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan(&mut plan);
+        let pending = match original {
+            Some(branch) => match branch.plan_root_retirement(&mut plan) {
+                Ok(()) => true,
+                // The exact old private root can already have been returned
+                // by its independent supplier, never by a new publication.
+                Err(pend::Error::Receiver) => false,
+                Err(error) => return Err(error.into()),
+            },
+            None => false,
+        };
         plan.acquire(mode, |held| {
             let state = *held
                 .access(&self.slot.state)
                 .expect("original Payload slot");
             match state {
                 State::Delivered(found, snapshot, mut grants) if found == self => {
-                    if let Some(branch) = grants.select {
-                        match self.slot.select.reclaim_resident_root(held, branch) {
-                            Ok(()) => grants.select = None,
+                    if grants.select.or(grants.read) != original {
+                        return Ok(None);
+                    }
+                    let branch = original.ok_or(Error::Conflict)?;
+                    if pending {
+                        match branch.detach_empty_root(held) {
+                            Ok(()) => {}
                             Err(pend::Error::References | pend::Error::Installed) => {
                                 return Ok(None);
                             }
                             Err(error) => return Err(error.into()),
                         }
-                        *held
-                            .access(&self.slot.state)
-                            .expect("original Payload slot") =
-                            State::Delivered(self, snapshot, grants);
-                    } else if let Some(branch) = grants.read {
-                        match self.slot.read.reclaim_resident_root(held, branch) {
-                            Ok(()) => {
-                                *held
-                                    .access(&self.slot.state)
-                                    .expect("original Payload slot") =
-                                    State::Retiring(self, snapshot);
-                            }
-                            Err(pend::Error::References | pend::Error::Installed) => {}
-                            Err(error) => return Err(error.into()),
-                        }
                     }
+                    let next = if grants.select.is_some() {
+                        grants.select = None;
+                        State::Delivered(self, snapshot, grants)
+                    } else {
+                        State::Retiring(self, snapshot)
+                    };
+                    *held
+                        .access(&self.slot.state)
+                        .expect("original Payload slot") = next;
                     Ok(None)
                 }
                 State::Retiring(found, snapshot) if found == self => Ok(Some(snapshot)),
