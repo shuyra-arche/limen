@@ -33,9 +33,9 @@ const NEIGHBOR: u64 = BYTE - 1;
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
-static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-static DIRECT_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-static NEIGHBOR_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static DIRECT_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static NEIGHBOR_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
@@ -46,6 +46,7 @@ static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
 pub(super) struct Input {
     nest: &'static Nest,
     object: Published<CellObject>,
+    supply: &'static PendPool<CellPermit>,
     firmware: core::ops::Range<usize>,
 }
 
@@ -672,6 +673,7 @@ fn settle_neighbor(
 }
 
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
+    let supply = input.supply;
     let firmware = unsafe {
         core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
     };
@@ -687,12 +689,12 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE);
     let (physical, physical_revoke) = input
         .object
-        .issue_access(&PHYSICAL, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     let (direct, _) = input
         .object
-        .issue_access(
-            &DIRECT_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &DIRECT_PHYSICAL),
             bytes,
             AccessRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
             Fast,
@@ -703,8 +705,8 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .unwrap();
     let (neighbor_physical, _) = input
         .object
-        .issue_access(
-            &NEIGHBOR_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &NEIGHBOR_PHYSICAL),
             neighbor_bytes,
             AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
             Fast,
@@ -716,10 +718,9 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let read = prepare_byte(direct, Rights::READ);
     physical.release().unwrap();
     neighbor_physical.release().unwrap();
-    assert!(PHYSICAL.reclaim(physical.pend_id(), Fast).is_err());
+    assert!(cell_access::root(supply, &input.object, physical.pend_id()).reclaim(Fast).is_err());
     assert!(
-        NEIGHBOR_PHYSICAL
-            .reclaim(neighbor_physical.pend_id(), Fast)
+        cell_access::root(supply, &input.object, neighbor_physical.pend_id()).reclaim(Fast)
             .is_err()
     );
     assert_eq!(
@@ -736,7 +737,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         unit,
         (read, permit),
     );
-    PHYSICAL.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &input.object, physical.pend_id()).reclaim(Fast).unwrap();
     // Direct ownership covers the entire original Cell. Its neighbor still
     // has a retained grant after the first projection has retired.
     assert_eq!(
@@ -744,16 +745,15 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         Err(cell::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
-    NEIGHBOR_PHYSICAL
-        .reclaim(neighbor_physical.pend_id(), Fast)
+    cell_access::root(supply, &input.object, neighbor_physical.pend_id()).reclaim(Fast)
         .unwrap();
     let (next, _) = input
         .object
-        .issue_access(&PHYSICAL, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     retire(&mut fixed, execution, next, mapping, access, exclusion);
     next.release().unwrap();
-    PHYSICAL.reclaim(next.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &input.object, next.pend_id()).reclaim(Fast).unwrap();
     DIRECT
         .submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast)
         .unwrap();
@@ -762,7 +762,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     permit.release().unwrap();
     DIRECT.shut().unwrap();
     direct.release().unwrap();
-    DIRECT_PHYSICAL.reclaim(direct.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &input.object, direct.pend_id()).reclaim(Fast).unwrap();
     input.object.revoke(Fast).unwrap();
     assert!((0..32).any(|_| input.object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let original = CELL_OBJECT.returned().unwrap().unwrap();
@@ -771,7 +771,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
 }
 
 #[inline(never)]
-pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
+pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>, supply: &'static PendPool<CellPermit>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
@@ -824,6 +824,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     smp::run_fixed(Input {
         nest,
         object,
+        supply,
         firmware: boot.device_tree().unwrap(),
     });
     home.begin_close().unwrap();

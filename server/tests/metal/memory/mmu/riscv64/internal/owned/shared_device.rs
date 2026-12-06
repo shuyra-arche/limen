@@ -19,14 +19,15 @@ pub(super) fn check(
     source: &'static external::RequesterSlot,
     admin: pend::HoldingAccess<nest::ContextPermit>,
     pte: *const u64,
+    supply: &'static PendPool<CellPermit>,
 ) {
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static RETURN: CellReturn = CellReturn::new();
-    static CPU: DirectSlot<CellPermit> = DirectSlot::new();
-    static DEVICE: DirectSlot<CellPermit> = DirectSlot::new();
+    static CPU: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static DEVICE: HoldingSlot<CellPermit> = HoldingSlot::new();
     static CPU_ACCESS: AccessPreparation = AccessPreparation::new();
     static DEVICE_ACCESS: AccessPreparation = AccessPreparation::new();
 
@@ -49,7 +50,7 @@ pub(super) fn check(
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
-    let (cpu, _) = object.issue_access(&CPU, bytes, request, Fast).unwrap();
+    let (cpu, _) = object.issue_pooled_access(RootSupply::new(supply, &CPU), bytes, request, Fast).unwrap();
     let access = CPU_ACCESS.prepare(cpu, bytes, request, Fast).unwrap();
     let inline = unsafe {
         owner.map(
@@ -67,7 +68,7 @@ pub(super) fn check(
     );
     let context = native.context();
     let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
-    let (physical, revoke) = object.issue_access(&DEVICE, bytes, request, Fast).unwrap();
+    let (physical, revoke) = object.issue_pooled_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast).unwrap();
     let access = DEVICE_ACCESS
         .prepare(physical, bytes, request, Fast)
         .unwrap();
@@ -88,7 +89,7 @@ pub(super) fn check(
     let binding = arm(native, projection, admin, source);
     unsafe { (ADDRESS as *mut u32).write_volatile(0x19ba_4f20) };
     physical.release().unwrap();
-    assert!(DEVICE.reclaim(physical.pend_id(), Fast).is_err());
+    assert!(cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).is_err());
     device::HOLD_DRAIN.store(true, Ordering::Release);
     unsafe {
         native.submit_command(
@@ -136,7 +137,7 @@ pub(super) fn check(
         owner.nest().advance_revoke(owner.id(), &sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
-    assert!(DEVICE.reclaim(physical.pend_id(), Fast).is_err());
+    assert!(cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).is_err());
     device::HOLD_DRAIN.store(false, Ordering::Release);
     returned(native, binding, source);
     assert_eq!(
@@ -151,7 +152,7 @@ pub(super) fn check(
             .unwrap()
             == nest::RevocationProgress::Settled
     }));
-    DEVICE.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(
         owner.nest().observe_projection(inline).unwrap().phase,
         nest::ProjectionPhase::Active
@@ -170,7 +171,7 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     cpu.release().unwrap();
-    CPU.reclaim(cpu.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, cpu.pend_id()).reclaim(Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let original = OBJECT.returned().unwrap().unwrap();

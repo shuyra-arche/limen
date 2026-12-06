@@ -32,7 +32,7 @@ mod closing;
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
-static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ALLOC: AllocationConstruction = AllocationConstruction::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 
@@ -65,9 +65,10 @@ fn refund_cell(
     cell: CellId,
     allocation: AllocationId,
     physical: PhysicalRange,
+    supply: &'static PendPool<CellPermit>,
 ) {
     authority.release().unwrap();
-    PHYSICAL.reclaim(authority.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, authority.pend_id()).reclaim(Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -223,7 +224,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
 }
 
 #[inline(never)]
-pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_>, permit: Grant) {
+pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_>, permit: Grant, supply: &'static PendPool<CellPermit>) {
     use nest::{
         Placement,
         ProjectionProgress::{Active, Pending, Removed},
@@ -253,7 +254,7 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
         Rights::READ_WRITE,
     );
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let (authority, _) = object.issue_access(&PHYSICAL, full, request, Fast).unwrap();
+    let (authority, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), full, request, Fast).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let addr = InternalAddress::new(VA);
     let map = |owner: &mut Custody<'_, '_>, placement| {
@@ -509,7 +510,7 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
     after.close();
     assert!(after.returned());
 
-    refund_cell(home, object, authority, cell, allocation, physical);
+    refund_cell(home, object, authority, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
         "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",

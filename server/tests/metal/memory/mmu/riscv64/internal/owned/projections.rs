@@ -22,8 +22,8 @@ mod allocation;
 static HOME: CageStorage = CageStorage::new();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
-static PRIMARY_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-static PEER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
+static PRIMARY_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+static PEER_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -75,6 +75,7 @@ fn return_cell(
     cell: cell::CellId,
     allocation: AllocationId,
     physical: PhysicalGrants,
+    supply: &'static PendPool<CellPermit>,
 ) {
     physical.primary.release().unwrap();
     physical.peer.release().unwrap();
@@ -84,11 +85,9 @@ fn return_cell(
     let original = returned.take().unwrap();
     assert_eq!(original.id(), cell);
     original.release(Fast).ok().unwrap();
-    PRIMARY_PHYSICAL
-        .reclaim(physical.primary.pend_id(), Fast)
+    cell_access::root(supply, &object, physical.primary.pend_id()).reclaim(Fast)
         .unwrap();
-    PEER_PHYSICAL
-        .reclaim(physical.peer.pend_id(), Fast)
+    cell_access::root(supply, &object, physical.peer.pend_id()).reclaim(Fast)
         .unwrap();
     returned.retire(Fast).unwrap();
     let mut material = None;
@@ -213,14 +212,15 @@ fn check_shared_project(
     project_grant: HoldingAccess<nest::ContextPermit>,
     slot: &'static CellSlot,
     start: u64,
+    supply: &'static PendPool<CellPermit>,
 ) {
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static RETURN: CellReturn = CellReturn::new();
-    static FIRST: DirectSlot<CellPermit> = DirectSlot::new();
-    static SECOND: DirectSlot<CellPermit> = DirectSlot::new();
+    static FIRST: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static SECOND: HoldingSlot<CellPermit> = HoldingSlot::new();
 
     let before = tree.allowance.balance().unwrap();
     let physical = extent(start, start + 2 * PAGE);
@@ -242,10 +242,10 @@ fn check_shared_project(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
     let (primary, _) = object
-        .issue_access(&FIRST, bytes, primary_request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &FIRST), bytes, primary_request, Fast)
         .unwrap();
     let (peer, revoke) = object
-        .issue_access(&SECOND, bytes, peer_request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &SECOND), bytes, peer_request, Fast)
         .unwrap();
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
@@ -275,8 +275,8 @@ fn check_shared_project(
     read_word(ADDRESS, 0x91);
     primary.release().unwrap();
     peer.release().unwrap();
-    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
-    assert!(SECOND.reclaim(peer.pend_id(), Fast).is_err());
+    assert!(cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).is_err());
+    assert!(cell_access::root(supply, &object, peer.pend_id()).reclaim(Fast).is_err());
 
     let sweep = revoke.revoke().unwrap();
     for _ in 0..16 {
@@ -314,14 +314,14 @@ fn check_shared_project(
             break;
         }
     }
-    SECOND.reclaim(peer.pend_id(), Fast).unwrap();
-    assert!(FIRST.reclaim(primary.pend_id(), Fast).is_err());
+    cell_access::root(supply, &object, peer.pend_id()).reclaim(Fast).unwrap();
+    assert!(cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).is_err());
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    FIRST.reclaim(primary.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = OBJECT.returned().unwrap().unwrap();
@@ -355,6 +355,7 @@ pub(super) fn check(
     admin: HoldingAccess<nest::ContextPermit>,
     revoker: BranchRevoker,
     bootstrap: HoldingAccess<nest::ContextPermit>,
+    supply: &'static PendPool<CellPermit>,
     close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -363,7 +364,7 @@ pub(super) fn check(
     let cell_slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    check_shared_project(owner, tree, context, grant, cell_slot, start);
+    check_shared_project(owner, tree, context, grant, cell_slot, start, supply);
     let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let qualification = owner.qualification().id();
@@ -371,10 +372,10 @@ pub(super) fn check(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer = cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
     let (primary, _) = object
-        .issue_access(&PRIMARY_PHYSICAL, full, primary, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PRIMARY_PHYSICAL), full, primary, Fast)
         .unwrap();
     let (peer, _) = object
-        .issue_access(&PEER_PHYSICAL, full, peer, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PEER_PHYSICAL), full, peer, Fast)
         .unwrap();
     let physical = PhysicalGrants { primary, peer };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
@@ -785,7 +786,7 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     bootstrap.release().unwrap();
-    return_cell(home, object, cell, allocation, physical);
+    return_cell(home, object, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1\n",

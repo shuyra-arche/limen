@@ -17,7 +17,7 @@ use limen_server::cross::delivery::{
 use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
-        cell::CellSlot,
+        cell::{CellPermit, CellSlot},
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
@@ -784,6 +784,7 @@ fn check_processor_context(
     boot: &Boot<'_>,
     range: PhysicalRange,
     bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
+    supply: &'static PendPool<CellPermit>,
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let pager = owner
@@ -803,7 +804,7 @@ fn check_processor_context(
         )
         .unwrap()
         .0;
-    shared::check(owner, primary, boot, bootstrap);
+    shared::check(owner, primary, boot, bootstrap, supply);
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -1002,6 +1003,7 @@ fn check_processor_context(
         edits,
         project_revoker,
         bootstrap,
+        supply,
         |owner, additional, change, input| {
             smp::check_unit_commit(&owner.reserve_issuer(), window, id);
             let unit = smp::start_ending_unit(smp::UnitGrants {
@@ -1150,6 +1152,7 @@ fn drain_last_context(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     other: (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>),
+    supply: &'static PendPool<CellPermit>,
 ) {
     let (last, mut last_custody, last_admin) = other;
     let last_context = last_custody.context();
@@ -1159,7 +1162,7 @@ fn drain_last_context(
         last_custody.observe_use(),
         Ok(Some(Use::Starting(smp::peer())))
     );
-    distinct::protect_during_close(owner, tree);
+    distinct::protect_during_close(owner, tree, supply);
     smp::check_closed_qualification(nest, last_context);
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
@@ -1229,6 +1232,7 @@ pub fn check(boot: &mut Boot<'_>) {
         unsafe { (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
     let cell_supply = cell_access::Supply::install(boot, edge_pool);
+    let cell_pend = cell_supply.pend;
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1287,8 +1291,8 @@ pub fn check(boot: &mut Boot<'_>) {
         nodes: [None; CAPACITY],
         count: 0,
     };
-    direct_bytes::check(&tree);
-    fixed::check(&tree, boot);
+    direct_bytes::check(&tree, cell_pend);
+    fixed::check(&tree, boot, cell_pend);
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -1395,15 +1399,15 @@ pub fn check(boot: &mut Boot<'_>) {
         )
         .ok()
         .unwrap();
-    distinct::check(&mut owner, &tree, boot, range);
+    distinct::check(&mut owner, &tree, boot, range, cell_pend);
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
-        device_projection::check(nest, &mut owner, &tree, format, source, prior, || {
+        device_projection::check(nest, &mut owner, &tree, format, source, prior, cell_pend, || {
             device::check_group_expansion(&device_tree, device_registers, source);
         });
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap);
+    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap, cell_pend);
     check_installation_close(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
@@ -1501,7 +1505,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(nest, &mut owner, &tree, other);
+    drain_last_context(nest, &mut owner, &tree, other, cell_pend);
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.

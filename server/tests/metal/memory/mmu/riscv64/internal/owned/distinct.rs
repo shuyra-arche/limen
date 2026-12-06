@@ -27,7 +27,7 @@ struct Data {
     home: CageStorage,
     object: ObjectSlot<CellObject>,
     returning: CellReturn,
-    physical: DirectSlot<CellPermit>,
+    physical: HoldingSlot<CellPermit>,
     allocation: AllocationConstruction,
     spend: InitialSpend,
     input: AccessPreparation,
@@ -39,6 +39,7 @@ struct PublishedData {
     cell: CellId,
     allocation: AllocationId,
     physical: PhysicalRange,
+    supply: &'static PendPool<CellPermit>,
 }
 
 impl Data {
@@ -47,7 +48,7 @@ impl Data {
             home: CageStorage::new(),
             object: ObjectSlot::new(),
             returning: CellReturn::new(),
-            physical: DirectSlot::new(),
+            physical: HoldingSlot::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
             input: AccessPreparation::new(),
@@ -61,6 +62,7 @@ impl Data {
         slot: &'static mut MaybeUninit<CellSlot>,
         accesses: &'static mut AccessStorage<N>,
         start: u64,
+        supply: &'static PendPool<CellPermit>,
     ) -> PublishedData {
         let slot = slot.write(CellSlot::for_ordinary(accesses).unwrap());
         let physical = extent(start, start + PAGE);
@@ -85,6 +87,7 @@ impl Data {
             cell,
             allocation,
             physical,
+            supply,
         }
     }
 
@@ -95,8 +98,8 @@ impl Data {
     ) -> HoldingAccess<CellPermit> {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         data.object
-            .issue_access(
-                &self.physical,
+            .issue_pooled_access(
+                RootSupply::new(data.supply, &self.physical),
                 bytes,
                 AccessRequest::for_admitted(
                     owner.context(),
@@ -162,7 +165,9 @@ impl Data {
     #[inline(never)]
     fn refund(&'static self, data: PublishedData, authority: HoldingAccess<CellPermit>) {
         authority.release().unwrap();
-        self.physical.reclaim(authority.pend_id(), Fast).unwrap();
+        cell_access::root(data.supply, &data.object, authority.pend_id())
+            .reclaim(Fast)
+            .unwrap();
         data.object.revoke(Fast).unwrap();
         assert!((0..16).any(|_| data.object.advance(Fast).unwrap() == ObjectProgress::Detached));
         let returned = self.object.returned().unwrap().unwrap();
@@ -612,7 +617,7 @@ pub(super) fn close() {
 }
 
 #[inline(never)]
-pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>) {
+pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     use limen_server::metal::memory::mmu::internal::Peer;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -627,6 +632,7 @@ pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>)
             &mut *(&raw mut CELL),
             &mut *(&raw mut ACCESSES),
             BASE + (PAGES as u64 - 1) * PAGE,
+            supply,
         )
     };
     let authority = DATA.grant(owner, &data);
@@ -678,6 +684,7 @@ pub(super) fn check(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
+    supply: &'static PendPool<CellPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -700,6 +707,7 @@ pub(super) fn check(
             &mut *(&raw mut MAJOR_SLOT),
             &mut *(&raw mut MAJOR_ACCESS),
             start,
+            supply,
         )
     };
     let second = unsafe {
@@ -708,6 +716,7 @@ pub(super) fn check(
             &mut *(&raw mut PEER_SLOT),
             &mut *(&raw mut PEER_ACCESS),
             start + PAGE,
+            supply,
         )
     };
     assert_ne!(first.cell, second.cell);

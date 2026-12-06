@@ -4,7 +4,7 @@ use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
         AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error,
-        Rights, derive_access,
+        Rights, derive_pooled_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
 };
@@ -14,16 +14,16 @@ use limen_treaty::model::ByteOffset;
 mod allocation;
 
 #[inline(never)]
-pub(super) fn check(tree: &Tree<'_>) {
+pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     static RETURN: CellReturn = CellReturn::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
-    static PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-    static WRONG_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-    static OTHER_PHYSICAL: DirectSlot<CellPermit> = DirectSlot::new();
-    static DERIVED: DirectSlot<CellPermit> = DirectSlot::new();
+    static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static WRONG_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static OTHER_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static DERIVED: HoldingSlot<CellPermit> = HoldingSlot::new();
     static PREPARATION: AccessPreparation = AccessPreparation::new();
     static OWNER: ByteRequest = ByteRequest::new();
     static WRONG: ByteRequest = ByteRequest::new();
@@ -66,18 +66,18 @@ pub(super) fn check(tree: &Tree<'_>) {
     let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
     let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ_WRITE);
-    let (physical, _) = object.issue_access(&PHYSICAL, byte, request, Fast).unwrap();
+    let (physical, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast).unwrap();
     let (wrong, _) = object
-        .issue_access(
-            &WRONG_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &WRONG_PHYSICAL),
             byte,
             AccessRequest::for_direct_bytes(&WRONG, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
     let (other, _) = object
-        .issue_access(
-            &OTHER_PHYSICAL,
+        .issue_pooled_access(
+            RootSupply::new(supply, &OTHER_PHYSICAL),
             byte,
             AccessRequest::for_direct_bytes(&CLOSING, Rights::READ_WRITE),
             Fast,
@@ -95,14 +95,15 @@ pub(super) fn check(tree: &Tree<'_>) {
         Err(Error::Scope)
     );
     wrong.release().unwrap();
-    WRONG_PHYSICAL.reclaim(wrong.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, wrong.pend_id()).reclaim(Fast).unwrap();
     assert!(matches!(
-        derive_access(physical, &DERIVED, other_byte, request, Fast),
+        derive_pooled_access(physical, supply, &DERIVED, other_byte, request, Fast),
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_access(
+        derive_pooled_access(
             physical,
+            supply,
             &DERIVED,
             byte,
             AccessRequest::for_direct_bytes(&WRONG, Rights::READ),
@@ -111,8 +112,9 @@ pub(super) fn check(tree: &Tree<'_>) {
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_access(
+        derive_pooled_access(
             physical,
+            supply,
             &DERIVED,
             byte,
             AccessRequest::for_direct_bytes(&OWNER, Rights::READ_EXECUTE),
@@ -120,8 +122,9 @@ pub(super) fn check(tree: &Tree<'_>) {
         ),
         Err(Error::Scope)
     ));
-    let (derived, _) = derive_access(
+    let (derived, _) = derive_pooled_access(
         physical,
+        supply,
         &DERIVED,
         byte,
         AccessRequest::for_direct_bytes(&OWNER, Rights::READ),
@@ -162,7 +165,7 @@ pub(super) fn check(tree: &Tree<'_>) {
         .prepare(derived, byte, read_request, Fast)
         .unwrap();
     derived.release().unwrap();
-    DERIVED.reclaim(derived.pend_id(), Fast).unwrap();
+    cell_access::child(supply, derived.pend_id()).reclaim(Fast).unwrap();
     assert!(
         OWNER
             .submit_prepared(&PREPARATION, stale, permit, Operation::Read, Fast)
@@ -180,7 +183,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     CLOSING.forget(close_write).unwrap();
     closing.release().unwrap();
     other.release().unwrap();
-    OTHER_PHYSICAL.reclaim(other.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, other.pend_id()).reclaim(Fast).unwrap();
 
     let cancelled = OWNER
         .submit(physical, byte, permit, Operation::Write(0x99), Fast)
@@ -207,16 +210,16 @@ pub(super) fn check(tree: &Tree<'_>) {
     physical.release().unwrap();
     assert_eq!(OWNER.advance(accepted, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(accepted).unwrap();
-    PHYSICAL.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
 
-    let (physical, _) = object.issue_access(&PHYSICAL, byte, request, Fast).unwrap();
+    let (physical, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast).unwrap();
     object.seal(Fast).unwrap();
     assert!(matches!(
-        derive_access(physical, &DERIVED, byte, request, Fast),
+        derive_pooled_access(physical, supply, &DERIVED, byte, request, Fast),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     assert!(matches!(
-        object.issue_access(&WRONG_PHYSICAL, byte, request, Fast),
+        object.issue_pooled_access(RootSupply::new(supply, &WRONG_PHYSICAL), byte, request, Fast),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
@@ -266,7 +269,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     assert_eq!(tree.allowance.balance(), Ok(before));
     assert!(returned.retire(Fast).is_err());
     physical.release().unwrap();
-    PHYSICAL.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
     returned.retire(Fast).unwrap();
     OWNER.shut().unwrap();
     home.begin_close().unwrap();

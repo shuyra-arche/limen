@@ -21,7 +21,7 @@ pub(super) struct Supply {
     source: &'static Allocator,
     budget: Allowance,
     receipt: GroupReceipt,
-    pend: &'static PendPool<CellPermit>,
+    pub(super) pend: &'static PendPool<CellPermit>,
 }
 
 impl Supply {
@@ -177,4 +177,37 @@ impl Supply {
             CELL_PEND_BASE,
         );
     }
+}
+
+/// Recover a root through its exact publishing origin.
+pub(super) fn root(
+    supply: &'static PendPool<CellPermit>,
+    object: &cage::Published<CellObject>,
+    original: PendId,
+) -> PooledRecord<CellPermit> {
+    let mut cursor = RecordCursor::default();
+    for _ in 0..64 {
+        match object.discover_root(supply, &mut cursor, 64).unwrap() {
+            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    panic!("original Cell root must remain discoverable");
+}
+
+/// Recover the exact child from its actual supply.
+pub(super) fn child(
+    supply: &'static PendPool<CellPermit>,
+    original: PendId,
+) -> PooledRecord<CellPermit> {
+    let mut cursor = RecordCursor::default();
+    for _ in 0..64 {
+        match supply.discover_child(&mut cursor, 64).unwrap() {
+            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    panic!("original derived Cell record must remain discoverable");
 }

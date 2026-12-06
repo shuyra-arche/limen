@@ -3504,7 +3504,8 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             receiver.plan(&mut plan);
             grant = plan
                 .acquire(Fast, |held| {
-                    grant.deliver_to(held, receiver.prepare(held)?, DeliveryMode::Transfer)
+                    let prepared = receiver.prepare(held)?;
+                    grant.deliver_to(held, prepared, DeliveryMode::Transfer)
                 })
                 .unwrap()
                 .unwrap();
