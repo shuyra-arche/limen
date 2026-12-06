@@ -132,3 +132,37 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     .join()
     .unwrap();
 }
+
+impl FlatIssuer {
+    /// Test-only depth construction preserves the exact existing role, including
+    /// ordinary Hold and Select paths that have no domain derivation operation.
+    pub(crate) fn derive_test_grant(
+        &self,
+        flat: &Flat,
+        source: HoldingAccess<FlatPermit>,
+        pool: &'static crate::basis::pend::PendPool<FlatPermit>,
+        receiver: &'static crate::basis::pend::HoldingSlot<FlatPermit>,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<FlatPermit>, crate::basis::pend::BranchRevoker), Error> {
+        use crate::basis::pend::{DerivationSupply, HOLDING_PINS, HOLDING_TURNS};
+        let supply = DerivationSupply::Pool(pool);
+        let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan_maintenance_delivery(flat, &mut plan);
+        source.plan(&mut plan)?;
+        supply.plan(&mut plan);
+        receiver.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = flat.locked(held)?;
+            state.check_open()?;
+            state.check_ordinary()?;
+            let permit = source.resolve(held)?;
+            if self.flat != flat.id || permit.flat != flat.id {
+                return Err(Error::Scope);
+            }
+            let receiver = receiver.prepare(held)?;
+            Ok(supply.derive(source, held, receiver, permit)?)
+        })?
+    }
+}

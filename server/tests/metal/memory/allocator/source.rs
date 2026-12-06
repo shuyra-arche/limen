@@ -27,7 +27,7 @@ use crate::{
 };
 use core::mem::MaybeUninit;
 use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
-use std::{boxed::Box, vec::Vec};
+use std::{boxed::Box, cell::RefCell, vec::Vec};
 
 use crate::basis::{
     cell::{CellId, MaintenanceId, MaintenanceMode},
@@ -37,7 +37,7 @@ use crate::basis::{
     },
     flat::{MaintenanceRequest, MaintenanceRequestId},
     pend::{
-        BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+        BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
         HoldingSlot, MAX_DEPTH, RootSupply,
     },
 };
@@ -112,52 +112,147 @@ fn place_shared_cell(
     result
 }
 
-fn flat_grant(
-    flat: &Flat,
-    issuer: &FlatIssuer,
-    range: PageRange,
-    right: FlatRight,
-) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
-    issuer
-        .issue(
+// The fixture owns each actual independent grant tree and its original
+// allocation receipts. Holding moves update only the recorded receiver.
+struct GrantTree {
+    funding: super::pool::FundedPendPool<FlatPermit>,
+    records: Vec<(
+        crate::basis::pend::PooledRecord<FlatPermit>,
+        Option<HoldingAccess<FlatPermit>>,
+    )>,
+}
+
+struct FundedFlat {
+    home: crate::basis::cage::CageOwner,
+    position: &'static crate::basis::cage::ObjectSlot<flat::FlatObject<()>>,
+    object: crate::basis::cage::Published<flat::FlatObject<()>>,
+    trees: RefCell<Vec<GrantTree>>,
+}
+
+impl FundedFlat {
+    fn publish<const ROOTS: usize>(
+        slot: &'static FlatSlot,
+        pages: limen_treaty::model::PageCount,
+        granule: limen_treaty::model::PageSize,
+    ) -> (Flat, FlatIssuer, flat::FlatDelete, Self) {
+        let (flat, issuer, delete, home, position, object) = slot
+            .publish_test_owner::<ROOTS>(pages, granule, flat_retirement(), Fast)
+            .unwrap();
+        (
             flat,
-            Box::leak(Box::new(DirectSlot::new())),
-            range,
-            right,
-            Fast,
+            issuer,
+            delete,
+            Self {
+                home,
+                position,
+                object,
+                trees: RefCell::new(Vec::new()),
+            },
         )
-        .unwrap()
-}
+    }
 
-fn derive_flat_grant(
-    parent: HoldingAccess<FlatPermit>,
-) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
-    let receiver = Box::leak(Box::new(DirectSlot::new()));
-    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
-    parent.plan(&mut plan).unwrap();
-    receiver.plan(&mut plan);
-    plan.acquire(Fast, |held| {
-        let permit = parent.resolve(held)?;
-        receiver.derive(held, parent, permit)
-    })
-    .unwrap()
-    .unwrap()
-}
+    fn grant(
+        &self,
+        flat: &Flat,
+        issuer: &FlatIssuer,
+        range: PageRange,
+        right: FlatRight,
+    ) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
+        let funding = super::fund_pend_pool();
+        let receiver = Box::leak(Box::new(HoldingSlot::new()));
+        let (grant, revoke) = issuer
+            .issue_pooled(
+                flat,
+                RootSupply::new(funding.supply, receiver),
+                range,
+                right,
+                Fast,
+            )
+            .unwrap();
+        let record = funding.root(&self.object, grant.pend_id());
+        self.trees.borrow_mut().push(GrantTree {
+            funding,
+            records: std::vec![(record, Some(grant))],
+        });
+        (grant, revoke)
+    }
 
-fn move_grant<Permit: Copy + Send + 'static>(
-    grant: HoldingAccess<Permit>,
-) -> HoldingAccess<Permit> {
-    let receiver = Box::leak(Box::new(DirectSlot::new()));
-    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
-    grant.plan(&mut plan).unwrap();
-    receiver.plan(&mut plan);
-    plan.acquire(Fast, |held| {
-        grant.deliver(held, receiver, DeliveryMode::Transfer)
-    })
-    .unwrap()
-    .unwrap()
+    fn derive(
+        &self,
+        flat: &Flat,
+        issuer: &FlatIssuer,
+        parent: HoldingAccess<FlatPermit>,
+    ) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
+        let mut trees = self.trees.borrow_mut();
+        let tree = trees
+            .iter_mut()
+            .find(|tree| tree.records.iter().any(|(_, held)| *held == Some(parent)))
+            .expect("original grant tree");
+        let receiver = Box::leak(Box::new(HoldingSlot::new()));
+        let (child, revoke) = issuer
+            .derive_test_grant(flat, parent, tree.funding.supply, receiver, Fast)
+            .unwrap();
+        let record = tree.funding.child(child.pend_id());
+        tree.records.push((record, Some(child)));
+        (child, revoke)
+    }
+
+    fn replace_holding(
+        &self,
+        original: HoldingAccess<FlatPermit>,
+        next: Option<HoldingAccess<FlatPermit>>,
+    ) {
+        let mut trees = self.trees.borrow_mut();
+        let entry = trees
+            .iter_mut()
+            .flat_map(|tree| tree.records.iter_mut())
+            .find(|(_, held)| *held == Some(original))
+            .expect("original installed holding");
+        entry.1 = next;
+    }
+
+    fn move_grant(&self, grant: HoldingAccess<FlatPermit>) -> HoldingAccess<FlatPermit> {
+        let receiver = Box::leak(Box::new(HoldingSlot::<FlatPermit>::new()));
+        let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        grant.plan(&mut plan).unwrap();
+        receiver.plan(&mut plan);
+        let moved = plan
+            .acquire(Fast, |held| {
+                let prepared = receiver.prepare(held)?;
+                grant.deliver_to(held, prepared, DeliveryMode::Transfer)
+            })
+            .unwrap()
+            .unwrap();
+        self.replace_holding(grant, Some(moved));
+        moved
+    }
+
+    fn release(&self, grant: HoldingAccess<FlatPermit>) {
+        grant.release().unwrap();
+        self.replace_holding(grant, None);
+    }
+
+    fn finish(self) {
+        use crate::basis::cage::{CloseProgress, ObjectProgress};
+        for tree in self.trees.into_inner() {
+            for (record, held) in tree.records.into_iter().rev() {
+                if let Some(held) = held {
+                    held.release().unwrap();
+                }
+                record.reclaim(Fast).unwrap();
+            }
+            tree.funding.finish();
+        }
+        self.object.revoke(Fast).unwrap();
+        assert_eq!(self.object.advance(Fast).unwrap(), ObjectProgress::Detached);
+        let returned = self.position.returned().unwrap().unwrap();
+        let _ = returned.take().unwrap();
+        returned.retire(Fast).unwrap();
+        self.home.begin_close().unwrap();
+        assert!((0..16).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
 }
 
 fn begin_flat_maintenance(
@@ -1149,27 +1244,25 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     ));
     let mut cursor = if transfer {
         let granule = PageSize::new(PAGE).unwrap();
-        let (left, left_issuer, _) = flat_slot::<1>()
-            .publish_test_flat::<12>(PageCount::new(1 << 40), granule, flat_retirement(), Fast)
-            .unwrap();
+        let (left, left_issuer, left_delete, left_funding) =
+            FundedFlat::publish::<12>(flat_slot::<1>(), PageCount::new(1 << 40), granule);
         let right_slot = flat_slot::<1>();
-        let (right, issuer, delete) = right_slot
-            .publish_test_flat::<12>(PageCount::new(2), granule, flat_retirement(), Fast)
-            .unwrap();
+        let (right, issuer, delete, right_funding) =
+            FundedFlat::publish::<12>(right_slot, PageCount::new(2), granule);
         let at = PageOffset::new((1 << 40) - 1);
         let left_window = PageRange::new(at, PageOffset::new(1 << 40)).unwrap();
         let right_at = PageOffset::new(0);
         let right_window = PageRange::new(right_at, PageOffset::new(1)).unwrap();
         let outside_window = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
-        let (left_hold, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Hold);
+        let (left_hold, _) = left_funding.grant(&left, &left_issuer, left_window, FlatRight::Hold);
         let (left_transfer, revoke_left_transfer) =
-            flat_grant(&left, &left_issuer, left_window, FlatRight::Transfer);
+            left_funding.grant(&left, &left_issuer, left_window, FlatRight::Transfer);
         let (left_release, revoke_left_release) =
-            flat_grant(&left, &left_issuer, left_window, FlatRight::Release);
-        let (right_hold, _) = flat_grant(&right, &issuer, right_window, FlatRight::Hold);
-        let (right_transfer, _) = flat_grant(&right, &issuer, right_window, FlatRight::Transfer);
-        let (right_release, _) = flat_grant(&right, &issuer, right_window, FlatRight::Release);
-        let (outside_hold, _) = flat_grant(&right, &issuer, outside_window, FlatRight::Hold);
+            left_funding.grant(&left, &left_issuer, left_window, FlatRight::Release);
+        let (right_hold, _) = right_funding.grant(&right, &issuer, right_window, FlatRight::Hold);
+        let (right_transfer, _) = right_funding.grant(&right, &issuer, right_window, FlatRight::Transfer);
+        let (right_release, _) = right_funding.grant(&right, &issuer, right_window, FlatRight::Release);
+        let (outside_hold, _) = right_funding.grant(&right, &issuer, outside_window, FlatRight::Hold);
         let requests = holding_request();
         let prepare_movement = |source,
                                 transfer: HoldingAccess<FlatPermit>,
@@ -1219,13 +1312,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         // and request alongside the full independently installed ancestry.
         let mut initial_hold = left_hold;
         for _ in 1..MAX_DEPTH {
-            initial_hold = derive_flat_grant(initial_hold).0;
+            initial_hold = left_funding.derive(&left, &left_issuer, initial_hold).0;
         }
-        let initial_hold = move_grant(initial_hold);
+        let initial_hold = left_funding.move_grant(initial_hold);
         let held = place_shared_cell(&left, at, &object, published, initial_hold).unwrap();
         let pending_offer = maintain.then(|| {
-            let (current, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
-            let (successor, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
+            let (current, _) = left_funding.grant(&left, &left_issuer, left_window, FlatRight::Maintain);
+            let (successor, _) = left_funding.grant(&left, &left_issuer, left_window, FlatRight::Maintain);
             let request = Box::leak(Box::new(MaintenanceRequest::new()));
             let ticket = left
                 .prepare_maintenance(
@@ -1306,16 +1399,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 left.begin_maintenance(held, ticket, current, Fast),
                 Err(flat::Error::Gone)
             );
-            let (new_current, _) = flat_grant(&right, &issuer, right_window, FlatRight::Maintain);
+            let (new_current, _) = right_funding.grant(&right, &issuer, right_window, FlatRight::Maintain);
             assert_eq!(
                 right.begin_maintenance(next, ticket, new_current, Fast),
                 Err(flat::Error::Scope)
             );
             assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Consented));
             flat::cancel_maintenance_offer(ticket, current).unwrap();
-            current.release().unwrap();
-            successor.release().unwrap();
-            new_current.release().unwrap();
+            left_funding.release(current);
+            left_funding.release(successor);
+            right_funding.release(new_current);
         }
         let stale = prepare_release(held, left_release);
         assert_eq!(
@@ -1328,20 +1421,20 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let outside_window = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
             // Initial and successor have disjoint depth-four chains, with
             // distinct placement locks. Reserve and successor share ancestors.
-            let (initial_root, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
-            let (initial_child, _) = derive_flat_grant(initial_root);
-            let (initial_parent, _) = derive_flat_grant(initial_child);
-            let (initial, revoke_initial) = derive_flat_grant(initial_parent);
-            let initial = move_grant(initial);
-            let (shared_root, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
-            let (shared_child, _) = derive_flat_grant(shared_root);
-            let (shared_parent, _) = derive_flat_grant(shared_child);
-            let (successor, revoke_successor) = derive_flat_grant(shared_parent);
-            let successor = move_grant(successor);
-            let (reserve, _) = derive_flat_grant(shared_parent);
+            let (initial_root, _) = right_funding.grant(&right, &issuer, window, FlatRight::Maintain);
+            let (initial_child, _) = right_funding.derive(&right, &issuer, initial_root);
+            let (initial_parent, _) = right_funding.derive(&right, &issuer, initial_child);
+            let (initial, revoke_initial) = right_funding.derive(&right, &issuer, initial_parent);
+            let initial = right_funding.move_grant(initial);
+            let (shared_root, _) = right_funding.grant(&right, &issuer, window, FlatRight::Maintain);
+            let (shared_child, _) = right_funding.derive(&right, &issuer, shared_root);
+            let (shared_parent, _) = right_funding.derive(&right, &issuer, shared_child);
+            let (successor, revoke_successor) = right_funding.derive(&right, &issuer, shared_parent);
+            let successor = right_funding.move_grant(successor);
+            let (reserve, _) = right_funding.derive(&right, &issuer, shared_parent);
             let release = right_release;
             let (outside_control, _) =
-                flat_grant(&right, &issuer, outside_window, FlatRight::Maintain);
+                right_funding.grant(&right, &issuer, outside_window, FlatRight::Maintain);
             let request = Box::leak(Box::new(MaintenanceRequest::new()));
             assert_eq!(
                 right.prepare_maintenance(
@@ -1365,7 +1458,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 ),
                 Err(flat::Error::Scope)
             );
-            let (retired, retire_successor) = derive_flat_grant(shared_parent);
+            let (retired, retire_successor) = right_funding.derive(&right, &issuer, shared_parent);
             let challenged = right
                 .prepare_maintenance(
                     next,
@@ -1388,7 +1481,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(first.observe(), Ok(Some(c)));
             assert_eq!(second.observe(), Ok(Some(b)));
             flat::cancel_maintenance_offer(challenged, initial).unwrap();
-            retired.release().unwrap();
+            right_funding.release(retired);
 
             let ticket = right
                 .prepare_maintenance(
@@ -1807,8 +1900,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     after: Some(revoked)
                 })
             );
-            reserve.release().unwrap();
-            release.release().unwrap();
+            right_funding.release(reserve);
+            right_funding.release(release);
             assert_eq!(
                 right.open_maintained(
                     next,
@@ -1846,7 +1939,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             revoked_ticket.acknowledge(released).unwrap();
             assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
         } else {
-            let (mut select, _) = flat_grant(
+            let (mut select, _) = right_funding.grant(
                 &right,
                 &issuer,
                 PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap(),
@@ -1855,9 +1948,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             // The full ancestry and a separate holding position must fit
             // alongside the Flat, Cell, physical grant and access receiver.
             for _ in 1..MAX_DEPTH {
-                select = derive_flat_grant(select).0;
+                select = right_funding.derive(&right, &issuer, select).0;
             }
-            let select = move_grant(select);
+            let select = right_funding.move_grant(select);
             right.begin_delete(delete, Fast).unwrap();
             first.cancel(c, Fast).unwrap();
             let selected = right
@@ -1927,9 +2020,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         );
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
         let receipt = delete.receipt().unwrap().expect("durable Flat retirement");
-        let (reopened, _, successor_delete) = right_slot
-            .publish_test_flat::<12>(PageCount::new(2), granule, flat_retirement(), Fast)
-            .unwrap();
+        let (reopened, _, successor_delete, successor_funding) =
+            FundedFlat::publish::<12>(right_slot, PageCount::new(2), granule);
         assert_ne!(reopened.id(), right.id());
         assert_eq!(right.phase(), Err(flat::Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
@@ -1941,10 +2033,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         );
         let next_receipt = successor_delete.receipt().unwrap().unwrap();
         successor_delete.acknowledge(next_receipt, Fast).unwrap();
+        successor_funding.finish();
         // The Flat's own terminal receipt does not retain the original
         // prepaid Cell return. It can settle before the physical refund.
         assert_eq!(delete.receiver().observe(), Ok(None));
         delete.acknowledge(receipt, Fast).unwrap();
+        left.begin_delete(left_delete, Fast).unwrap();
+        assert_eq!(left.advance_retirement(left_delete, Fast), Ok(flat::RetirementProgress::Retired));
+        left_delete.acknowledge(left_delete.receipt().unwrap().unwrap(), Fast).unwrap();
+        left_funding.finish();
+        right_funding.finish();
         assert_eq!(returning.observe(), Ok(Some(published)));
         assert_eq!(
             third.prepare(physical_grant, range, read_request, Fast),
@@ -3272,22 +3370,21 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<17, false>)
+    std::thread::spawn(check_maintenance_copy::<21, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<16, false>)
+    std::thread::spawn(check_maintenance_copy::<20, false>)
         .join()
         .unwrap();
 }
 
-// Flat still supplies resident grants. The two Cell paths now each add
-// their actual independent Edge Pool and separately installed holding.
-const RESIDENT_HOLDING_TURNS: usize = MAX_DEPTH + 2;
-const COPY_DEEP_TURNS: usize = 5 + 2 * RESIDENT_HOLDING_TURNS + 2 * HOLDING_TURNS;
+// The four disjoint trees each retain their original Edge Pool, Node chain,
+// Origin and independent holding position.
+const COPY_DEEP_TURNS: usize = 5 + 4 * HOLDING_TURNS;
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
@@ -3404,15 +3501,13 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     ) = publish();
     assert!(!source_physical.overlaps(target_physical));
     let granule = PageSize::new(PAGE).unwrap();
-    let (source_flat, source_issuer, _) = flat_slot::<1>()
-        .publish_test_flat::<12>(PageCount::new(1), granule, flat_retirement(), Fast)
-        .unwrap();
-    let (target_flat, target_issuer, _) = flat_slot::<1>()
-        .publish_test_flat::<12>(PageCount::new(1), granule, flat_retirement(), Fast)
-        .unwrap();
+    let (source_flat, source_issuer, source_delete, source_grants) =
+        FundedFlat::publish::<12>(flat_slot::<1>(), PageCount::new(1), granule);
+    let (target_flat, target_issuer, target_delete, target_grants) =
+        FundedFlat::publish::<12>(flat_slot::<1>(), PageCount::new(1), granule);
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
-    let (source_hold, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Hold);
-    let (target_hold, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Hold);
+    let (source_hold, _) = source_grants.grant(&source_flat, &source_issuer, window, FlatRight::Hold);
+    let (target_hold, _) = target_grants.grant(&target_flat, &target_issuer, window, FlatRight::Hold);
     let from = place_shared_cell(
         &source_flat,
         PageOffset::new(0),
@@ -3430,23 +3525,23 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     )
     .unwrap();
     let (source_control, revoke_source_control) =
-        flat_grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
-    let (target_control, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
-    let deepen = |mut control| {
+        source_grants.grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
+    let (target_control, _) = target_grants.grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
+    let deepen = |funding: &FundedFlat, flat: &Flat, issuer: &FlatIssuer, mut control| {
         if DEEP {
             for _ in 1..MAX_DEPTH {
-                control = derive_flat_grant(control).0;
+                control = funding.derive(flat, issuer, control).0;
             }
-            control = move_grant(control);
+            control = funding.move_grant(control);
         }
         control
     };
-    let source_control = deepen(source_control);
-    let target_control = deepen(target_control);
-    let (source_reserve, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
-    let (target_reserve, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
-    let (source_release, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Release);
-    let (target_release, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Release);
+    let source_control = deepen(&source_grants, &source_flat, &source_issuer, source_control);
+    let target_control = deepen(&target_grants, &target_flat, &target_issuer, target_control);
+    let (source_reserve, _) = source_grants.grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
+    let (target_reserve, _) = target_grants.grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
+    let (source_release, _) = source_grants.grant(&source_flat, &source_issuer, window, FlatRight::Release);
+    let (target_release, _) = target_grants.grant(&target_flat, &target_issuer, window, FlatRight::Release);
     let (source_ticket, read_round) = begin_flat_maintenance(
         &source_flat,
         from,
@@ -3557,9 +3652,9 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     );
     let mut history = None;
     // Two Flat slots, two Cell slots and the Copy receiver: five.
-    // Two shallow resident Flat paths cost two Turns each; the two pooled
-    // Cell paths cost four each (holding, record, Origin and Edge Pool).
-    let required = if DEEP { COPY_DEEP_TURNS } else { 17 };
+    // Each shallow pooled path costs four Turns (holding, record, Origin
+    // and Edge Pool), with no overlap across the four original trees.
+    let required = if DEEP { COPY_DEEP_TURNS } else { 21 };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),
@@ -3853,6 +3948,15 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
             Err(flat::Error::Gone)
         );
+    }
+    for (flat, delete, funding) in [
+        (&source_flat, source_delete, source_grants),
+        (&target_flat, target_delete, target_grants),
+    ] {
+        flat.begin_delete(delete, Fast).unwrap();
+        assert_eq!(flat.advance_retirement(delete, Fast), Ok(flat::RetirementProgress::Retired));
+        delete.acknowledge(delete.receipt().unwrap().unwrap(), Fast).unwrap();
+        funding.finish();
     }
     assert_eq!(allowance.balance(), Ok(balance));
 }
