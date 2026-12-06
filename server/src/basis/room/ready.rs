@@ -1,11 +1,13 @@
 //! Class-local FIFO membership and the original idle observation.
 
 use super::{
+    admission::AdmissionEntry,
     Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
 };
 use crate::{
     basis::unit::UnitId,
-    metal::processor::treaty::{DispatchSet, ProcessorId},
+    identity::treaty::Slot,
+    processor::treaty::{DispatchSet, ProcessorId},
 };
 use core::{
     marker::PhantomData,
@@ -18,8 +20,8 @@ use core::{
 #[derive(Clone, Copy)]
 pub(super) struct Ready {
     pub(super) id: OccupancyId,
-    previous: Option<usize>,
-    next: Option<usize>,
+    previous: Option<Slot>,
+    next: Option<Slot>,
 }
 
 impl Ready {
@@ -35,7 +37,7 @@ impl Ready {
 /// A proposal for one dispatch. Preparation may outlive the admission or participation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DispatchCandidate {
-    pub(super) slot: usize,
+    pub(super) slot: Slot,
     pub(super) occupancy: Occupancy,
 }
 
@@ -71,8 +73,8 @@ impl IdleObservation {
 
 /// A single class's intrusive Ready chain. The links are owned by each Ready admission.
 pub(super) struct ReadyList {
-    first: Option<usize>,
-    last: Option<usize>,
+    first: Option<Slot>,
+    last: Option<Slot>,
 }
 
 impl ReadyList {
