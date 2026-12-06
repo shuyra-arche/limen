@@ -27,8 +27,11 @@ guest::entry! {
     // Edge Pool), four for the Pager and Reserve branches (three resident
     // records and their common Nest Origin), and five for the old/new physical
     // grants (two Nodes, one holding, common Cell Origin and Edge Pool).
-    // Supply these 20 participants without changing the original stack bound.
-    major: (192 * 1024, 20),
+    // The ordinary two-sided Copy joins five resources, a depth-four
+    // Flat path (seven Turns), a shallow Flat path and two Cell roots
+    // (three additional Turns each; all share the same Edge Pool).
+    // Fund the 21 distinct participants without enlarging the stack.
+    major: (192 * 1024, 21),
     test: |mut boot| {
         let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
             .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });

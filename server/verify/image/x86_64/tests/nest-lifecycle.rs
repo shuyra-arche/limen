@@ -29,8 +29,10 @@ guest::entry! {
     // and then tripped the 96 KiB major-stack guard. Admit its own larger
     // stack. Recoverable publication joins 18 nodes; a shared Candidate
     // joins nine resource owners, four receiver/Node pairs and the shared
-    // Recovery Origin and Edge Pool (19).
-    major: (128 * 1024, 19),
+    // Recovery Origin and Edge Pool (19). Ordinary Copy joins five resource
+    // Turns and four authority paths (depth-four Flat, shallow Flat and two
+    // Cell roots), with independent Flat and Cell Edge Pools: 22 total.
+    major: (128 * 1024, 22),
     test: |boot| {
         if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
             unsafe { WATERMARK = Some(stack::Watermark::paint(boot.stack_range())); }
