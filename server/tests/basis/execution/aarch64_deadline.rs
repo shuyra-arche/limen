@@ -22,14 +22,14 @@ use limen_server::{
     },
 };
 
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "aarch64_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
-#[path = "../copy/standalone.rs"]
-mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 

@@ -30,14 +30,14 @@ use limen_server::{
     },
 };
 
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "native_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/riscv64/internal/timer/reception.rs"]
 mod reception;
 #[path = "riscv_timer.rs"]
 mod setup;
-#[path = "../copy/standalone.rs"]
-mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 

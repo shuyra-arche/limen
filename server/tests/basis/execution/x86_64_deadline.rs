@@ -35,12 +35,12 @@ use limen_server::{
 use limen_treaty::model::InternalAddress;
 use uefi_fixture::q35;
 
+#[path = "../copy/standalone.rs"]
+mod copy_material;
 #[path = "../../metal/interrupt/x86_64/prepare.rs"]
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
-#[path = "../copy/standalone.rs"]
-mod copy_material;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 

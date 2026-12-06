@@ -66,7 +66,11 @@ pub(super) fn open() -> BranchRevoker {
         .map_err(|(_, error)| error)
         .unwrap();
     let (push, revoke) = owner
-        .issue(Rights::PUSH, RootSupply::new(copy_material::supply(), &PUSH), Slow)
+        .issue(
+            Rights::PUSH,
+            RootSupply::new(copy_material::supply(), &PUSH),
+            Slow,
+        )
         .unwrap();
     let (pull, _) = owner
         .issue(

@@ -110,7 +110,11 @@ pub(super) fn check<T>(
     let id = owner.id();
     let rights = Rights::PULL.union(Rights::PUSH).union(Rights::DELETE);
     let (grant, _) = owner
-        .issue(rights, RootSupply::new(super::super::copy_material::supply(), &ROOT), Slow)
+        .issue(
+            rights,
+            RootSupply::new(super::super::copy_material::supply(), &ROOT),
+            Slow,
+        )
         .unwrap();
     INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
 

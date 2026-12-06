@@ -268,7 +268,11 @@ pub(super) fn check(runtime: &'static Resident) {
         .map_err(|(_, error)| error)
         .unwrap();
     let (pull, _) = owner
-        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[0]), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[0]),
+            Slow,
+        )
         .unwrap();
     let (send, _) = owner
         .issue(
@@ -314,10 +318,18 @@ pub(super) fn check(runtime: &'static Resident) {
         .map_err(|(_, error)| error)
         .unwrap();
     let (pull, revoke) = owner
-        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[2]), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
+            Slow,
+        )
         .unwrap();
     let (send, _) = owner
-        .issue(Rights::DELETE, RootSupply::new(super::copy_material::supply(), &GRANTS[3]), Slow)
+        .issue(
+            Rights::DELETE,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[3]),
+            Slow,
+        )
         .unwrap();
     let queue = owner.id();
     INPUT
@@ -373,10 +385,18 @@ pub(super) fn check(runtime: &'static Resident) {
         .map_err(|(_, error)| error)
         .unwrap();
     let (pull, _) = owner
-        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[2]), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
+            Slow,
+        )
         .unwrap();
     let (send, _) = owner
-        .issue(Rights::DELETE, RootSupply::new(super::copy_material::supply(), &EVENT_SEND), Slow)
+        .issue(
+            Rights::DELETE,
+            RootSupply::new(super::copy_material::supply(), &EVENT_SEND),
+            Slow,
+        )
         .unwrap();
     let queue = owner.id();
     INPUT

@@ -71,7 +71,11 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     let producer = resident(HoldingSlot::<Permit>::new());
     let consumer = resident(HoldingSlot::<Permit>::new());
     let (push, _) = source
-        .issue(Rights::PUSH, RootSupply::new(funding.supply, producer), Slow)
+        .issue(
+            Rights::PUSH,
+            RootSupply::new(funding.supply, producer),
+            Slow,
+        )
         .unwrap();
     let (pull, _) = source
         .issue(
@@ -281,10 +285,18 @@ fn revocation_retires_only_the_unpublished_original_production() {
     );
     let id = owner.id();
     let (payload, revoke) = owner
-        .issue(Rights::PUSH, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::PUSH,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let (replacement, _) = owner
-        .issue(Rights::PUSH, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::PUSH,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let old = queue.reserve(id, payload, 4, Slow).unwrap();
     revoke.revoke().unwrap();
@@ -315,13 +327,25 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     );
     let id = owner.id();
     let (push, _) = owner
-        .issue(Rights::PUSH, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::PUSH,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let (original, revoke) = owner
-        .issue(Rights::PULL, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let (next, _) = owner
-        .issue(Rights::PULL, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let position = queue.reserve(id, push, 2, Slow).unwrap();
     let message = queue.publish(position, push, b"OK", Slow).unwrap();
@@ -370,7 +394,11 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
     let owner = publish(queue.create(limits).unwrap());
     let id = owner.id();
     let (permit, _) = owner
-        .issue(Rights::ALL, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::ALL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
 
     queue.delete(id, permit, Slow).unwrap();
@@ -385,7 +413,11 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
     assert_ne!(replacement.id(), id);
     assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
     let (current, _) = replacement
-        .issue(Rights::ALL, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::ALL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     assert_eq!(
         queue.peek(replacement.id(), current, Slow),
@@ -420,7 +452,11 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
     );
     let id = owner.id();
     let (delete, _) = owner
-        .issue(Rights::DELETE, RootSupply::new(funding.supply, resident(HoldingSlot::new())), Slow)
+        .issue(
+            Rights::DELETE,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
         .unwrap();
     let mut tocks = Tocks::<_, 1>::new();
     let member = Member {

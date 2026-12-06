@@ -107,10 +107,18 @@ pub(super) fn check(runtime: &'static Resident) {
         .unwrap();
     let id = owner.id();
     let (first_grant, revoke) = owner
-        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[0]), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[0]),
+            Slow,
+        )
         .unwrap();
     let (second_grant, _) = owner
-        .issue(Rights::PULL, RootSupply::new(super::copy_material::supply(), &GRANTS[1]), Slow)
+        .issue(
+            Rights::PULL,
+            RootSupply::new(super::copy_material::supply(), &GRANTS[1]),
+            Slow,
+        )
         .unwrap();
     let (sender, _) = owner
         .issue(

@@ -45,7 +45,10 @@ pub(crate) fn supply() -> &'static PendPool<Permit> {
 pub(crate) fn reclaim<T>(publication: &Published<T>, original: PendId, mode: TurnMode) {
     let mut cursor = RecordCursor::default();
     for _ in 0..64 {
-        match publication.discover_root(supply(), &mut cursor, 64).unwrap() {
+        match publication
+            .discover_root(supply(), &mut cursor, 64)
+            .unwrap()
+        {
             RecordDiscovery::Found(record) if record.pend_id() == original => {
                 record.reclaim(mode).unwrap();
                 return;
