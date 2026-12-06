@@ -38,7 +38,6 @@ impl FlatSlot {
             self.publish_supervised(home.directory(), position, pages, granule, retirement, mode)?;
         Ok((flat, issuer, delete, home, position, object))
     }
-
 }
 
 #[test]

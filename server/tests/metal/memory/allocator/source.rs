@@ -1060,7 +1060,9 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
 #[test]
 fn flat_transfers_original_disposition_and_preserves_preparations() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<{ 6 + HOLDING_TURNS }>();
+        // Flat, Cell and preparation; a full pooled Flat path and the
+        // separately funded Cell root (holding, Node, Origin, Edge Pool).
+        crate::metal::processor::executor::local::supply::<{ 3 + HOLDING_TURNS + 4 }>();
         check_ordinary_cell_publication(true, false);
     })
     .join()
