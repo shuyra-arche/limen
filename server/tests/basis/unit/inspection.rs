@@ -6,8 +6,14 @@ use core::mem::MaybeUninit;
 mod memory;
 #[path = "../pend/material.rs"]
 mod pend_material;
+#[path = "derived.rs"]
+mod unit_derived;
+#[path = "founding.rs"]
+mod unit_founding;
 #[path = "material.rs"]
 mod unit_material;
+#[path = "roots.rs"]
+mod unit_roots;
 #[cfg(target_os = "uefi")]
 #[path = "../../entry/boot/material/window.rs"]
 mod window;
@@ -21,9 +27,10 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
 }
 
 use limen_server::{
+    self,
     basis::{
         cage::{CageStorage, CloseProgress, ObjectRoots, ObjectSlot},
-        pend::DirectSlot,
+        pend::{HoldingSlot, RootSupply},
         room::{Admissions, Occupancy, Participants, Room},
         unit::{
             End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
@@ -53,7 +60,7 @@ static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut UNITS: MaybeUninit<UnitPool> = MaybeUninit::uninit();
-static DIRECT: [DirectSlot<UnitPermit>; 8] = [const { DirectSlot::new() }; 8];
+static DIRECT: [HoldingSlot<UnitPermit>; 8] = [const { HoldingSlot::new() }; 8];
 static RECEIVER: CageStorage = CageStorage::new();
 static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
     limen_server::basis::cage::ObjectSlot::new();
@@ -116,8 +123,6 @@ pub fn check(mut boot: Boot<'_>) {
     // Keep the first record occupied without retaining the branch exercise's
     // stack frame across an independent creation transaction.
     initial_quota(units, &room, processor);
-    unit_material::finish();
-    pend_material::finish();
     // Reusing the result record keeps its supplied quota and its free list.
     static HOME: CageStorage = CageStorage::new();
     static mut INDEX: ObjectRoots<6> = ObjectRoots::new();
@@ -133,30 +138,34 @@ pub fn check(mut boot: Boot<'_>) {
     for (index, slot) in grants.iter_mut().enumerate() {
         *slot = Some(
             object
-                .issue_permit(units, UnitRights::INSPECT, &DIRECT[index], Slow)
+                .issue_permit(units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &DIRECT[index]), Slow)
                 .unwrap(),
         );
     }
     finish(units, &room, replacement);
-    for (index, grant) in grants.into_iter().enumerate() {
+    for grant in grants {
         let (holding, revoker) = grant.unwrap();
         holding.release().unwrap();
-        DIRECT[index].reclaim(revoker.pend_id(), Slow).unwrap();
+        unit_roots::discover(&object, unit_material::supply(), revoker.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
     assert_eq!(object.reap(units, Slow), Ok(End::Cancelled));
+    unit_material::finish();
+    pend_material::finish();
 }
 
 fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     static HOME: guest::execution::UnitHome = guest::execution::UnitHome::new();
     let (_home, object) = HOME.publish(units, unit);
     let (root, revoker) = object
-        .issue_permit(units, UnitRights::INSPECT, &DIRECT[0], Slow)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &DIRECT[0]), Slow)
         .unwrap();
     let mut children = [const { None }; 5];
     for (index, child) in children.iter_mut().take(4).enumerate() {
         *child = Some(
             units
-                .derive_permit(root, &DIRECT[index + 1], UnitRights::INSPECT, Slow)
+                .derive_permit(root, unit_material::supply(), &DIRECT[index + 1], UnitRights::INSPECT, Slow)
                 .unwrap(),
         );
     }
@@ -166,6 +175,7 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
         units
             .derive_permit(
                 children[0].as_ref().unwrap().0,
+                unit_material::supply(),
                 &DIRECT[5],
                 UnitRights::INSPECT,
                 Slow,
@@ -173,21 +183,23 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
             .unwrap(),
     );
     assert!(matches!(
-        units.derive_permit(root, &DIRECT[6], UnitRights::INSPECT, Slow),
+        units.derive_permit(root, unit_material::supply(), &DIRECT[6], UnitRights::INSPECT, Slow),
         Err(PermitError::Unit(Error::Capacity))
     ));
     let (released, branch) = children[1].take().unwrap();
     released.release().unwrap();
-    DIRECT[2].reclaim(branch.pend_id(), Slow).unwrap();
+    unit_derived::discover(unit_material::supply(), branch.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     units.collect_inspect(unit).unwrap();
     children[1] = Some(
         units
-            .derive_permit(root, &DIRECT[2], UnitRights::INSPECT, Slow)
+            .derive_permit(root, unit_material::supply(), &DIRECT[2], UnitRights::INSPECT, Slow)
             .unwrap(),
     );
     // Non-retaining rights consume no INSPECT position, even at full quota.
     let (control, control_branch) = object
-        .issue_permit(units, UnitRights::STOP, &DIRECT[7], Slow)
+        .issue_permit(units, UnitRights::STOP, RootSupply::new(unit_material::supply(), &DIRECT[7]), Slow)
         .unwrap();
     finish(units, room, unit);
     assert_eq!(object.reap(units, Slow), Err(Error::Inspected));
@@ -195,15 +207,21 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     // Ancestor revocation releases result retention before holders release.
     revoker.revoke().unwrap();
     assert_eq!(object.reap(units, Slow), Ok(End::Cancelled));
-    for (index, child) in children.into_iter().enumerate().rev() {
+    for child in children.into_iter().rev() {
         let (holding, branch) = child.unwrap();
         holding.release().unwrap();
-        DIRECT[index + 1].reclaim(branch.pend_id(), Slow).unwrap();
+        unit_derived::discover(unit_material::supply(), branch.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
     root.release().unwrap();
-    DIRECT[0].reclaim(revoker.pend_id(), Slow).unwrap();
+    unit_roots::discover(&object, unit_material::supply(), revoker.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     control.release().unwrap();
-    DIRECT[7].reclaim(control_branch.pend_id(), Slow).unwrap();
+    unit_roots::discover(&object, unit_material::supply(), control_branch.pend_id())
+        .reclaim(Slow)
+        .unwrap();
 }
 
 fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) {
@@ -312,7 +330,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     assert_eq!(custody.reap(units), Ok(End::Cancelled));
     for _ in 0..32 {
         if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
-            unit_material::reclaim_roots(&returned, 1);
+            unit_founding::reclaim_roots(&returned, 1);
             returned.retire(Slow).unwrap();
             return;
         }

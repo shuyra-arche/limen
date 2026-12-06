@@ -4,7 +4,7 @@ use super::{End, Error, PermitError, Pool, UnitCustody, UnitId, UnitPermit, Unit
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
-        pend::{BranchRevoker, DirectSlot, HoldingAccess},
+        pend::{BranchRevoker, HoldingAccess, RootSupply},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -53,7 +53,7 @@ impl PublishedUnit {
         &self,
         pool: &Pool<B, M, S>,
         rights: UnitRights,
-        receiver: &'static DirectSlot<UnitPermit>,
+        supply: RootSupply<UnitPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
         let mut work = TurnWorkspace::<5>::new();
@@ -61,16 +61,14 @@ impl PublishedUnit {
         self.object.plan_custody(&mut plan);
         self.object.origin().plan(&mut plan);
         plan.insert(&pool.state).expect("Unit owner");
-        receiver.plan_publication(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             let unit = self.object.resident(held)?.unit();
             let units = held.access(&pool.state).expect("Unit owner");
             units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
             let result =
-                self.object
-                    .origin()
-                    .issue(held, receiver, UnitPermit::new(unit, rights))?;
+                supply.issue(held, self.object.origin(), UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&pool.state)
                     .expect("Unit owner")

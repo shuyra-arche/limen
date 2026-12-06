@@ -5,7 +5,7 @@ use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageRef, CageStorage, CageTarget},
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, RootSupply},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
     cross::execution::{
@@ -23,7 +23,7 @@ use limen_server::{
 static HOME: CageStorage = CageStorage::new();
 static OBJECT: cage::ObjectSlot<cage::CageOwner> = cage::ObjectSlot::new();
 static SPACE: CageStorage = CageStorage::new();
-static SUPERVISOR: DirectSlot<UnitPermit> = DirectSlot::new();
+static SUPERVISOR: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static ROOTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
 static GRANTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
 static REQUEST: CreateSlot = CreateSlot::new();
@@ -104,7 +104,7 @@ pub(super) fn check() {
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, creator_object) = UNIT_HOME.publish(units, creator);
     let (supervisor, _) = creator_object
-        .issue_permit(units, UnitRights::ADMIT_MEMBER, &SUPERVISOR, Fast)
+        .issue_permit(units, UnitRights::ADMIT_MEMBER, RootSupply::new(super::unit_material::supply(), &SUPERVISOR), Fast)
         .unwrap();
     INPUT
         .acquire(|input| {
@@ -168,6 +168,7 @@ pub(super) fn check() {
         Ok(End::Returned { value: 83 })
     );
     supervisor.release().unwrap();
+    super::unit_roots::discover(&creator_object, super::unit_material::supply(), supervisor.pend_id()).reclaim(Fast).unwrap();
     for grant in grants {
         grant.release().unwrap();
     }

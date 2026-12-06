@@ -1,5 +1,9 @@
 use super::*;
+use crate as limen_server;
 use std::boxed::Box;
+
+#[path = "roots.rs"]
+mod unit_roots;
 
 type Material = Box<u64>;
 type TestRecords = Records<u8, Material, Option<Material>>;
@@ -79,9 +83,14 @@ fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
 
 #[test]
 fn the_same_pool_retains_ended_records_for_inspect_grants() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
-        basis::{pend::DirectSlot, unit::UnitRights},
-        metal::sync::treaty::TurnMode,
+        basis::{
+            pend::{self, HoldingSlot, RootSupply},
+            unit::{PermitError, UnitRights},
+        },
+        metal::{memory::allocator::treaty::pool, sync::treaty::TurnMode},
     };
     let (mut units, _) = records::<2>();
     let preparation = reserve(&mut units).unwrap();
@@ -89,10 +98,30 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     let id = units.commit_reserved(preparation, 9, Origin::default());
     let pool = Pool::new(units, KernelProfile::Direct);
     assert!(pool.profile() == KernelProfile::Direct);
-    let root = Box::leak(Box::new(DirectSlot::new()));
+    let root = Box::leak(Box::new(HoldingSlot::new()));
     let published = publish(&pool, id);
+    let capacity = funding.records.capacity().unwrap().free;
+    let mut reservations = std::vec::Vec::new();
+    for _ in 0..capacity {
+        let mut reservation = None;
+        funding.records.reserve(&mut reservation).unwrap();
+        reservations.push(reservation.unwrap());
+    }
+    assert!(matches!(
+        published.issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        ),
+        Err(PermitError::Pend(pend::Error::Pool(pool::Error::Full)))
+    ));
+    for reservation in reservations {
+        reservation.cancel().ok().unwrap();
+    }
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
     let (grant, revoker) = published
-        .issue_permit(&pool, UnitRights::INSPECT, root, TurnMode::Slow)
+        .issue_permit(&pool, UnitRights::INSPECT, RootSupply::new(funding.supply, root), TurnMode::Slow)
         .unwrap();
     pool.state
         .acquire(|units| {
@@ -114,14 +143,20 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
         published.reap(&pool, TurnMode::Slow),
         Ok(End::Returned { value: 5 })
     );
-    root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
+    unit_roots::discover(&published, funding.supply, revoker.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+    funding.finish();
 }
 
 #[test]
 fn accepted_completion_retains_record_after_last_external_grant() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
         basis::{
-            pend::{DirectSlot, HOLDING_TURNS, UseTarget},
+            pend::{HOLDING_PINS, HOLDING_TURNS, HoldingSlot, RootSupply, UseTarget},
             sign::{Member, Tocks, WaitSetId},
             unit::{Observation, ObservationLocator, UnitRights},
         },
@@ -135,15 +170,16 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let preparation = reserve(&mut units).unwrap();
     let id = units.commit_reserved(preparation, 19, Origin::default());
     let pool = Pool::new(units, KernelProfile::Direct);
-    let root = Box::leak(Box::new(DirectSlot::new()));
+    let root = Box::leak(Box::new(HoldingSlot::new()));
     let published = publish(&pool, id);
     let (grant, revoker) = published
-        .issue_permit(&pool, UnitRights::INSPECT, root, TurnMode::Slow)
+        .issue_permit(&pool, UnitRights::INSPECT, RootSupply::new(funding.supply, root), TurnMode::Slow)
         .unwrap();
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 7).unwrap();
     let member = Member { wait, index: 0 };
     let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&pool.state).unwrap();
     grant.plan(&mut plan).unwrap();
     let (position, original) = plan
@@ -182,10 +218,11 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     grant.release().unwrap();
     assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
 
-    let mut work = TurnWorkspace::<2>::new();
-    let mut plan = work.plan();
+    let mut work = TurnWorkspace::<3>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&pool.state).unwrap();
-    original.grant.plan_branch(&mut plan).unwrap();
+    original.grant.plan_retirement(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&pool.state).unwrap();
         let other = Member { index: 1, ..member };
@@ -205,7 +242,10 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     })
     .unwrap();
     assert_eq!(published.reap(&pool, TurnMode::Slow), Ok(End::Cancelled));
-    root.reclaim(revoker.pend_id(), TurnMode::Slow).unwrap();
+    unit_roots::discover(&published, funding.supply, revoker.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    funding.finish();
 }
 
 /// Actual logical identities for Room tests; no native execution material or receipt.
@@ -245,9 +285,11 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
 
 #[test]
 fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
     use crate::{
         basis::{
-            pend::{self, DirectSlot},
+            pend::{self, HoldingSlot, RootSupply},
             unit::{ExecutionFault, FaultReason, UnitRights},
         },
         cross::{
@@ -266,7 +308,7 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
         .issue_permit(
             &units,
             UnitRights::INSPECT,
-            Box::leak(Box::new(DirectSlot::new())),
+            RootSupply::new(funding.supply, Box::leak(Box::new(HoldingSlot::new()))),
             Slow,
         )
         .unwrap();
@@ -274,7 +316,7 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
         .issue_permit(
             &units,
             UnitRights::STOP,
-            Box::leak(Box::new(DirectSlot::new())),
+            RootSupply::new(funding.supply, Box::leak(Box::new(HoldingSlot::new()))),
             Slow,
         )
         .unwrap();
@@ -316,6 +358,14 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
             pend::Error::Revoked
         )))
     );
+    inspect.release().unwrap();
+    stop.release().unwrap();
+    for holding in [inspect, stop] {
+        unit_roots::discover(&published, funding.supply, holding.pend_id())
+            .reclaim(Slow)
+            .unwrap();
+    }
+    funding.finish();
 }
 
 #[test]

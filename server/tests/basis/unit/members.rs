@@ -3,7 +3,7 @@
 use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        pend::DirectSlot,
+        pend::{HoldingSlot, RootSupply},
         room::{Admissions, Occupancy, Participants},
         unit::{
             End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit, UnitRecord,
@@ -15,7 +15,13 @@ use limen_server::{
     metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
 };
 
-static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+#[path = "standalone.rs"]
+mod unit_material;
+
+#[cfg(target_os = "uefi")]
+pub(crate) use unit_material::prepare_uefi;
+
+static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static mut STACKS: Stacks<5> = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 6] = [const { UnitRecord::EMPTY }; 6];
 static mut MEMBERS: MemberStorage<3> = MemberStorage::new();
@@ -28,6 +34,7 @@ fn never_entered(_: &mut Current) -> u64 {
 }
 
 pub fn check(mut boot: Boot<'_>) {
+    unit_material::prepare(&boot);
     let records = unsafe { &mut *(&raw mut RECORDS) };
     assert!(
         records[0]
@@ -49,7 +56,7 @@ pub fn check(mut boot: Boot<'_>) {
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, parent_object) = UNIT_HOME.publish(&units, parent);
     let (inspect, _) = parent_object
-        .issue_permit(&units, UnitRights::INSPECT, &INSPECT, Slow)
+        .issue_permit(&units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &INSPECT), Slow)
         .unwrap();
     let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
     let first = child().unwrap();
@@ -123,6 +130,9 @@ pub fn check(mut boot: Boot<'_>) {
     );
     inspect.release().unwrap();
     assert_eq!(parent_object.reap(&units, Slow), Ok(End::Cancelled));
+    unit_material::roots::discover(&parent_object, unit_material::supply(), inspect.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     let successor = unsafe { execution::create(&units, never_entered) }.unwrap();
     assert_ne!(successor, parent);
     assert_eq!(units.members(parent, None, &mut page), Err(Error::Gone));
@@ -135,4 +145,5 @@ pub fn check(mut boot: Boot<'_>) {
     );
     finish(successor);
     assert_eq!(units.reap(successor), Ok(End::Cancelled));
+    unit_material::finish();
 }

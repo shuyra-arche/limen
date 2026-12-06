@@ -452,7 +452,7 @@ fn exercise_group(
     let custody = returned.take().unwrap();
     assert_eq!(custody.unit(), receipt.unit);
     assert_eq!(custody.reap(units), Ok(End::Cancelled));
-    super::unit_material::reclaim_roots(&returned, 3);
+    super::unit_founding::reclaim_roots(&returned, 3);
     returned.retire(Slow).unwrap();
     write("PASS unit founding grants revoked and returned\n");
 }

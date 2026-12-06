@@ -16,8 +16,8 @@ guest::entry! {
     },
     prepare: native::prepare_uefi,
     // The mixed wait includes the separate Copy Holding and pooled Node,
-    // its Edge supply, and the original Unit root.
-    major: (32 * 1024, 14),
+    // the original Unit Holding and Node, and their common Edge supply.
+    major: (32 * 1024, 16),
     test: |boot| {
         native::check(boot, guest::finish)
     },

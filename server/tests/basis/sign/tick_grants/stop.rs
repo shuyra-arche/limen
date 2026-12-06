@@ -9,7 +9,7 @@ use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        pend::{self, BranchRevoker, DirectSlot, HoldingAccess, HoldingSlot, RootSupply},
+        pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
@@ -29,7 +29,7 @@ fn tick() -> &'static Tick<1> {
 }
 static WRONG: WaitSet<1, 1> = WaitSet::new();
 static LISTEN: HoldingSlot<SignPermit> = HoldingSlot::new();
-static STOP: DirectSlot<UnitPermit> = DirectSlot::new();
+static STOP: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static SOURCE: TurnLock<Option<HoldingAccess<SignPermit>>> = TurnLock::new(None);
 
 fn listen(current: &mut Current) -> u64 {
@@ -68,13 +68,14 @@ fn run(
     stop: bool,
     already_left: bool,
 ) {
+    let records = super::wait_material::unit::supply();
     let (units, room) = (&runtime.units, &runtime.room);
     let unit = unsafe { execution::create_stoppable(units, listen) }.unwrap();
     static UNIT_HOME: [UnitHome; 4] = [const { UnitHome::new() }; 4];
     let (_home, unit_object) =
         UNIT_HOME[2 * usize::from(stop) + usize::from(already_left)].publish(units, unit);
     let (controller, control_role) = unit_object
-        .issue_permit(units, UnitRights::STOP, &STOP, Slow)
+        .issue_permit(units, UnitRights::STOP, RootSupply::new(records, &STOP), Slow)
         .unwrap();
     SOURCE.acquire(|slot| *slot = Some(source)).unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
@@ -145,7 +146,9 @@ fn run(
         );
     }
     controller.release().unwrap();
-    STOP.reclaim(control_role.pend_id(), Slow).unwrap();
+    super::wait_material::unit_roots::discover(&unit_object, records, control_role.pend_id())
+        .reclaim(Slow)
+        .unwrap();
 }
 
 pub(super) fn check(runtime: &'static Resident) {

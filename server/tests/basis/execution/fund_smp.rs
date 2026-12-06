@@ -53,6 +53,8 @@ use limen_server::{
 
 #[path = "fund_retirement.rs"]
 mod retire;
+#[path = "../unit/standalone.rs"]
+mod unit_material;
 
 const CEILING: Duration = Duration::from_millis(1_200);
 const STOP: StopBounds = StopBounds {
@@ -143,7 +145,8 @@ static VECTORS: [RuntimeTrap; 3] = [
     RuntimeTrap::new(HOOKS[2].entry(), Sources::Timer),
 ];
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+// Unit and Room, plus Holding, Node, Origin and shared Edge supply.
+static MINOR_LOCAL: LocalStorage<6> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::new(Supply::new());
@@ -168,6 +171,7 @@ unsafe extern "C" {
 }
 
 pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
+    unit_material::prepare(&boot);
     let major = boot.processor();
     let mut peers = (0..3)
         .filter(|processor| *processor != major)
@@ -243,6 +247,7 @@ fn schedule_major(complete: &'static fn() -> !) -> ! {
     schedule(0);
     await_flag(LOCALS[0].counter(), &LOCALS[1].done);
     await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
+    unit_material::finish();
     write(
         "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=3 capacity-replies=2 retired-funds=6 low-supply-rejections=2 terminal-stacks=3 renewed-units=2\n",
     );

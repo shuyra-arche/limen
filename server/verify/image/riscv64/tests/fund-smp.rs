@@ -14,6 +14,8 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(3)
     },
+    // Fund retirement admits Unit, Room, Holding, Node, Origin and Edge.
+    major: (32 * 1024, 6),
     test: |boot| {
         native::check(boot, guest::finish)
     },

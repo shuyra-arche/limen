@@ -6,7 +6,7 @@ use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::CageStorage,
-        pend::{self, DirectSlot, HoldingAccess},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
         sign::Tick,
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
@@ -20,8 +20,8 @@ use limen_server::{
 };
 
 static SET: WaitSet<1, 1> = WaitSet::new();
-static ROOT: DirectSlot<UnitPermit> = DirectSlot::new();
-static VIEW: DirectSlot<UnitPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+static VIEW: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static CAGE: CageStorage = CageStorage::new();
 static STOP: TurnLock<Option<HoldingAccess<UnitPermit>>> = TurnLock::new(None);
 static TICK: Tick<1> = Tick::new();
@@ -71,10 +71,10 @@ pub(super) fn check() {
     static RUNNING_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = RUNNING_HOME.publish(units, unit);
     let (root, role) = unit_object
-        .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
+        .issue_permit(units, UnitRights::ALL, RootSupply::new(super::unit_material::supply(), &ROOT), Slow)
         .unwrap();
     let (view, view_role) = units
-        .derive_permit(root, &VIEW, UnitRights::INSPECT, Slow)
+        .derive_permit(root, super::unit_material::supply(), &VIEW, UnitRights::INSPECT, Slow)
         .unwrap();
     assert_eq!(
         handoff::submit_with_permit(units, room, view, Slow),
@@ -138,8 +138,8 @@ pub(super) fn check() {
     observer.0.release(observer.1, Slow).unwrap();
     assert!(handoff::inspect_with_permit(units, observer, Slow).is_err());
     root.release().unwrap();
-    VIEW.reclaim(view_role.pend_id(), Slow).unwrap();
-    ROOT.reclaim(role.pend_id(), Slow).unwrap();
+    super::unit_derived::discover(super::unit_material::supply(), view_role.pend_id()).reclaim(Slow).unwrap();
+    super::unit_roots::discover(&unit_object, super::unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
 
     // Stop may select an already parked stack only with the original wait
     // owner. Its dispatcher receipt is still required to release the Room.
@@ -147,7 +147,7 @@ pub(super) fn check() {
     static PARKED_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = PARKED_HOME.publish(units, unit);
     let (root, role) = unit_object
-        .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
+        .issue_permit(units, UnitRights::ALL, RootSupply::new(super::unit_material::supply(), &ROOT), Slow)
         .unwrap();
     handoff::submit_with_permit(units, room, root, Slow).unwrap();
     let occupancy = dispatch(unit);
@@ -172,7 +172,7 @@ pub(super) fn check() {
     handoff::finish_end(units, room, unit).unwrap();
     root.release().unwrap();
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
-    ROOT.reclaim(role.pend_id(), Slow).unwrap();
+    super::unit_roots::discover(&unit_object, super::unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
     check_withdrawn();
 }
 
@@ -191,7 +191,7 @@ fn check_withdrawn() {
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, unit_object) = UNIT_HOME[usize::from(stoppable)].publish(units, unit);
         let (controller, role) = unit_object
-            .issue_permit(units, UnitRights::ALL, &ROOT, Slow)
+            .issue_permit(units, UnitRights::ALL, RootSupply::new(super::unit_material::supply(), &ROOT), Slow)
             .unwrap();
         let admission = handoff::submit_with_permit(units, room, controller, Slow).unwrap();
         let occupancy = dispatch(unit);
@@ -222,6 +222,6 @@ fn check_withdrawn() {
         };
         controller.release().unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(end));
-        ROOT.reclaim(role.pend_id(), Slow).unwrap();
+        super::unit_roots::discover(&unit_object, super::unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
     }
 }

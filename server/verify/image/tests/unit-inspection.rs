@@ -17,6 +17,7 @@ fn prepare() -> Result<(), uefi::Status> {
 guest::entry! {
     platform: platform::Platform::native(1),
     prepare: prepare,
-    major: (32 * 1024, 7),
+    // Unit, original Origin, two ancestor Nodes, Edge, source and receiver, record pool.
+    major: (32 * 1024, 8),
     test: |boot| { inspection::check(boot); },
 }

@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        pend::{self, DirectSlot, HoldingAccess, ShutPermit, Sweep, SweepProgress},
+        pend::{self, DirectSlot, HoldingAccess, HoldingSlot, RootSupply, ShutPermit, Sweep, SweepProgress},
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
     },
@@ -106,18 +106,20 @@ fn finish_sweep(sweep: &Sweep) {
 }
 
 fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
-    static PARENT: DirectSlot<UnitPermit> = DirectSlot::new();
-    static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
+    let records = super::wait_material::unit::supply();
+    static PARENT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+    static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
     static ORIGINAL: DirectSlot<ShutPermit> = DirectSlot::new();
     static REPLACEMENT: DirectSlot<ShutPermit> = DirectSlot::new();
 
     let (parent, revoker) = object
-        .issue_permit(&runtime.units, UnitRights::STOP, &PARENT, Slow)
+        .issue_permit(&runtime.units, UnitRights::STOP, RootSupply::new(records, &PARENT), Slow)
         .unwrap();
     let (target, target_revoker) = runtime
         .units
-        .derive_permit(parent, &TARGET, UnitRights::STOP, Slow)
+        .derive_permit(parent, records, &TARGET, UnitRights::STOP, Slow)
         .unwrap();
+    let record = super::unit_derived::discover(records, target.pend_id());
     let (original, _) = target_revoker.issue_shut_observer(&ORIGINAL, Slow).unwrap();
 
     give(original);
@@ -128,21 +130,18 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
     // The parent denies new target operations now. The child's own Shut
     // has yet to be committed by the branch handoff.
     assert_eq!(service(runtime, &SINGLE), QUIET);
-    assert!(TARGET.resume_revocation().unwrap().is_none());
+    assert!(record.resume_revocation().unwrap().is_none());
     assert_eq!(sweep.advance(Slow), Ok(SweepProgress::Pending));
-    assert!(TARGET.resume_revocation().unwrap().is_some());
+    assert!(record.resume_revocation().unwrap().is_some());
     target.release().unwrap();
     finish_sweep(&sweep);
-    assert_eq!(
-        TARGET.reclaim(target.pend_id(), Slow),
-        Err(pend::Error::References)
-    );
+    assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
 
     // Finish the source duty while the waiter still owes its actual Vacate.
     assert_eq!(service(runtime, &SINGLE), AWAIT_LEAVE);
-    TARGET.reclaim(target.pend_id(), Slow).unwrap();
+    record.reclaim(Slow).unwrap();
     let (replacement, replacement_revoker) = object
-        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
+        .issue_permit(&runtime.units, UnitRights::STOP, RootSupply::new(records, &TARGET), Slow)
         .unwrap();
     assert_ne!(replacement.pend_id(), target.pend_id());
     let (fresh, _) = replacement_revoker
@@ -166,20 +165,28 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
 
     original.release().unwrap();
     fresh.release().unwrap();
+    ORIGINAL.reclaim(original.pend_id(), Slow).unwrap();
+    REPLACEMENT.reclaim(fresh.pend_id(), Slow).unwrap();
     replacement.release().unwrap();
-    TARGET.reclaim(replacement.pend_id(), Slow).unwrap();
+    super::wait_material::unit_roots::discover(object, records, replacement.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     parent.release().unwrap();
-    PARENT.reclaim(parent.pend_id(), Slow).unwrap();
+    super::wait_material::unit_roots::discover(object, records, parent.pend_id())
+        .reclaim(Slow)
+        .unwrap();
 }
 
 fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
-    static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
+    let records = super::wait_material::unit::supply();
+    static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
     static ROOT: DirectSlot<ShutPermit> = DirectSlot::new();
     static CHILD: DirectSlot<ShutPermit> = DirectSlot::new();
 
     let (target, target_revoker) = object
-        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
+        .issue_permit(&runtime.units, UnitRights::STOP, RootSupply::new(records, &TARGET), Slow)
         .unwrap();
+    let record = super::wait_material::unit_roots::discover(object, records, target.pend_id());
     let (root, revoke) = target_revoker.issue_shut_observer(&ROOT, Slow).unwrap();
     let (watch, _) = root.derive_shut_observer(&CHILD, Slow).unwrap();
     give(watch);
@@ -187,11 +194,11 @@ fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
     let original_leave = dispatch(runtime, listener);
 
     let observer_sweep = revoke.revoke().unwrap();
-    assert!(TARGET.resume_revocation().unwrap().is_none());
+    assert!(record.resume_revocation().unwrap().is_none());
     assert_eq!(observer_sweep.advance(Slow), Ok(SweepProgress::Pending));
     assert_eq!(observer_sweep.advance(Slow), Ok(SweepProgress::AwaitUse));
     assert_eq!(service(runtime, &SINGLE), AWAIT_LEAVE);
-    assert!(TARGET.resume_revocation().unwrap().is_none());
+    assert!(record.resume_revocation().unwrap().is_none());
     target_revoker.revoke().unwrap();
     watch.release().unwrap();
     root.release().unwrap();
@@ -203,15 +210,17 @@ fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
     assert_eq!(service(runtime, &SINGLE), SETTLED);
     finish(runtime, listener, 41);
     target.release().unwrap();
-    TARGET.reclaim(target.pend_id(), Slow).unwrap();
+    record.reclaim(Slow).unwrap();
 }
 
 fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
-    static TARGET: DirectSlot<UnitPermit> = DirectSlot::new();
+    let records = super::wait_material::unit::supply();
+    static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
     static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
     let (target, revoke) = object
-        .issue_permit(&runtime.units, UnitRights::STOP, &TARGET, Slow)
+        .issue_permit(&runtime.units, UnitRights::STOP, RootSupply::new(records, &TARGET), Slow)
         .unwrap();
+    let record = super::wait_material::unit_roots::discover(object, records, target.pend_id());
     let (permit, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     give(permit);
     let listener = submit(runtime, wait_tick);
@@ -223,17 +232,15 @@ fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
     let sweep = revoke.revoke().unwrap();
     finish_sweep(&sweep);
     target.release().unwrap();
-    assert_eq!(
-        TARGET.reclaim(target.pend_id(), Slow),
-        Err(pend::Error::References)
-    );
+    assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
     assert_eq!(service(runtime, &MIXED), AWAIT_LEAVE);
-    TARGET.reclaim(target.pend_id(), Slow).unwrap();
+    record.reclaim(Slow).unwrap();
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &MIXED), SETTLED);
     finish(runtime, listener, 43);
     permit.release().unwrap();
+    WATCH.reclaim(permit.pend_id(), Slow).unwrap();
 }
 
 pub(super) fn check(runtime: &'static Resident) {

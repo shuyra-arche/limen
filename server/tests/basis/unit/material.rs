@@ -1,18 +1,17 @@
-//! Native Unit founding grant material.
+//! Actual native Unit authority record supply.
 
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cage::ReturnedObject,
-        pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RecordDiscovery},
-        unit::{UnitCustody, UnitPermit},
+        pend::{EdgeMaterial, Pend, PendPool},
+        unit::UnitPermit,
     },
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::pool::{GroupSlot, Pool, Stable},
         platform::boot::treaty::write,
-        sync::treaty::{TurnLock, TurnMode::Slow},
+        sync::treaty::TurnLock,
     },
 };
 use limen_treaty::model::PhysicalRange;
@@ -44,28 +43,8 @@ pub(super) fn records() -> &'static Records {
     unsafe { (&*(&raw const RECORDS)).assume_init_ref() }
 }
 
-pub(super) fn supply() -> &'static PendPool<UnitPermit> {
+pub(crate) fn supply() -> &'static PendPool<UnitPermit> {
     unsafe { (&*(&raw const SUPPLY)).assume_init_ref() }
-}
-
-#[inline(never)]
-pub(super) fn reclaim_roots(returned: &ReturnedObject<UnitCustody>, expected: usize) {
-    let mut cursor = RecordCursor::default();
-    let mut reclaimed = 0;
-    for _ in 0..64 {
-        match returned.discover_root(supply(), &mut cursor, 64).unwrap() {
-            RecordDiscovery::Found(record) => {
-                record.reclaim(Slow).unwrap();
-                reclaimed += 1;
-            }
-            RecordDiscovery::More => {}
-            RecordDiscovery::End => {
-                assert_eq!(reclaimed, expected);
-                return;
-            }
-        }
-    }
-    panic!("the original grant supply must settle its bounded pass")
 }
 
 #[inline(never)]

@@ -34,7 +34,7 @@ static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
-static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
 
@@ -166,8 +166,9 @@ pub(super) fn check<T>(
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let records = super::super::wait_material::unit::supply();
     let (inspect, revoke) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Slow)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(records, &INSPECT), Slow)
         .unwrap();
     let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     INPUT
@@ -210,16 +211,22 @@ pub(super) fn check<T>(
     execution::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Armed);
+    let record = super::super::wait_material::unit_roots::discover(
+        &subject_object,
+        records,
+        inspect.pend_id(),
+    );
     inspect.release().unwrap();
     execution::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(
-        INSPECT.reclaim(inspect.pend_id(), Slow),
+        record.reclaim(Slow),
         Err(pend::Error::References)
     );
     assert_eq!(service(timer), DeadlineProgress::Recheck);
-    INSPECT.reclaim(inspect.pend_id(), Slow).unwrap();
+    record.reclaim(Slow).unwrap();
     watch.release().unwrap();
+    WATCH.reclaim(watch.pend_id(), Slow).unwrap();
     execution::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();

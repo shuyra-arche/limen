@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
@@ -90,8 +90,8 @@ fn listener(current: &mut Current) -> u64 {
 }
 
 fn close_observer(terminal: bool) {
-    static INSPECT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
-    static STOP: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static INSPECT: [HoldingSlot<UnitPermit>; 2] = [const { HoldingSlot::new() }; 2];
+    static STOP: [HoldingSlot<UnitPermit>; 2] = [const { HoldingSlot::new() }; 2];
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
@@ -101,7 +101,7 @@ fn close_observer(terminal: bool) {
         .issue_permit(
             units,
             UnitRights::INSPECT,
-            &INSPECT[usize::from(terminal)],
+            RootSupply::new(super::unit_material::supply(), &INSPECT[usize::from(terminal)]),
             Fast,
         )
         .unwrap();
@@ -111,7 +111,7 @@ fn close_observer(terminal: bool) {
     static OBSERVER_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, observer_object) = OBSERVER_HOME[usize::from(terminal)].publish(units, observer);
     let (stop, _) = observer_object
-        .issue_permit(units, UnitRights::STOP, &STOP[usize::from(terminal)], Fast)
+        .issue_permit(units, UnitRights::STOP, RootSupply::new(super::unit_material::supply(), &STOP[usize::from(terminal)]), Fast)
         .unwrap();
     let admission = handoff::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
@@ -154,6 +154,8 @@ fn close_observer(terminal: bool) {
     handoff::stop_dormant(units, room, subject).unwrap();
     handoff::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
+    super::unit_roots::discover(&subject_object, super::unit_material::supply(), inspect.pend_id()).reclaim(Fast).unwrap();
+    super::unit_roots::discover(&observer_object, super::unit_material::supply(), stop.pend_id()).reclaim(Fast).unwrap();
 }
 
 fn wait_on_self(current: &mut Current) -> u64 {
@@ -168,8 +170,8 @@ fn wait_on_self(current: &mut Current) -> u64 {
 }
 
 fn simultaneous_observers() {
-    static OWN: DirectSlot<UnitPermit> = DirectSlot::new();
-    static PEER_GRANT: DirectSlot<UnitPermit> = DirectSlot::new();
+    static OWN: HoldingSlot<UnitPermit> = HoldingSlot::new();
+    static PEER_GRANT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, wait_on_self) }.unwrap();
@@ -177,10 +179,10 @@ fn simultaneous_observers() {
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (own, revoke) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, &OWN, Fast)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &OWN), Fast)
         .unwrap();
     let (other, _) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, &PEER_GRANT, Fast)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &PEER_GRANT), Fast)
         .unwrap();
     for (unit, inspect) in [(subject, own), (peer, other)] {
         supply_source(subject, inspect);
@@ -205,17 +207,20 @@ fn simultaneous_observers() {
     );
     finish(peer, dispatch(peer), 1);
     assert_eq!(units.reap(peer), Ok(End::Returned { value: 1 }));
+    for holding in [own, other] {
+        super::unit_roots::discover(&subject_object, super::unit_material::supply(), holding.pend_id()).reclaim(Fast).unwrap();
+    }
 }
 
 fn already_ended() {
-    static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+    static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room) = (&runtime.units, &runtime.room);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (grant, _) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Fast)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &INSPECT), Fast)
         .unwrap();
     handoff::stop_dormant(units, room, subject).unwrap();
     handoff::finish_end(units, room, subject).unwrap();
@@ -232,6 +237,7 @@ fn already_ended() {
     );
     grant.release().unwrap();
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
+    super::unit_roots::discover(&subject_object, super::unit_material::supply(), grant.pend_id()).reclaim(Fast).unwrap();
 }
 
 pub(super) fn check() {
@@ -239,9 +245,9 @@ pub(super) fn check() {
     simultaneous_observers();
     close_observer(false);
     close_observer(true);
-    static ROOT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
-    static CHILD: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
-    static DENIED: DirectSlot<UnitPermit> = DirectSlot::new();
+    static ROOT: [HoldingSlot<UnitPermit>; 2] = [const { HoldingSlot::new() }; 2];
+    static CHILD: [HoldingSlot<UnitPermit>; 2] = [const { HoldingSlot::new() }; 2];
+    static DENIED: HoldingSlot<UnitPermit> = HoldingSlot::new();
 
     let runtime = execution();
     let units = &runtime.units;
@@ -255,15 +261,15 @@ pub(super) fn check() {
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, subject_object) = UNIT_HOME[i].publish(units, subject);
         let (root, revoker) = subject_object
-            .issue_permit(units, UnitRights::INSPECT, &ROOT[i], Fast)
+            .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &ROOT[i]), Fast)
             .unwrap();
         let (child, _) = units
-            .derive_permit(root, &CHILD[i], UnitRights::INSPECT, Fast)
+            .derive_permit(root, super::unit_material::supply(), &CHILD[i], UnitRights::INSPECT, Fast)
             .unwrap();
 
         if i == 0 {
             let (no_inspect, _) = subject_object
-                .issue_permit(units, UnitRights::STOP, &DENIED, Fast)
+                .issue_permit(units, UnitRights::STOP, RootSupply::new(super::unit_material::supply(), &DENIED), Fast)
                 .unwrap();
             supply_source(subject, no_inspect);
             let refused = unsafe { handoff::create(units, listener) }.unwrap();
@@ -271,6 +277,7 @@ pub(super) fn check() {
             finish(refused, dispatch(refused), 3);
             units.reap(refused).unwrap();
             no_inspect.release().unwrap();
+            super::unit_roots::discover(&subject_object, super::unit_material::supply(), no_inspect.pend_id()).reclaim(Fast).unwrap();
         }
 
         supply_source(subject, child);
@@ -309,6 +316,8 @@ pub(super) fn check() {
         let value = if expected == WaitOutcome::Event { 1 } else { 2 };
         finish(observer, dispatch(observer), value);
         assert_eq!(units.reap(observer), Ok(End::Returned { value }));
+        super::unit_derived::discover(super::unit_material::supply(), child.pend_id()).reclaim(Fast).unwrap();
+        super::unit_roots::discover(&subject_object, super::unit_material::supply(), root.pend_id()).reclaim(Fast).unwrap();
         handoff::stop_dormant(units, room, replacement).unwrap();
         handoff::finish_end(units, room, replacement).unwrap();
         assert_eq!(units.reap(replacement), Ok(End::Cancelled));
@@ -331,14 +340,14 @@ fn wait_for_tick(current: &mut Current) -> u64 {
 }
 
 fn losing_completion() {
-    static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+    static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (grant, _) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, &INSPECT, Fast)
+        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &INSPECT), Fast)
         .unwrap();
     supply_source(subject, grant);
     let observer = unsafe { handoff::create(units, wait_for_tick) }.unwrap();
@@ -359,4 +368,5 @@ fn losing_completion() {
     assert_eq!(progress(), SETTLED);
     finish(observer, dispatch(observer), 23);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 23 }));
+    super::unit_roots::discover(&subject_object, super::unit_material::supply(), grant.pend_id()).reclaim(Fast).unwrap();
 }

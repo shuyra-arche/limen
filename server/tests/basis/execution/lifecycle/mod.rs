@@ -1,4 +1,5 @@
 use guest::execution::Resident;
+use limen_server;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
@@ -49,8 +50,14 @@ mod retirement;
 mod supervision;
 #[path = "../tick.rs"]
 mod tick;
+#[path = "../../unit/derived.rs"]
+mod unit_derived;
+#[path = "../../unit/founding.rs"]
+mod unit_founding;
 #[path = "../../unit/material.rs"]
 mod unit_material;
+#[path = "../../unit/roots.rs"]
+mod unit_roots;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
@@ -634,8 +641,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     trace_stack("creation returned");
     queue_material::finish();
     copy_material::finish();
-    unit_material::finish();
-    trace_stack("founding supply returned");
+    trace_stack("Copy supply returned");
     permits::check();
     trace_stack("direct permits returned");
     control::check();
@@ -646,11 +652,12 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     trace_stack("bound Cage returned");
     cage_grant::check();
     cage_material::finish();
-    pend_material::finish();
     trace_stack("Cage grants returned");
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
     observation::check();
+    unit_material::finish();
+    pend_material::finish();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(

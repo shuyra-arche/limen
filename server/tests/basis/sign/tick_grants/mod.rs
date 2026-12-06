@@ -36,6 +36,8 @@ mod multiple;
 mod publication;
 mod shut;
 mod stop;
+#[path = "../../unit/derived.rs"]
+mod unit_derived;
 #[path = "../../execution/wait_material.rs"]
 mod wait_material;
 use wait_material::copy as copy_material;
