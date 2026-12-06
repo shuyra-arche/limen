@@ -3,7 +3,10 @@ use super::super::{
     AccessRequest, Audience, ByteRange, CellId, CellRef, CellSlot, Error, TurnAccess, TurnMode,
     TurnWorkspace,
 };
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
+use crate::basis::pend::{
+    BranchRevoker, DerivationSupply, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+    HoldingSlot, PendPool,
+};
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,13 +110,7 @@ pub fn derive_access(
     request: AccessRequest,
     mode: TurnMode,
 ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
-    let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = discovery.plan_with_pins(&mut pins);
-    source.plan(&mut plan)?;
-    let cell = plan.acquire(mode, |held| {
-        source.resolve_distribution(held).map(|permit| permit.cell)
-    })??;
+    let cell = distributing_cell(source, mode)?;
 
     let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
@@ -122,12 +119,58 @@ pub fn derive_access(
     receiver.plan_publication(&mut plan);
     cell.slot().plan(&mut plan);
     plan.acquire(mode, |held| {
-        let parent = source.resolve_distribution(held)?;
-        if parent.cell.id() != cell.id() {
-            return Err(Error::Scope);
-        }
-        let child = parent.narrow(range, request)?;
-        cell.check_issuance(held, request)?;
+        let child = narrow_access(held, source, cell, range, request)?;
         Ok(receiver.derive(held, source, child)?)
     })?
+}
+
+/// Derive an independently stored child into its exact receive position.
+pub fn derive_pooled_access(
+    source: HoldingAccess<CellPermit>,
+    pool: &'static PendPool<CellPermit>,
+    receiver: &'static HoldingSlot<CellPermit>,
+    range: ByteRange,
+    request: AccessRequest,
+    mode: TurnMode,
+) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
+    let cell = distributing_cell(source, mode)?;
+    let supply = DerivationSupply::Pool(pool);
+    let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    source.plan(&mut plan)?;
+    supply.plan(&mut plan);
+    receiver.plan(&mut plan);
+    cell.slot().plan(&mut plan);
+    plan.acquire(mode, |held| {
+        let child = narrow_access(held, source, cell, range, request)?;
+        let receiver = receiver.prepare(held)?;
+        Ok(supply.derive(source, held, receiver, child)?)
+    })?
+}
+
+fn distributing_cell(source: HoldingAccess<CellPermit>, mode: TurnMode) -> Result<CellRef, Error> {
+    let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = discovery.plan_with_pins(&mut pins);
+    source.plan(&mut plan)?;
+    Ok(plan.acquire(mode, |held| {
+        source.resolve_distribution(held).map(|permit| permit.cell)
+    })??)
+}
+
+fn narrow_access(
+    held: &mut TurnAccess<'_>,
+    source: HoldingAccess<CellPermit>,
+    cell: CellRef,
+    range: ByteRange,
+    request: AccessRequest,
+) -> Result<CellPermit, Error> {
+    let parent = source.resolve_distribution(held)?;
+    if parent.cell.id() != cell.id() {
+        return Err(Error::Scope);
+    }
+    let child = parent.narrow(range, request)?;
+    cell.check_issuance(held, request)?;
+    Ok(child)
 }

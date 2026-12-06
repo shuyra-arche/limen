@@ -6,7 +6,7 @@ use super::{
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
-    pend::{BranchRevoker, DirectSlot, HoldingAccess, RootRef},
+    pend::{BranchRevoker, DirectSlot, HoldingAccess, RootRef, RootSupply},
 };
 
 /// An unpublished ordinary Cell or the exact Cell returned by its original Cage.
@@ -396,12 +396,7 @@ impl Published<CellObject> {
         request: AccessRequest,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
-        let mut discovery = TurnWorkspace::<1>::new();
-        let mut plan = discovery.plan();
-        self.plan_custody(&mut plan);
-        let cell = plan.acquire(mode, |held| {
-            Ok::<_, Error>(self.resident(held)?.permit.cell)
-        })??;
+        let cell = self.access_cell(mode)?;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         self.plan_custody(&mut plan);
@@ -409,21 +404,59 @@ impl Published<CellObject> {
         cell.slot().plan(&mut plan);
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            let original = self.resident(held)?.permit;
-            if original.cell.id() != cell.id()
-                || !original.range.covers(range)
-                || !original.rights.covers(request.rights)
-            {
-                return Err(Error::Scope);
-            }
-            let permit = CellPermit {
-                cell,
-                range,
-                rights: request.rights,
-                audience: request.audience,
-            };
-            cell.check_issuance(held, request)?;
+            let permit = self.access_permit(held, cell, range, request)?;
             Ok(self.origin().issue(held, receiver, permit)?)
         })?
+    }
+
+    /// Issue into independent typed record supply and holding positions.
+    pub fn issue_pooled_access(
+        &self,
+        supply: RootSupply<CellPermit>,
+        range: ByteRange,
+        request: AccessRequest,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
+        let cell = self.access_cell(mode)?;
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        self.plan_custody(&mut plan);
+        self.origin().plan(&mut plan);
+        cell.slot().plan(&mut plan);
+        supply.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let permit = self.access_permit(held, cell, range, request)?;
+            Ok(supply.issue(held, self.origin(), permit)?)
+        })?
+    }
+
+    fn access_cell(&self, mode: TurnMode) -> Result<CellRef, Error> {
+        let mut discovery = TurnWorkspace::<1>::new();
+        let mut plan = discovery.plan();
+        self.plan_custody(&mut plan);
+        plan.acquire(mode, |held| Ok(self.resident(held)?.permit.cell))?
+    }
+
+    fn access_permit(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cell: CellRef,
+        range: ByteRange,
+        request: AccessRequest,
+    ) -> Result<CellPermit, Error> {
+        let original = self.resident(held)?.permit;
+        if original.cell.id() != cell.id()
+            || !original.range.covers(range)
+            || !original.rights.covers(request.rights)
+        {
+            return Err(Error::Scope);
+        }
+        cell.check_issuance(held, request)?;
+        Ok(CellPermit {
+            cell,
+            range,
+            rights: request.rights,
+            audience: request.audience,
+        })
     }
 }

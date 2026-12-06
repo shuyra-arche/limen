@@ -3,8 +3,8 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Rights,
-        derive_access, direct::ByteRequest,
+        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
+        Rights, derive_pooled_access, direct::ByteRequest,
     },
 };
 use limen_treaty::model::ByteOffset;
@@ -68,8 +68,8 @@ impl Supply {
         static PREPARATION: AccessPreparation = AccessPreparation::new();
         static mut ACCESS: AccessStorage<1> = AccessStorage::new();
         static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-        static mut ROOT: MaybeUninit<DirectSlot<CellPermit>> = MaybeUninit::uninit();
-        static mut CHILD: MaybeUninit<DirectSlot<CellPermit>> = MaybeUninit::uninit();
+        static ROOT: HoldingSlot<CellPermit> = HoldingSlot::new();
+        static CHILD: HoldingSlot<CellPermit> = HoldingSlot::new();
 
         assert!(Context::current().is_some_and(|context| context != Context::BARE));
         let before = tree.allowance.balance().unwrap();
@@ -77,8 +77,6 @@ impl Supply {
         let edge_count = edges.capacity().unwrap().free;
         assert!(records >= 2 && edge_count >= 1);
 
-        let root = unsafe { (&mut *(&raw mut ROOT)).write(DirectSlot::with_pool(self.pend)) };
-        let child = unsafe { (&mut *(&raw mut CHILD)).write(DirectSlot::with_pool(self.pend)) };
         let slot = unsafe {
             (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESS)).unwrap())
         };
@@ -108,23 +106,40 @@ impl Supply {
         let full = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
         let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
         let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ);
-        let (parent, revoke) = object.issue_access(root, full, request, Fast).unwrap();
-        let (derived, _) = derive_access(parent, child, byte, request, Fast).unwrap();
+        let (parent, revoke) = object
+            .issue_pooled_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
+            .unwrap();
+        let (derived, _) =
+            derive_pooled_access(parent, self.pend, &CHILD, byte, request, Fast).unwrap();
         assert_eq!(self.records.capacity().unwrap().free, records - 2);
         assert_eq!(edges.capacity().unwrap().free, edge_count - 1);
         let access = PREPARATION.prepare(derived, byte, request, Fast).unwrap();
         PREPARATION.cancel(access, Fast).unwrap();
         assert_eq!(PREPARATION.observe(), Ok(None));
 
+        let root = match object
+            .discover_root(self.pend, &mut RecordCursor::default(), records)
+            .unwrap()
+        {
+            RecordDiscovery::Found(record) => record,
+            _ => panic!("original Cell root"),
+        };
+        assert_eq!(root.pend_id(), parent.pend_id());
         parent.release().unwrap();
-        assert_eq!(
-            root.reclaim(parent.pend_id(), Fast),
-            Err(pend::Error::References)
-        );
+        assert_eq!(root.reclaim(Fast), Err(pend::Error::References));
         revoke.revoke().unwrap();
         derived.release().unwrap();
-        child.reclaim(derived.pend_id(), Fast).unwrap();
-        root.reclaim(parent.pend_id(), Fast).unwrap();
+        let child = match self
+            .pend
+            .discover_child(&mut RecordCursor::default(), records)
+            .unwrap()
+        {
+            RecordDiscovery::Found(record) => record,
+            _ => panic!("original Cell child"),
+        };
+        assert_eq!(child.pend_id(), derived.pend_id());
+        child.reclaim(Fast).unwrap();
+        root.reclaim(Fast).unwrap();
         assert_eq!(self.records.capacity().unwrap().free, records);
         assert_eq!(edges.capacity().unwrap().free, edge_count);
 

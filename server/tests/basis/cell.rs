@@ -406,16 +406,19 @@ fn original_disposition_return_cannot_be_replaced_by_a_vacant_receiver() {
 
 #[test]
 fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
-    use crate::metal::memory::allocator::fund_pend_pool;
+    use crate::{
+        basis::pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+        metal::memory::allocator::fund_pend_pool,
+    };
 
     crate::metal::processor::executor::local::supply::<9>();
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
     let fixture = Fixture::publish(ordinary_slot(), &allowance);
     let funding = fund_pend_pool::<CellPermit>();
-    let root = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
-    let receiver = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
-    let next = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
+    let root = Box::leak(Box::new(HoldingSlot::new()));
+    let receiver = Box::leak(Box::new(HoldingSlot::new()));
+    let next = Box::leak(Box::new(HoldingSlot::new()));
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
     let read = AccessRequest::for_direct_bytes(fixture.consumer, Rights::READ);
@@ -426,26 +429,54 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     assert!(capacity >= 3);
     let (parent, revoke) = fixture
         .object
-        .issue_access(root, full, read, TurnMode::Fast)
+        .issue_pooled_access(
+            RootSupply::new(funding.supply, root),
+            full,
+            read,
+            TurnMode::Fast,
+        )
         .unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
 
     // Both rejected constraints preserve the actual pool and receiver.
     assert!(matches!(
-        derive_access(parent, receiver, half, write, TurnMode::Fast),
+        derive_pooled_access(
+            parent,
+            funding.supply,
+            receiver,
+            half,
+            write,
+            TurnMode::Fast
+        ),
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_access(parent, receiver, half, foreign, TurnMode::Fast),
+        derive_pooled_access(
+            parent,
+            funding.supply,
+            receiver,
+            half,
+            foreign,
+            TurnMode::Fast
+        ),
         Err(Error::Scope)
     ));
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
-    let (child, _) = derive_access(parent, receiver, half, read, TurnMode::Fast).unwrap();
+    let (child, _) =
+        derive_pooled_access(parent, funding.supply, receiver, half, read, TurnMode::Fast).unwrap();
     assert!(matches!(
-        derive_access(child, next, full, read, TurnMode::Fast),
+        derive_pooled_access(
+            child,
+            funding.supply,
+            next,
+            full,
+            read,
+            TurnMode::Fast
+        ),
         Err(Error::Scope)
     ));
-    let (grandchild, _) = derive_access(child, next, half, read, TurnMode::Fast).unwrap();
+    let (grandchild, _) =
+        derive_pooled_access(child, funding.supply, next, half, read, TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
 
     // Prepare through the complete pooled ancestry, not just derive it.
@@ -462,18 +493,42 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     preparation.cancel(access, TurnMode::Fast).unwrap();
     assert_eq!(preparation.observe(), Ok(None));
 
-    // Retire in original dependency order, not in receiver order.
+    // Recover the root from its Origin and children from their actual supply.
+    let root_record = match fixture
+        .object
+        .discover_root(funding.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    {
+        RecordDiscovery::Found(record) => record,
+        _ => panic!("original Cell root"),
+    };
+    assert_eq!(root_record.pend_id(), parent.pend_id());
+    let find_child = |original| {
+        let mut cursor = RecordCursor::default();
+        for _ in 0..64 {
+            match funding.supply.discover_child(&mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        panic!("original Cell child")
+    };
     parent.release().unwrap();
     assert_eq!(
-        root.reclaim(parent.pend_id(), TurnMode::Fast),
+        root_record.reclaim(TurnMode::Fast),
         Err(pend::Error::References)
     );
     revoke.revoke().unwrap();
     grandchild.release().unwrap();
-    next.reclaim(grandchild.pend_id(), TurnMode::Fast).unwrap();
+    find_child(grandchild.pend_id())
+        .reclaim(TurnMode::Fast)
+        .unwrap();
     child.release().unwrap();
-    receiver.reclaim(child.pend_id(), TurnMode::Fast).unwrap();
-    root.reclaim(parent.pend_id(), TurnMode::Fast).unwrap();
+    find_child(child.pend_id())
+        .reclaim(TurnMode::Fast)
+        .unwrap();
+    root_record.reclaim(TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
     fixture.finish(&[]);
     funding.finish();
