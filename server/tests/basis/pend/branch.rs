@@ -15,6 +15,16 @@ fn issue(place: &'static DirectSlot<u8>) -> Result<(HoldingAccess<u8>, BranchRev
     plan.acquire(TurnMode::Fast, |held| place.publish(held, 7))?
 }
 
+fn deliver(
+    source: HoldingAccess<u8>,
+    held: &mut TurnAccess<'_>,
+    receiver: &'static DirectSlot<u8>,
+    mode: DeliveryMode,
+) -> Result<HoldingAccess<u8>, Error> {
+    let receiver = super::super::holding::PositionRef::new(receiver, None, 0).prepare(held)?;
+    source.deliver_to(held, receiver, mode)
+}
+
 fn change<T>(
     source: HoldingAccess<u8>,
     target: &'static DirectSlot<u8>,
@@ -35,7 +45,8 @@ fn physical_receivers_share_and_move_the_original_ledger() {
     let moved = first
         .with_borrow(TurnMode::Slow, |borrow| {
             assert!(matches!(
-                change(first, original, |held| first.deliver(
+                change(first, original, |held| deliver(
+                    first,
                     held,
                     original,
                     DeliveryMode::Share
@@ -43,7 +54,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
                 Err(Error::Installed),
             ));
             let second = change(first, destination, |held| {
-                first.deliver(held, destination, DeliveryMode::Share)
+                deliver(first, held, destination, DeliveryMode::Share)
             })
             .unwrap();
             assert_eq!(first.pend_id(), second.pend_id());
@@ -53,7 +64,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             assert!(matches!(issue(original), Err(Error::Installed)));
 
             let moved = change(second, original, |held| {
-                second.deliver(held, original, DeliveryMode::Transfer)
+                deliver(second, held, original, DeliveryMode::Transfer)
             })
             .unwrap();
             assert_eq!(moved.pend_id(), second.pend_id());
@@ -112,7 +123,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
         let receiver = place();
         shares.push(
             change(first, receiver, |held| {
-                first.deliver(held, receiver, DeliveryMode::Share)
+                deliver(first, held, receiver, DeliveryMode::Share)
             })
             .unwrap(),
         );
@@ -123,7 +134,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     );
     assert!(matches!(
         change(first, destination, |held| {
-            first.deliver(held, destination, DeliveryMode::Share)
+            deliver(first, held, destination, DeliveryMode::Share)
         }),
         Err(Error::References)
     ));
@@ -134,7 +145,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     ));
 
     let moved = change(first, destination, |held| {
-        first.deliver(held, destination, DeliveryMode::Transfer)
+        deliver(first, held, destination, DeliveryMode::Transfer)
     })
     .unwrap();
     assert_eq!(moved.pend_id(), first.pend_id());
@@ -366,7 +377,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     });
     waiting.recv().unwrap();
     let busy = change(first, destination, |held| {
-        first.deliver(held, destination, DeliveryMode::Transfer)
+        deliver(first, held, destination, DeliveryMode::Transfer)
     });
     resume.send(()).unwrap();
     locked.join().unwrap();
@@ -376,7 +387,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
         Ok(7)
     );
     let moved = change(first, destination, |held| {
-        first.deliver(held, destination, DeliveryMode::Transfer)
+        deliver(first, held, destination, DeliveryMode::Transfer)
     })
     .unwrap();
     assert_eq!(moved.pend_id(), first.pend_id());
@@ -402,7 +413,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
         let slot = place();
         shares.push(
             change(holding, slot, |held| {
-                holding.deliver(held, slot, DeliveryMode::Share)
+                deliver(holding, held, slot, DeliveryMode::Share)
             })
             .unwrap(),
         );
@@ -416,7 +427,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
     let prepared = change(holding, original, |held| holding.prepare_use(held, target)).unwrap();
     assert!(matches!(
         change(holding, receiver, |held| {
-            holding.deliver(held, receiver, DeliveryMode::Share)
+            deliver(holding, held, receiver, DeliveryMode::Share)
         }),
         Err(Error::References)
     ));

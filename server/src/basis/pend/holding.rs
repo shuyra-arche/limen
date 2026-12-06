@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use super::branch::UseTarget;
-use super::{branch::CHAIN_TURNS, record::DirectSlot};
+use super::branch::CHAIN_TURNS;
 
 use super::{
     Error,
@@ -459,19 +459,6 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let slot = self.0.slot;
         slot.storage.check_distribution(held, slot.epoch)?;
         Ok((self.0.pend.authority::<Permit>(held)?, depth))
-    }
-
-    pub(crate) fn deliver(
-        self,
-        held: &mut TurnAccess<'_>,
-        receiver: &'static DirectSlot<Permit>,
-        mode: DeliveryMode,
-    ) -> Result<Self, Error>
-    where
-        Permit: Send,
-    {
-        let receiver = PositionRef::new(receiver, None, 0).prepare(held)?;
-        self.deliver_to(held, receiver, mode)
     }
 
     pub(crate) fn deliver_to(

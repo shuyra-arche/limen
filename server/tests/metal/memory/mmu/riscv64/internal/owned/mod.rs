@@ -1688,7 +1688,9 @@ fn check_reserve_authority(
         .unwrap();
     assert_eq!(reissued.pend_id(), shared.pend_id());
     assert!(matches!(
-        owner.reserve_issuer().transfer_reserve(shared, receiver, Fast),
+        owner
+            .reserve_issuer()
+            .transfer_reserve(shared, receiver, Fast),
         Err(nest::Error::Pend(pend::Error::Installed))
     ));
     let direct = owner
