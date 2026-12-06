@@ -68,7 +68,9 @@ fn refund_cell(
     supply: &'static PendPool<CellPermit>,
 ) {
     authority.release().unwrap();
-    cell_access::root(supply, &object, authority.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, authority.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -224,7 +226,13 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
 }
 
 #[inline(never)]
-pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_>, permit: Grant, supply: &'static PendPool<CellPermit>) {
+pub(super) fn check(
+    owner: &mut Custody<'_, '_>,
+    tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    permit: Grant,
+    supply: &'static PendPool<CellPermit>,
+) {
     use nest::{
         Placement,
         ProjectionProgress::{Active, Pending, Removed},
@@ -254,7 +262,9 @@ pub(super) fn check(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, boot: &Boot<'_
         Rights::READ_WRITE,
     );
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let (authority, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), full, request, Fast).unwrap();
+    let (authority, _) = object
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), full, request, Fast)
+        .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let addr = InternalAddress::new(VA);
     let map = |owner: &mut Custody<'_, '_>, placement| {

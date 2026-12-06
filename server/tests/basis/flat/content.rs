@@ -284,7 +284,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<8>();
+        crate::metal::processor::executor::local::supply::<10>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();

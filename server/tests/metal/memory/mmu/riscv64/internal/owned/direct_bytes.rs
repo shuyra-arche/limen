@@ -66,7 +66,9 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
     let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ_WRITE);
-    let (physical, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast).unwrap();
+    let (physical, _) = object
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
+        .unwrap();
     let (wrong, _) = object
         .issue_pooled_access(
             RootSupply::new(supply, &WRONG_PHYSICAL),
@@ -95,7 +97,9 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         Err(Error::Scope)
     );
     wrong.release().unwrap();
-    cell_access::root(supply, &object, wrong.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, wrong.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert!(matches!(
         derive_pooled_access(physical, supply, &DERIVED, other_byte, request, Fast),
         Err(Error::Scope)
@@ -165,7 +169,9 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         .prepare(derived, byte, read_request, Fast)
         .unwrap();
     derived.release().unwrap();
-    cell_access::child(supply, derived.pend_id()).reclaim(Fast).unwrap();
+    cell_access::child(supply, derived.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert!(
         OWNER
             .submit_prepared(&PREPARATION, stale, permit, Operation::Read, Fast)
@@ -183,7 +189,9 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     CLOSING.forget(close_write).unwrap();
     closing.release().unwrap();
     other.release().unwrap();
-    cell_access::root(supply, &object, other.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, other.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     let cancelled = OWNER
         .submit(physical, byte, permit, Operation::Write(0x99), Fast)
@@ -210,16 +218,25 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     physical.release().unwrap();
     assert_eq!(OWNER.advance(accepted, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(accepted).unwrap();
-    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
-    let (physical, _) = object.issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast).unwrap();
+    let (physical, _) = object
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
+        .unwrap();
     object.seal(Fast).unwrap();
     assert!(matches!(
         derive_pooled_access(physical, supply, &DERIVED, byte, request, Fast),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     assert!(matches!(
-        object.issue_pooled_access(RootSupply::new(supply, &WRONG_PHYSICAL), byte, request, Fast),
+        object.issue_pooled_access(
+            RootSupply::new(supply, &WRONG_PHYSICAL),
+            byte,
+            request,
+            Fast
+        ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let (last, _) = unsafe { OWNER.issue(&LAST, Fast) }.unwrap();
@@ -269,7 +286,9 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     assert_eq!(tree.allowance.balance(), Ok(before));
     assert!(returned.retire(Fast).is_err());
     physical.release().unwrap();
-    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     returned.retire(Fast).unwrap();
     OWNER.shut().unwrap();
     home.begin_close().unwrap();

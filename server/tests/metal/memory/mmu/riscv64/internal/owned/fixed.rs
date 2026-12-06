@@ -718,9 +718,14 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let read = prepare_byte(direct, Rights::READ);
     physical.release().unwrap();
     neighbor_physical.release().unwrap();
-    assert!(cell_access::root(supply, &input.object, physical.pend_id()).reclaim(Fast).is_err());
     assert!(
-        cell_access::root(supply, &input.object, neighbor_physical.pend_id()).reclaim(Fast)
+        cell_access::root(supply, &input.object, physical.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
+    assert!(
+        cell_access::root(supply, &input.object, neighbor_physical.pend_id())
+            .reclaim(Fast)
             .is_err()
     );
     assert_eq!(
@@ -737,7 +742,9 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         unit,
         (read, permit),
     );
-    cell_access::root(supply, &input.object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &input.object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     // Direct ownership covers the entire original Cell. Its neighbor still
     // has a retained grant after the first projection has retired.
     assert_eq!(
@@ -745,7 +752,8 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         Err(cell::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
-    cell_access::root(supply, &input.object, neighbor_physical.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &input.object, neighbor_physical.pend_id())
+        .reclaim(Fast)
         .unwrap();
     let (next, _) = input
         .object
@@ -753,7 +761,9 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .unwrap();
     retire(&mut fixed, execution, next, mapping, access, exclusion);
     next.release().unwrap();
-    cell_access::root(supply, &input.object, next.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &input.object, next.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     DIRECT
         .submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast)
         .unwrap();
@@ -762,7 +772,9 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     permit.release().unwrap();
     DIRECT.shut().unwrap();
     direct.release().unwrap();
-    cell_access::root(supply, &input.object, direct.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &input.object, direct.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     input.object.revoke(Fast).unwrap();
     assert!((0..32).any(|_| input.object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let original = CELL_OBJECT.returned().unwrap().unwrap();

@@ -150,7 +150,12 @@ fn third_view(
     let context = native.context();
     let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
     let (physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &THIRD_PHYSICAL), bytes, request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &THIRD_PHYSICAL),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let access = ACCESS.prepare(physical, bytes, request, Fast).unwrap();
     let id = native
@@ -230,7 +235,17 @@ pub(super) fn check(
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    shared_device::check(owner, &mut native, tree, slot, range, source, admin, pte, supply);
+    shared_device::check(
+        owner,
+        &mut native,
+        tree,
+        slot,
+        range,
+        source,
+        admin,
+        pte,
+        supply,
+    );
     let home = CELL_HOME.create().unwrap();
     let (object, cell, allocation) = unsafe {
         ordinary_ram::publish_shared(
@@ -256,7 +271,12 @@ pub(super) fn check(
         Rights::READ_WRITE,
     );
     let (cpu_physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &CPU_PHYSICAL), full, cpu_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &CPU_PHYSICAL),
+            full,
+            cpu_request,
+            Fast,
+        )
         .unwrap();
     let (device_physical, _) = object
         .issue_pooled_access(
@@ -347,7 +367,12 @@ pub(super) fn check(
         (other, device_access(source.id()), nest::Error::Scope),
     ] {
         let (alternate, _) = object
-            .issue_pooled_access(RootSupply::new(supply, &ALTERNATE_PHYSICAL), range, request, Fast)
+            .issue_pooled_access(
+                RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+                range,
+                request,
+                Fast,
+            )
             .unwrap();
         let access = DEVICE.prepare(alternate, range, request, Fast).unwrap();
         assert_eq!(
@@ -365,7 +390,8 @@ pub(super) fn check(
         assert_eq!(DEVICE.observe(), Ok(Some(access)));
         DEVICE.cancel(access, Fast).unwrap();
         alternate.release().unwrap();
-        cell_access::root(supply, &object, alternate.pend_id()).reclaim(Fast)
+        cell_access::root(supply, &object, alternate.pend_id())
+            .reclaim(Fast)
             .unwrap();
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
@@ -395,7 +421,12 @@ pub(super) fn check(
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let prior_request = device_access(prior);
     let (alternate, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &ALTERNATE_PHYSICAL), bytes, prior_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+            bytes,
+            prior_request,
+            Fast,
+        )
         .unwrap();
     let unrelated = DEVICE
         .prepare(alternate, bytes, prior_request, Fast)
@@ -478,7 +509,8 @@ pub(super) fn check(
     assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
     DEVICE.cancel(unrelated, Fast).unwrap();
     alternate.release().unwrap();
-    cell_access::root(supply, &object, alternate.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, alternate.pend_id())
+        .reclaim(Fast)
         .unwrap();
     let size = ByteLength::new(4);
     use Direction::{ReadMemory, WriteMemory};
@@ -629,7 +661,8 @@ pub(super) fn check(
     assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
     third_physical.release().unwrap();
-    cell_access::root(supply, &object, third_physical.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, third_physical.pend_id())
+        .reclaim(Fast)
         .unwrap();
     // The independently stopped peer writes back its own EDU data. The primary
     // will do the same under a fresh reservation after this projection retires.
@@ -750,7 +783,12 @@ pub(super) fn check(
         Err(cell::Error::Scope)
     );
     let (alternate, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &ALTERNATE_PHYSICAL), bytes, foreign, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &ALTERNATE_PHYSICAL),
+            bytes,
+            foreign,
+            Fast,
+        )
         .unwrap();
     let foreign_access = DEVICE.prepare(alternate, bytes, foreign, Fast).unwrap();
     assert_eq!(
@@ -770,17 +808,32 @@ pub(super) fn check(
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     DEVICE.cancel(foreign_access, Fast).unwrap();
     alternate.release().unwrap();
-    cell_access::root(supply, &object, alternate.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, alternate.pend_id())
+        .reclaim(Fast)
         .unwrap();
     assert!(selected.narrow(closed).is_err());
     assert!(closed.narrow(qualified).is_err());
     device_physical.release().unwrap();
-    cell_access::root(supply, &object, device_physical.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, device_physical.pend_id())
+        .reclaim(Fast)
         .unwrap();
     let (original_grant, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &QUALIFIED_PHYSICAL), full, qualified, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &QUALIFIED_PHYSICAL),
+            full,
+            qualified,
+            Fast,
+        )
         .unwrap();
-    let (frozen, _) = derive_pooled_access(original_grant, supply, &FROZEN_PHYSICAL, bytes, closed, Fast).unwrap();
+    let (frozen, _) = derive_pooled_access(
+        original_grant,
+        supply,
+        &FROZEN_PHYSICAL,
+        bytes,
+        closed,
+        Fast,
+    )
+    .unwrap();
     for (range, request) in [
         (full, selected),
         (bytes, qualified),
@@ -791,7 +844,8 @@ pub(super) fn check(
             Err(cell::Error::Scope)
         ));
     }
-    let (child, _) = derive_pooled_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
+    let (child, _) =
+        derive_pooled_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
     let access = DEVICE.prepare(child, bytes, selected, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
@@ -886,7 +940,9 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     cpu_physical.release().unwrap();
-    cell_access::root(supply, &object, cpu_physical.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, cpu_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     nest.shut_context_authorized(admin, Fast).unwrap();
@@ -941,7 +997,9 @@ pub(super) fn check(
     );
     for holding in [child, frozen] {
         holding.release().unwrap();
-        cell_access::child(supply, holding.pend_id()).reclaim(Fast).unwrap();
+        cell_access::child(supply, holding.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     original_grant.release().unwrap();
     cell_access::root(supply, &object, original_grant.pend_id())
@@ -992,7 +1050,12 @@ pub(super) fn check(
     assert_ne!(allocation, next_allocation);
     assert!(DEVICE.prepare(child, bytes, selected, Fast).is_err());
     let (physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &REOPEN_PHYSICAL), bytes, cpu_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &REOPEN_PHYSICAL),
+            bytes,
+            cpu_request,
+            Fast,
+        )
         .unwrap();
     let access = REOPEN_ACCESS
         .prepare(physical, bytes, cpu_request, Fast)
@@ -1049,7 +1112,9 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     physical.release().unwrap();
-    cell_access::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     return_object(home, object, next_cell)
         .release(Fast)
         .ok()

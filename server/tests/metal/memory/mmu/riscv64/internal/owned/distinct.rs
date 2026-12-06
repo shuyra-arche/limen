@@ -617,7 +617,11 @@ pub(super) fn close() {
 }
 
 #[inline(never)]
-pub(super) fn protect_during_close(owner: &mut Custody<'_, '_>, tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
+pub(super) fn protect_during_close(
+    owner: &mut Custody<'_, '_>,
+    tree: &Tree<'_>,
+    supply: &'static PendPool<CellPermit>,
+) {
     use limen_server::metal::memory::mmu::internal::Peer;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();

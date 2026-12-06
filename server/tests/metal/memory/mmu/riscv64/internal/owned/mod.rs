@@ -17,8 +17,8 @@ use limen_server::cross::delivery::{
 use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
-        cell::{CellPermit, CellSlot},
         cell::table::{CellPage, TableError, publish as publish_table_cell},
+        cell::{CellPermit, CellSlot},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
             self, DerivationSupply, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendId, PendPool,
@@ -1403,9 +1403,18 @@ pub fn check(boot: &mut Boot<'_>) {
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
-        device_projection::check(nest, &mut owner, &tree, format, source, prior, cell_pend, || {
-            device::check_group_expansion(&device_tree, device_registers, source);
-        });
+        device_projection::check(
+            nest,
+            &mut owner,
+            &tree,
+            format,
+            source,
+            prior,
+            cell_pend,
+            || {
+                device::check_group_expansion(&device_tree, device_registers, source);
+            },
+        );
     });
     let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap, cell_pend);
     check_installation_close(nest, &mut owner, &tree, boot, range);

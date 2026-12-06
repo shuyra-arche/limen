@@ -85,9 +85,11 @@ fn return_cell(
     let original = returned.take().unwrap();
     assert_eq!(original.id(), cell);
     original.release(Fast).ok().unwrap();
-    cell_access::root(supply, &object, physical.primary.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, physical.primary.pend_id())
+        .reclaim(Fast)
         .unwrap();
-    cell_access::root(supply, &object, physical.peer.pend_id()).reclaim(Fast)
+    cell_access::root(supply, &object, physical.peer.pend_id())
+        .reclaim(Fast)
         .unwrap();
     returned.retire(Fast).unwrap();
     let mut material = None;
@@ -242,7 +244,12 @@ fn check_shared_project(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
     let (primary, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &FIRST), bytes, primary_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &FIRST),
+            bytes,
+            primary_request,
+            Fast,
+        )
         .unwrap();
     let (peer, revoke) = object
         .issue_pooled_access(RootSupply::new(supply, &SECOND), bytes, peer_request, Fast)
@@ -275,8 +282,16 @@ fn check_shared_project(
     read_word(ADDRESS, 0x91);
     primary.release().unwrap();
     peer.release().unwrap();
-    assert!(cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).is_err());
-    assert!(cell_access::root(supply, &object, peer.pend_id()).reclaim(Fast).is_err());
+    assert!(
+        cell_access::root(supply, &object, primary.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
+    assert!(
+        cell_access::root(supply, &object, peer.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
 
     let sweep = revoke.revoke().unwrap();
     for _ in 0..16 {
@@ -314,14 +329,22 @@ fn check_shared_project(
             break;
         }
     }
-    cell_access::root(supply, &object, peer.pend_id()).reclaim(Fast).unwrap();
-    assert!(cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).is_err());
+    cell_access::root(supply, &object, peer.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    assert!(
+        cell_access::root(supply, &object, primary.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    cell_access::root(supply, &object, primary.pend_id()).reclaim(Fast).unwrap();
+    cell_access::root(supply, &object, primary.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = OBJECT.returned().unwrap().unwrap();
@@ -372,7 +395,12 @@ pub(super) fn check(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer = cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
     let (primary, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PRIMARY_PHYSICAL), full, primary, Fast)
+        .issue_pooled_access(
+            RootSupply::new(supply, &PRIMARY_PHYSICAL),
+            full,
+            primary,
+            Fast,
+        )
         .unwrap();
     let (peer, _) = object
         .issue_pooled_access(RootSupply::new(supply, &PEER_PHYSICAL), full, peer, Fast)
