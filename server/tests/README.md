@@ -326,6 +326,15 @@ modify production startup code or produce a patched ELF. Unlike ordinary
 guests, this test asserts external terminal evidence because its expected
 outcome prevents in-guest completion.
 
+### Execution stack evidence
+
+The execution-lifecycle guest observes the original Major after its one-way
+handoff and the actual local Dispatcher after its creation, control, delivery,
+wait and retirement workload. Both use their existing stack extents; no
+capacity is raised for the measurement. The watermarks are observed touch
+limits (including the original live-frame guard), not static worst-case
+bounds or measurements of separate Unit and trap stacks.
+
 ### Zero-native Nest
 
 The `zero-native` Test is an independent single-processor guest because its

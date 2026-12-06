@@ -45,9 +45,10 @@ impl Watermark {
 
     /// Report the deepest changed byte in the real stack allocation. This is
     /// an observed touch high-water mark, not a bound on unexecuted paths or
-    /// stack space reserved by a frame but never written.
+    /// stack space reserved by a frame but never written. The original
+    /// extent must still be resident and exclusively owned when observed.
     #[inline(never)]
-    pub fn report(self, workload: &str) {
+    pub fn report(&self, workload: &str) {
         let first_changed = (self.original.start..self.painted_end)
             .find(|address| unsafe { (*address as *const u8).read_volatile() != MARK })
             .unwrap_or(self.painted_end);

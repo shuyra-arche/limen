@@ -46,6 +46,8 @@ mod pool_material;
 #[path = "../../copy/queue_material.rs"]
 mod queue_material;
 mod retirement;
+#[path = "../../../../benches/metal/machine/stack.rs"]
+mod stack;
 #[path = "../../unit/supervision.rs"]
 mod supervision;
 #[path = "../tick.rs"]
@@ -270,10 +272,13 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
 pub(crate) use retirement::prepare_uefi;
 
 pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
+    let major_stack = boot.stack_range();
+    // Only the original Major executes on this stack. Its extent remains
+    // resident until the dispatcher observes it after the one-way handoff.
+    let major_watermark = unsafe { stack::Watermark::paint(major_stack.clone()) };
     #[cfg(target_arch = "riscv64")]
     pool::prepare(&boot);
     let scratch = retirement::prepare(&boot);
-    let major_stack = boot.stack_range();
     // Each executable owns its resident supplies for exactly one admission.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let records = unsafe { &mut *(&raw mut RECORDS) };
@@ -449,6 +454,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         root,
         scratch,
         major_stack,
+        major_watermark,
         a,
         a_admission,
         b,
@@ -466,6 +472,7 @@ struct Initial {
     root: CageOwner,
     scratch: &'static retirement::Scratch,
     major_stack: Range<usize>,
+    major_watermark: stack::Watermark,
     a: UnitId,
     a_admission: AdmissionId,
     b: UnitId,
@@ -479,6 +486,12 @@ fn schedule(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
+    // Observe the original Major before any retirement work and measure
+    // this actual dispatcher, not the enclosing array of machine records.
+    let range = execution.dispatchers.resident_stack_range().unwrap();
+    assert!(range.contains(&address));
+    let dispatcher_watermark = unsafe { stack::Watermark::paint(range) };
+    initial.major_watermark.report("execution-lifecycle-major");
     let (allowance, region, physical, cell_supply, flat_supply) = initial.scratch.settle();
     trace_storage();
     run_lifecycle(execution, initial);
@@ -496,6 +509,7 @@ fn schedule(initial: &'static Initial) -> ! {
     pend_material::finish();
     allowance.shut(Some(region), Fast).unwrap();
     allowance.reclaim(Fast).ok().unwrap();
+    dispatcher_watermark.report("execution-lifecycle-dispatcher");
     (initial.complete)()
 }
 
