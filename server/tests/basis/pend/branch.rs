@@ -25,6 +25,16 @@ fn deliver(
     source.deliver_to(held, receiver, mode)
 }
 
+fn derive_resident(
+    receiver: &'static DirectSlot<u8>,
+    held: &mut TurnAccess<'_>,
+    source: HoldingAccess<u8>,
+    narrowed: u8,
+) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
+    let destination = super::super::holding::PositionRef::new(receiver, None, 0).prepare(held)?;
+    super::derive(source, held, receiver, destination, narrowed)
+}
+
 fn change<T>(
     source: HoldingAccess<u8>,
     target: &'static DirectSlot<u8>,
@@ -140,7 +150,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     ));
 
     assert!(matches!(
-        change(first, child_slot, |held| child_slot.derive(held, first, 3)),
+        change(first, child_slot, |held| derive_resident(child_slot, held, first, 3)),
         Err(Error::References)
     ));
 
@@ -162,7 +172,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
         .unwrap();
     let source = shares[0];
     let (child, _) = change(source, child_slot, |held| {
-        child_slot.derive(held, source, 3)
+        derive_resident(child_slot, held, source, 3)
     })
     .unwrap();
     assert_eq!(
@@ -304,19 +314,19 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let (parent, revoke) = issue(storage).unwrap();
     let children: [_; CHILDREN] = core::array::from_fn(|_| {
         let slot = place();
-        let (holding, _) = change(parent, slot, |held| slot.derive(held, parent, 3)).unwrap();
+        let (holding, _) = change(parent, slot, |held| derive_resident(slot, held, parent, 3)).unwrap();
         (slot, holding)
     });
     let extra = place();
     assert!(matches!(
-        change(parent, extra, |held| extra.derive(held, parent, 1)),
+        change(parent, extra, |held| derive_resident(extra, held, parent, 1)),
         Err(Error::Capacity)
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
     removed.reclaim(held.pend_id(), TurnMode::Slow).unwrap();
 
-    let (next, _) = change(parent, extra, |held| extra.derive(held, parent, 1)).unwrap();
+    let (next, _) = change(parent, extra, |held| derive_resident(extra, held, parent, 1)).unwrap();
     storage
         .state()
         .acquire(|slot| {
@@ -337,7 +347,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         Err(Error::Revoked)
     );
     assert!(matches!(
-        change(parent, removed, |held| removed.derive(held, parent, 1)),
+        change(parent, removed, |held| derive_resident(removed, held, parent, 1)),
         Err(Error::Revoked)
     ));
     let (independent, _) = issue(removed).unwrap();
@@ -680,13 +690,13 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
         let receiver = place();
         let (child, _) =
-            change(current, receiver, |held| receiver.derive(held, current, 3)).unwrap();
+            change(current, receiver, |held| derive_resident(receiver, held, current, 3)).unwrap();
         current = child;
         (receiver, child)
     });
     let extra = place();
     assert!(matches!(
-        change(current, extra, |held| extra.derive(held, current, 1)),
+        change(current, extra, |held| derive_resident(extra, held, current, 1)),
         Err(Error::Capacity),
     ));
     let (independent, _) = issue(extra).unwrap();
@@ -723,7 +733,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
             parent.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
             start.wait();
-            plan.acquire(TurnMode::Slow, |held| receiver.derive(held, parent, 3))
+            plan.acquire(TurnMode::Slow, |held| derive_resident(receiver, held, parent, 3))
                 .unwrap()
         });
         start.wait();
@@ -760,7 +770,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     let child_slot = place();
     let (parent, revoke) = issue(original).unwrap();
     let (child, _) = change(parent, child_slot, |held| {
-        child_slot.derive(held, parent, 3)
+        derive_resident(child_slot, held, parent, 3)
     })
     .unwrap();
     let independent_owner = change(parent, original, |held| {

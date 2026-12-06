@@ -4,7 +4,6 @@ use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput,
 };
-use limen_server::basis::pend::DirectSlot;
 use limen_server::cross::mapping::internal::Custody;
 
 #[inline(never)]
@@ -24,6 +23,7 @@ pub(super) fn check(
     address: u64,
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
+    context_supply: &'static PendPool<ContextPermit>,
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
@@ -146,6 +146,7 @@ pub(super) fn check(
         load,
         terms,
         span,
+        context_supply,
     );
 }
 
@@ -166,6 +167,7 @@ fn check_publication(
     load: &impl Fn(u64) -> u64,
     terms: RecoveryAddress,
     span: SpanId,
+    context_supply: &'static PendPool<ContextPermit>,
 ) {
     static INPUT: AccessPreparation = AccessPreparation::new();
     static SECOND: AccessPreparation = AccessPreparation::new();
@@ -336,12 +338,13 @@ fn check_publication(
     );
     assert_eq!(SECOND.observe(), Ok(Some(other.access)));
     assert!(nest.recovery_ready(second, Fast).unwrap());
-    static CONSUMER: DirectSlot<ContextPermit> = DirectSlot::new();
+    static CONSUMER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     let (consumer, close) = owner
         .nest()
         .derive_context(
             owner.id(),
             pager,
+            context_supply,
             &CONSUMER,
             nest::ContextRights::only(nest::ContextOperation::Recover),
             Fast,

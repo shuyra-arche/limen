@@ -7,7 +7,10 @@ use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
 use limen_server::{
-    basis::nest::{MappingStorage, Nest, NestReserve, Progress, SpanStorage},
+    basis::{
+        nest::{ContextPermit, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
+        pend::{HoldingSlot, RootSupply},
+    },
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
@@ -26,7 +29,7 @@ mod mapping;
 #[path = "../internal/owned.rs"]
 mod tree;
 use tree::Tree;
-pub(super) const PAGES: usize = tree::PAGES + 4;
+pub(super) const PAGES: usize = tree::PAGES + 6;
 #[path = "../../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
 #[path = "../../../../basis/pend/supply.rs"]
@@ -34,6 +37,7 @@ mod pend_supply;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;
@@ -89,7 +93,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 15) };
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 17) };
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            extent(range.end().get() - 12 * PAGE, range.end().get() - 10 * PAGE),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -257,8 +269,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
-    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
+    static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
         limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
@@ -283,7 +294,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&PAGER, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )
@@ -337,6 +348,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             funding.pend,
             flat_funding.pend,
             reserve_funding.pend,
+            context_supply,
             dynamic_address,
             &[head],
             &[
@@ -406,6 +418,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
     assert_eq!(translation(UPPER) & 1, 0);
+    mapping::context_authority::settle(nest, owner.id(), context_supply);
+    unsafe { context_funding.finish() };
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));

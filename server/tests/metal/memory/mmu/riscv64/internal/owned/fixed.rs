@@ -13,6 +13,7 @@ use limen_server::{
             CellPermit, CellReturn, Rights,
             direct::{ByteRequest, Operation, Outcome, Permit},
         },
+        pend::DirectSlot,
         unit::End,
     },
     cross::{
@@ -48,6 +49,7 @@ pub(super) struct Input {
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     firmware: core::ops::Range<usize>,
 }
 
@@ -71,8 +73,8 @@ fn retain_byte(current: &mut Current) -> u64 {
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
 static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
-static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static GRANT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
 static WITHDRAW: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 struct Fixed<'control, 'scope> {
@@ -82,6 +84,7 @@ struct Fixed<'control, 'scope> {
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
     management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     context: nest::ContextId,
     permit: pend::HoldingAccess<nest::ContextPermit>,
 }
@@ -91,6 +94,7 @@ fn open<'control, 'scope>(
     control: &'control limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
 ) -> Fixed<'control, 'scope> {
     let nest = input.nest;
+    let context_supply = input.context_supply;
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
         .unwrap();
@@ -115,7 +119,7 @@ fn open<'control, 'scope>(
             management,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&GRANT, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
             },
             control,
             &PROCESSOR_SOURCE,
@@ -138,6 +142,7 @@ fn open<'control, 'scope>(
         owner,
         management,
         management_supply: input.management_supply,
+        context_supply,
         context,
         permit,
     }
@@ -205,6 +210,7 @@ fn map(
         .derive_context(
             fixed.owner,
             permit,
+            fixed.context_supply,
             &PROJECT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
@@ -565,9 +571,16 @@ fn retire(
             pend::Error::References
         ))
     ));
-    assert!(PROJECT.advance_child_reclamation(Fast).unwrap());
+    assert!(matches!(
+        fixed.context_supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
+        Ok(RetirementProgress::Reclaimed(_))
+    ));
     permit.release().unwrap();
-    GRANT.reclaim(permit.pend_id(), Fast).unwrap();
+    retirement_owner::root(permit.pend_id(), |cursor| {
+        metadata.discover_root(fixed.context_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
     metadata.retire(Fast).unwrap();
     assert_eq!(Context::current(), Some(Context::BARE));
 }
@@ -801,6 +814,7 @@ pub(super) fn check(
     boot: &Boot<'_>,
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
@@ -856,6 +870,7 @@ pub(super) fn check(
         object,
         supply,
         management_supply,
+        context_supply,
         firmware: boot.device_tree().unwrap(),
     });
     home.begin_close().unwrap();

@@ -21,9 +21,7 @@ use limen_server::{
             NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             SpanStorage,
         },
-        pend::{
-            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
-        },
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
@@ -64,7 +62,8 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
 static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
 static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
-static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
+static ADMIN: HoldingSlot<ContextPermit> = HoldingSlot::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
 static CONTEXT_CLOSE: ContextClose = ContextClose::new();
@@ -100,12 +99,12 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
                 regions: 1,
                 grains: 32,
                 roots: 8,
-                allocations: 10,
-                returns: 10,
+                allocations: 12,
+                returns: 12,
                 allowances: 1,
                 edits: 128,
             },
-            8 * PAGE,
+            10 * PAGE,
             budget,
             &mut [],
         )
@@ -326,6 +325,14 @@ pub(crate) fn check(
         )
     };
     let management_supply = management_funding.pend;
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            allowance,
+            memory::extent(start + 18 * PAGE, start + 20 * PAGE),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {
         material::tree(
@@ -377,7 +384,7 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
             ContextRights::new(&[ContextOperation::Inspect]).unwrap(),
             Fast,
         )
@@ -393,7 +400,7 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
             ContextRights::new(&[
                 ContextOperation::Inspect,
                 ContextOperation::Shut,
@@ -467,7 +474,11 @@ pub(crate) fn check(
     management.release().unwrap();
     assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
     custody.acknowledge(Fast).unwrap();
-    ADMIN.reclaim(admin.pend_id(), Fast).unwrap();
+    retirement_owner::root(admin.pend_id(), |cursor| {
+        returned.discover_root(context_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
     retirement_owner::root(management.pend_id(), |cursor| {
         returned.discover_root(management_supply, cursor, 64)
     })
@@ -476,6 +487,7 @@ pub(crate) fn check(
     returned.retire(Fast).unwrap();
     pages.settle();
     unsafe {
+        context_funding.finish();
         management_funding.finish();
         funding.finish();
     }

@@ -34,7 +34,7 @@ static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static RESTORED: AccessPreparation = AccessPreparation::new();
 static WIDEN: AccessPreparation = AccessPreparation::new();
-static INSPECT: DirectSlot<ContextPermit> = DirectSlot::new();
+static INSPECT: HoldingSlot<ContextPermit> = HoldingSlot::new();
 static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
 static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
 pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
@@ -73,6 +73,7 @@ pub(super) fn start(
     grants: NativeGrants,
     domain: InternalRange,
     address: u64,
+    context_supply: &'static PendPool<ContextPermit>,
 ) -> (Eviction, NativeView) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
@@ -249,6 +250,7 @@ pub(super) fn start(
         .derive_context(
             owner.id(),
             observer,
+            context_supply,
             &INSPECT,
             ContextRights::only(ContextOperation::Inspect),
             Fast,
@@ -259,7 +261,9 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    INSPECT.reclaim(revoke.pend_id(), Fast).unwrap();
+    super::super::context_authority::child(context_supply, revoke.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
     let decision = nest.cancel_recovery(retry, Fast).unwrap();

@@ -33,7 +33,7 @@ pub unsafe fn attach<F: Format>(
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    attach_original::<F, { 4 + HOLDING_TURNS }, HOLDING_PINS>(
+    attach_original::<F, { 5 + HOLDING_TURNS }, HOLDING_PINS>(
         nest,
         root,
         initial,
@@ -66,7 +66,7 @@ where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
     let binding = owner.binding();
-    attach_original::<F, 5, 0>(
+    attach_original::<F, 6, 0>(
         binding.owner(),
         root,
         initial,

@@ -1,5 +1,6 @@
 //! One shared ordinary RAM Cell accessed by its actual CPU consumer before paging.
 use super::*;
+use limen_server::basis::pend::DirectSlot;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{

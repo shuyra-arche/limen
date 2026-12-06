@@ -7,6 +7,8 @@ mod flat_authority;
 mod flat_home;
 #[path = "../../../../basis/nest/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
+#[path = "../../../../basis/nest/context_authority.rs"]
+pub(crate) mod context_authority;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -371,6 +373,7 @@ pub(super) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
+    #[cfg(not(target_arch = "riscv64"))] context_supply: &'static PendPool<nest::ContextPermit>,
     address: u64,
     roots: &[Table],
     links: &[(Table, usize, Table)],
@@ -448,6 +451,7 @@ pub(super) unsafe fn check(
             supply,
             flat_supply,
             reserve_supply,
+            context_supply,
         )
     };
     static IMAGE: image::Image = image::Image::new();

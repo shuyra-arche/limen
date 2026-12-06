@@ -154,7 +154,7 @@ impl NestLocator {
 
 use crate::basis::{
     nest::{ContextPermit, Nest},
-    pend::{HOLDING_TURNS, HoldingAccess},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
 impl Nest {
@@ -169,7 +169,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest owner");
         receipt.plan(&mut plan);

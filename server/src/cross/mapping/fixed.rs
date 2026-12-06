@@ -55,7 +55,7 @@ pub unsafe fn attach<'control, 'scope>(
     if native.root().is_some() || !native.is_current() {
         return Err(Error::Scope);
     }
-    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
     let mut pins = [const { None }; 1 * HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&nest.state).expect("original Nest");

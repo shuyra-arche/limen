@@ -234,10 +234,14 @@ pub(super) struct Domain {
     management: pend::HoldingAccess<nest::NestManagement>,
     object: Published<nest::NestOwner>,
     supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 }
 
 #[inline(never)]
-pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>) -> Domain {
+pub(super) fn check_empty_domain(
+    supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
+) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
@@ -249,7 +253,7 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
     static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
     static MANAGEMENT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
     static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
-    static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
+    static CONTROLS: [HoldingSlot<nest::ContextPermit>; 4] = [const { HoldingSlot::new() }; 4];
     static CONTEXT_CLOSES: [ContextClose; 4] = [const { ContextClose::new() }; 4];
     static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
         limen_server::basis::nest::AssociationStorage::new();
@@ -292,7 +296,7 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
         let (context, admin, _) = nest
             .create_empty_context(
                 grant,
-                ContextPublication::new(&CONTROLS[i], &CONTEXT_CLOSES[i]),
+                ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[i]), &CONTEXT_CLOSES[i]),
                 Fast,
             )
             .unwrap();
@@ -303,7 +307,7 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
     assert!(matches!(
         nest.create_empty_context(
             grant,
-            ContextPublication::new(&CONTROLS[3], &CONTEXT_CLOSES[3]),
+            ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[3]), &CONTEXT_CLOSES[3]),
             Fast
         ),
         Err(nest::Error::Capacity)
@@ -313,7 +317,7 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
     let (reused, admin, _) = nest
         .create_empty_context(
             grant,
-            ContextPublication::new(&CONTROLS[3], &CONTEXT_CLOSES[3]),
+            ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[3]), &CONTEXT_CLOSES[3]),
             Fast,
         )
         .unwrap();
@@ -333,10 +337,18 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
     assert_eq!(nest.observe(id), Err(nest::Error::Gone));
     assert_eq!(nest.observe_context(reused), Err(nest::Error::Gone));
     admin.release().unwrap();
-    CONTROLS[3].reclaim(admin.pend_id(), Fast).unwrap();
-    for (slot, (_, admin)) in CONTROLS.iter().zip(ids) {
+    retirement_owner::root(admin.pend_id(), |cursor| {
+        returned.discover_root(context_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
+    for (_, admin) in ids {
         admin.release().unwrap();
-        slot.reclaim(admin.pend_id(), Fast).unwrap();
+        retirement_owner::root(admin.pend_id(), |cursor| {
+            returned.discover_root(context_supply, cursor, 64)
+        })
+        .reclaim(Fast)
+        .unwrap();
     }
     assert!(matches!(
         nest.publish_empty(
@@ -377,6 +389,7 @@ pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>
         management,
         object,
         supply,
+        context_supply,
     }
 }
 
@@ -394,6 +407,7 @@ pub(super) fn start(
         management,
         object,
         supply,
+        context_supply,
     } = domain;
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
@@ -405,14 +419,14 @@ pub(super) fn start(
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
     let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
     unsafe { bound.install() }.unwrap();
-    static OCCUPIED: DirectSlot<limen_server::basis::nest::ContextPermit> = DirectSlot::new();
+    static OCCUPIED: HoldingSlot<limen_server::basis::nest::ContextPermit> = HoldingSlot::new();
     static OCCUPIED_CLOSE: ContextClose = ContextClose::new();
-    static INITIAL: DirectSlot<limen_server::basis::nest::ContextPermit> = DirectSlot::new();
+    static INITIAL: HoldingSlot<limen_server::basis::nest::ContextPermit> = HoldingSlot::new();
     static INITIAL_CLOSE: ContextClose = ContextClose::new();
     let (empty, existing, _) = nest
         .create_empty_context(
             management,
-            ContextPublication::new(&OCCUPIED, &OCCUPIED_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &OCCUPIED), &OCCUPIED_CLOSE),
             Fast,
         )
         .unwrap();
@@ -452,7 +466,7 @@ pub(super) fn start(
                 bound,
                 effects,
                 source,
-                ContextPublication::new(receiver, close),
+                ContextPublication::new(RootSupply::new(context_supply, receiver), close),
                 Fast,
             )
             .err()
@@ -482,7 +496,7 @@ pub(super) fn start(
             bound,
             effects,
             &PROCESSOR_SOURCE,
-            ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
+            ContextPublication::new(RootSupply::new(context_supply, &INITIAL), &INITIAL_CLOSE),
             Fast,
         )
         .ok()
@@ -505,6 +519,8 @@ pub(super) fn start(
         .range(limen_treaty::model::ByteLength::new(PAGE))
         .unwrap();
     assert_eq!(owner.reserve_span(outside.into()), Err(nest::Error::Scope));
+    initial.release().unwrap();
+    context_authority::settle(nest, next, context_supply);
     management.release().unwrap();
     retirement_owner::root(management.pend_id(), |cursor| {
         object.discover_root(supply, cursor, 64)
@@ -727,6 +743,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     management_supply: &'static PendPool<nest::NestManagement>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -776,6 +793,7 @@ pub(super) fn check(
         },
         reserve_supply,
         management_supply,
+        context_supply,
         || {
             assert_eq!(unsafe { word.read_volatile() }, MAJOR_WORD);
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, MAJOR_WORD);

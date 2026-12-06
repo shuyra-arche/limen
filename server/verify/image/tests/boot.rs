@@ -14,9 +14,10 @@ mod layout;
 mod zero_native;
 
 // The zero-native measurement also publishes a real Cage Origin, one typed
-// record and an independent holding (seven distinct publication Turns).
+// record and an independent holding. Creating a Context also joins its
+// typed record directory, holding and close receiver (eight Turns).
 const NODES: usize = if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
-    7
+    8
 } else {
     5
 };

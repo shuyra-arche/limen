@@ -116,6 +116,7 @@ fn third_view(
     bytes: ByteRange,
     source: &'static external::RequesterSlot,
     supply: &'static PendPool<CellPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) -> (
     external::Custody,
     pend::HoldingAccess<nest::ContextPermit>,
@@ -123,7 +124,7 @@ fn third_view(
     *const u64,
     pend::HoldingAccess<CellPermit>,
 ) {
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static ACCESS: AccessPreparation = AccessPreparation::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
@@ -132,7 +133,7 @@ fn third_view(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -185,10 +186,11 @@ pub(super) fn check(
     prior: nest::RequesterSlotId,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     check_group_expansion: impl FnOnce(),
 ) {
-    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -205,7 +207,7 @@ pub(super) fn check(
             root,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&ADMIN, &CLOSE)
+                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             nest::ContextRights::new(&[
                 nest::ContextOperation::Inspect,
@@ -226,6 +228,7 @@ pub(super) fn check(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &PROJECT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
@@ -456,7 +459,7 @@ pub(super) fn check(
         Ok(None)
     );
     let (mut other_custody, other_admin, third, other_pte, third_physical) =
-        third_view(owner, tree, format, mapping, &object, bytes, source, supply);
+        third_view(owner, tree, format, mapping, &object, bytes, source, supply, context_supply);
     let other = other_custody.context();
     assert_eq!(
         owner.nest().mapping_projection_counts(mapping.mapping()),
@@ -672,23 +675,25 @@ pub(super) fn check(
         native.advance_projection(witness, Fast),
         Ok(ProjectionProgress::Active)
     );
-    static SUCCESSOR: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static SUCCESSOR: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (successor, _) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &SUCCESSOR,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
         )
         .unwrap();
-    static CLOSING: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CLOSING: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (closing, stop) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &CLOSING,
             nest::ContextRights::only(nest::ContextOperation::Associate),
             Fast,
@@ -980,6 +985,7 @@ pub(super) fn check(
         }
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
+    context_authority::settle(nest, owner.id(), context_supply);
     RECEIPT
         .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();

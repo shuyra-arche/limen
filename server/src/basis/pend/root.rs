@@ -1,5 +1,5 @@
 //! Stable authorization roots supplied by a publishing Cage object.
-use super::{BranchRevoker, DirectSlot, Error, HoldingAccess, PendLocator, Sweep, SweepProgress};
+use super::{Error, HoldingAccess, PendLocator, Sweep, SweepProgress};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -232,18 +232,6 @@ impl RootRef {
         })?)
     }
 
-    pub(in crate::basis) fn issue<P: Copy + Send + Sync>(
-        self,
-        held: &mut TurnAccess<'_>,
-        receiver: &'static DirectSlot<P>,
-        permit: P,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        self.issue_with(held, |held| {
-            let result = receiver.publish_origin(held, self, permit)?;
-            Ok((result.0, result))
-        })
-    }
-
     /// Include a domain's preflight and original receipt in a single funded grant.
     pub(in crate::basis) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
         self,
@@ -264,7 +252,7 @@ impl RootRef {
         Ok(result)
     }
 
-    /// The caller just published both this Root and its first direct root
+    /// The caller just published both this Root and its first authorization root
     /// under the same Turn, with no intervening issue.
     pub(in crate::basis) fn attach_first<P: Copy + Send + Sync>(
         self,

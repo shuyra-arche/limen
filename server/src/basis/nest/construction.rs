@@ -2,7 +2,7 @@
 use super::*;
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{
-    BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply,
+    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply,
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
@@ -232,18 +232,6 @@ impl Nest {
             .ok_or(Error::Pend(crate::basis::pend::Error::Protection))?
             .record(id)?
             .origin)
-    }
-
-    pub(super) fn issue_root<P: Copy + Send + Sync>(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: NestId,
-        receiver: &'static DirectSlot<P>,
-        permit: P,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        self.origin_held(held, id)?
-            .issue(held, receiver, permit)
-            .map_err(Error::Pend)
     }
 
     /// Publish the logical address domain, its first management grant and

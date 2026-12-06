@@ -750,6 +750,7 @@ pub(crate) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
+    context_supply: &'static PendPool<limen_server::basis::nest::ContextPermit>,
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
@@ -927,6 +928,7 @@ pub(crate) unsafe fn check(
                 address,
                 wrong_version,
                 load,
+                context_supply,
             );
         }
         let resident_access = flat
@@ -1129,6 +1131,7 @@ pub(crate) unsafe fn check(
                     grants,
                     domain,
                     resident_address,
+                    context_supply,
                 );
                 eviction = Some(active);
                 view

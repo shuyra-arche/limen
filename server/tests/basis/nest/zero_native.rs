@@ -9,7 +9,7 @@ use limen_server::basis::cage::CageStorage;
 use limen_server::{
     basis::{
         nest::*,
-        pend::{DirectSlot, HoldingSlot, RootSupply},
+        pend::{HoldingSlot, RootSupply},
     },
     entry::boot::Boot,
     metal::{
@@ -29,9 +29,10 @@ mod window;
 
 const PAGE: u64 = 4096;
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<8> = window::Window::new();
+static WINDOW: window::Window<10> = window::Window::new();
 static mut BUDGET: Option<Allowance> = None;
 static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
 
 #[cfg(target_os = "uefi")]
 pub fn prepare() -> Result<(), uefi::Status> {
@@ -43,7 +44,7 @@ pub fn prepare() -> Result<(), uefi::Status> {
 
 pub fn check(boot: &Boot<'_>) {
     #[cfg(target_arch = "riscv64")]
-    let physical = memory::extent(0x8420_0000, 0x8420_0000 + 8 * PAGE);
+    let physical = memory::extent(0x8420_0000, 0x8420_0000 + 10 * PAGE);
     #[cfg(target_arch = "riscv64")]
     let evidence = memory::retirement(boot, physical);
     #[cfg(target_os = "uefi")]
@@ -73,16 +74,16 @@ pub fn check(boot: &Boot<'_>) {
             &mut Some(memory::mapped(backing)),
             Config {
                 granule: ByteLength::new(PAGE),
-                maximum: ByteLength::new(8 * PAGE),
+                maximum: ByteLength::new(10 * PAGE),
                 regions: 1,
-                grains: 8,
+                grains: 10,
                 roots: 4,
-                allocations: 2,
-                returns: 2,
+                allocations: 4,
+                returns: 4,
                 allowances: 1,
                 edits: 32,
             },
-            2 * PAGE,
+            4 * PAGE,
             budget,
             &mut [],
         )
@@ -99,6 +100,14 @@ pub fn check(boot: &Boot<'_>) {
         )
     };
     let supply = funding.pend;
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            budget,
+            memory::extent(start + 8 * PAGE, start + 10 * PAGE),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     macro_rules! sample {
         ($contexts:literal) => {{
             static mut OWNER: MaybeUninit<Nest> = MaybeUninit::uninit();
@@ -122,15 +131,15 @@ pub fn check(boot: &Boot<'_>) {
             let NestPublication {id, management, revoker, object} = owner.publish_empty(home.directory(), domain, RootSupply::new(supply, &MANAGEMENT), &CLOSE, Fast).unwrap();
             assert_eq!(owner.observe(id).unwrap().phase, Phase::Open);
             if $contexts != 0 {
-                static CONTEXT: DirectSlot<ContextPermit> = DirectSlot::new();
+                static CONTEXT: HoldingSlot<ContextPermit> = HoldingSlot::new();
                 static CONTEXT_CLOSE: ContextClose = ContextClose::new();
                 let (context, grant, end) = owner.create_empty_context(management,
-                    ContextPublication::new(&CONTEXT, &CONTEXT_CLOSE), Fast).unwrap();
+                    ContextPublication::new(RootSupply::new(context_supply, &CONTEXT), &CONTEXT_CLOSE), Fast).unwrap();
                 let observed = owner.inspect_context(grant, Fast).unwrap();
                 assert_eq!(observed.phase, Phase::Open);
                 assert!(observed.custody.is_none());
                 object.seal(Fast).unwrap();
-                assert!(matches!(owner.create_empty_context(management, ContextPublication::new(&CONTEXT, &CONTEXT_CLOSE), Fast),
+                assert!(matches!(owner.create_empty_context(management, ContextPublication::new(RootSupply::new(context_supply, &CONTEXT), &CONTEXT_CLOSE), Fast),
                     Err(Error::Pend(limen_server::basis::pend::Error::DistributionClosed))));
                 revoker.revoke().unwrap();
                 assert_eq!(owner.inspect_context(grant, Fast).unwrap().phase, Phase::Open);
@@ -143,7 +152,8 @@ pub fn check(boot: &Boot<'_>) {
                 owner.retire_empty_context(context).unwrap();
                 CONTEXT_CLOSE.acknowledge(owner, context, Fast).unwrap();
                 assert_eq!(CONTEXT_CLOSE.original(), Ok(None));
-                CONTEXT.reclaim(grant.pend_id(), Fast).unwrap();
+                retirement_owner::root(grant.pend_id(), |cursor| object.discover_root(context_supply, cursor, 64))
+                    .reclaim(Fast).unwrap();
             }
             if $contexts == 0 { revoker.revoke().unwrap(); }
             management.release().unwrap();
@@ -158,14 +168,17 @@ pub fn check(boot: &Boot<'_>) {
             assert_eq!(owner.observe(id), Err(Error::Gone));
             let persistent = size_of::<Nest>() + size_of::<ContextStorage<$contexts>>()
                 + size_of::<HoldingSlot<NestManagement>>() + size_of::<NestClose>() + size_of::<CageStorage>()
-                + $contexts * (size_of::<DirectSlot<ContextPermit>>() + size_of::<ContextClose>());
+                + $contexts * (size_of::<HoldingSlot<ContextPermit>>() + size_of::<ContextClose>());
             let mut output = limen_server::metal::platform::boot::treaty::console().unwrap();
-            writeln!(output, "zero-native,C={},M=0,P=0,S=0,A=0,sources=0,I=0,effects=0,direct={},holding=1,close={},persistent={},shared-pool-bytes={}",
-                $contexts, $contexts, 1+$contexts, persistent, 2*PAGE).unwrap();
+            writeln!(output, "zero-native,C={},M=0,P=0,S=0,A=0,sources=0,I=0,effects=0,direct=0,holding={},close={},persistent={},shared-pool-bytes={}",
+                $contexts, 1+$contexts, 1+$contexts, persistent, 4*PAGE).unwrap();
         }};
     }
     sample!(0);
     sample!(1);
-    unsafe { funding.finish() };
+    unsafe {
+        context_funding.finish();
+        funding.finish();
+    }
     assert_eq!(budget.balance(), Ok(before));
 }

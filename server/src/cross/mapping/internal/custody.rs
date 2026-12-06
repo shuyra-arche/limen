@@ -168,7 +168,7 @@ impl Nest {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err(Error::Busy);
         }
-        let mut space = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest");

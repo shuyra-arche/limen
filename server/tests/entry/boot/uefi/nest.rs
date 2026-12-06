@@ -52,6 +52,7 @@ mod pend_supply;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
 mod mapping;
 #[path = "../material/memory.rs"]
@@ -63,7 +64,7 @@ mod window;
 
 use tree::Tree;
 
-static WINDOW: window::Window<{ tree::PAGES + 4 }> = window::Window::new();
+static WINDOW: window::Window<{ tree::PAGES + 6 }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -106,6 +107,7 @@ struct Installed {
     original: Controls,
     format: Format,
     pager: HoldingAccess<ContextPermit>,
+    context: pend_supply::Funding<ContextPermit>,
     physical: PhysicalRange,
     base: u64,
     alias: u64,
@@ -624,7 +626,17 @@ fn construct(boot: &Boot<'_>) -> Installed {
             physical,
             &evidence,
             InternalFormat::X86_64(format),
-            15,
+            17,
+        )
+    };
+    let context = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            memory::extent(
+                physical.end().get() - 12 * 4096,
+                physical.end().get() - 10 * 4096,
+            ),
+            memory::mapped,
         )
     };
     let [leaf, _, _, root] = tree.nodes;
@@ -670,8 +682,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             .unwrap();
         first.track_members(&mut *(&raw mut MEMBERS)).unwrap();
     }
-    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
+    static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
         limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
@@ -697,7 +708,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&PAGER, &CLOSE)
+                ContextPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )
@@ -713,7 +724,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&PAGER, &CLOSE)
+                ContextPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )
@@ -775,6 +786,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         original,
         format,
         pager,
+        context,
         physical,
         base,
         alias,
@@ -791,6 +803,7 @@ fn check_memory(installed: Installed) -> Prepared {
         original,
         format,
         pager,
+        context,
         physical,
         base,
         alias,
@@ -849,6 +862,7 @@ fn check_memory(installed: Installed) -> Prepared {
             funding.pend,
             flat_funding.pend,
             reserve.pend,
+            context.pend,
             alias + (1 << 30) + (1 << 21) - 4096,
             &[head],
             &[
@@ -878,7 +892,9 @@ fn check_memory(installed: Installed) -> Prepared {
             },
         )
     };
+    mapping::context_authority::settle(nest(), owner.id(), context.pend);
     unsafe {
+        context.finish();
         flat_funding.finish();
         funding.finish();
     }

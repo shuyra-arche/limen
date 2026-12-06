@@ -22,7 +22,7 @@ use super::{
     reference::{PendRef, RecordObservation},
 };
 use super::{
-    branch::{self, BranchRevoker, Sweep},
+    branch::{BranchRevoker, Sweep},
     holding::{HeldPend, HoldingAccess, PositionRef},
 };
 
@@ -717,10 +717,8 @@ impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
         held: &mut TurnAccess<'_>,
         receiver: super::holding::PreparedPosition,
         permit: Permit,
-        origin: Option<super::RootRef>,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let ancestry = origin.map_or(Ancestry::Private, Ancestry::Origin);
-        let reference = self.publish_record(held, permit, ancestry)?;
+        let reference = self.publish_record(held, permit, Ancestry::Private)?;
         let root = reference.locator();
         let holding = receiver.install(held, HeldPend(reference));
         Ok((holding, BranchRevoker::issued(root)))
@@ -737,34 +735,7 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Permit: Send + Sync,
     {
         let receiver = PositionRef::new(self, None, 0).prepare(held)?;
-        self.issue_root(held, receiver, permit, None)
-    }
-
-    /// Construct the exact Root relationship before the new Pend is visible.
-    pub(in crate::basis) fn publish_origin(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        origin: super::RootRef,
-        permit: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
-    where
-        Permit: Send + Sync,
-    {
-        let receiver = PositionRef::new(self, None, 0).prepare(held)?;
-        self.issue_root(held, receiver, permit, Some(origin))
-    }
-
-    pub(crate) fn derive(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        source: HoldingAccess<Permit>,
-        narrowed: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
-    where
-        Permit: Send + Sync,
-    {
-        let destination = PositionRef::new(self, None, 0).prepare(held)?;
-        branch::derive(source, held, self, destination, narrowed)
+        self.issue_root(held, receiver, permit)
     }
 }
 

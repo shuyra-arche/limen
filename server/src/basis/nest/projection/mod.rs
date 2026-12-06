@@ -16,7 +16,10 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
-        pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
+        pend::{
+            CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration,
+            UseTarget,
+        },
     },
     metal::{
         identity::treaty::{Key, Slot},
@@ -565,7 +568,8 @@ impl Nest {
     ) -> Result<(), Error> {
         let binding = NestLocator::new(self, id.mapping().nest());
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {

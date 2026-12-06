@@ -380,6 +380,7 @@ pub(super) fn check(
     bootstrap: HoldingAccess<nest::ContextPermit>,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
     close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -421,7 +422,9 @@ pub(super) fn check(
         admin,
         peer_table,
         reserve_supply,
+        context_supply,
     );
+    context_authority::settle(owner.nest(), owner.id(), context_supply);
     for primary_first in [true, false] {
         let access = PRIMARY
             .prepare(
@@ -634,7 +637,7 @@ pub(super) fn check(
                     .next_mapping_projection(mapping.mapping(), Some(additional)),
                 Ok(None)
             );
-            check_unproject(owner, additional, grant, admin);
+            check_unproject(owner, additional, grant, admin, context_supply);
             assert!(matches!(
                 owner
                     .nest()
@@ -841,10 +844,11 @@ fn check_reserved(
     admin: HoldingAccess<nest::ContextPermit>,
     peer_table: Node,
     supply: &'static PendPool<NestReserve>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
     static ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
     static LEAF: HoldingSlot<NestReserve> = HoldingSlot::new();
-    static CONTEXT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CONTEXT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
@@ -883,6 +887,7 @@ fn check_reserved(
         .derive_context(
             owner.id(),
             project_grant,
+            context_supply,
             &CONTEXT,
             nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
@@ -906,7 +911,10 @@ fn check_reserved(
     issue(Command::Advance(extra, ProjectionProgress::Active));
     unsafe { (ADDRESS as *mut u64).write_volatile(71) };
     issue(Command::Read(71));
-    check_protect(owner, extra, physical, project_grant, admin, peer_table);
+    check_protect(
+        owner, extra, physical, project_grant, admin, peer_table, context_supply,
+    );
+    context_authority::settle(owner.nest(), owner.id(), context_supply);
     let _context_sweep = revoker.revoke().unwrap();
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
@@ -1028,14 +1036,16 @@ fn check_protect(
     project: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
     table: Node,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
-    static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static PARENT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &PARENT,
             nest::ContextRights::only(nest::ContextOperation::Protect),
             Fast,
@@ -1046,6 +1056,7 @@ fn check_protect(
         .derive_context(
             owner.id(),
             parent,
+            context_supply,
             &CHILD,
             nest::ContextRights::only(nest::ContextOperation::Protect),
             Fast,
@@ -1163,15 +1174,17 @@ fn check_unproject(
     id: ProjectionId,
     project: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
-    static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static DUTY: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static PARENT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static DUTY: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &PARENT,
             nest::ContextRights::only(nest::ContextOperation::Unproject),
             Fast,
@@ -1182,6 +1195,7 @@ fn check_unproject(
         .derive_context(
             owner.id(),
             parent,
+            context_supply,
             &CHILD,
             nest::ContextRights::only(nest::ContextOperation::Unproject),
             Fast,
@@ -1192,6 +1206,7 @@ fn check_unproject(
         .derive_context(
             owner.id(),
             admin,
+            context_supply,
             &DUTY,
             nest::ContextRights::only(nest::ContextOperation::Unproject),
             Fast,
