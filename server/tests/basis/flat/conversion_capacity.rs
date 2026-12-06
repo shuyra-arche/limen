@@ -10,7 +10,7 @@ use limen_server::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingResult,
             HoldingStorage, MaintenanceCopy, MaintenanceRequest, MaintenanceZero, Phase,
         },
-        pend::{DirectSlot, initial::InitialSpend},
+        pend::{HoldingSlot, initial::InitialSpend},
     },
     entry::boot::Boot,
     metal::{
@@ -23,6 +23,8 @@ use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize
 
 #[path = "../ordinary_ram/allocation.rs"]
 mod allocation;
+#[path = "../pend/supply.rs"]
+mod supply;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../../benches/metal/machine/stack.rs"]
@@ -43,7 +45,8 @@ static mut CELLS: [MaybeUninit<CellSlot>; SLOTS] = [const { MaybeUninit::uninit(
 static mut HOLDINGS: HoldingStorage<PARTS> = HoldingStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static GRANTS: [DirectSlot<FlatPermit>; 5] = [const { DirectSlot::new() }; 5];
+static GRANTS: [HoldingSlot<FlatPermit>; 5] = [const { HoldingSlot::new() }; 5];
+static mut SUPPLY: supply::Storage<FlatPermit> = supply::Storage::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: [MaintenanceRequest; PARTS + 1] =
     [const { MaintenanceRequest::new() }; PARTS + 1];
@@ -56,7 +59,7 @@ pub(crate) fn prepare() -> Result<(), uefi::Status> {
     WINDOW.prepare()
 }
 
-fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange) {
+fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange, PhysicalRange) {
     #[cfg(target_os = "uefi")]
     let (scope, evidence) = {
         use limen_server::entry::boot::{Condition, Retirement};
@@ -82,8 +85,8 @@ fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange) {
         regions: 1,
         grains: PAGES,
         roots: 32,
-        allocations: 66,
-        returns: 66,
+        allocations: 68,
+        returns: 68,
         allowances: 1,
         edits: 2048,
     };
@@ -101,23 +104,65 @@ fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange) {
     let length = PARTS as u64 * PAGE;
     let start = root.end().get().next_multiple_of(length);
     let data = memory::extent(start, start + length);
-    assert!(scope.covers(data));
+    let grants = memory::extent(scope.end().get() - 2 * PAGE, scope.end().get());
+    assert!(scope.covers(data) && !data.overlaps(grants) && !root.overlaps(grants));
     // These disjoint ranges are claimed once by the original guest.
     let mut mapping = Some(unsafe { memory::mapped(root) });
     let receiver = unsafe { &mut *(&raw mut ALLOWANCE) };
-    unsafe { regions.allocator(&mut mapping, config, length, receiver, &mut []) }
+    unsafe { regions.allocator(&mut mapping, config, length + 2 * PAGE, receiver, &mut []) }
         .unwrap()
         .unwrap();
-    (receiver.as_ref().unwrap(), data)
+    (receiver.as_ref().unwrap(), data, grants)
 }
 
 #[path = "conversion_fixture.rs"]
 mod fixture;
-use fixture::{begin_maintenance, cell_slots, converted, grant, quiesce};
+use fixture::{begin_maintenance, cell_slots, converted, quiesce};
+use limen_server::basis::{
+    flat::{Flat, FlatIssuer},
+    pend::{PendId, PendPool, RecordCursor, RecordDiscovery, RootSupply},
+};
+use fixture::Control;
+
+pub(super) fn pooled_grant(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    supply: &'static PendPool<FlatPermit>,
+    window: PageRange,
+    role: FlatRight,
+    receiver: &'static HoldingSlot<FlatPermit>,
+) -> Control {
+    issuer
+        .issue_pooled(flat, RootSupply::new(supply, receiver), window, role, Fast)
+        .unwrap()
+        .0
+}
+
+pub(super) fn reclaim(
+    object: &limen_server::basis::cage::Published<limen_server::basis::flat::FlatObject<()>>,
+    supply: &'static PendPool<FlatPermit>,
+    original: PendId,
+) {
+    let mut cursor = RecordCursor::default();
+    for _ in 0..64 {
+        match object.discover_root(supply, &mut cursor, 64).unwrap() {
+            RecordDiscovery::Found(record) if record.pend_id() == original => {
+                record.reclaim(Fast).unwrap();
+                return;
+            }
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    panic!("original Flat authorization must remain discoverable");
+}
+
+
 
 pub(crate) fn check(boot: &Boot<'_>) {
-    let (allowance, physical) = material(boot);
+    let (allowance, physical, grants) = material(boot);
     let before = allowance.balance().unwrap();
+    let funding = unsafe { (&mut *(&raw mut SUPPLY)).fund(allowance, grants, memory::mapped) };
     let slots = unsafe { cell_slots(&mut *(&raw mut ACCESS_STORES), &mut *(&raw mut CELLS)) };
     let (material, spending, closing) = unsafe {
         allocation::allocate(allowance, physical, memory::mapped, &SPENDING, &ALLOCATION)
@@ -133,7 +178,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let slot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
     let (home, position) = flat_home::supply!(5);
-    let (flat, issuer, _, delete) = slot
+    let (flat, issuer, object, delete) = slot
         .publish_supervised(
             home.directory(),
             position,
@@ -146,9 +191,10 @@ pub(crate) fn check(boot: &Boot<'_>) {
     let start = PageOffset::new(0);
     let extent = PageRange::new(start, PageOffset::new(PARTS as u64)).unwrap();
     let [hold, split, merge, current, successor] = core::array::from_fn(|i| {
-        grant(
+        pooled_grant(
             &flat,
             &issuer,
+            funding.pend,
             extent,
             [
                 FlatRight::Hold,
@@ -270,7 +316,9 @@ pub(crate) fn check(boot: &Boot<'_>) {
         .unwrap();
     for authority in [hold, split, merge, current, successor] {
         authority.release().unwrap();
+        reclaim(&object, funding.pend, authority.pend_id());
     }
+    unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(before));
     let mut out = console().unwrap();
     macro_rules! layout {

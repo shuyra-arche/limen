@@ -1,12 +1,15 @@
 use super::{
     ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
     InitialSpend, LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange,
-    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_grant,
+    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return,
     flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cage::{
+            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
+            Published,
+        },
         cell::{
             AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
             CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
@@ -14,10 +17,11 @@ use crate::{
         },
         flat::ConversionSource,
         flat::{
-            self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
+            self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject, FlatPermit,
+            FlatRight, HeldAt, HoldingOperation,
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
-        pend::{HoldingAccess, HoldingSlot, RootSupply},
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     metal::{
         memory::allocator::treaty::{
@@ -27,6 +31,60 @@ use crate::{
     },
 };
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+
+fn publish<const HOLDINGS: usize>(
+    count: u64,
+) -> (
+    Flat,
+    FlatIssuer,
+    FlatDelete,
+    CageOwner,
+    &'static ObjectSlot<FlatObject<()>>,
+    Published<FlatObject<()>>,
+) {
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let roots = Box::leak(Box::new(ObjectRoots::<8>::new()));
+    let position = Box::leak(Box::new(ObjectSlot::with_roots(roots)));
+    let (flat, issuer, object, delete) = flat_slot::<HOLDINGS>()
+        .publish_supervised(
+            home.directory(),
+            position,
+            PageCount::new(count),
+            PageSize::new(PAGE).unwrap(),
+            flat_retirement(),
+            Fast,
+        )
+        .unwrap();
+    (flat, issuer, delete, home, position, object)
+}
+
+fn grant(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    supply: &'static PendPool<FlatPermit>,
+    range: PageRange,
+    right: FlatRight,
+) -> HoldingAccess<FlatPermit> {
+    let receiver = Box::leak(Box::new(HoldingSlot::new()));
+    issuer
+        .issue_pooled(flat, RootSupply::new(supply, receiver), range, right, Fast)
+        .unwrap()
+        .0
+}
+
+fn close_flat(
+    home: CageOwner,
+    position: &'static ObjectSlot<FlatObject<()>>,
+    object: Published<FlatObject<()>>,
+) {
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = position.returned().unwrap().unwrap();
+    let _ = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+}
 
 fn cell_slot() -> &'static CellSlot {
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
@@ -277,24 +335,20 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
 
     let occupied = allowance.balance().unwrap();
-    let (flat, issuer, delete) = flat_slot::<HOLDINGS>()
-        .publish_test_flat::<8>(
-            PageCount::new(2),
-            PageSize::new(PAGE).unwrap(),
-            flat_retirement(),
-            Fast,
-        )
-        .unwrap();
+    let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<HOLDINGS>(2);
+    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let supply = flat_funding.supply;
+    let original_capacity = flat_funding.records.capacity().unwrap();
     let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
     let window = PageRange::new(start, end).unwrap();
-    let (split_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Split);
-    let (merge_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Merge);
-    let (release, _) = flat_grant(&flat, &issuer, window, FlatRight::Release);
-    let (hold, _) = flat_grant(&flat, &issuer, window, FlatRight::Hold);
-    let (select, _) = flat_grant(&flat, &issuer, window, FlatRight::Select);
-    let (left_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
-    let (right_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
-    let (successor, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
+    let split_permit = grant(&flat, &issuer, supply, window, FlatRight::Split);
+    let merge_permit = grant(&flat, &issuer, supply, window, FlatRight::Merge);
+    let release = grant(&flat, &issuer, supply, window, FlatRight::Release);
+    let hold = grant(&flat, &issuer, supply, window, FlatRight::Hold);
+    let select = grant(&flat, &issuer, supply, window, FlatRight::Select);
+    let left_control = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let right_control = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let successor = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
     let held = place_private(&flat, start, Some(private), hold);
     let original_info = flat.inspect(start).unwrap().unwrap();
     assert_eq!(pending.observe(), Ok(Some(old_access)));
@@ -319,7 +373,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
 
     // Test the access barrier only when the conversion's own lock and
     // output capacities are sufficient. The other cases test those limits.
-    if NODES >= 11 && HOLDINGS >= 2 {
+    if NODES >= 14 && HOLDINGS >= 2 {
         assert_eq!(
             flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
             Err(flat::Error::Cell(CellError::Access))
@@ -343,7 +397,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         Ok(MaintenancePhase::Quiescent { after: None })
     );
 
-    let outcome = if NODES < 11 || HOLDINGS < 2 {
+    let outcome = if NODES < 14 || HOLDINGS < 2 {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
         flat::interleave_split(
@@ -356,8 +410,8 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
     };
-    if NODES < 11 || HOLDINGS < 2 {
-        let expected = if NODES < 11 {
+    if NODES < 14 || HOLDINGS < 2 {
+        let expected = if NODES < 14 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
         } else {
             flat::Error::Capacity
@@ -427,7 +481,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         let left = quiesce(&flat, split_outputs[0].held, left_control, successor);
         let right = quiesce(&flat, split_outputs[1].held, right_control, successor);
         let merge_receipt = Box::leak(Box::new(FlatConversion::new()));
-        let outcome = if NODES < 13 {
+        let outcome = if NODES < 17 {
             flat.merge(
                 [left, right],
                 initial_slot,
@@ -445,7 +499,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
                 Fast,
             )
         };
-        if NODES < 13 {
+        if NODES < 17 {
             assert_eq!(
                 outcome,
                 Err(flat::Error::Acquire(TurnAcquireError::Capacity))
@@ -537,24 +591,43 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+    for authority in [
+        split_permit,
+        merge_permit,
+        release,
+        hold,
+        select,
+        left_control,
+        right_control,
+        successor,
+    ] {
+        authority.release().unwrap();
+        flat_funding
+            .root(&flat_object, authority.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
+    assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+    flat_funding.finish();
+    close_flat(flat_home, flat_position, flat_object);
 }
 
 #[test]
 fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
-    std::thread::spawn(round_trip::<10, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<13, 1>).join().unwrap();
+    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<17, 1>).join().unwrap();
 }
 
 #[test]
 fn flat_conversion_retains_original_results_and_exact_refunds() {
-    std::thread::spawn(round_trip::<11, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<14, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<17, 2>).join().unwrap();
 }
 
 #[test]
 fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
     std::thread::spawn(|| {
-        local::supply::<15>();
+        local::supply::<18>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
         let before = allowance.balance().unwrap();
         let (allocation, spending, revoke) =
@@ -581,21 +654,17 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         spending.release().unwrap();
         let occupied = allowance.balance().unwrap();
 
-        let (flat, issuer, delete) = flat_slot::<3>()
-            .publish_test_flat::<8>(
-                PageCount::new(4),
-                PageSize::new(PAGE).unwrap(),
-                flat_retirement(),
-                Fast,
-            )
-            .unwrap();
+        let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<3>(4);
+        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let supply = flat_funding.supply;
+        let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, first, third, end] = [0, 1, 3, 4].map(PageOffset::new);
         let full = PageRange::new(start, end).unwrap();
-        let (hold, _) = flat_grant(&flat, &issuer, full, FlatRight::Hold);
-        let (split, _) = flat_grant(&flat, &issuer, full, FlatRight::Split);
-        let (merge, _) = flat_grant(&flat, &issuer, full, FlatRight::Merge);
-        let (control, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
-        let (successor, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
+        let hold = grant(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant(&flat, &issuer, supply, full, FlatRight::Split);
+        let merge = grant(&flat, &issuer, supply, full, FlatRight::Merge);
+        let control = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
         let original = place_private(&flat, start, Some(private), hold);
         let source = quiesce(&flat, original, control, successor);
         let oversized = Box::leak(Box::new(FlatConversion::<33>::new()));
@@ -679,6 +748,16 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         assert_eq!(allowance.balance(), Ok(before));
         assert_eq!(merge_receipt.observe(), Ok(Some(result)));
         merge_receipt.acknowledge(result).unwrap();
+        for authority in [hold, split, merge, control, successor] {
+            authority.release().unwrap();
+            flat_funding
+                .root(&flat_object, authority.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
+        assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+        flat_funding.finish();
+        close_flat(flat_home, flat_position, flat_object);
     })
     .join()
     .unwrap();
@@ -687,7 +766,7 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
 #[test]
 fn conversion_cannot_cancel_an_original_shared_return() {
     std::thread::spawn(|| {
-        local::supply::<16>();
+        local::supply::<19>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
         let before = allowance.balance().unwrap();
         let (allocation, spending, revoke) =
@@ -715,21 +794,17 @@ fn conversion_cannot_cancel_an_original_shared_return() {
             .ok()
             .unwrap();
         let occupied = allowance.balance().unwrap();
-        let (flat, issuer, delete) = flat_slot::<2>()
-            .publish_test_flat::<8>(
-                PageCount::new(2),
-                PageSize::new(PAGE).unwrap(),
-                flat_retirement(),
-                Fast,
-            )
-            .unwrap();
+        let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<2>(2);
+        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let supply = flat_funding.supply;
+        let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
         let full = PageRange::new(start, end).unwrap();
-        let (hold, _) = flat_grant(&flat, &issuer, full, FlatRight::Hold);
-        let (split, _) = flat_grant(&flat, &issuer, full, FlatRight::Split);
-        let (control, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
-        let (successor, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
-        let (release, _) = flat_grant(&flat, &issuer, full, FlatRight::Release);
+        let hold = grant(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant(&flat, &issuer, supply, full, FlatRight::Split);
+        let control = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let release = grant(&flat, &issuer, supply, full, FlatRight::Release);
         let ticket = holding_request()
             .prepare(
                 HoldingOperation::HoldShared {
@@ -810,6 +885,16 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         delete
             .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
+        for authority in [hold, split, control, successor, release] {
+            authority.release().unwrap();
+            flat_funding
+                .root(&flat_object, authority.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
+        assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+        flat_funding.finish();
+        close_flat(flat_home, flat_position, flat_object);
     })
     .join()
     .unwrap();

@@ -68,7 +68,17 @@ static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
 #[path = "../../../../basis/flat/conversion_fixture.rs"]
 mod fixture;
-use fixture::{begin_maintenance, cell_slots, converted, grant, quiesce};
+use fixture::{Control, begin_maintenance, cell_slots, converted, quiesce};
+
+fn grant(
+    flat: &flat::Flat,
+    issuer: &flat::FlatIssuer,
+    window: PageRange,
+    role: FlatRight,
+    slot: &'static DirectSlot<FlatPermit>,
+) -> Control {
+    issuer.issue(flat, slot, window, role, Fast).unwrap().0
+}
 
 /// Retire the actual shared native access before recovering the local
 /// disposition. A placed object would retain its original return duty and
