@@ -143,10 +143,7 @@ fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
     let id = preparation.id;
     assert_eq!(id.generation.get(), u64::MAX);
     assert_eq!(units.check_initial_inspect(id, 1), Ok(()));
-    assert_eq!(
-        units.commit_reserved(preparation, 9, Origin::default()),
-        id
-    );
+    assert_eq!(units.commit_reserved(preparation, 9, Origin::default()), id);
     units.begin_end(id, End::Cancelled).unwrap();
     assert_eq!(
         units.finish_with(id, |supply, material| {
