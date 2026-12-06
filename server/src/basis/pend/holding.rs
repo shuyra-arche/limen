@@ -1,6 +1,6 @@
 //! Linear installed holdings and their exact receive positions.
 
-use core::{marker::PhantomData, ptr};
+use core::{any::TypeId, marker::PhantomData, ptr};
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -126,6 +126,9 @@ impl HoldingPosition {
 
 pub(in crate::basis) trait HoldingOwner: Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
+    /// Typed owners constrain the accepted permit before any contribution
+    /// moves; an erased Cage handle accepts the actual delivered type.
+    fn accepts_permit(&self, permit: TypeId) -> bool;
     /// Recheck the source owner's distribution gate under the planned position Turn.
     fn check_distribution(
         &'static self,
@@ -207,6 +210,10 @@ impl<Permit: 'static> Default for HoldingSlot<Permit> {
 impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         HoldingSlot::plan(self, plan);
+    }
+
+    fn accepts_permit(&self, permit: TypeId) -> bool {
+        permit == TypeId::of::<Permit>()
     }
 
     fn check_distribution(
@@ -293,7 +300,7 @@ impl PositionRef {
         }
         Ok(PreparedPosition {
             position: self,
-            generation,
+            admission: PositionAdmission::Reserved(generation),
         })
     }
 
@@ -337,17 +344,50 @@ impl PositionRef {
             .next_generation()?;
         Ok(PreparedPosition {
             position: self,
-            generation,
+            admission: PositionAdmission::Vacant(generation),
         })
     }
 }
 
+enum PositionAdmission {
+    Vacant(Generation),
+    Reserved(Generation),
+}
+
 pub(crate) struct PreparedPosition {
     position: PositionRef,
-    generation: Generation,
+    admission: PositionAdmission,
 }
 
 impl PreparedPosition {
+    /// Recheck the precise admission shape and owner type before a source
+    /// holding is moved or new record/edge material is published.
+    pub(in crate::basis) fn check<Permit: 'static>(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        let original = self.position;
+        if !original.storage.accepts_permit(TypeId::of::<Permit>()) {
+            return Err(Error::Receiver);
+        }
+        let state = original
+            .storage
+            .inspect(held, original.epoch, original.index)?;
+        match self.admission {
+            PositionAdmission::Vacant(generation)
+                if state.next_generation() == Ok(generation) =>
+            {
+                Ok(())
+            }
+            PositionAdmission::Reserved(generation)
+                if state.is_reserved() && state.generation() == Some(generation) =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::Receiver),
+        }
+    }
+
     pub(super) fn install<Permit: Copy>(
         self,
         held: &mut TurnAccess<'_>,
@@ -355,16 +395,21 @@ impl PreparedPosition {
     ) -> HoldingAccess<Permit> {
         let pend = holding.0.locator();
         assert!(pend.has_permit::<Permit>(), "original holding type");
+        let generation = match self.admission {
+            PositionAdmission::Vacant(generation) | PositionAdmission::Reserved(generation) => {
+                generation
+            }
+        };
         self.position.storage.accept(
             held,
             self.position.epoch,
             self.position.index,
-            self.generation,
+            generation,
             holding,
         );
         HoldingAccess(HoldingLocator {
             slot: self.position,
-            generation: self.generation,
+            generation,
             pend,
             permit: core::marker::PhantomData,
         })
@@ -482,6 +527,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         mode: DeliveryMode,
     ) -> Result<Self, Error> {
         self.resolve_distribution(held)?;
+        receiver.check::<Permit>(held)?;
         let pend = self.0.pend;
         let holding = match mode {
             DeliveryMode::Transfer => self.0.slot.take(held, self.0.generation),

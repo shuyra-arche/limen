@@ -1,6 +1,6 @@
 //! Exact offers, independent consent positions and grouped receipt settlement.
 
-use core::ptr;
+use core::{any::TypeId, ptr};
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -493,6 +493,10 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
 {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.0);
+    }
+
+    fn accepts_permit(&self, permit: TypeId) -> bool {
+        permit == TypeId::of::<Permit>()
     }
 
     fn check_distribution(

@@ -165,6 +165,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         permit: Permit,
         origin: RootRef,
     ) -> Result<RootReceipt<Permit>, Error> {
+        receiver.check::<Permit>(held)?;
         let (_, reference) = self.publish_record(held, &permit, Ancestry::Origin(origin))?;
         Ok(RootReceipt::published(
             receiver.install(held, HeldPend(reference)),
@@ -180,6 +181,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         receiver: PreparedPosition,
         permit: Permit,
     ) -> Result<PendLocator, Error> {
+        receiver.check::<Permit>(held)?;
         let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
         let original = reference.locator();
         receiver.install::<Permit>(held, HeldPend(reference));

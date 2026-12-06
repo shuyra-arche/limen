@@ -365,6 +365,8 @@ impl PayloadRef {
             }
             _ => return Err(Error::Gone),
         };
+        select.check::<FlatPermit>(held)?;
+        read.check::<CellPermit>(held)?;
         self.slot.select.check_publications(held, 1)?;
         self.slot.read.check_publications(held, 1)?;
         let select = self

@@ -148,3 +148,86 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         assert_eq!(material.capacity().unwrap().free, free);
     });
 }
+
+#[test]
+fn wrong_receiver_type_refuses_before_consuming_a_holding_or_record() {
+    local::supply::<8>();
+    let funding = fund_pend_pool::<u8>();
+    let source = Box::leak(Box::new(HoldingSlot::new()));
+    let wrong = Box::leak(Box::new(HoldingSlot::<u16>::new()));
+    let (original, _) = funding.supply.test_issue(source, 7).unwrap();
+    let free = funding.records.capacity().unwrap().free;
+    let mut workspace = TurnWorkspace::<5>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    original.plan(&mut plan).unwrap();
+    wrong.plan(&mut plan);
+    funding.supply.plan_publication(&mut plan);
+    plan.acquire(TurnMode::Slow, |held| {
+        for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
+            let receiver = wrong.prepare(held).unwrap();
+            assert!(matches!(
+                original.deliver_to(held, receiver, mode),
+                Err(Error::Receiver)
+            ));
+        }
+        let receiver = wrong.prepare(held).unwrap();
+        assert!(matches!(
+            funding.supply.derive(original, held, receiver, 3),
+            Err(Error::Receiver)
+        ));
+        let receiver = wrong.prepare(held).unwrap();
+        assert!(matches!(
+            funding.supply.issue_private_root(held, receiver, 7),
+            Err(Error::Receiver)
+        ));
+        assert_eq!(original.resolve(held), Ok(7));
+        assert!(held.access(&wrong.state).unwrap().is_vacant());
+        assert_eq!(held.access(&wrong.state).unwrap().generation(), None);
+    })
+    .unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, free);
+    original
+        .with_borrow(TurnMode::Slow, |borrow| {
+            assert_eq!(borrow.observe().unwrap().holdings, 1);
+        })
+        .unwrap();
+    original.release().unwrap();
+    funding
+        .supply
+        .test_record(original.pend_id())
+        .unwrap()
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    funding.finish();
+}
+
+#[test]
+fn vacant_preparation_cannot_consume_a_later_reservation() {
+    local::supply::<8>();
+    let funding = fund_pend_pool::<u8>();
+    let destination = Box::leak(Box::new(HoldingSlot::<u8>::new()));
+    let free = funding.records.capacity().unwrap().free;
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    destination.plan(&mut plan);
+    funding.supply.plan_publication(&mut plan);
+    plan.acquire(TurnMode::Slow, |held| {
+        let position = PositionRef::new(destination, None, 0);
+        let vacant = position.prepare(held).unwrap();
+        held.access(&destination.state)
+            .unwrap()
+            .reserve(Generation::FIRST);
+        assert!(matches!(
+            funding.supply.issue_private_root(held, vacant, 7),
+            Err(Error::Receiver)
+        ));
+        let original = held.access(&destination.state).unwrap();
+        assert!(original.is_reserved());
+        assert_eq!(original.generation(), Some(Generation::FIRST));
+        original.cancel_reservation();
+    })
+    .unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, free);
+    funding.finish();
+}

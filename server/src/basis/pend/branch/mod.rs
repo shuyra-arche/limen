@@ -353,6 +353,7 @@ pub(super) fn derive<Permit: Copy + Send + Sync>(
     supply: &'static PendPool<Permit>,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
     let (_, depth) = source.resolve_distribution_with_depth(held)?;
+    receiver.check::<Permit>(held)?;
     let parent = source.0.pend;
     if depth == MAX_DEPTH {
         return Err(Error::Capacity);

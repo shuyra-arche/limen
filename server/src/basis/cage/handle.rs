@@ -1,5 +1,7 @@
 //! Handle positions and settlement of exact installed holdings.
 
+use core::any::TypeId;
+
 use crate::basis::pend::{
     self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
 };
@@ -19,6 +21,10 @@ pub struct LocalHandle {
 impl HoldingOwner for CageStorage {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.state);
+    }
+
+    fn accepts_permit(&self, _permit: TypeId) -> bool {
+        true
     }
 
     fn check_distribution(
