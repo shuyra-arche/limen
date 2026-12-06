@@ -119,8 +119,7 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let slot = state.unit_slot(unit).unwrap();
-    let Placement::Ready(ready) = &mut state.admissions.get_mut(slot).placement
-    else {
+    let Placement::Ready(ready) = &mut state.admissions.get_mut(slot).placement else {
         panic!("original Ready");
     };
     ready.id = OccupancyId(NonZeroU64::MAX);
@@ -391,7 +390,9 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     assert!(state.admissions.tree.is_empty());
     let initial = [u3, u1, u5, u0, u6, u2, u4];
     for unit in initial {
-        state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+        state
+            .submit(unit, Processors::Any, Class::Ordinary)
+            .unwrap();
     }
     assert_eq!(state.admissions.tree.len(), 7);
     assert_eq!(
@@ -412,9 +413,8 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     assert_eq!(root_unit, u3);
 
     let stale = state.nominate(processor).unwrap().unwrap();
-    let removed = [u3, u0, u5, u1].map(|unit| {
-        (unit, state.admission(unit).expect("original admission"))
-    });
+    let removed =
+        [u3, u0, u5, u1].map(|unit| (unit, state.admission(unit).expect("original admission")));
     for (unit, original) in removed {
         state.withdraw_unstarted(unit, original).unwrap();
         assert!(!state.admitted(unit));
@@ -423,7 +423,9 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     assert_eq!(state.check_candidate_ready(stale), Err(Error::Busy));
 
     for (unit, original) in removed {
-        let replacement = state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+        let replacement = state
+            .submit(unit, Processors::Any, Class::Ordinary)
+            .unwrap();
         assert_ne!(replacement, original);
     }
 
@@ -433,12 +435,16 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         let mut checks = 0;
         let found = state.admissions.tree.find(|slot| {
             checks += 1;
-            unit.index_key().cmp(&state.admissions.get(slot).unit.index_key())
+            unit.index_key()
+                .cmp(&state.admissions.get(slot).unit.index_key())
         });
         assert!(found.is_some());
         maximum = maximum.max(checks);
     }
-    assert!(maximum <= 6, "7-node red-black lookup used {maximum} comparisons");
+    assert!(
+        maximum <= 6,
+        "7-node red-black lookup used {maximum} comparisons"
+    );
 
     for expected in [u6, u2, u4, u3, u0, u5, u1] {
         let occupied = dispatch(&mut state, processor, expected);
@@ -477,7 +483,9 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         state.attach(processor).unwrap();
     }
     let original: [ParticipationId; 4] = core::array::from_fn(|i| {
-        state.participation(processors[i]).expect("indexed participant")
+        state
+            .participation(processors[i])
+            .expect("indexed participant")
     });
     assert_eq!(state.participants.tree.len(), 4);
     let root = state.participants.tree.root().unwrap();
@@ -501,12 +509,17 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         let mut checks = 0;
         let found = state.participants.tree.find(|slot| {
             checks += 1;
-            processor.get().cmp(&state.participants.get(slot).processor.get())
+            processor
+                .get()
+                .cmp(&state.participants.get(slot).processor.get())
         });
         assert!(found.is_none());
         maximum = maximum.max(checks);
     }
-    assert!(maximum <= 4, "empty ProcessorId lookups should not visit nodes");
+    assert!(
+        maximum <= 4,
+        "empty ProcessorId lookups should not visit nodes"
+    );
 
     for processor in [processors[1], processors[3], processors[0], processors[2]] {
         state.attach(processor).unwrap();

@@ -63,8 +63,7 @@ impl RoomState {
             .admission_slot(occupancy.unit(), occupancy.admission())
             .expect("original parked Unit");
         assert!(
-            self.admissions.get(slot).placement.park()
-                == Some((occupancy, Park::Deadline(tock)))
+            self.admissions.get(slot).placement.park() == Some((occupancy, Park::Deadline(tock)))
         );
         match self.admissions.get(slot).placement {
             Placement::Occupied { .. } => {

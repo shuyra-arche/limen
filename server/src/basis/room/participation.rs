@@ -2,12 +2,10 @@
 
 use core::{mem, num::NonZeroU64};
 
-use crate::{
-    metal::{
-        identity::treaty::Slot,
-        index::{Link, Tree},
-        processor::treaty::{DispatchError, DispatchSet, ProcessorId},
-    },
+use crate::metal::{
+    identity::treaty::Slot,
+    index::{Link, Tree},
+    processor::treaty::{DispatchError, DispatchSet, ProcessorId},
 };
 
 use super::{
@@ -96,7 +94,10 @@ impl<const CAPACITY: usize> Participants<CAPACITY> {
     pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0
             && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
-            && self.entries.iter().all(|entry| matches!(entry, ParticipantEntry::Free { .. }))
+            && self
+                .entries
+                .iter()
+                .all(|entry| matches!(entry, ParticipantEntry::Free { .. }))
             && self.links.iter().all(|link| *link == Link::EMPTY)
     }
 
@@ -153,10 +154,7 @@ impl ParticipantStore {
         }
     }
 
-    pub(super) fn original_mut(
-        &mut self,
-        id: ParticipationId,
-    ) -> Result<&mut Participant, Error> {
+    pub(super) fn original_mut(&mut self, id: ParticipationId) -> Result<&mut Participant, Error> {
         match self.entries.get_mut(id.slot.index()) {
             Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
                 Ok(participant)
@@ -205,7 +203,11 @@ impl RoomState {
         if self
             .participants
             .tree
-            .find(|slot| processor.get().cmp(&self.participants.get(slot).processor.get()))
+            .find(|slot| {
+                processor
+                    .get()
+                    .cmp(&self.participants.get(slot).processor.get())
+            })
             .is_some()
         {
             return Err(Error::Busy);
@@ -243,10 +245,11 @@ impl RoomState {
     }
 
     pub(super) fn participation(&self, processor: ProcessorId) -> Option<ParticipationId> {
-        let slot = self
-            .participants
-            .tree
-            .find(|other| processor.get().cmp(&self.participants.get(other).processor.get()))?;
+        let slot = self.participants.tree.find(|other| {
+            processor
+                .get()
+                .cmp(&self.participants.get(other).processor.get())
+        })?;
         Some(ParticipationId {
             slot,
             round: self.participants.get(slot).round,
@@ -269,10 +272,7 @@ impl RoomState {
         Ok(participation)
     }
 
-    pub(super) fn begin_detach(
-        &mut self,
-        id: ParticipationId,
-    ) -> Result<Option<Occupancy>, Error> {
+    pub(super) fn begin_detach(&mut self, id: ParticipationId) -> Result<Option<Occupancy>, Error> {
         let (class, processor, gate, occupied_slot) = {
             let participant = self.participants.original(id)?;
             (
@@ -328,7 +328,8 @@ impl RoomState {
         debug_assert!(
             self.participants
                 .original(id)
-                .is_ok_and(|participant| participant.gate == Gate::Shutting && participant.occupied.is_none())
+                .is_ok_and(|participant| participant.gate == Gate::Shutting
+                    && participant.occupied.is_none())
         );
         let _ = self.participants.remove(id);
     }

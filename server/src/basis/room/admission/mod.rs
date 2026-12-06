@@ -122,7 +122,10 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
     pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0
             && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
-            && self.entries.iter().all(|entry| matches!(entry, AdmissionEntry::Free { next: None }))
+            && self
+                .entries
+                .iter()
+                .all(|entry| matches!(entry, AdmissionEntry::Free { next: None }))
             && self.ready_revision.load(Relaxed) == 0
     }
 
@@ -200,7 +203,10 @@ impl RoomState {
         let position = self
             .admissions
             .tree
-            .prepare(|other| unit.index_key().cmp(&self.admissions.get(other).unit.index_key()))
+            .prepare(|other| {
+                unit.index_key()
+                    .cmp(&self.admissions.get(other).unit.index_key())
+            })
             .map_err(|_| Error::Busy)?;
         let admission = self.admissions.next.ok_or(Error::IdentityExhausted)?;
         let next = match &self.admissions.entries[slot.index()] {
@@ -335,9 +341,16 @@ impl RoomState {
                 self.admissions.get_mut(slot).gate = Gate::Shutting;
                 Ok(())
             }
-            Placement::Occupied { leave: Some(LeaveRequest::Ready(_)), .. } if stoppable => {
+            Placement::Occupied {
+                leave: Some(LeaveRequest::Ready(_)),
+                ..
+            } if stoppable => {
                 let admission = self.admissions.get_mut(slot);
-                let Placement::Occupied { leave: Some(request), .. } = &mut admission.placement else {
+                let Placement::Occupied {
+                    leave: Some(request),
+                    ..
+                } = &mut admission.placement
+                else {
                     unreachable!("original Ready leave");
                 };
                 *request = LeaveRequest::Release;

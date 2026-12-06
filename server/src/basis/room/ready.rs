@@ -1,8 +1,8 @@
 //! Class-local FIFO membership and the original idle observation.
 
 use super::{
-    admission::AdmissionEntry,
     Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
+    admission::AdmissionEntry,
 };
 use crate::{
     basis::unit::UnitId,

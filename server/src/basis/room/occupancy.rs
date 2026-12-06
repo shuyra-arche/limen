@@ -77,7 +77,9 @@ impl RoomState {
         }
         let slot = participant.occupied.ok_or(Error::Gone)?;
         match self.admissions.get(slot).placement {
-            Placement::Occupied { occupancy: current, .. } if current == occupancy => Ok(slot),
+            Placement::Occupied {
+                occupancy: current, ..
+            } if current == occupancy => Ok(slot),
             _ => Err(Error::Gone),
         }
     }
@@ -104,12 +106,20 @@ impl RoomState {
         }
         let request = match destination {
             LeaveDestination::Ready => LeaveRequest::Ready(OccupancyId(
-                occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
+                occupancy
+                    .id
+                    .0
+                    .checked_add(1)
+                    .ok_or(Error::IdentityExhausted)?,
             )),
             LeaveDestination::Wait(registration) => LeaveRequest::Wait {
                 park: Park::Deadline(registration),
                 next: OccupancyId(
-                    occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
+                    occupancy
+                        .id
+                        .0
+                        .checked_add(1)
+                        .ok_or(Error::IdentityExhausted)?,
                 ),
             },
             LeaveDestination::Observe(wait) => {
@@ -119,7 +129,11 @@ impl RoomState {
                 LeaveRequest::Wait {
                     park: Park::Observed(wait),
                     next: OccupancyId(
-                        occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
+                        occupancy
+                            .id
+                            .0
+                            .checked_add(1)
+                            .ok_or(Error::IdentityExhausted)?,
                     ),
                 }
             }

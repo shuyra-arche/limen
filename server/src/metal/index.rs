@@ -26,7 +26,7 @@ impl Side {
 }
 
 /// Prepaid links at a stable node position. No copied range or identity.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Link {
     pub(crate) parent: Option<Slot>,
     pub(crate) left: Option<Slot>,
