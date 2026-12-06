@@ -1371,9 +1371,11 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan(&mut plan).unwrap();
     pool.plan_key(next.key(), &mut plan, |state| (state, state))
         .unwrap();
-    plan.acquire(Fast, |held| pool.detach_managed_held::<()>(held, next.key(), None))
-        .unwrap()
-        .unwrap();
+    plan.acquire(Fast, |held| {
+        pool.detach_managed_held::<()>(held, next.key(), None)
+    })
+    .unwrap()
+    .unwrap();
     let mut plan = work.plan();
     pool.plan(&mut plan).unwrap();
     let _original = plan
@@ -1445,7 +1447,8 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        pool.detach_managed_held(held, key, Some(&reference)).unwrap();
+        pool.detach_managed_held(held, key, Some(&reference))
+            .unwrap();
         assert_eq!(reference.try_retain().err(), Some(Error::Stale));
         assert_eq!(
             pool.take_managed_held(held, key).err(),

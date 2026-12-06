@@ -300,8 +300,17 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     where
         T: Send,
     {
+        let key = self.position_key(coordinates, publication)?;
+        self.plan_key(key, plan, select)
+    }
+
+    fn position_key(
+        &self,
+        coordinates: (u32, u32),
+        publication: core::num::NonZeroU64,
+    ) -> Result<StableKey<'_>, Error> {
         let publication = usize::try_from(publication.get()).map_err(|_| Error::Stale)?;
-        let key = StableKey {
+        Ok(StableKey {
             pool: NonZeroUsize::new(core::ptr::from_ref(self).addr()).expect("borrowed Pool"),
             position: PublishedSlot {
                 group: coordinates.0,
@@ -309,8 +318,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
                 publication: Publication(publication),
             },
             lifetime: PhantomData,
-        };
-        self.plan_key(key, plan, select)
+        })
     }
 
     // SAFETY: the caller keeps the complete original allocation of this
@@ -592,6 +600,38 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     where
         T: Send,
     {
+        self.with_managed_account(held, key, |_, references| {
+            Self::close_managed(references, retiring)
+        })
+    }
+
+    /// Select the actual last reference from another protected owner in the
+    /// same joint Turn. The reference cannot escape the selection borrow.
+    pub(crate) fn detach_managed_position_held<'reference, U: ?Sized + 'reference>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        coordinates: (u32, u32),
+        publication: core::num::NonZeroU64,
+        select: impl for<'a> FnOnce(
+            &'a mut TurnAccess<'_>,
+        ) -> Option<&'a ProjectedReference<'reference, U>>,
+    ) -> Result<(), Error>
+    where
+        T: Send,
+    {
+        let key = self.position_key(coordinates, publication)?;
+        self.with_managed_account(held, key, |held, references| {
+            let retiring = select(held).ok_or(Error::Receiver)?;
+            Self::close_managed(references, Some(retiring))
+        })
+    }
+
+    fn with_managed_account<R>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        key: StableKey<'_>,
+        operation: impl FnOnce(&mut TurnAccess<'_>, &AtomicUsize) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let slot = {
             let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
             self.published_slot(directory, key)?
@@ -605,6 +645,15 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         })
         .ok_or(SourceError::Protection)?;
         let references = unsafe { &original.as_ref().references };
+        // The directory and exact original pin remain protected throughout
+        // the scoped operation, even while it borrows another held owner.
+        operation(held, references)
+    }
+
+    fn close_managed<U: ?Sized>(
+        references: &AtomicUsize,
+        retiring: Option<&ProjectedReference<'_, U>>,
+    ) -> Result<(), Error> {
         let account = references.load(Ordering::Acquire);
         if account & POOL_OWNED == 0 || account & LOOKUP_CLOSED != 0 {
             return Err(Error::Receiver);

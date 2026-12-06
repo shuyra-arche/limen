@@ -493,6 +493,37 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         Ok(receiver.install(held, holding))
     }
 
+    pub(super) fn plan_root_retirement(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.0.slot.plan(plan);
+        self.0.pend.plan_root_retirement(plan)
+    }
+
+    /// Settle the original pooled root and last holding without relying on
+    /// another allocation or consuming the holding on a rejected detach.
+    pub(super) fn release_pooled_root_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.0.check_holding(held)?;
+        let target = self.0.pend;
+        let node = target.get(held)?;
+        if node.parent().is_some() {
+            return Err(Error::Receiver);
+        }
+        if node.holding_count() != 1 || !node.can_reclaim() {
+            return Err(Error::References);
+        }
+        let origin = node.origin();
+        if let Some(origin) = origin {
+            origin.check_reclaim(held)?;
+        }
+
+        target.detach_holding(held, self.0.slot, self.0.generation)?;
+        self.release_locked(held)
+            .expect("preflighted last pooled holding");
+        if let Some(origin) = origin {
+            origin.release_root(held, target);
+        }
+        Ok(())
+    }
+
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.0.check_holding(held)?;
         self.0.slot.get(held, self.0.generation)?.consume(held)?;

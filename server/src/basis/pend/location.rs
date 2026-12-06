@@ -15,6 +15,7 @@ use crate::metal::{
 use super::{
     Error,
     branch::{AncestryLocator, EdgeMaterial, NodeAccess},
+    holding::PositionRef,
     record::{Pend, ResidentStorage},
     reference::PendRef,
 };
@@ -66,6 +67,14 @@ impl EdgeSupply for Pool<'static, EdgeMaterial> {
 trait PoolLookup: Sync {
     fn identity_scope(&self) -> usize;
     fn permit_type(&self) -> TypeId;
+    fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>);
+    fn detach_holding(
+        &'static self,
+        original: PendLocator,
+        held: &mut TurnAccess<'_>,
+        position: PositionRef,
+        generation: Generation,
+    ) -> Result<(), Error>;
     fn plan(
         &'static self,
         coordinates: (u32, u32),
@@ -105,6 +114,32 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
 
     fn permit_type(&self) -> TypeId {
         TypeId::of::<Permit>()
+    }
+
+    fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = Pool::plan(self, plan);
+    }
+
+    fn detach_holding(
+        &'static self,
+        original: PendLocator,
+        held: &mut TurnAccess<'_>,
+        position: PositionRef,
+        generation: Generation,
+    ) -> Result<(), Error> {
+        let location = original.pooled_location().ok_or(Error::Receiver)?;
+        self.detach_managed_position_held(
+            held,
+            location.coordinates,
+            original.sequence(),
+            |held| match position.reference(held, generation).ok()? {
+                PendRef::Pooled(reference) if reference.get().locator == original => {
+                    Some(reference)
+                }
+                _ => None,
+            },
+        )
+        .map_err(lookup_error)
     }
 
     fn plan(
@@ -299,6 +334,33 @@ impl PendLocator {
             resident.plan(self.sequence(), plan)?;
             resident.ancestry(self.sequence(), Probe::Topology)
         }
+    }
+
+    /// A founding root has no parent. Its retirement joins its actual
+    /// storage directory, Node and publishing Origin, without a new edge.
+    pub(super) fn plan_root_retirement(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(location) = self.pooled_location() {
+            location.scope.records.plan_directory(plan);
+        }
+        match self.plan_ancestry(plan)? {
+            AncestryLocator::Origin(origin) => origin.plan(plan),
+            AncestryLocator::Private => {}
+            AncestryLocator::Derived(_) => return Err(Error::Receiver),
+        }
+        Ok(())
+    }
+
+    pub(super) fn detach_holding(
+        self,
+        held: &mut TurnAccess<'_>,
+        position: PositionRef,
+        generation: Generation,
+    ) -> Result<(), Error> {
+        let location = self.pooled_location().ok_or(Error::Protection)?;
+        location
+            .scope
+            .records
+            .detach_holding(self, held, position, generation)
     }
 
     pub(super) fn edge_pool(self) -> Option<&'static Pool<'static, EdgeMaterial>> {

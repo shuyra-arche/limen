@@ -928,15 +928,34 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Holding<Source, Permi
         })
     }
 
-    /// A resident domain can jointly record the last use of an installed
-    /// role, consume its holding, and acknowledge its exact local receipt.
+    /// Include the original receiver and all participants of its last-root
+    /// settlement, including the actual Pool for a supplied root.
+    pub(crate) fn plan_retirement(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.position.0.plan(plan);
+        // A completed concurrent retirement may already have consumed this
+        // receipt. Its domain's joint record is rechecked at commitment.
+        let root = self
+            .position
+            .acquire(|state| self.original(state).ok().map(|(_, root)| root))?;
+        if let Some(root) = root {
+            root.plan_root_retirement(plan)?;
+        }
+        Ok(())
+    }
+
+    /// A domain can jointly record the last use of an installed role,
+    /// consume its holding, and acknowledge its exact local receipt.
     pub(crate) fn release_and_acknowledge_locked(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
         let state = self.position.protected(held)?;
         let (_, root) = self.original(state)?;
-        self.position.0.release_resident_root(held, root)?;
+        if root.0.pend.resident_storage().is_some() {
+            self.position.0.release_resident_root(held, root)?;
+        } else {
+            root.release_pooled_root_locked(held)?;
+        }
         self.position.protected(held)?.record = ReceiveRecord::Vacant;
         Ok(())
     }

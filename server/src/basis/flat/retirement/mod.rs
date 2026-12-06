@@ -172,8 +172,9 @@ impl Flat {
         if delete.flat != self.id {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<4>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<6>::new();
+        let mut pins = [const { None }; 1];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat");
         delete.plan(&mut plan);
         let original = delete.owner.record.acquire(|record| {
@@ -187,7 +188,7 @@ impl Flat {
             }
         })??;
         if let Some(DeleteAuthority::Recoverable(holding)) = original {
-            holding.plan(&mut plan)?;
+            holding.plan_retirement(&mut plan)?;
         }
         plan.acquire(mode, |held| {
             let (binding, authority) = match *delete.record(held)? {
