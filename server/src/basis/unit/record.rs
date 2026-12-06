@@ -330,16 +330,16 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         })
     }
 
-    pub(crate) fn ending_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+    pub(crate) fn ending_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
         match &mut self.record(id)?.state {
-            State::Ending { binding, .. } => Ok(&mut binding.binding),
+            State::Ending { binding, .. } => Ok(&binding.binding),
             _ => Err(Error::NotEnding),
         }
     }
 
-    pub(crate) fn live_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+    pub(crate) fn live_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
         match &mut self.record(id)?.state {
-            State::Live(bound) => Ok(&mut bound.binding),
+            State::Live(bound) => Ok(&bound.binding),
             _ => Err(Error::NotLive),
         }
     }

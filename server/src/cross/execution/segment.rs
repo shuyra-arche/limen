@@ -2,7 +2,7 @@
 
 use crate::cross::mapping::internal::Custody;
 use crate::{
-    basis::unit::{ExecutionMemory, Queue, UnitId},
+    basis::unit::UnitId,
     metal::processor::treaty::{self, extension::Supply},
 };
 
@@ -30,22 +30,9 @@ pub unsafe fn create_segment(
         treaty::extension::ClaimError::Busy => Error::Busy,
         treaty::extension::ClaimError::Processor => Error::Unsupported,
     })?;
-    publish_unit_with_space(
-        units,
-        KernelBinding {
-            fault: None,
-            entry,
-            stoppable: false,
-            affinity: supply.affinity(),
-            queue: Queue::Ordinary,
-            memory: ExecutionMemory::Direct,
-            cage: None,
-            span: None,
-            extension: Some(lease),
-        },
-        None,
-        nest.map(Custody::execution_binding),
-    )
+    let mut binding = KernelBinding::new(entry, supply.affinity());
+    binding.extension = Some(lease);
+    publish_unit_with_space(units, binding, None, nest.map(Custody::execution_binding))
 }
 
 #[cfg(limen_target)]
@@ -76,7 +63,7 @@ impl super::Current {
             let (binding, _) = units.live(self.unit)?;
             match self.funded.map(|entry| entry.id) {
                 None => room.check_unfunded(occupancy)?,
-                Some(fund) if binding.queue == Queue::Funded(fund) => {
+                Some(fund) if binding.queue == crate::basis::unit::Queue::Funded(fund) => {
                     room.check_funded(fund, occupancy)?;
                 }
                 Some(_) => return Err(Error::State),

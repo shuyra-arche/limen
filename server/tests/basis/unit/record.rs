@@ -359,17 +359,17 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
     let fault = ExecutionFault::kernel_page(FaultReason::NoRecoveryPath);
     assert_eq!(fault.instruction, None);
     assert_eq!(fault.cause, ExecutionCause::Page);
-    assert_eq!(units.ending_binding_mut(unit), Err(Error::NotEnding));
-    *units.live_binding_mut(unit).unwrap() = 12;
+    assert_eq!(units.ending_binding(unit), Err(Error::NotEnding));
+    assert_eq!(units.live_binding(unit).map(|b| *b), Ok(9));
     units.begin_end(unit, End::Faulted(fault)).unwrap();
-    assert_eq!(units.live_binding_mut(unit), Err(Error::NotLive));
-    assert_eq!(units.ending_binding_mut(unit).map(|b| *b), Ok(12));
+    assert_eq!(units.live_binding(unit), Err(Error::NotLive));
+    assert_eq!(units.ending_binding(unit).map(|b| *b), Ok(9));
     assert_eq!(units.begin_end(unit, End::Cancelled), Err(Error::NotLive));
     assert_eq!(
         units.finish_with(unit, |supply, material| *supply = Some(material)),
-        Ok(Some(12))
+        Ok(Some(9))
     );
-    assert_eq!(units.ending_binding_mut(unit), Err(Error::NotEnding));
+    assert_eq!(units.ending_binding(unit), Err(Error::NotEnding));
     assert_eq!(units.reap(unit), Ok(End::Faulted(fault)));
 }
 

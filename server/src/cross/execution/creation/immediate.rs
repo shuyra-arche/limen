@@ -9,7 +9,7 @@ use crate::{
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
-        unit::{ExecutionMemory, KernelProfile, Origin, Queue, UnitId},
+        unit::{KernelProfile, Origin, UnitId},
     },
     cross::{
         execution::{Current, Entry, Error, KernelBinding, UnitPool, with_unit_room},
@@ -386,17 +386,7 @@ fn create_unit(
 }
 
 pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
-    KernelBinding {
-        fault: None,
-        entry,
-        stoppable: false,
-        affinity,
-        queue: Queue::Ordinary,
-        memory: ExecutionMemory::Direct,
-        cage: None,
-        span: None,
-        extension: None,
-    }
+    KernelBinding::new(entry, affinity)
 }
 
 pub(in crate::cross::execution) fn publish_unit(

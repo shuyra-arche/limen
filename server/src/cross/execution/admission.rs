@@ -22,7 +22,7 @@ fn submit_held<Entry, Native, Material, Supply>(
     room: &mut RoomState,
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {
-    let binding = units.live_binding_mut(unit)?;
+    let binding = units.live_binding(unit)?;
     let processors = match (&binding.extension, binding.affinity) {
         (Some(lease), _) => {
             let (original, peer) = lease.supply().processors();
@@ -70,7 +70,7 @@ pub fn withdraw_ready(
         if binding.queue != Queue::Ordinary || binding.extension.is_some() {
             return Err(Error::Unsupported);
         }
-        if binding.fault.is_some() {
+        if binding.fault().is_some() {
             return Err(Error::Unsupported);
         }
         // The exact Ready placement under both Turns excludes native writes

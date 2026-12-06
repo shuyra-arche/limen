@@ -18,7 +18,7 @@ use crate::{
             PeriodSettlement, Room, Schedule,
         },
         sign::{Sign, SignId},
-        unit::{End, ExecutionMemory, KernelProfile, Queue, UnitId},
+        unit::{End, KernelProfile, Queue, UnitId},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
@@ -405,20 +405,10 @@ pub unsafe fn create_funded(
     if span.is_empty() {
         return Err(Error::State);
     }
-    publish_unit(
-        units,
-        KernelBinding {
-            fault: None,
-            entry,
-            stoppable: false,
-            affinity: Some(affinity),
-            queue: Queue::Funded(fund),
-            memory: ExecutionMemory::Direct,
-            cage: None,
-            span: Some((span.start, span.end)),
-            extension: None,
-        },
-    )
+    let mut binding = KernelBinding::new(entry, Some(affinity));
+    binding.queue = Queue::Funded(fund);
+    binding.span = Some((span.start, span.end));
+    publish_unit(units, binding)
 }
 
 /// Admit the original native segment under this Fund's recoverable span.
@@ -442,20 +432,11 @@ pub unsafe fn create_funded_segment(
         ClaimError::Busy => Error::Busy,
         ClaimError::Processor => Error::Unsupported,
     })?;
-    publish_unit(
-        units,
-        KernelBinding {
-            fault: None,
-            entry,
-            stoppable: false,
-            affinity: Some(processor),
-            queue: Queue::Funded(fund),
-            memory: ExecutionMemory::Direct,
-            cage: None,
-            span: Some(span),
-            extension: Some(lease),
-        },
-    )
+    let mut binding = KernelBinding::new(entry, Some(processor));
+    binding.queue = Queue::Funded(fund);
+    binding.span = Some(span);
+    binding.extension = Some(lease);
+    publish_unit(units, binding)
 }
 
 fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<ProcessorId, Error> {

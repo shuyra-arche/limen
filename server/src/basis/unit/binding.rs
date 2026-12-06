@@ -45,7 +45,7 @@ impl<Native: Copy> ExecutionMemory<Native> {
 
 /// Trusted entry and actual execution binding retained by one Unit.
 pub struct KernelBinding<Entry, Native> {
-    pub(crate) fault: Option<&'static fault::FaultSlot>,
+    pub(super) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
     pub(crate) affinity: Option<ProcessorId>,
@@ -54,6 +54,27 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) cage: Option<CageBinding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
+}
+
+impl<Entry, Native> KernelBinding<Entry, Native> {
+    /// An unpublished ordinary direct binding.
+    pub(crate) fn new(entry: Entry, affinity: Option<ProcessorId>) -> Self {
+        Self {
+            fault: None,
+            entry,
+            stoppable: false,
+            affinity,
+            queue: Queue::Ordinary,
+            memory: ExecutionMemory::Direct,
+            cage: None,
+            span: None,
+            extension: None,
+        }
+    }
+
+    pub(crate) fn fault(&self) -> Option<&'static fault::FaultSlot> {
+        self.fault
+    }
 }
 
 impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
