@@ -19,7 +19,7 @@ use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         cage::{
-            self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
+            self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
         nest::{NestReserve, ProjectionId, ProjectionRetirement},
@@ -486,7 +486,7 @@ enum Work {
 #[derive(Clone, Copy)]
 struct UnitWork {
     context: ContextId,
-    source: CageRef,
+    source: CageLocator,
     handle: LocalHandle,
     target: &'static CageOwner,
     receive: LocalReceive,

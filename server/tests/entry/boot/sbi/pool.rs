@@ -2,7 +2,7 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 use limen_server::{
-    basis::cage::{self, CageRef, CageStorage, Cancel, CloseProgress, Segment},
+    basis::cage::{self, CageLocator, CageStorage, Cancel, CloseProgress, Segment},
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
@@ -151,7 +151,7 @@ static CAGE: CageStorage = CageStorage::new();
 static mut CAGE_GROUPS: [GroupSlot<'static, Segment>; 1] = [GroupSlot::EMPTY];
 static mut CAGE_POOL: MaybeUninit<Pool<'static, Segment>> = MaybeUninit::uninit();
 
-fn with_cage_borrows(cage: CageRef, count: usize, check: impl FnOnce()) {
+fn with_cage_borrows(cage: CageLocator, count: usize, check: impl FnOnce()) {
     if count == 0 {
         check();
     } else {
