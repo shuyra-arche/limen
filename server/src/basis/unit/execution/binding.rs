@@ -1,7 +1,7 @@
 //! Kernel placement policy and the bindings retained through execution.
 
-use super::fault;
 use super::super::{Error, Pool, Queue, UnitId};
+use super::fault;
 use crate::{
     basis::{
         cage::{CageBinding, CageLocator},
@@ -59,10 +59,10 @@ pub struct KernelBinding<Entry, Native> {
 
 impl<Entry, Native> KernelBinding<Entry, Native> {
     /// An unpublished ordinary direct binding.
-    pub(crate) fn new(entry: Entry, affinity: Option<ProcessorId>) -> Self {
+    pub(crate) fn new(entry_point: Entry, affinity: Option<ProcessorId>) -> Self {
         Self {
             fault: None,
-            entry,
+            entry: entry_point,
             stoppable: false,
             affinity,
             queue: Queue::Ordinary,

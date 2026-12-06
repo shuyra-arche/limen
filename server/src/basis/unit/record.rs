@@ -5,8 +5,8 @@ use core::num::NonZeroU64;
 use crate::metal::{identity::treaty::Slot, sync::treaty::TurnLock};
 
 use super::{
-    End, Error, KernelProfile, Lifecycle, Origin, Scope, State, UnitId,
-    execution::Execution, inspection::Inspection, supervision::Members,
+    End, Error, KernelProfile, Lifecycle, Origin, Scope, State, UnitId, execution::Execution,
+    inspection::Inspection, supervision::Members,
 };
 
 /// Actual resident Unit record storage, supplied independently of stacks.
@@ -264,7 +264,10 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &mut self.record(id)?.state {
-            State::Live(bound) | State::Ending { execution: bound, .. } => Some(&bound.binding),
+            State::Live(bound)
+            | State::Ending {
+                execution: bound, ..
+            } => Some(&bound.binding),
             State::Ended(_) => None,
             State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
         })

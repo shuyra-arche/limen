@@ -108,9 +108,10 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.record(id)?.state {
-            State::Live(bound) | State::Ending { execution: bound, .. } => {
-                Ok(bound.material.stack.range())
-            }
+            State::Live(bound)
+            | State::Ending {
+                execution: bound, ..
+            } => Ok(bound.material.stack.range()),
             _ => Err(Error::NotLive),
         }
     }

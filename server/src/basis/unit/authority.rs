@@ -5,8 +5,8 @@ use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
         pend::{
-            self, BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
-            HoldingAccess, HoldingSlot, PendPool, RootSupply,
+            self, BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS,
+            HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
         },
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},

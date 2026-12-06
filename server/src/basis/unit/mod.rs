@@ -10,14 +10,14 @@ mod record;
 mod supervision;
 
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
-pub use execution::{KernelBinding, KernelPool, Stacks, UnitRecord, fault};
 pub(crate) use execution::{ExecutionMemory, UnitReservation, Units};
-pub use identity::UnitId;
+pub use execution::{KernelBinding, KernelPool, Stacks, UnitRecord, fault};
 pub(crate) use identity::Scope;
+pub use identity::UnitId;
 pub use inspection::{InspectionStorage, ObserverStorage};
 pub(crate) use inspection::{Observation, ObservationLocator};
-pub use lifecycle::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle};
 use lifecycle::State;
+pub use lifecycle::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle};
 pub(crate) use record::Records;
 #[cfg(test)]
 pub(crate) use record::room_units;

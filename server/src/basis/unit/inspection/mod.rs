@@ -3,8 +3,8 @@
 mod observation;
 
 pub use observation::ObserverStorage;
-pub(crate) use observation::{Observation, ObservationLocator};
 use observation::Observers;
+pub(crate) use observation::{Observation, ObservationLocator};
 
 use super::{Error, Pool, Record, Records, State, UnitId, UnitPermit};
 use crate::{

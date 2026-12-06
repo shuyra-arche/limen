@@ -1,6 +1,6 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
-use super::KernelBinding;
 use super::super::{Error, Pool, State, UnitId};
+use super::KernelBinding;
 use crate::{
     basis::{
         nest::{ContextPermit, FaultNotice, RecoveryAttempt},
@@ -79,8 +79,11 @@ impl FaultSlot {
 
     /// An observation of the exact original continuation, not authority.
     pub(crate) fn snapshot(&self, unit: UnitId) -> Result<FaultContinuation, Error> {
-        self.0
-            .acquire(|state| state.filter(|record| record.unit == unit).ok_or(Error::Gone))?
+        self.0.acquire(|state| {
+            state
+                .filter(|record| record.unit == unit)
+                .ok_or(Error::Gone)
+        })?
     }
 
     pub(crate) fn observe(
