@@ -19,7 +19,7 @@ use limen_server::{
         },
         nest::{ProjectionPhase, ProjectionProgress},
         pend::{
-            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
         },
     },
     metal::{
@@ -38,7 +38,7 @@ use limen_treaty::model::{
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
-use super::{cell_authority, range};
+use super::{cell_authority, flat_authority, range, retire_flat};
 
 const PAGE: u64 = 4096;
 const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
@@ -55,12 +55,12 @@ static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() };
 static mut HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-static SELECT: DirectSlot<FlatPermit> = DirectSlot::new();
-static SPLIT: DirectSlot<FlatPermit> = DirectSlot::new();
-static MERGE: DirectSlot<FlatPermit> = DirectSlot::new();
-static CONTROLS: [[DirectSlot<FlatPermit>; 2]; 3] = [const { [const { DirectSlot::new() }; 2] }; 3];
+static SELECT: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static SPLIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static MERGE: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static CONTROLS: [[HoldingSlot<FlatPermit>; 2]; 3] = [const { [const { HoldingSlot::new() }; 2] }; 3];
 static MAINTENANCE: [MaintenanceRequest; 3] = [const { MaintenanceRequest::new() }; 3];
 static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
@@ -73,11 +73,12 @@ use fixture::{Control, begin_maintenance, cell_slots, converted, quiesce};
 fn grant(
     flat: &flat::Flat,
     issuer: &flat::FlatIssuer,
+    flat_supply: &'static PendPool<FlatPermit>,
     window: PageRange,
     role: FlatRight,
-    slot: &'static DirectSlot<FlatPermit>,
+    slot: &'static HoldingSlot<FlatPermit>,
 ) -> Control {
-    issuer.issue(flat, slot, window, role, Fast).unwrap().0
+    issuer.issue_pooled(flat, RootSupply::new(flat_supply, slot), window, role, Fast).unwrap().0
 }
 
 /// Retire the actual shared native access before recovering the local
@@ -216,6 +217,7 @@ pub(super) unsafe fn check(
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     write("BEGIN flat conversion\n");
     let before = allowance.balance().unwrap();
@@ -233,7 +235,7 @@ pub(super) unsafe fn check(
     let slot: &'static FlatSlot =
         unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
     let (home, position) = flat_home::supply!(4 + 3 * 2);
-    let (flat, issuer, _, delete) = slot
+    let (flat, issuer, publication, delete) = slot
         .publish_supervised(
             home.directory(),
             position,
@@ -248,7 +250,7 @@ pub(super) unsafe fn check(
     let end = PageOffset::new(2);
     let windows =
         [(start, end), (start, cut), (cut, end)].map(|(a, b)| PageRange::new(a, b).unwrap());
-    let hold = grant(&flat, &issuer, windows[0], FlatRight::Hold, &HOLD);
+    let hold = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Hold, &HOLD);
     let holding_request = HOLD_REQUEST
         .prepare(
             HoldingOperation::HoldPrivate {
@@ -268,13 +270,14 @@ pub(super) unsafe fn check(
     assert_eq!(receipt.result, HoldingResult::Held(held));
     holding_request.acknowledge(receipt).unwrap();
     hold.release().unwrap();
+    flat_authority::root(flat_supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
     let controls: [[fixture::Control; 2]; 3] = core::array::from_fn(|index| {
         [&CONTROLS[index][0], &CONTROLS[index][1]]
-            .map(|slot| grant(&flat, &issuer, windows[index], FlatRight::Maintain, slot))
+            .map(|slot| grant(&flat, &issuer, flat_supply, windows[index], FlatRight::Maintain, slot))
     });
-    let select = grant(&flat, &issuer, windows[0], FlatRight::Select, &SELECT);
-    let split = grant(&flat, &issuer, windows[0], FlatRight::Split, &SPLIT);
-    let merge = grant(&flat, &issuer, windows[0], FlatRight::Merge, &MERGE);
+    let select = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Select, &SELECT);
+    let split = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Split, &SPLIT);
+    let merge = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Merge, &MERGE);
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
@@ -406,7 +409,9 @@ pub(super) unsafe fn check(
         .unwrap();
     for root in controls.into_iter().flatten().chain([select, split, merge]) {
         root.release().unwrap();
+        flat_authority::root(flat_supply, &publication, root.pend_id()).reclaim(Fast).unwrap();
     }
     assert_eq!(allowance.balance(), Ok(before));
+    retire_flat(&home, position, &publication);
     write("PASS flat-conversion split=2 merge=1 native-drain=1 witness=2 return=2 stale=1\n");
 }

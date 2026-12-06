@@ -9,11 +9,14 @@ use limen_server::{
             FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
             HoldingResult, HoldingStorage, RetirementProgress,
         },
-        pend::DirectSlot,
+        pend::{HoldingSlot, PendPool, RootSupply},
     },
     metal::sync::treaty::TurnMode::Fast,
 };
 use limen_treaty::model::{PageCount, PageOffset, PageSize};
+
+#[path = "../flat/native_authority.rs"]
+mod flat_authority;
 
 // Close the actual disposition while the original physical grants remain
 // live. Revoking those Pends instead would test a different gate.
@@ -24,11 +27,12 @@ pub(crate) fn close_shared(
     returning: &'static CellReturn,
     pages: PageCount,
     granule: PageSize,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
-    static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
-    static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+    static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
+    static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static REQUEST: HoldingRequest = HoldingRequest::new();
     static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
     static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
@@ -37,14 +41,14 @@ pub(crate) fn close_shared(
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let window = at.range(pages).unwrap();
-    let (flat, issuer, _) = slot
+    let (flat, issuer, publication) = slot
         .publish_in(home.directory(), &OBJECT, pages, granule, Fast)
         .unwrap();
     let (hold, _) = issuer
-        .issue(&flat, &HOLD, window, FlatRight::Hold, Fast)
+        .issue_pooled(&flat, RootSupply::new(flat_supply, &HOLD), window, FlatRight::Hold, Fast)
         .unwrap();
     let (release, _) = issuer
-        .issue(&flat, &RELEASE, window, FlatRight::Release, Fast)
+        .issue_pooled(&flat, RootSupply::new(flat_supply, &RELEASE), window, FlatRight::Release, Fast)
         .unwrap();
     let ticket = REQUEST
         .prepare(
@@ -83,8 +87,8 @@ pub(crate) fn close_shared(
     assert_eq!(returning.observe(), Ok(Some(cell)));
     hold.release().unwrap();
     release.release().unwrap();
-    HOLD.reclaim(hold.pend_id(), Fast).unwrap();
-    RELEASE.reclaim(release.pend_id(), Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, release.pend_id()).reclaim(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..32).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let returned = OBJECT.returned().unwrap().unwrap();

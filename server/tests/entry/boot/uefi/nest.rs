@@ -47,6 +47,10 @@ use uefi::Status;
 
 #[path = "../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
+#[path = "../../../basis/pend/supply.rs"]
+mod flat_supply;
+use limen_server::basis::flat::FlatPermit;
+static mut FLAT_SUPPLY: flat_supply::Storage<FlatPermit> = flat_supply::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
 mod mapping;
 #[path = "../material/memory.rs"]
@@ -58,7 +62,7 @@ mod window;
 
 use tree::Tree;
 
-static WINDOW: window::Window<{ tree::PAGES + 2 }> = window::Window::new();
+static WINDOW: window::Window<{ tree::PAGES + 4 }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -591,7 +595,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             physical,
             &evidence,
             InternalFormat::X86_64(format),
-            11,
+            13,
         )
     };
     let [leaf, _, _, root] = tree.nodes;
@@ -770,11 +774,12 @@ fn check_memory(installed: Installed) -> Prepared {
     let staging = memory::extent(physical.end().get() - 4096, physical.end().get());
     let issue_material =
         memory::extent(physical.end().get() - 4 * 4096, physical.end().get() - 4096);
+    let flat_material = memory::extent(physical.end().get() - 8 * 4096, physical.end().get() - 6 * 4096);
     let cell_material = memory::extent(
         physical.end().get() - 6 * 4096,
         physical.end().get() - 4 * 4096,
     );
-    assert!(!data.overlaps(cell_material));
+    assert!(!data.overlaps(cell_material) && !data.overlaps(flat_material));
     assert!(physical.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
         let start = spare_start + index as u64 * 4096;
@@ -788,6 +793,7 @@ fn check_memory(installed: Installed) -> Prepared {
     });
     let head = (middle.store, middle.id);
     let funding = unsafe { cell_supply::fund(tree.allowance, cell_material, memory::mapped) };
+    let flat_funding = unsafe { (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped) };
     unsafe {
         mapping::check(
             &mut owner,
@@ -799,6 +805,7 @@ fn check_memory(installed: Installed) -> Prepared {
             staging,
             issue_material,
             funding.pend,
+            flat_funding.pend,
             alias + (1 << 30) + (1 << 21) - 4096,
             &[head],
             &[
@@ -828,7 +835,7 @@ fn check_memory(installed: Installed) -> Prepared {
             },
         )
     };
-    unsafe { funding.finish() };
+    unsafe { flat_funding.finish(); funding.finish(); }
     uefi_fixture::check_major_guard();
     unsafe {
         mapping::check_pruning(

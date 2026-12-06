@@ -64,6 +64,8 @@ use memory::{extent, mapped, retirement};
 mod pool_material;
 
 mod cell_access;
+mod flat_access;
+use limen_server::basis::flat::FlatPermit;
 mod device;
 mod device_projection;
 mod direct_bytes;
@@ -85,6 +87,7 @@ const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 // Keep the independently mapped device test window at PEND_BASE + 2..4 pages free.
 const CELL_PEND_BASE: u64 = PEND_BASE + 4 * PAGE;
+const FLAT_PEND_BASE: u64 = PEND_BASE + 6 * PAGE;
 const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
@@ -361,7 +364,7 @@ fn prepare_working_tree(
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
-    for base in [PEND_BASE, CELL_PEND_BASE, EDGE_BASE] {
+    for base in [PEND_BASE, CELL_PEND_BASE, FLAT_PEND_BASE, EDGE_BASE] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
 
@@ -787,6 +790,7 @@ fn check_processor_context(
     range: PhysicalRange,
     bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let pager = owner
@@ -806,7 +810,7 @@ fn check_processor_context(
         )
         .unwrap()
         .0;
-    shared::check(owner, primary, boot, bootstrap, supply);
+    shared::check(owner, primary, boot, bootstrap, supply, flat_supply);
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -984,6 +988,7 @@ fn check_processor_context(
             &|at| (at as *const u64).read_volatile(),
             &|at, v| (at as *mut u64).write_volatile(v),
             supply,
+            flat_supply,
         );
     }
     let (project, project_revoker) = owner
@@ -1236,6 +1241,8 @@ pub fn check(boot: &mut Boot<'_>) {
     let pend_storage = pend_pool.supply(pend_group).unwrap();
     let cell_supply = cell_access::Supply::install(boot, edge_pool);
     let cell_pend = cell_supply.pend;
+    let flat_supply = flat_access::Supply::install(boot, edge_pool);
+    let flat_pend = flat_supply.pend;
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1414,12 +1421,13 @@ pub fn check(boot: &mut Boot<'_>) {
             source,
             prior,
             cell_pend,
+            flat_pend,
             || {
                 device::check_group_expansion(&device_tree, device_registers, source);
             },
         );
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap, cell_pend);
+    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap, cell_pend, flat_pend);
     check_installation_close(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
@@ -1476,6 +1484,7 @@ pub fn check(boot: &mut Boot<'_>) {
             extent(data_start, data_start + 2 * PAGE),
             extent(data_start - PAGE, data_start),
             cell_pend,
+            flat_pend,
             dynamic_address,
             &[left, right],
             &[
@@ -1537,6 +1546,7 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(original));
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    flat_supply.refund();
     cell_supply.refund();
     refund_pool(
         pend_pool,

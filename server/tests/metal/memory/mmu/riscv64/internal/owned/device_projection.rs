@@ -184,6 +184,7 @@ pub(super) fn check(
     source: &'static external::RequesterSlot,
     prior: nest::RequesterSlotId,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
     check_group_expansion: impl FnOnce(),
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -989,6 +990,7 @@ pub(super) fn check(
         &CELL_RETURN,
         PageCount::new(2),
         PageSize::new(PAGE).unwrap(),
+        flat_supply,
     );
     assert_eq!(
         DEVICE.prepare(child, bytes, selected, Fast),

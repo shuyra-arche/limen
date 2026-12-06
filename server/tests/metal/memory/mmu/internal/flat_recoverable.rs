@@ -16,7 +16,7 @@ use limen_server::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
             ContentEvidence, ContentEvidenceIssue, ContentEvidencePermit, ContentEvidenceReceiver,
             ContentPublication, ContentSpec, ContentState, ContentStorage, Flat, FlatId,
-            FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest,
+            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest,
             HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT, RecoveryHolding,
             RecoveryIssue, RecoveryReceiver,
         },
@@ -49,7 +49,7 @@ use limen_treaty::model::{
     PageRange, PageSize, PhysicalRange,
 };
 
-use super::{cell_authority, range};
+use super::{cell_authority, flat_authority, range, retire_flat};
 #[path = "issue_supply.rs"]
 mod issue_supply;
 #[cfg(target_arch = "riscv64")]
@@ -96,8 +96,8 @@ static STAGE_CELL: ObjectSlot<CellObject> = ObjectSlot::new();
 static STAGE_CELL_RETURN: CellReturn = CellReturn::new();
 static STAGE_NATIVE: HoldingSlot<CellPermit> = HoldingSlot::new();
 static STAGE_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
-static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
-static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
+static STAGE_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static STAGE_CONTROL: [HoldingSlot<FlatPermit>; 2] = [const { HoldingSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
@@ -485,6 +485,9 @@ unsafe fn initialize_slots() -> (
 }
 
 struct Stage {
+    flat_home: CageOwner,
+    flat_position: &'static ObjectSlot<flat::FlatObject<()>>,
+    publication: Published<flat::FlatObject<()>>,
     flat: Flat,
     delete: flat::FlatDelete,
     home: CageOwner,
@@ -492,8 +495,8 @@ struct Stage {
     allocation: AllocationId,
     object: Published<CellObject>,
     held: HeldAt,
-    current: HoldingAccess<flat::FlatPermit>,
-    successor: HoldingAccess<flat::FlatPermit>,
+    current: HoldingAccess<FlatPermit>,
+    successor: HoldingAccess<FlatPermit>,
     request: MaintenanceRequestId,
     backing: Maintained,
 }
@@ -510,13 +513,14 @@ unsafe fn prepare_stage(
     bytes: ByteRange,
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) -> Stage {
     let page = PageOffset::new(0);
     let window = PageRange::new(page, PageOffset::new(1)).unwrap();
     let pages = PageCount::new(1);
     let granule = PageSize::new(PAGE).unwrap();
     let (home, position) = flat_home::supply!(5);
-    let (stage, stage_issuer, _, stage_delete) = stage_slot
+    let (stage, stage_issuer, publication, stage_delete) = stage_slot
         .publish_supervised(
             home.directory(),
             position,
@@ -530,7 +534,7 @@ unsafe fn prepare_stage(
     let (stage_cell, stage_allocation, stage_object) =
         unsafe { publish_stage(&stage_home, allowance, stage_ram, mapped, stage_cell_slot) };
     let stage_hold = stage_issuer
-        .issue(&stage, &STAGE_HOLD, window, FlatRight::Hold, Fast)
+        .issue_pooled(&stage, RootSupply::new(flat_supply, &STAGE_HOLD), window, FlatRight::Hold, Fast)
         .unwrap()
         .0;
     let stage_holding_request = STAGE_HOLD_REQUEST
@@ -559,6 +563,7 @@ unsafe fn prepare_stage(
     assert_eq!(held_receipt.result, HoldingResult::Held(stage_held));
     stage_holding_request.acknowledge(held_receipt).unwrap();
     stage_hold.release().unwrap();
+    flat_authority::root(flat_supply, &publication, stage_hold.pend_id()).reclaim(Fast).unwrap();
     let request = cell::AccessRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
@@ -575,7 +580,7 @@ unsafe fn prepare_stage(
     store(address + PAGE - 8, FAR_WORD);
     let [stage_current, stage_successor] = [&STAGE_CONTROL[0], &STAGE_CONTROL[1]].map(|slot| {
         stage_issuer
-            .issue(&stage, slot, window, FlatRight::Maintain, Fast)
+            .issue_pooled(&stage, RootSupply::new(flat_supply, slot), window, FlatRight::Maintain, Fast)
             .unwrap()
             .0
     });
@@ -617,6 +622,9 @@ unsafe fn prepare_stage(
         range: bytes,
     };
     Stage {
+        flat_home: home,
+        flat_position: position,
+        publication,
         flat: stage,
         delete: stage_delete,
         home: stage_home,
@@ -726,6 +734,7 @@ pub(crate) unsafe fn check(
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
@@ -746,6 +755,9 @@ pub(crate) unsafe fn check(
     let (stage_slot, recovery_slot, stage_cell_slot, candidate_cell_slot) =
         unsafe { initialize_slots() };
     let Stage {
+        flat_home,
+        flat_position,
+        publication: stage_publication,
         flat: stage,
         delete: stage_delete,
         home: stage_home,
@@ -769,6 +781,7 @@ pub(crate) unsafe fn check(
             bytes,
             store,
             supply,
+            flat_supply,
         )
     };
     let stage_round = backing.round;
@@ -1412,7 +1425,9 @@ pub(crate) unsafe fn check(
         .unwrap();
     maintenance_done(stage_boundary, stage_request, MaintenanceResult::Opened);
     stage_current.release().unwrap();
+    flat_authority::root(flat_supply, &stage_publication, stage_current.pend_id()).reclaim(Fast).unwrap();
     stage_successor.release().unwrap();
+    flat_authority::root(flat_supply, &stage_publication, stage_successor.pend_id()).reclaim(Fast).unwrap();
     stage_bytes.release().unwrap();
     cell_authority::root(supply, &stage_object, stage_bytes.pend_id())
         .reclaim(Fast)
@@ -1487,6 +1502,7 @@ pub(crate) unsafe fn check(
     stage_delete
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+    retire_flat(&flat_home, flat_position, &stage_publication);
     unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(before));
     write(

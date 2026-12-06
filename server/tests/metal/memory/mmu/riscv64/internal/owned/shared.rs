@@ -232,6 +232,7 @@ pub(super) fn check(
     boot: &Boot<'_>,
     permit: Grant,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     use nest::{
         Placement,
@@ -486,6 +487,7 @@ pub(super) fn check(
         &RETURN,
         PageCount::new(2),
         PageSize::new(PAGE).unwrap(),
+        flat_supply,
     );
     assert_eq!(
         owner.nest().observe_projection(closing).unwrap().phase,

@@ -3,6 +3,8 @@
 mod cell_authority;
 #[path = "../../../../basis/flat/native_destination.rs"]
 mod flat_home;
+#[path = "../../../../basis/flat/native_authority.rs"]
+mod flat_authority;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -104,28 +106,28 @@ static LEFT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static RIGHT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static REISSUE_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static WRONG_RETURN: CellReturn = CellReturn::new();
-static LEFT_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
-static LEFT_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
-static LEFT_RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
-static RIGHT_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
-static RIGHT_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
-static REISSUE_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
-static REISSUE_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
-static REISSUE_RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+static LEFT_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static LEFT_TRANSFER: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static LEFT_RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static RIGHT_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static RIGHT_TRANSFER: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static REISSUE_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static REISSUE_TRANSFER: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static REISSUE_RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
 static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
-static DATA_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
-static DATA_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
-static CONTROL_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
-static SUCCESSOR_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
+static DATA_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static DATA_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static CONTROL_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
+static SUCCESSOR_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAPPING_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
 static MAPPING_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
 static MAINTENANCE_NEST: DirectSlot<NestReserve> = DirectSlot::new();
 static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
-static STAGING_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
-static STAGING_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
-static STAGING_OLD_PERMIT: DirectSlot<FlatPermit> = DirectSlot::new();
+static STAGING_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static STAGING_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
+static STAGING_OLD_PERMIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
@@ -143,6 +145,9 @@ mod shared_access;
 type Table = (&'static TableStore, TableId);
 
 struct StagingFlat {
+    home: CageOwner,
+    position: &'static ObjectSlot<flat::FlatObject<()>>,
+    publication: Published<flat::FlatObject<()>>,
     slot: &'static FlatSlot,
     flat: Flat,
     issuer: FlatIssuer,
@@ -159,11 +164,22 @@ struct OrdinaryGrants {
 fn ordinary_grant(
     flat: &Flat,
     issuer: &FlatIssuer,
-    receiver: &'static DirectSlot<FlatPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
+    receiver: &'static HoldingSlot<FlatPermit>,
     window: PageRange,
     right: FlatRight,
 ) -> HoldingAccess<FlatPermit> {
-    issuer.issue(flat, receiver, window, right, Fast).unwrap().0
+    issuer.issue_pooled(flat, RootSupply::new(flat_supply, receiver), window, right, Fast).unwrap().0
+}
+
+fn retire_flat(home: &CageOwner, position: &'static ObjectSlot<flat::FlatObject<()>>, object: &Published<flat::FlatObject<()>>) {
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = position.returned().unwrap().unwrap();
+    let _ = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
 }
 
 fn settle_holding(ticket: HoldingRequestId, expected: Option<HoldingResult>) {
@@ -341,6 +357,7 @@ pub(super) unsafe fn check(
     staging: PhysicalRange,
     #[cfg(not(target_arch = "riscv64"))] issue_material: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
     address: u64,
     roots: &[Table],
     links: &[(Table, usize, Table)],
@@ -382,11 +399,12 @@ pub(super) unsafe fn check(
             &load,
             &store,
             supply,
+            flat_supply,
         )
     };
     unsafe {
         flat_conversion::check(
-            owner, allowance, physical, mapped, address, &load, &store, supply,
+            owner, allowance, physical, mapped, address, &load, &store, supply, flat_supply,
         )
     };
     #[cfg(target_arch = "riscv64")]
@@ -405,6 +423,7 @@ pub(super) unsafe fn check(
             &load,
             &store,
             supply,
+            flat_supply,
         )
     };
     static IMAGE: image::Image = image::Image::new();
@@ -1338,6 +1357,7 @@ unsafe fn check_cell_closure(
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     const PAGE: u64 = 4096;
     let balance = allowance.balance().unwrap();
@@ -1441,11 +1461,11 @@ unsafe fn check_cell_closure(
     let left_slot = unsafe {
         (&mut *(&raw mut LEFT_FLAT)).write(FlatSlot::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
     };
-    let (home, position) = flat_home::supply!(6);
-    let (left, left_issuer, _, left_delete) = left_slot
+    let (left_home, left_position) = flat_home::supply!(6);
+    let (left, left_issuer, left_publication, left_delete) = left_slot
         .publish_supervised(
-            home.directory(),
-            position,
+            left_home.directory(),
+            left_position,
             PageCount::new(1 << 32),
             granule,
             &LEFT_RETIREMENT,
@@ -1457,22 +1477,22 @@ unsafe fn check_cell_closure(
         hold: ordinary_grant(
             &left,
             &left_issuer,
-            &LEFT_HOLD,
+            flat_supply, &LEFT_HOLD,
             left_window,
             FlatRight::Hold,
         ),
         release: ordinary_grant(
             &left,
             &left_issuer,
-            &LEFT_RELEASE,
+            flat_supply, &LEFT_RELEASE,
             left_window,
             FlatRight::Release,
         ),
     };
     let (left_transfer, transfer_revoker) = left_issuer
-        .issue(
+        .issue_pooled(
             &left,
-            &LEFT_TRANSFER,
+            RootSupply::new(flat_supply, &LEFT_TRANSFER),
             left_window,
             FlatRight::Transfer,
             Fast,
@@ -1482,7 +1502,7 @@ unsafe fn check_cell_closure(
         (&mut *(&raw mut RIGHT_FLAT)).write(FlatSlot::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
     };
     let (home, position) = flat_home::supply!(8);
-    let (right, issuer, _, delete) = right_slot
+    let (right, issuer, publication, delete) = right_slot
         .publish_supervised(
             home.directory(),
             position,
@@ -1493,15 +1513,18 @@ unsafe fn check_cell_closure(
         )
         .unwrap();
     let right_window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
-    let right_hold = ordinary_grant(&right, &issuer, &RIGHT_HOLD, right_window, FlatRight::Hold);
+    let right_hold = ordinary_grant(&right, &issuer, flat_supply, &RIGHT_HOLD, right_window, FlatRight::Hold);
     let right_transfer = ordinary_grant(
         &right,
         &issuer,
-        &RIGHT_TRANSFER,
+        flat_supply, &RIGHT_TRANSFER,
         right_window,
         FlatRight::Transfer,
     );
     let staging_flat = StagingFlat {
+        home,
+        position,
+        publication,
         slot: right_slot,
         flat: right,
         issuer,
@@ -1635,7 +1658,9 @@ unsafe fn check_cell_closure(
     );
     settle_holding(original_transfer, Some(HoldingResult::Transferred(moved)));
     left_transfer.release().unwrap();
+    flat_authority::root(flat_supply, &left_publication, left_transfer.pend_id()).reclaim(Fast).unwrap();
     right_transfer.release().unwrap();
+    flat_authority::root(flat_supply, &staging_flat.publication, right_transfer.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(left.inspect(start).unwrap().unwrap().held, back);
     assert_eq!(right.inspect(destination), Ok(None));
     assert_eq!(owner.nest().observe_projection(projection), Ok(original));
@@ -1649,6 +1674,7 @@ unsafe fn check_cell_closure(
             owner,
             &left,
             &left_issuer,
+            &left_publication,
             back,
             &object,
             authority,
@@ -1663,10 +1689,13 @@ unsafe fn check_cell_closure(
             staging,
             mapped,
             supply,
+            flat_supply,
         )
     };
     left_grants.hold.release().unwrap();
+    flat_authority::root(flat_supply, &left_publication, left_grants.hold.pend_id()).reclaim(Fast).unwrap();
     left_grants.release.release().unwrap();
+    flat_authority::root(flat_supply, &left_publication, left_grants.release.pend_id()).reclaim(Fast).unwrap();
     let projection = mapping;
     let original = owner.nest().observe_projection(projection).unwrap();
     assert_eq!(
@@ -1708,6 +1737,7 @@ unsafe fn check_cell_closure(
     assert_eq!(cell_return.observe(), Ok(Some(cell)));
     assert_eq!(left_delete.receiver().observe(), Ok(None));
     left_delete.acknowledge(left_closed, Fast).unwrap();
+    retire_flat(&left_home, left_position, &left_publication);
     assert_eq!(left_delete.receipt(), Err(flat::Error::Gone));
     assert_eq!(cell_return.observe(), Ok(Some(cell)));
     assert_eq!(
@@ -1849,6 +1879,7 @@ unsafe fn check_maintenance(
     owner: &mut Custody<'_, '_>,
     flat: &Flat,
     issuer: &FlatIssuer,
+    publication: &Published<flat::FlatObject<()>>,
     held: HeldAt,
     object: &Published<CellObject>,
     authority: HoldingAccess<CellPermit>,
@@ -1863,6 +1894,7 @@ unsafe fn check_maintenance(
     staging: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) -> (ProjectionId, AccessId, AccessId) {
     let projection = mapping;
     let original = owner.nest().observe_projection(projection).unwrap();
@@ -1870,22 +1902,22 @@ unsafe fn check_maintenance(
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
     let (current_root, original_revoker) = issuer
-        .issue(flat, &DATA_CONTROL, before.range, FlatRight::Maintain, Fast)
+        .issue_pooled(flat, RootSupply::new(flat_supply, &DATA_CONTROL), before.range, FlatRight::Maintain, Fast)
         .unwrap();
     let (successor_root, _) = issuer
-        .issue(
+        .issue_pooled(
             flat,
-            &DATA_SUCCESSOR,
+            RootSupply::new(flat_supply, &DATA_SUCCESSOR),
             before.range,
             FlatRight::Maintain,
             Fast,
         )
         .unwrap();
-    let deepen = |root, path: &'static [DirectSlot<FlatPermit>; 3]| {
+    let deepen = |root, path: &'static [HoldingSlot<FlatPermit>; 3]| {
         let mut chain = [root; 4];
         for (index, receiver) in path.iter().enumerate() {
             chain[index + 1] = issuer
-                .derive_maintenance(flat, chain[index], receiver, before.range, Fast)
+                .derive_pooled_maintenance(flat, chain[index], flat_supply, receiver, before.range, Fast)
                 .unwrap()
                 .0;
         }
@@ -2046,7 +2078,7 @@ unsafe fn check_maintenance(
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
-    release_maintenance_chain(&DATA_CONTROL, &CONTROL_PATH, current_chain);
+    release_maintenance_chain(flat_supply, publication, current_chain);
 
     // Both receivers refer to the one persisted drain cursor.
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -2134,6 +2166,7 @@ unsafe fn check_maintenance(
             staging,
             mapped,
             supply,
+            flat_supply,
         )
     };
     flat.open_maintained(held, round, Some(after), ticket, successor, Fast)
@@ -2147,7 +2180,7 @@ unsafe fn check_maintenance(
     };
     assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
-    release_maintenance_chain(&DATA_SUCCESSOR, &SUCCESSOR_PATH, successor_chain);
+    release_maintenance_chain(flat_supply, publication, successor_chain);
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = FIRST_ACCESS
@@ -2209,15 +2242,24 @@ unsafe fn check_maintenance(
 }
 
 fn release_maintenance_chain(
-    root: &'static DirectSlot<FlatPermit>,
-    path: &'static [DirectSlot<FlatPermit>; 3],
+    supply: &'static PendPool<FlatPermit>,
+    publication: &Published<flat::FlatObject<()>>,
     chain: [HoldingAccess<FlatPermit>; 4],
 ) {
-    let positions = [root, &path[0], &path[1], &path[2]];
-    for (position, holding) in positions.into_iter().zip(chain).rev() {
+    for holding in chain[1..].iter().rev() {
         holding.release().unwrap();
-        position.reclaim(holding.pend_id(), Fast).unwrap();
+        let mut cursor = pend::RecordCursor::default();
+        let original = loop {
+            match supply.discover_child(&mut cursor, 64).unwrap() {
+                pend::RecordDiscovery::Found(record) if record.pend_id() == holding.pend_id() => break record,
+                pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {},
+                pend::RecordDiscovery::End => panic!("missing original Flat child"),
+            }
+        };
+        original.reclaim(Fast).unwrap();
     }
+    chain[0].release().unwrap();
+    flat_authority::root(supply, publication, chain[0].pend_id()).reclaim(Fast).unwrap();
 }
 
 /// Save real bytes to an independently allocated staging Cell, clear
@@ -2238,6 +2280,7 @@ unsafe fn check_copy_and_zero(
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) -> AccessId {
     let StagingFlat {
         slot: flat_slot,
@@ -2245,6 +2288,7 @@ unsafe fn check_copy_and_zero(
         issuer: staging_issuer,
         delete: staging_delete,
         hold: staging_hold,
+        ..
     } = staging_fixture;
     let staging_delete = *staging_delete;
     assert_eq!(physical.length(), ByteLength::new(4096));
@@ -2281,27 +2325,27 @@ unsafe fn check_copy_and_zero(
         .unwrap()
         .range;
     let (old_permit, _) = staging_issuer
-        .issue(
+        .issue_pooled(
             staging_flat,
-            &STAGING_OLD_PERMIT,
+            RootSupply::new(flat_supply, &STAGING_OLD_PERMIT),
             stage_range,
             FlatRight::Maintain,
             Fast,
         )
         .unwrap();
     let (stage_control, _) = staging_issuer
-        .issue(
+        .issue_pooled(
             staging_flat,
-            &STAGING_CONTROL,
+            RootSupply::new(flat_supply, &STAGING_CONTROL),
             stage_range,
             FlatRight::Maintain,
             Fast,
         )
         .unwrap();
     let (stage_successor, _) = staging_issuer
-        .issue(
+        .issue_pooled(
             staging_flat,
-            &STAGING_SUCCESSOR,
+            RootSupply::new(flat_supply, &STAGING_SUCCESSOR),
             stage_range,
             FlatRight::Maintain,
             Fast,
@@ -2393,12 +2437,8 @@ unsafe fn check_copy_and_zero(
         Ok(flat::RetirementProgress::Retired)
     );
     assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
-    STAGING_CONTROL
-        .reclaim(stage_control.pend_id(), Fast)
-        .unwrap();
-    STAGING_SUCCESSOR
-        .reclaim(stage_successor.pend_id(), Fast)
-        .unwrap();
+    flat_authority::root(flat_supply, &staging_fixture.publication, stage_control.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &staging_fixture.publication, stage_successor.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Retired));
     assert_eq!(STAGING_RETURN.observe(), Ok(Some(staging)));
     assert_eq!(staging_delete.receiver().observe(), Ok(None));
@@ -2437,6 +2477,7 @@ unsafe fn check_copy_and_zero(
             allowance,
             physical,
             mapped,
+            flat_supply,
         )
     };
     assert_eq!(
@@ -2779,11 +2820,12 @@ unsafe fn check_flat_reuse(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     let original_closed = original.delete.receipt().unwrap().unwrap();
     assert_eq!(original_closed.flat(), old_held.flat);
     let (home, position) = flat_home::supply!(8);
-    let (flat, issuer, _, delete) = original
+    let (flat, issuer, publication, delete) = original
         .slot
         .publish_supervised(
             home.directory(),
@@ -2837,26 +2879,29 @@ unsafe fn check_flat_reuse(
     assert_ne!(cell, old_cell);
     assert_ne!(allocation, old_allocation);
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
-    let new_grant = ordinary_grant(&flat, &issuer, &REISSUE_HOLD, window, FlatRight::Hold);
+    let new_grant = ordinary_grant(&flat, &issuer, flat_supply, &REISSUE_HOLD, window, FlatRight::Hold);
     assert_eq!(
         hold(&flat, old_held.start, &object, cell, original.hold),
         Err(flat::Error::Scope)
     );
     let held = hold(&flat, old_held.start, &object, cell, new_grant).unwrap();
     original.hold.release().unwrap();
+    flat_authority::root(flat_supply, &original.publication, original.hold.pend_id()).reclaim(Fast).unwrap();
     new_grant.release().unwrap();
+    flat_authority::root(flat_supply, &publication, new_grant.pend_id()).reclaim(Fast).unwrap();
     assert_ne!(held, old_held);
     let observed = flat.inspect(held.start).unwrap().unwrap();
     assert_eq!(observed.held, held);
     assert_eq!(observed.cell, cell);
     assert_eq!(observed.physical, physical);
     let release_grant =
-        ordinary_grant(&flat, &issuer, &REISSUE_RELEASE, window, FlatRight::Release);
+        ordinary_grant(&flat, &issuer, flat_supply, &REISSUE_RELEASE, window, FlatRight::Release);
     assert_eq!(
         release(&flat, old_held, old_cell, release_grant, &STAGING_RETURN),
         Err(flat::Error::Scope)
     );
     release_grant.release().unwrap();
+    flat_authority::root(flat_supply, &publication, release_grant.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(
         flat.begin_delete(original.delete, Fast),
         Err(flat::Error::Scope)
@@ -2865,9 +2910,9 @@ unsafe fn check_flat_reuse(
     assert_eq!(
         original
             .issuer
-            .issue(
+            .issue_pooled(
                 &flat,
-                &STAGING_CONTROL,
+                RootSupply::new(flat_supply, &STAGING_CONTROL),
                 observed.range,
                 FlatRight::Maintain,
                 Fast
@@ -2876,18 +2921,18 @@ unsafe fn check_flat_reuse(
         Some(flat::Error::Scope)
     );
     let (control, _) = issuer
-        .issue(
+        .issue_pooled(
             &flat,
-            &STAGING_CONTROL,
+            RootSupply::new(flat_supply, &STAGING_CONTROL),
             observed.range,
             FlatRight::Maintain,
             Fast,
         )
         .unwrap();
     let (successor, _) = issuer
-        .issue(
+        .issue_pooled(
             &flat,
-            &STAGING_SUCCESSOR,
+            RootSupply::new(flat_supply, &STAGING_SUCCESSOR),
             observed.range,
             FlatRight::Maintain,
             Fast,
@@ -2916,8 +2961,12 @@ unsafe fn check_flat_reuse(
         .unwrap();
     limen_server::basis::flat::cancel_maintenance_offer(ticket, control).unwrap();
     old_permit.release().unwrap();
+    flat_authority::root(flat_supply, &original.publication, old_permit.pend_id()).reclaim(Fast).unwrap();
+    retire_flat(&original.home, original.position, &original.publication);
     control.release().unwrap();
+    flat_authority::root(flat_supply, &publication, control.pend_id()).reclaim(Fast).unwrap();
     successor.release().unwrap();
+    flat_authority::root(flat_supply, &publication, successor.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(flat.inspect(held.start), Ok(Some(observed)));
     assert_eq!(WRONG_RETURN.observe(), Ok(None));
     assert_eq!(STAGING_RETURN.reservation(), Ok(Some(cell)));
@@ -2929,7 +2978,7 @@ unsafe fn check_flat_reuse(
     let transfer_grant = ordinary_grant(
         &flat,
         &issuer,
-        &REISSUE_TRANSFER,
+        flat_supply, &REISSUE_TRANSFER,
         window,
         FlatRight::Transfer,
     );
@@ -2945,6 +2994,7 @@ unsafe fn check_flat_reuse(
     )
     .unwrap();
     transfer_grant.release().unwrap();
+    flat_authority::root(flat_supply, &publication, transfer_grant.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(flat.inspect(held.start), Ok(None));
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
     assert_eq!(
@@ -2954,6 +3004,7 @@ unsafe fn check_flat_reuse(
     let closed = delete.receipt().unwrap().unwrap();
     assert_eq!(closed.flat(), flat.id());
     delete.acknowledge(closed, Fast).unwrap();
+    retire_flat(&home, position, &publication);
     assert_eq!(flat.phase(), Ok(FlatPhase::Retired));
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
