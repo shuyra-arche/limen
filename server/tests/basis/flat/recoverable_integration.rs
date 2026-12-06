@@ -2,9 +2,7 @@ use core::num::{NonZeroU64, NonZeroUsize};
 
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
-use super::{
-    Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source,
-};
+use super::{Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source};
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
@@ -16,7 +14,8 @@ use crate::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
             ContentEvidence, ContentEvidenceIssue, ContentEvidenceReceiver,
             ContentHistoryDiscovery, ContentSpec, ContentState, ContentStorage, Flat, FlatDelete,
-            FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+            FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
+            RecoveryReceiver,
         },
         flat::{
             HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
@@ -198,13 +197,14 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         ));
         assert_eq!(access.observe(), Ok(None));
         let (ordinary, issuer, ordinary_delete, ordinary_home, ordinary_position, ordinary_object) =
-            flat_slot::<1>().publish_test_owner::<4>(
-                PageCount::new(1),
-                PageSize::new(PAGE).unwrap(),
-                flat_retirement(),
-                Fast,
-            )
-            .unwrap();
+            flat_slot::<1>()
+                .publish_test_owner::<4>(
+                    PageCount::new(1),
+                    PageSize::new(PAGE).unwrap(),
+                    flat_retirement(),
+                    Fast,
+                )
+                .unwrap();
         let window = PageRange::new(page, PageOffset::new(1)).unwrap();
         let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
         let grant = |right| {
@@ -285,12 +285,17 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         }
         flat_funding.finish();
         ordinary_object.revoke(Fast).unwrap();
-        assert_eq!(ordinary_object.advance(Fast).unwrap(), ObjectProgress::Detached);
+        assert_eq!(
+            ordinary_object.advance(Fast).unwrap(),
+            ObjectProgress::Detached
+        );
         let returned = ordinary_position.returned().unwrap().unwrap();
         let _ = returned.take().unwrap();
         returned.retire(Fast).unwrap();
         ordinary_home.begin_close().unwrap();
-        assert!((0..16).any(|_| ordinary_home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        assert!(
+            (0..16).any(|_| ordinary_home.advance_close(Fast).unwrap() == CloseProgress::Retired)
+        );
         assert_eq!(
             allowance.balance().unwrap().occupied().get(),
             initial_budget.occupied().get() + PAGE

@@ -39,21 +39,6 @@ impl FlatSlot {
         Ok((flat, issuer, delete, home, position, object))
     }
 
-    /// Physical test supply for an ordinary Flat with an independently appointed DELETE position.
-    pub(crate) fn publish_test_flat<const ROOTS: usize>(
-        &'static self,
-        pages: PageCount,
-        granule: PageSize,
-        retirement: &'static FlatRetirement,
-        mode: TurnMode,
-    ) -> Result<(Flat, FlatIssuer, FlatDelete), Error> {
-        use crate::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
-        let home = Box::leak(Box::new(CageStorage::new())).create()?;
-        let index = Box::leak(Box::new(ObjectRoots::<ROOTS>::new()));
-        let position = Box::leak(Box::new(ObjectSlot::with_roots(index)));
-        self.publish_supervised(home.directory(), position, pages, granule, retirement, mode)
-            .map(|(flat, issuer, _, delete)| (flat, issuer, delete))
-    }
 }
 
 #[test]

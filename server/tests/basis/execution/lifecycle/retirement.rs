@@ -188,7 +188,10 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
         .advance(ByteLength::new(2 * PAGE))
         .unwrap();
     let (cage, remaining) = remaining.split(split).unwrap();
-    let split = remaining.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
     let (cell, flat) = remaining.split(split).unwrap();
     let (cell_supply, flat_supply) = unsafe {
         let edges = super::pend_material::prepare(boot, edges);
@@ -200,12 +203,23 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
             super::pend_material::install(boot, cell, &mut *(&raw mut CELL_GROUP));
         let records = (&mut *(&raw mut CELL_RECORDS)).write(records);
         let pend = (&mut *(&raw mut CELL_SUPPLY)).write(PendPool::new(records, edges));
-        let cell = Funding { pend, records, original };
+        let cell = Funding {
+            pend,
+            records,
+            original,
+        };
         let (records, original) =
             super::pend_material::install(boot, flat, &mut *(&raw mut FLAT_GROUP));
         let records = (&mut *(&raw mut FLAT_RECORDS)).write(records);
         let pend = (&mut *(&raw mut FLAT_SUPPLY)).write(PendPool::new(records, edges));
-        (cell, Funding { pend, records, original })
+        (
+            cell,
+            Funding {
+                pend,
+                records,
+                original,
+            },
+        )
     };
     #[cfg(target_arch = "riscv64")]
     let evidence = retirement(boot, scope);

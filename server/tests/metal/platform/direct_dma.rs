@@ -14,10 +14,13 @@ use limen_server::{
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
         },
         flat::{
-            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
-            HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, RetirementProgress,
+            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt,
+            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
+            RetirementProgress,
         },
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+        },
     },
     cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
     entry::boot::Boot,
@@ -152,10 +155,22 @@ fn prepare_closing_flat(
         .unwrap();
     let flat: &'static Flat = unsafe { (&mut *(&raw mut FLAT)).write(flat) };
     let (hold, _) = issuer
-        .issue_pooled(flat, RootSupply::new(supply, &HOLD), window, FlatRight::Hold, Fast)
+        .issue_pooled(
+            flat,
+            RootSupply::new(supply, &HOLD),
+            window,
+            FlatRight::Hold,
+            Fast,
+        )
         .unwrap();
     let (release, _) = issuer
-        .issue_pooled(flat, RootSupply::new(supply, &RELEASE), window, FlatRight::Release, Fast)
+        .issue_pooled(
+            flat,
+            RootSupply::new(supply, &RELEASE),
+            window,
+            FlatRight::Release,
+            Fast,
+        )
         .unwrap();
     let ticket = HOLD_REQUEST
         .prepare(
@@ -176,7 +191,9 @@ fn prepare_closing_flat(
     assert_eq!(receipt.result, HoldingResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
     hold.release().unwrap();
-    flat_authority::root(supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(supply, &publication, hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     ClosingFlat {
         home,
         flat,

@@ -296,7 +296,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         Fast,
     )
     .unwrap();
-    let crate::basis::flat::MaintenanceRequestState::Done(released) = ticket.observe().unwrap() else {
+    let crate::basis::flat::MaintenanceRequestState::Done(released) = ticket.observe().unwrap()
+    else {
         panic!("original maintenance result");
     };
     ticket.acknowledge(released).unwrap();
@@ -309,8 +310,13 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     }
     flat_funding.finish();
     flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(RetirementProgress::Retired));
-    delete.acknowledge(delete.receipt().unwrap().unwrap(), Fast).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
     flat_object.revoke(Fast).unwrap();
     assert_eq!(flat_object.advance(Fast).unwrap(), ObjectProgress::Detached);
     let returned = flat_position.returned().unwrap().unwrap();
@@ -330,7 +336,9 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let mut material = None;
     unsafe { returning.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;
-    unsafe { material.unwrap().begin_return(&mut receipt) }.ok().unwrap();
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
     let receipt = receipt.unwrap();
     receipt.finish(Fast).unwrap();
     receipt.acknowledge().unwrap();
