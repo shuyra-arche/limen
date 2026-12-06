@@ -22,4 +22,9 @@ impl UnitId {
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }
+
+    /// Stable ordering key inside the Unit's already-validated scope.
+    pub(crate) fn index_key(self) -> (usize, NonZeroU64) {
+        (self.slot.index(), self.generation)
+    }
 }

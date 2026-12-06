@@ -58,6 +58,7 @@ enum Gate {
 }
 
 pub(crate) struct RoomState {
+    scope: UnitScope,
     admissions: AdmissionStore,
     participants: ParticipantStore,
     ready: ReadyIndex,
@@ -65,12 +66,14 @@ pub(crate) struct RoomState {
 
 impl RoomState {
     fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        scope: UnitScope,
         admissions: &'static mut Admissions<ADMISSIONS>,
         participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
         assert!(admissions.accepts() && participants.accepts());
         let (admissions, ready) = admissions.establish();
         Self {
+            scope,
             admissions,
             participants: participants.establish(),
             ready,
@@ -102,7 +105,7 @@ impl Room {
         participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
         Self {
-            state: TurnLock::new(RoomState::new(admissions, participants)),
+            state: TurnLock::new(RoomState::new(unit_scope, admissions, participants)),
             dispatchers,
             settlement_nodes,
             unit_scope,
