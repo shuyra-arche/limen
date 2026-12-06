@@ -81,10 +81,22 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         origin.issue_with(held, |held| {
-            let receiver = self.receiver.prepare(held)?;
-            let (holding, revoker) = self.records.issue_root(held, receiver, permit, origin)?;
+            let (holding, revoker) = self.install(held, origin, permit)?;
             Ok((holding, (holding, revoker)))
         })
+    }
+
+    /// Install the first root of a preflighted publishing Origin, or a
+    /// subsequent root whose existing Origin has reserved its index entry.
+    /// The publishing owner attaches the exact root in the same Turn.
+    pub(in crate::basis) fn install(
+        self,
+        held: &mut TurnAccess<'_>,
+        origin: RootRef,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receiver = self.receiver.prepare(held)?;
+        self.records.issue_root(held, receiver, permit, origin)
     }
 }
 

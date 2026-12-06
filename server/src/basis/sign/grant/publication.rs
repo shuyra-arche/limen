@@ -3,7 +3,7 @@ use super::{GrantError, Instance, Level, SignPermit, SignRights, Tick, TickError
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
-        pend::{BranchRevoker, DirectSlot, HoldingAccess},
+        pend::{BranchRevoker, HoldingAccess, RootSupply},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -43,7 +43,7 @@ impl<const N: usize> TickSupply<N> {
         destination: Directory<'_>,
         slot: &'static ObjectSlot<TickOwner<N>>,
         rights: SignRights,
-        receiver: &'static DirectSlot<SignPermit>,
+        supply: RootSupply<SignPermit>,
         mode: TurnMode,
     ) -> Result<TickPublication<N>, GrantError> {
         let source = self.source();
@@ -52,7 +52,7 @@ impl<const N: usize> TickSupply<N> {
         let mut plan = work.plan();
         slot.plan_publication(destination, &mut plan);
         let _ = plan.insert(&source.state);
-        receiver.plan_publication(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = held.access(&source.state).expect("Tick owner");
             let grants = state.grants()?;
@@ -63,8 +63,7 @@ impl<const N: usize> TickSupply<N> {
             let id = state.identity_for(generation);
             let (object, (holding, revoker)) =
                 slot.publish_group(destination, held, 1, |held, origin| {
-                    let first =
-                        receiver.publish_origin(held, origin, SignPermit { tick: id, rights })?;
+                    let first = supply.install(held, origin, SignPermit { tick: id, rights })?;
                     Ok::<_, GrantError>((TickOwner { source, id }, first))
                 })?;
             object.origin().attach_first(held, holding);

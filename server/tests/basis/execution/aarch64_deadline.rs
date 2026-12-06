@@ -22,8 +22,7 @@ use limen_server::{
     },
 };
 
-#[path = "../copy/standalone.rs"]
-mod copy_material;
+
 #[path = "aarch64_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]
@@ -32,6 +31,9 @@ mod reception;
 mod setup;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
@@ -46,10 +48,10 @@ struct Parked {
     leave: Occupancy,
 }
 
-pub(crate) use copy_material::prepare_uefi;
+pub(crate) use wait_material::prepare_uefi;
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    copy_material::prepare(&boot);
+    wait_material::prepare(&boot);
     setup::run(boot, schedule, complete)
 }
 
@@ -211,7 +213,7 @@ fn schedule(
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);
-    copy_material::finish();
+    wait_material::finish();
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);

@@ -6,7 +6,7 @@ use limen_server::{
     self,
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, LocalHandle, ObjectSlot},
-        pend::{self, DirectSlot, HoldingAccess},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
         room::{Admissions, Occupancy, Participants},
         sign::{
             GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickOwner,
@@ -30,13 +30,14 @@ use limen_server::{
 mod cage;
 mod capacity;
 mod copy;
-#[path = "../../copy/standalone.rs"]
-mod copy_material;
 mod copy_push;
 mod multiple;
 mod publication;
 mod shut;
 mod stop;
+#[path = "../../execution/wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 static HOME: CageStorage = CageStorage::new();
 static SLOT: ObjectSlot<TickOwner<2>> = ObjectSlot::new();
@@ -52,10 +53,10 @@ static mut RESIDENT: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut ENTRY: MaybeUninit<RuntimeEntry<&'static Resident>> = MaybeUninit::uninit();
 
 #[cfg(target_os = "uefi")]
-pub(crate) use copy_material::prepare_uefi;
+pub(crate) use wait_material::prepare_uefi;
 
 pub fn check(mut boot: Boot<'_>) {
-    copy_material::prepare(&boot);
+    wait_material::prepare(&boot);
     // Debug construction of the 32-source input exceeds the default stack.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let wait_stacks = unsafe { &mut *(&raw mut WAIT_STACKS) };
@@ -135,25 +136,25 @@ fn run(runtime: &'static &'static Resident) -> ! {
     independent_listeners(runtime);
     stop::check(runtime);
     cage::check();
-    capacity::check();
+    capacity::check(wait_material::sign::supply(), wait_material::sign::records());
     copy::check(runtime);
     copy_push::check(runtime);
     multiple::check(runtime);
     shut::check(runtime);
-    copy_material::finish();
+    wait_material::finish();
     guest::finish()
 }
 
 static mut INDEX: TickGrants<6> = TickGrants::new();
 static mut SOURCE: MaybeUninit<Tick<2>> = MaybeUninit::uninit();
-static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
-static ANCESTORS: [DirectSlot<SignPermit>; 2] = [const { DirectSlot::new() }; 2];
-static LISTEN: [DirectSlot<SignPermit>; 2] = [const { DirectSlot::new() }; 2];
-static RAISE: DirectSlot<SignPermit> = DirectSlot::new();
-static NEXT_ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
+static ANCESTORS: [HoldingSlot<SignPermit>; 2] = [const { HoldingSlot::new() }; 2];
+static LISTEN: [HoldingSlot<SignPermit>; 2] = [const { HoldingSlot::new() }; 2];
+static RAISE: HoldingSlot<SignPermit> = HoldingSlot::new();
+static NEXT_ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
 static LISTENER_SPACE: CageStorage = CageStorage::new();
-static NEXT_PARENT: DirectSlot<SignPermit> = DirectSlot::new();
-static NEXT_CHILD: DirectSlot<SignPermit> = DirectSlot::new();
+static NEXT_PARENT: HoldingSlot<SignPermit> = HoldingSlot::new();
+static NEXT_CHILD: HoldingSlot<SignPermit> = HoldingSlot::new();
 static QUIET: TurnLock<Option<HoldingAccess<SignPermit>>> = TurnLock::new(None);
 static PRODUCER_SPACE: CageStorage = CageStorage::new();
 static INPUT: TurnLock<Option<Grants>> = TurnLock::new(None);
@@ -275,6 +276,7 @@ fn empty(runtime: &'static Resident) {
 }
 
 fn independent_listeners(runtime: &'static Resident) {
+    let records = wait_material::sign::supply();
     let supply = unsafe { Tick::with_grants(&mut *(&raw mut SOURCE), &mut *(&raw mut INDEX)) };
     let tick = supply.source();
     let home = HOME.create().unwrap();
@@ -284,34 +286,34 @@ fn independent_listeners(runtime: &'static Resident) {
         holding: root,
         revoker: _,
     } = supply
-        .create_tick(home.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
         .unwrap();
     let (ancestor, revoke_first) = tick
-        .derive_permit(root, &ANCESTORS[0], SignRights::LISTEN, Slow)
+        .derive_permit(root, records, &ANCESTORS[0], SignRights::LISTEN, Slow)
         .unwrap();
     let (parent, _) = tick
-        .derive_permit(ancestor, &ANCESTORS[1], SignRights::LISTEN, Slow)
+        .derive_permit(ancestor, records, &ANCESTORS[1], SignRights::LISTEN, Slow)
         .unwrap();
     let (first, _) = tick
-        .derive_permit(parent, &LISTEN[0], SignRights::LISTEN, Slow)
+        .derive_permit(parent, records, &LISTEN[0], SignRights::LISTEN, Slow)
         .unwrap();
     // The Caged listener will present the deepest accepted branch, even
     // after the intermediates return their own external holdings.
     assert!(matches!(
-        tick.derive_permit(first, &LISTEN[1], SignRights::LISTEN, Slow),
+        tick.derive_permit(first, records, &LISTEN[1], SignRights::LISTEN, Slow),
         Err(SignError::Pend(pend::Error::Capacity))
     ));
     ancestor.release().unwrap();
     parent.release().unwrap();
     assert!(matches!(
-        tick.derive_permit(first, &LISTEN[1], SignRights::RAISE, Slow),
+        tick.derive_permit(first, records, &LISTEN[1], SignRights::RAISE, Slow),
         Err(SignError::Rights)
     ));
     let (second, _) = tick
-        .derive_permit(root, &LISTEN[1], SignRights::LISTEN, Slow)
+        .derive_permit(root, records, &LISTEN[1], SignRights::LISTEN, Slow)
         .unwrap();
-    let (sender, _) = tick
-        .derive_permit(root, &RAISE, SignRights::RAISE, Slow)
+    let (sender_grant, _) = tick
+        .derive_permit(root, records, &RAISE, SignRights::RAISE, Slow)
         .unwrap();
     assert_eq!(tick.raise_with_permit(second, Slow), Err(SignError::Rights));
     assert_eq!(tick.raise(), Err(TickError::Denied));
@@ -326,9 +328,9 @@ fn independent_listeners(runtime: &'static Resident) {
     let cage = PRODUCER_SPACE.create().unwrap();
     let receive = cage.reserve().unwrap();
     let producer_handle = tick
-        .transfer_permit_to_cage(sender, &cage, receive, Slow)
+        .transfer_permit_to_cage(sender_grant, &cage, receive, Slow)
         .unwrap();
-    assert!(tick.raise_with_permit(sender, Slow).is_err());
+    assert!(tick.raise_with_permit(sender_grant, Slow).is_err());
     INPUT
         .acquire(|input| {
             *input = Some(Grants {
@@ -419,7 +421,7 @@ fn independent_listeners(runtime: &'static Resident) {
             home.directory(),
             &NEXT_SLOT,
             SignRights::ALL,
-            &NEXT_ROOT,
+            RootSupply::new(records, &NEXT_ROOT),
             Slow
         ),
         Err(GrantError::Tick(TickError::State))
@@ -431,6 +433,11 @@ fn independent_listeners(runtime: &'static Resident) {
     let returned = publication::detach(&object, &SLOT);
     let retired = returned.take().unwrap();
     retired.retire().unwrap();
+    for holding in [second, sender_grant] {
+        publication::child(records, holding.pend_id())
+            .reclaim(Slow)
+            .unwrap();
+    }
 
     // The first listener's revoked holding still exists. Its old target and
     // the retired generation's maintenance authority cannot act on the reuse.
@@ -444,7 +451,7 @@ fn independent_listeners(runtime: &'static Resident) {
             home.directory(),
             &NEXT_SLOT,
             SignRights::ALL,
-            &NEXT_ROOT,
+            RootSupply::new(records, &NEXT_ROOT),
             Slow,
         )
         .unwrap();
@@ -460,15 +467,21 @@ fn independent_listeners(runtime: &'static Resident) {
     tick.raise_with_permit(fresh, Slow).unwrap();
     assert_eq!(tick.lower_with_permit(fresh, Slow), Ok(true));
     first.release().unwrap();
+    for holding in [first, parent, ancestor] {
+        publication::child(records, holding.pend_id()).reclaim(Slow).unwrap();
+    }
+    publication::root(&object, records, root.pend_id()).reclaim(Slow).unwrap();
+    returned.retire(Slow).unwrap();
     fresh.release().unwrap();
     for _ in 0..8 {
         tick.collect_grants(next, 1).unwrap();
     }
-    publication::detach(&next_object, &NEXT_SLOT)
-        .take()
-        .unwrap()
-        .retire()
+    let returned = publication::detach(&next_object, &NEXT_SLOT);
+    returned.take().unwrap().retire().unwrap();
+    publication::root(&next_object, records, fresh.pend_id())
+        .reclaim(Slow)
         .unwrap();
+    returned.retire(Slow).unwrap();
     INPUT.acquire(|input| *input = None).unwrap();
 }
 
@@ -489,12 +502,13 @@ fn quiet_survivor(current: &mut Current) -> u64 {
 }
 
 fn quiet_revocation(runtime: &'static Resident, root: HoldingAccess<SignPermit>) {
+    let records = wait_material::sign::supply();
     let tick = tick();
     let (parent, revoke) = tick
-        .derive_permit(root, &NEXT_PARENT, SignRights::LISTEN, Slow)
+        .derive_permit(root, records, &NEXT_PARENT, SignRights::LISTEN, Slow)
         .unwrap();
     let (leaf, _) = tick
-        .derive_permit(parent, &NEXT_CHILD, SignRights::LISTEN, Slow)
+        .derive_permit(parent, records, &NEXT_CHILD, SignRights::LISTEN, Slow)
         .unwrap();
     QUIET.acquire(|slot| *slot = Some(leaf)).unwrap();
     INPUT
@@ -518,6 +532,9 @@ fn quiet_revocation(runtime: &'static Resident, root: HoldingAccess<SignPermit>)
     assert_eq!(tick.lower_with_permit(root, Slow), Ok(true));
     leaf.release().unwrap();
     parent.release().unwrap();
+    for holding in [leaf, parent] {
+        publication::child(records, holding.pend_id()).reclaim(Slow).unwrap();
+    }
     QUIET.acquire(|slot| *slot = None).unwrap();
     empty(runtime);
 }

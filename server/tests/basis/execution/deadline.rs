@@ -30,8 +30,7 @@ use limen_server::{
     },
 };
 
-#[path = "../copy/standalone.rs"]
-mod copy_material;
+
 #[path = "native_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/riscv64/internal/timer/reception.rs"]
@@ -40,6 +39,9 @@ mod reception;
 mod setup;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 use setup::{Prepared, check_comparison, clear_inherited, counter, execution};
 
@@ -58,7 +60,7 @@ struct Parked {
 }
 
 pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn() -> !) -> ! {
-    copy_material::prepare(&boot);
+    wait_material::prepare(&boot);
     setup::run(boot, firmware_timer, schedule, complete)
 }
 
@@ -244,7 +246,7 @@ fn schedule(
     if direct {
         native_stop::check(execution, &mut timer);
     }
-    copy_material::finish();
+    wait_material::finish();
     complete()
 }
 

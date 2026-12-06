@@ -171,7 +171,7 @@ impl<Permit: 'static> HoldingSlot<Permit> {
         let _ = plan.insert(&self.state);
     }
 
-    pub(in crate::basis) fn prepare(
+    pub(crate) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {
@@ -474,7 +474,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.deliver_to(held, receiver, mode)
     }
 
-    pub(in crate::basis) fn deliver_to(
+    pub(crate) fn deliver_to(
         self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,

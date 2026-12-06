@@ -10,7 +10,7 @@ use limen_server::{
     self,
     basis::{
         cage::{CageStorage, ObjectProgress, ObjectSlot},
-        pend::{self, DirectSlot, HoldingAccess},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication, WaitOutcome},
         unit::End,
     },
@@ -25,7 +25,7 @@ static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static SET: super::SingleWait = WaitSet::new();
 static mut GRANTS: TickGrants<1> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
-static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
 static DEADLINE: AtomicU64 = AtomicU64::new(0);
 static INPUT: TurnLock<Option<(HoldingAccess<SignPermit>, Case)>> = TurnLock::new(None);
 
@@ -75,6 +75,7 @@ pub(super) fn check<T>(
     mut service: impl FnMut(&mut T, &super::SingleWait) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
 ) {
+    let records = super::super::wait_material::sign::supply();
     let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let (clock, _) = super::super::tick_sources();
@@ -88,7 +89,7 @@ pub(super) fn check<T>(
             holding: source,
             revoker: role,
         } = supply
-            .create_tick(home.directory(), &SLOT, SignRights::LISTEN, &ROOT, Slow)
+            .create_tick(home.directory(), &SLOT, SignRights::LISTEN, RootSupply::new(records, &ROOT), Slow)
             .unwrap();
         INPUT
             .acquire(|input| *input = Some((source, case)))
@@ -121,9 +122,10 @@ pub(super) fn check<T>(
                 assert!(SLOT.returned().unwrap().is_none());
             }
         }
+        let record = publication::root(&object, records, role.pend_id());
         source.release().unwrap();
         assert_eq!(
-            ROOT.reclaim(role.pend_id(), Slow),
+            record.reclaim(Slow),
             Err(pend::Error::References)
         );
         // Plain service cannot take over the finite clock's registration.
@@ -152,7 +154,7 @@ pub(super) fn check<T>(
             }
             assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
         }
-        ROOT.reclaim(role.pend_id(), Slow).unwrap();
+        record.reclaim(Slow).unwrap();
         tick().collect_grants(id, 1).unwrap();
         let returned = publication::detach(&object, &SLOT);
         returned.take().unwrap().retire().unwrap();

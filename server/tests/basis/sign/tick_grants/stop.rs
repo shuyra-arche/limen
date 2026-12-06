@@ -9,7 +9,7 @@ use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
+        pend::{self, BranchRevoker, DirectSlot, HoldingAccess, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
@@ -22,13 +22,13 @@ static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static SET: WaitSet<1, 1> = WaitSet::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
-static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
 
 fn tick() -> &'static Tick<1> {
     unsafe { (&*(&raw const TICK)).assume_init_ref() }
 }
 static WRONG: WaitSet<1, 1> = WaitSet::new();
-static LISTEN: DirectSlot<SignPermit> = DirectSlot::new();
+static LISTEN: HoldingSlot<SignPermit> = HoldingSlot::new();
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();
 static SOURCE: TurnLock<Option<HoldingAccess<SignPermit>>> = TurnLock::new(None);
 
@@ -54,7 +54,8 @@ fn listen(current: &mut Current) -> u64 {
 
 fn retained(role: &BranchRevoker) {
     assert_eq!(
-        LISTEN.reclaim(role.pend_id(), Slow),
+        super::publication::child(super::wait_material::sign::supply(), role.pend_id())
+            .reclaim(Slow),
         Err(pend::Error::References)
     );
 }
@@ -124,7 +125,9 @@ fn run(
     retained(&role);
     assert_eq!(service(runtime, &SET), 1);
     assert_eq!(service(runtime, &SET), 0);
-    LISTEN.reclaim(role.pend_id(), Slow).unwrap();
+    super::publication::child(super::wait_material::sign::supply(), role.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     if stop {
         execution::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
@@ -146,6 +149,7 @@ fn run(
 }
 
 pub(super) fn check(runtime: &'static Resident) {
+    let records = super::wait_material::sign::supply();
     // Install the original two-position grant inventory before dispatching a listener.
     let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
     let home = HOME.create().unwrap();
@@ -155,12 +159,12 @@ pub(super) fn check(runtime: &'static Resident) {
         holding: producer,
         revoker: original,
     } = supply
-        .create_tick(home.directory(), &SLOT, SignRights::ALL, &ROOT, Slow)
+        .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
         .unwrap();
     for stop in [false, true] {
         for already_left in [false, true] {
             let (listen, role) = tick()
-                .derive_permit(producer, &LISTEN, SignRights::LISTEN, Slow)
+                .derive_permit(producer, records, &LISTEN, SignRights::LISTEN, Slow)
                 .unwrap();
             run(runtime, producer, listen, role, stop, already_left);
             tick().collect_grants(id, 2).unwrap();
@@ -168,10 +172,10 @@ pub(super) fn check(runtime: &'static Resident) {
     }
     producer.release().unwrap();
     tick().collect_grants(id, 2).unwrap();
-    super::publication::detach(&object, &SLOT)
-        .take()
-        .unwrap()
-        .retire()
+    let returned = super::publication::detach(&object, &SLOT);
+    returned.take().unwrap().retire().unwrap();
+    super::publication::root(&object, records, original.pend_id())
+        .reclaim(Slow)
         .unwrap();
-    ROOT.reclaim(original.pend_id(), Slow).unwrap();
+    returned.retire(Slow).unwrap();
 }

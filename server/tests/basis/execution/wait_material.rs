@@ -1,22 +1,22 @@
-//! Private Queue grant backing for standalone native wait scenarios.
+//! Actual shared Edge and independent Copy/Sign record backing for native waits.
 
 use limen_server::entry::boot::Boot;
 use limen_treaty::model::ByteLength;
 
+#[path = "../copy/queue_material.rs"]
+pub(crate) mod copy;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../pend/material.rs"]
 mod pend_material;
-#[path = "queue_material.rs"]
-mod queue_material;
+#[path = "../sign/material.rs"]
+pub(crate) mod sign;
 #[cfg(target_os = "uefi")]
 #[path = "../../entry/boot/material/window.rs"]
 mod window;
 
-pub(crate) use queue_material::{reclaim, supply};
-
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<4> = window::Window::new();
+static WINDOW: window::Window<6> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -26,19 +26,23 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
 #[inline(never)]
 pub(crate) fn prepare(boot: &Boot<'_>) {
     #[cfg(target_arch = "riscv64")]
-    let scope = memory::extent(0x8440_0000, 0x8440_4000);
+    let scope = memory::extent(0x8440_0000, 0x8440_6000);
     #[cfg(target_os = "uefi")]
     let scope = WINDOW.inspect(boot);
     let split = scope.start().advance(ByteLength::new(2 * 4096)).unwrap();
-    let (records, edges) = scope.split(split).unwrap();
+    let (queue, remaining) = scope.split(split).unwrap();
+    let split = remaining.start().advance(ByteLength::new(2 * 4096)).unwrap();
+    let (ticks, edges) = remaining.split(split).unwrap();
     // The enclosing guest owns this checked private conventional extent.
     unsafe {
         let edges = pend_material::prepare(boot, edges);
-        queue_material::prepare(boot, records, edges);
+        copy::prepare(boot, queue, edges);
+        sign::prepare(boot, ticks, edges);
     }
 }
 
 pub(crate) fn finish() {
-    queue_material::finish();
+    copy::finish();
+    sign::finish();
     pend_material::finish();
 }

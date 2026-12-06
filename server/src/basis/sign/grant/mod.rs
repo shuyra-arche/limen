@@ -7,7 +7,7 @@ use super::{
     tick::{Level, Observations, Source},
 };
 use crate::{
-    basis::pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
+    basis::pend::{self, BranchRevoker, DerivationSupply, HoldingAccess, HoldingSlot, PendPool},
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
 };
 
@@ -207,16 +207,19 @@ impl<const N: usize> Tick<N> {
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<SignPermit>,
         original: SignPermit,
-        receiver: &'static DirectSlot<SignPermit>,
+        pool: &'static PendPool<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         rights: SignRights,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), GrantError> {
         let state = held.access(&self.state).expect("Tick owner");
         if !state.grants()?.index.has_capacity() {
             return Err(TickError::Capacity.into());
         }
-        let (holding, revoker) = receiver.derive(
-            held,
+        let receiver = receiver.prepare(held)?;
+        let (holding, revoker) = DerivationSupply::Pool(pool).derive(
             source,
+            held,
+            receiver,
             SignPermit {
                 tick: original.tick,
                 rights,
