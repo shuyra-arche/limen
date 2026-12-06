@@ -4,7 +4,10 @@ use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
         cell::{AccessStorage, CellPermit, CellSlot},
-        copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullKey, PullOutcome, PullSlot, Rights},
+        copy::{
+            self, CloseProgress, Limits, PayloadSlot, Permit, PullKey, PullOutcome, PullSlot,
+            Rights,
+        },
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
         pend::{self, DirectSlot, Pend, initial::Handle},
     },
@@ -51,8 +54,8 @@ pub(super) unsafe fn initialize() -> &'static PayloadSlot {
             flat,
             cell,
             &RETIREMENT,
-            super::grant_material::select_supply(),
-            super::grant_material::read_supply(),
+            super::copy_material::select_supply(),
+            super::copy_material::read_supply(),
         ))
     }
 }
@@ -70,7 +73,7 @@ pub(super) unsafe fn check(
     authority: Handle,
     scenario: Scenario,
 ) -> Returned {
-    let capacity = super::grant_material::payload_capacity();
+    let capacity = super::copy_material::payload_capacity();
     let promote = scenario == Scenario::Bytes;
     let physical = allocation.physical();
     let storage = unsafe { MappedStorage::prepare(allocation, super::memory::mapped(physical)) }
@@ -210,11 +213,11 @@ pub(super) unsafe fn check(
         let received = QUEUE.receive(key, Fast).unwrap();
         if scenario == Scenario::Capabilities {
             assert_eq!(
-                super::grant_material::payload_capacity(),
+                super::copy_material::payload_capacity(),
                 [capacity[0] - 1, capacity[1] - 1]
             );
         } else {
-            assert_eq!(super::grant_material::payload_capacity(), capacity);
+            assert_eq!(super::copy_material::payload_capacity(), capacity);
         }
         assert!(
             matches!(received, PullOutcome::Delivered(receipt) if receipt.message == original && receipt.length == length)
@@ -282,11 +285,11 @@ pub(super) unsafe fn check(
         {
             let count = usize::from(scenario == Scenario::Capabilities);
             assert_eq!(
-                super::grant_material::payload_capacity(),
+                super::copy_material::payload_capacity(),
                 [capacity[0] - count, capacity[1] - count]
             );
-            super::grant_material::reclaim_payload(count);
-            assert_eq!(super::grant_material::payload_capacity(), capacity);
+            super::copy_material::reclaim_payload(count);
+            assert_eq!(super::copy_material::payload_capacity(), capacity);
             let mut receipt = None;
             unsafe { returned.take().unwrap().begin_return(&mut receipt) }
                 .ok()
@@ -318,8 +321,8 @@ fn deny_delivery_without_read_record(receiver: &CageOwner, target: CopyReceive, 
     static mut RESERVED: [Option<Reservation<'static, 'static, Record>>; MAX] =
         [const { None }; MAX];
     let slots = unsafe { &mut *(&raw mut RESERVED) };
-    let read = super::grant_material::read_records();
-    let original = super::grant_material::payload_capacity();
+    let read = super::copy_material::read_records();
+    let original = super::copy_material::payload_capacity();
     assert!(original[1] > 0 && original[1] <= slots.len());
     for slot in &mut slots[..original[1]] {
         assert!(slot.is_none());
@@ -332,12 +335,18 @@ fn deny_delivery_without_read_record(receiver: &CageOwner, target: CopyReceive, 
         ))))
     );
     assert_eq!(key.recall(), Ok(None));
-    assert!(receiver.receipts().payload_result(target).unwrap().is_none());
-    assert_eq!(super::grant_material::payload_capacity(), [original[0], 0]);
+    assert!(
+        receiver
+            .receipts()
+            .payload_result(target)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(super::copy_material::payload_capacity(), [original[0], 0]);
     for slot in &mut slots[..original[1]] {
         slot.take().unwrap().cancel().ok().unwrap();
     }
-    assert_eq!(super::grant_material::payload_capacity(), original);
+    assert_eq!(super::copy_material::payload_capacity(), original);
 }
 
 fn close(owner: &limen_server::basis::cage::CageOwner) {

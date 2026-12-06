@@ -2,10 +2,12 @@
 
 use core::mem::MaybeUninit;
 
-#[path = "material.rs"]
-mod grant_material;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
+#[path = "../pend/material.rs"]
+mod pend_material;
+#[path = "material.rs"]
+mod unit_material;
 #[cfg(target_os = "uefi")]
 #[path = "../../entry/boot/material/window.rs"]
 mod window;
@@ -40,6 +42,8 @@ use limen_server::{
     },
 };
 
+use limen_treaty::model::ByteLength;
+
 static mut STACKS: Stacks<2> = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut LARGE: InspectionStorage<6> = InspectionStorage::new();
@@ -71,7 +75,12 @@ pub fn check(mut boot: Boot<'_>) {
     #[cfg(target_os = "uefi")]
     let scope = WINDOW.inspect(&boot);
     // This guest owns this checked, disjoint physical extent for its supplies.
-    unsafe { grant_material::prepare(&boot, scope) };
+    let split = scope.start().advance(ByteLength::new(2 * 4096)).unwrap();
+    let (unit, edges) = scope.split(split).unwrap();
+    unsafe {
+        let edges = pend_material::prepare(&boot, edges);
+        unit_material::prepare(&boot, unit, edges);
+    }
     let processor = ProcessorId::new(boot.processor());
     let records = unsafe { &mut *(&raw mut RECORDS) };
     assert!(
@@ -107,7 +116,8 @@ pub fn check(mut boot: Boot<'_>) {
     // Keep the first record occupied without retaining the branch exercise's
     // stack frame across an independent creation transaction.
     initial_quota(units, &room, processor);
-    grant_material::finish();
+    unit_material::finish();
+    pend_material::finish();
     // Reusing the result record keeps its supplied quota and its free list.
     static HOME: CageStorage = CageStorage::new();
     static mut INDEX: ObjectRoots<6> = ObjectRoots::new();
@@ -202,7 +212,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
         UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
         UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
     ];
-    let supply = grant_material::supply();
+    let supply = unit_material::supply();
     let grants = [
         UnitGrant::new(&owner, receivers[0], 0).unwrap(),
         UnitGrant::new(&owner, receivers[1], 0).unwrap(),
@@ -302,7 +312,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     assert_eq!(custody.reap(units), Ok(End::Cancelled));
     for _ in 0..32 {
         if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
-            grant_material::reclaim_roots(&returned, 1);
+            unit_material::reclaim_roots(&returned, 1);
             returned.retire(Slow).unwrap();
             return;
         }

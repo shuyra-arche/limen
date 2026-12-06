@@ -16,9 +16,10 @@ mod cage_grant;
 #[path = "../../unit/control.rs"]
 mod control;
 mod copy;
+#[path = "../../copy/material.rs"]
+mod copy_material;
 #[path = "../../unit/creation.rs"]
 mod creation;
-mod grant_material;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -30,6 +31,8 @@ mod memory_waits;
 mod observation;
 #[path = "../../room/participation.rs"]
 mod participation;
+#[path = "../../pend/material.rs"]
+mod pend_material;
 #[path = "../../unit/permits.rs"]
 mod permits;
 #[cfg(target_arch = "riscv64")]
@@ -42,6 +45,8 @@ mod retirement;
 mod supervision;
 #[path = "../tick.rs"]
 mod tick;
+#[path = "../../unit/material.rs"]
+mod unit_material;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
@@ -623,7 +628,9 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         replaced.processor(),
     ));
     trace_stack("creation returned");
-    grant_material::finish();
+    copy_material::finish();
+    unit_material::finish();
+    pend_material::finish();
     trace_stack("founding supply returned");
     permits::check();
     trace_stack("direct permits returned");

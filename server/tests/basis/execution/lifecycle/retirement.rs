@@ -132,9 +132,20 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     let entire = WINDOW.inspect(boot);
     let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
     let (scope, grants) = entire.split(split).unwrap();
-    // Both subextents have independent owners and disjoint physical backing.
-    // The UEFI window was checked for the complete private conventional range.
-    unsafe { super::grant_material::prepare(boot, grants) };
+    // Each supplier has independent, disjoint backing. The UEFI window
+    // was checked for the complete private conventional range.
+    let split = grants.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let (unit, remaining) = grants.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
+    let (edges, copy) = remaining.split(split).unwrap();
+    unsafe {
+        let edges = super::pend_material::prepare(boot, edges);
+        super::unit_material::prepare(boot, unit, edges);
+        super::copy_material::prepare(boot, copy, edges);
+    }
     #[cfg(target_arch = "riscv64")]
     let evidence = retirement(boot, scope);
     #[cfg(target_os = "uefi")]

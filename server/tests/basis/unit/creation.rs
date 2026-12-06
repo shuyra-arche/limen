@@ -263,7 +263,7 @@ fn reject_group(
     UnitReceivers,
     UnitRevocationReceipt,
 ) {
-    let supply = super::grant_material::supply();
+    let supply = super::unit_material::supply();
     let submit = UnitReceivers::reserve(owner, &[UnitRights::SUBMIT, UnitRights::SUBMIT]).unwrap();
     let stop = UnitReceivers::reserve(stop_owner, &[UnitRights::STOP]).unwrap();
     let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_REVOCATION, owner, submit, 0).unwrap();
@@ -330,7 +330,7 @@ fn publish_group(
     other: UnitGrant,
     stop: UnitReceivers,
 ) -> IssuedGroup {
-    let supply = super::grant_material::supply();
+    let supply = super::unit_material::supply();
     let (grant, published_offer) =
         UnitGrant::revocable(&SUBMIT_REVOCATION, owner, submit, 0).unwrap();
     let group = UnitIssues::supervised(
@@ -452,7 +452,7 @@ fn exercise_group(
     let custody = returned.take().unwrap();
     assert_eq!(custody.unit(), receipt.unit);
     assert_eq!(custody.reap(units), Ok(End::Cancelled));
-    super::grant_material::reclaim_roots(&returned, 3);
+    super::unit_material::reclaim_roots(&returned, 3);
     returned.retire(Slow).unwrap();
     write("PASS unit founding grants revoked and returned\n");
 }
@@ -473,7 +473,7 @@ fn reject_short_supply(
         metal::memory::allocator::treaty::pool::{self, Stable},
     };
 
-    let pool = super::grant_material::records();
+    let pool = super::unit_material::records();
     let free = pool.capacity().unwrap().free;
     assert!(free >= 3);
     let mut occupied = [const { None }; 4096 / core::mem::size_of::<Stable<Pend<UnitPermit>>>()];
