@@ -138,13 +138,6 @@ impl ParticipantStore {
         }
     }
 
-    pub(super) fn get_mut(&mut self, slot: Slot) -> &mut Participant {
-        match &mut self.entries[slot.index()] {
-            ParticipantEntry::Active(participant) => participant,
-            ParticipantEntry::Free { .. } => unreachable!("indexed participant slot is free"),
-        }
-    }
-
     pub(super) fn original(&self, id: ParticipationId) -> Result<&Participant, Error> {
         match self.entries.get(id.slot.index()) {
             Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
@@ -336,6 +329,18 @@ impl RoomState {
 }
 
 impl Room {
+    /// Close this ordinary attachment to new dispatches. An existing dispatch
+    /// still owes its original Leave and is returned for qualified Stop handling.
+    pub fn begin_detach(
+        &self,
+        participation: Participation,
+    ) -> Result<Option<Occupancy>, Error> {
+        self.check_scope(participation.room)?;
+        self.state
+            .acquire(|state| state.begin_detach(participation.id))
+            .map_err(Error::Acquire)?
+    }
+
     /// Observe the current attachment from the local resident dispatcher.
     pub fn local_participation(
         &self,
