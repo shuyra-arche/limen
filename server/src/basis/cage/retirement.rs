@@ -3,8 +3,9 @@
 use crate::metal::memory::allocator::treaty::pool::Pool;
 
 use super::{
-    CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, Phase, RECEIVES, ReceiveState,
-    SUPPLIED_RECEIVES, Segment, State, TurnMode, TurnWorkspace, handle::HandleRelease,
+    CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, Phase, RECEIVES,
+    ReceiveState, SUPPLIED_RECEIVES, Segment, State, TurnMode, TurnWorkspace,
+    handle::HandleRelease,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

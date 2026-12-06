@@ -5,8 +5,8 @@ use crate::basis::pend::{
 };
 
 use super::{
-    CageBindingRef, CageId, CageLocator, CageStorage, Error, Generation, Phase, State,
-    TurnAccess, TurnPlan,
+    CageBindingRef, CageId, CageLocator, CageStorage, Error, Generation, Phase, State, TurnAccess,
+    TurnPlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
