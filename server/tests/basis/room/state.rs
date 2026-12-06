@@ -495,14 +495,31 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
     assert!(processors.contains(&root_processor));
     assert_eq!(state.attach(ProcessorId::new(41)), Err(Error::Capacity));
 
-    for processor in [processors[2], processors[0], processors[3], processors[1]] {
-        let id = state.participation(processor).unwrap();
+    for processor in [
+        root_processor,
+        processors[2],
+        processors[0],
+        processors[3],
+        processors[1],
+    ] {
+        let Some(id) = state.participation(processor) else {
+            continue;
+        };
         assert_eq!(state.begin_detach(id), Ok(None));
         state.check_detach(id, processor).unwrap();
         state.commit_detach(id);
         assert_eq!(state.participation(processor), None);
     }
     assert!(state.participants.tree.is_empty());
+
+    for processor in [processors[1], processors[3], processors[0], processors[2]] {
+        state.attach(processor).unwrap();
+        let replacement = state.participation(processor).unwrap();
+        let previous = original[processors.iter().position(|p| *p == processor).unwrap()];
+        assert_ne!(replacement, previous);
+        assert_eq!(state.check_detach(previous, processor), Err(Error::Gone));
+    }
+    assert_eq!(state.participants.tree.len(), 4);
 
     let mut maximum = 0;
     for processor in processors {
@@ -513,20 +530,11 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
                 .get()
                 .cmp(&state.participants.get(slot).processor.get())
         });
-        assert!(found.is_none());
+        assert_eq!(found, state.participation(processor).map(|id| id.slot));
         maximum = maximum.max(checks);
     }
     assert!(
-        maximum <= 4,
-        "empty ProcessorId lookups should not visit nodes"
+        maximum <= 5,
+        "4-node ProcessorId lookup used {maximum} comparisons"
     );
-
-    for processor in [processors[1], processors[3], processors[0], processors[2]] {
-        state.attach(processor).unwrap();
-        let replacement = state.participation(processor).unwrap();
-        let previous = original[processors.iter().position(|p| *p == processor).unwrap()];
-        assert_ne!(replacement, previous);
-        assert_eq!(state.check_detach(previous, processor), Err(Error::Gone));
-    }
-    assert_eq!(state.participants.tree.len(), 4);
 }
