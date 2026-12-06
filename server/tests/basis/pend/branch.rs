@@ -152,9 +152,9 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     let (first, revoker) = issue(pool, original).unwrap();
     let child_slot = place();
     let mut shares = std::vec::Vec::new();
-    // One base owner, one original holding, and the remaining external
-    // contributions exhaust the actual stable reference admission limit.
-    for _ in 0..REFERENCE_LIMIT - 2 {
+    // The base owner, original holding, and reserved plan contribution
+    // leave REFERENCE_LIMIT - 3 ordinary shares. Saturate those shares.
+    for _ in 0..REFERENCE_LIMIT - 3 {
         let receiver = place();
         shares.push(
             change(pool, first, receiver, |held| {
@@ -194,7 +194,7 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     moved.release().unwrap();
     shares[0]
         .with_borrow(TurnMode::Slow, |borrow| {
-            assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 2);
+            assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 3);
         })
         .unwrap();
     let source = shares[0];
@@ -470,7 +470,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
         Generation::FIRST,
     );
     let mut shares = std::vec::Vec::new();
-    for _ in 0..REFERENCE_LIMIT - 2 {
+    for _ in 0..REFERENCE_LIMIT - 3 {
         let slot = place();
         shares.push(
             change(pool, holding, slot, |held| {
@@ -831,8 +831,17 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
             .unwrap()
         });
         start.wait();
-        revoke.revoke().unwrap();
-        issuer.join().unwrap()
+        let verdict = revoke.revoke();
+        let outcome = issuer.join().unwrap();
+        match verdict {
+            Ok(_) => (),
+            Err(Error::Acquire(crate::metal::sync::treaty::TurnAcquireError::Busy)) => {
+                // Retry after the competing plan has released its real pin.
+                revoke.revoke().unwrap();
+            }
+            Err(error) => panic!("unexpected revoke verdict: {error:?}"),
+        }
+        outcome
     });
 
     match outcome {

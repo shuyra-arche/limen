@@ -1,7 +1,7 @@
 #![no_std]
 
 use limen_server::{
-    basis::pend::{self, EdgeMaterial, Pend, PendPool, RecordSlot, initial::Revoker},
+    basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
     metal::{
         memory::allocator::treaty::{
             self as allocator, AllocationConstruction, pool::{Pool, Stable},
@@ -74,8 +74,11 @@ pub fn manufacture_receipt(source: &'static allocator::Allocator, id: allocator:
     let _ = allocator::ReturnReceipt { source, id };
 }
 
-pub fn pooled_record(pool: &'static PendPool<u8>) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool)
+pub fn pooled_record(
+    pool: &'static PendPool<u8>,
+    receiver: &'static HoldingSlot<u8>,
+) -> RootSupply<u8> {
+    RootSupply::new(pool, receiver)
 }
 
 pub fn pooled_supply(
@@ -86,8 +89,11 @@ pub fn pooled_supply(
 }
 
 #[cfg(contract = "pend-scope-lifetime")]
-pub fn short_scope(pool: &PendPool<u8>) -> RecordSlot<u8> {
-    RecordSlot::with_pool(pool)
+pub fn short_scope(
+    pool: &PendPool<u8>,
+    receiver: &'static HoldingSlot<u8>,
+) -> RootSupply<u8> {
+    RootSupply::new(pool, receiver)
 }
 
 #[cfg(contract = "pend-pool-lifetime")]
@@ -107,8 +113,11 @@ pub fn short_edges(
 }
 
 #[cfg(contract = "pend-pool-permit")]
-pub fn wrong_pool_type(pool: &'static PendPool<u8>) -> RecordSlot<u16> {
-    RecordSlot::with_pool(pool)
+pub fn wrong_pool_type(
+    pool: &'static PendPool<u8>,
+    receiver: &'static HoldingSlot<u16>,
+) -> RootSupply<u16> {
+    RootSupply::new(pool, receiver)
 }
 
 #[cfg(contract = "pend-pool-thread")]
