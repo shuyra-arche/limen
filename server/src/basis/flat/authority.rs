@@ -3,8 +3,8 @@
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::{
     basis::pend::{
-        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-        HoldingLocator, HoldingSlot, PendPool, RootSupply,
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
+        PendPool, RootSupply,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };

@@ -8,7 +8,10 @@ fn identity_and_locator_retain_their_compact_layout() {
 
     assert_eq!(size_of::<PendId>(), size_of::<(usize, NonZeroU64)>());
     assert_eq!(size_of::<Option<PendId>>(), size_of::<PendId>());
-    assert_eq!(size_of::<PendLocator>(), size_of::<(usize, (u32, u32), NonZeroU64)>());
+    assert_eq!(
+        size_of::<PendLocator>(),
+        size_of::<(usize, (u32, u32), NonZeroU64)>()
+    );
     assert_eq!(size_of::<Option<PendLocator>>(), size_of::<PendLocator>());
 }
 

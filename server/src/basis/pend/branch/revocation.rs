@@ -105,9 +105,8 @@ impl PreparedUse {
     ) -> Result<(), Error> {
         for (index, entry) in group.clone().enumerate() {
             let pool = entry.reference.locator().edge_pool();
-            let same_pool = |other: &&Self| {
-                core::ptr::eq(pool, other.reference.locator().edge_pool())
-            };
+            let same_pool =
+                |other: &&Self| core::ptr::eq(pool, other.reference.locator().edge_pool());
             if group.clone().take(index).any(|other| same_pool(&other)) {
                 continue;
             }

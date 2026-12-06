@@ -5,8 +5,7 @@ use crate::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
         nest::{self, NestReserve, SpanId},
         pend::{
-            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
-            HoldingAccess, PendPool,
+            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
         },
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},

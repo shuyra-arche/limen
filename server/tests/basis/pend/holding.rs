@@ -16,10 +16,26 @@ fn terminal_holding_generation_refuses_issue_without_consuming_record_capacity()
     let available = funding.records.capacity().unwrap().free;
     let (first, _) = funding.supply.test_issue(receiver, 7).unwrap();
     first.release().unwrap();
-    funding.supply.test_record(first.pend_id()).unwrap().reclaim(TurnMode::Slow).unwrap();
-    receiver.state.acquire(|position| position.generation = Some(Generation::LAST)).unwrap();
-    assert!(matches!(funding.supply.test_issue(receiver, 7), Err(Error::Exhausted)));
-    assert!(receiver.state.acquire(|position| position.is_vacant()).unwrap());
+    funding
+        .supply
+        .test_record(first.pend_id())
+        .unwrap()
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    receiver
+        .state
+        .acquire(|position| position.generation = Some(Generation::LAST))
+        .unwrap();
+    assert!(matches!(
+        funding.supply.test_issue(receiver, 7),
+        Err(Error::Exhausted)
+    ));
+    assert!(
+        receiver
+            .state
+            .acquire(|position| position.is_vacant())
+            .unwrap()
+    );
     assert_eq!(funding.records.capacity().unwrap().free, available);
     funding.finish();
 }

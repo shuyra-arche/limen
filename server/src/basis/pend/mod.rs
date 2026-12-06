@@ -32,9 +32,7 @@ pub use record::Pend;
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
-pub use supply::{
-    PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
-};
+pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 

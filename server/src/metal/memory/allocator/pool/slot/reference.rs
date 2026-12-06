@@ -689,6 +689,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     /// Move a settled detached value out once, after its plan pin has left.
     /// A refused return leaves the exact original publication discoverable.
     /// The returned value is destroyed outside the directory Turn.
+    #[cfg(test)]
     pub(crate) fn take_managed_held(
         &self,
         held: &mut TurnAccess<'_>,

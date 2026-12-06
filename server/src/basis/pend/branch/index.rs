@@ -152,12 +152,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
         Ok(Position { index, ordinal })
     }
 
-    pub(super) fn insert(
-        &mut self,
-        position: Position,
-        value: T,
-        mut material: Material,
-    ) -> u64 {
+    pub(super) fn insert(&mut self, position: Position, value: T, mut material: Material) -> u64 {
         assert!(usize::from(self.index.count) < N);
         assert_eq!(self.index.last.checked_add(1), Some(position.ordinal));
         assert_eq!(position.index, usize::from(self.index.count));

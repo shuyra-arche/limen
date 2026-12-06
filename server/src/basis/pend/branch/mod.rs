@@ -21,13 +21,13 @@ mod tests;
 
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
+#[cfg(test)]
+use super::holding::DeliveryMode;
 use super::{
     Error,
     location::{PendId, PendLocator, PendPool},
     record::Admission,
 };
-#[cfg(test)]
-use super::holding::DeliveryMode;
 use super::{
     holding::{HeldPend, HoldingAccess, PreparedPosition},
     reference::{PendRef, RecordObservation},

@@ -6,8 +6,8 @@ use crate::{
         flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{
-            BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
-            HoldingAccess, HoldingSlot, PendPool, RootSupply,
+            BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+            PendPool, RootSupply,
         },
     },
     metal::{

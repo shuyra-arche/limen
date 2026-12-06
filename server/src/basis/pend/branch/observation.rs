@@ -3,9 +3,7 @@
 use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::reference::PendRef;
 use crate::{
-    basis::pend::{
-        HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
-    },
+    basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 

@@ -4,8 +4,7 @@ use super::super::{
     TurnWorkspace,
 };
 use crate::basis::pend::{
-    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
-    PendPool,
+    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
 };
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.

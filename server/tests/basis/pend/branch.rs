@@ -175,7 +175,8 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     ));
 
     assert!(matches!(
-        change(pool, first, child_slot, |held| derive(pool, child_slot, held, first, 3
+        change(pool, first, child_slot, |held| derive(
+            pool, child_slot, held, first, 3
         )),
         Err(Error::References)
     ));
@@ -345,13 +346,16 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let (parent, revoke) = issue(pool, storage).unwrap();
     let children: [_; CHILDREN] = core::array::from_fn(|_| {
         let slot = place();
-        let (holding, _) =
-            change(pool, parent, slot, |held| derive(pool, slot, held, parent, 3)).unwrap();
+        let (holding, _) = change(pool, parent, slot, |held| {
+            derive(pool, slot, held, parent, 3)
+        })
+        .unwrap();
         (slot, holding)
     });
     let extra = place();
     assert!(matches!(
-        change(pool, parent, extra, |held| derive(pool, extra, held, parent, 1
+        change(pool, parent, extra, |held| derive(
+            pool, extra, held, parent, 1
         )),
         Err(Error::Capacity)
     ));
@@ -364,17 +368,17 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     })
     .unwrap();
     change(pool, parent, storage, |held| {
-            let mut node = parent.0.pend.get(held)?;
-            let index = node.children();
-            let first = index
-                .next(&mut 0, super::index::EdgeState::Registered)
-                .unwrap();
-            assert_eq!(first.ordinal, 2);
-            assert!(index.contains(2, first.value));
-            assert!(!index.contains(1, first.value));
-            Ok(())
-        })
-        .unwrap();
+        let mut node = parent.0.pend.get(held)?;
+        let index = node.children();
+        let first = index
+            .next(&mut 0, super::index::EdgeState::Registered)
+            .unwrap();
+        assert_eq!(first.ordinal, 2);
+        assert!(index.contains(2, first.value));
+        assert!(!index.contains(1, first.value));
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(change(pool, next, extra, |held| next.resolve(held)), Ok(1));
     revoke.revoke().unwrap();
     assert_eq!(
@@ -382,7 +386,8 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         Err(Error::Revoked)
     );
     assert!(matches!(
-        change(pool, parent, removed, |held| derive(pool, removed, held, parent, 1
+        change(pool, parent, removed, |held| derive(
+            pool, removed, held, parent, 1
         )),
         Err(Error::Revoked)
     ));
@@ -475,12 +480,16 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
         );
     }
     assert!(matches!(
-        change(pool, holding, original, |held| holding.prepare_use(held, target)),
+        change(pool, holding, original, |held| holding
+            .prepare_use(held, target)),
         Err(Error::References)
     ));
     shares.pop().unwrap().release().unwrap();
 
-    let prepared = change(pool, holding, original, |held| holding.prepare_use(held, target)).unwrap();
+    let prepared = change(pool, holding, original, |held| {
+        holding.prepare_use(held, target)
+    })
+    .unwrap();
     assert!(matches!(
         change(pool, holding, receiver, |held| {
             deliver(holding, held, receiver, DeliveryMode::Share)
@@ -498,7 +507,10 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
         holding.with_borrow(TurnMode::Slow, |_| ()),
         Err(Error::References)
     );
-    change(pool, holding, original, |held| registration.unregister(held)).unwrap();
+    change(pool, holding, original, |held| {
+        registration.unregister(held)
+    })
+    .unwrap();
     // Removing the edge is not itself the return of the resource's reference.
     assert_eq!(
         holding.with_borrow(TurnMode::Slow, |_| ()),
@@ -659,7 +671,12 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(())
     );
     revoker.revoke().unwrap();
-    let resumed = pool.test_record(holding.pend_id()).unwrap().resume_revocation().unwrap().unwrap();
+    let resumed = pool
+        .test_record(holding.pend_id())
+        .unwrap()
+        .resume_revocation()
+        .unwrap()
+        .unwrap();
     let Discovery::Use(obsolete) = resumed.discover(TurnMode::Fast).unwrap() else {
         panic!("original first use was not discovered");
     };
@@ -729,7 +746,8 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Err(Error::Receiver)
     ));
     assert!(matches!(
-        pool.test_record(new_holding.pend_id()).unwrap()
+        pool.test_record(new_holding.pend_id())
+            .unwrap()
             .resume_revocation()
             .unwrap()
             .unwrap()
@@ -737,8 +755,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Ok(Discovery::Settled)
     ));
     new_holding.release().unwrap();
-    reclaim(pool, new_holding.pend_id(), TurnMode::Slow)
-        .unwrap();
+    reclaim(pool, new_holding.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }
 
@@ -761,7 +778,8 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     });
     let extra = place();
     assert!(matches!(
-        change(pool, current, extra, |held| derive(pool, extra, held, current, 1
+        change(pool, current, extra, |held| derive(
+            pool, extra, held, current, 1
         )),
         Err(Error::Capacity),
     ));
@@ -869,7 +887,10 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     .unwrap();
     let independent = independent_owner.locator();
     parent.release().unwrap();
-    assert_eq!(change(pool, child, child_slot, |held| child.resolve(held)), Ok(3));
+    assert_eq!(
+        change(pool, child, child_slot, |held| child.resolve(held)),
+        Ok(3)
+    );
     let sweep = revoke.revoke().unwrap();
     assert_eq!(
         change(pool, child, child_slot, |held| child.resolve(held)),
@@ -878,11 +899,15 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     let (entered, waiting) = mpsc::channel();
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
-        child.0.pend.inspect(|_| {
-            entered.send(()).unwrap();
-            done.recv().unwrap();
-            Ok(())
-        }).unwrap();
+        child
+            .0
+            .pend
+            .inspect(|_| {
+                entered.send(()).unwrap();
+                done.recv().unwrap();
+                Ok(())
+            })
+            .unwrap();
     });
     waiting.recv().unwrap();
     let attempt = sweep.discover(TurnMode::Fast);
@@ -905,12 +930,24 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     })
     .unwrap();
     drop(independent_owner);
-    assert!(pool.test_record(child.pend_id()).unwrap().resume_revocation().unwrap().is_none());
+    assert!(
+        pool.test_record(child.pend_id())
+            .unwrap()
+            .resume_revocation()
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
     ));
-    assert!(pool.test_record(child.pend_id()).unwrap().resume_revocation().unwrap().is_some());
+    assert!(
+        pool.test_record(child.pend_id())
+            .unwrap()
+            .resume_revocation()
+            .unwrap()
+            .is_some()
+    );
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
@@ -936,12 +973,16 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 reclaim(pool, parent.pend_id(), TurnMode::Fast),
                 Err(Error::References)
             );
-            child.0.pend.inspect(|node| {
-                let original_parent = node.retirement_parent().unwrap();
-                assert_eq!(original_parent.branch.id(), parent.pend_id());
-                assert!(!original_parent.indexed);
-                Ok(())
-            }).unwrap();
+            child
+                .0
+                .pend
+                .inspect(|node| {
+                    let original_parent = node.retirement_parent().unwrap();
+                    assert_eq!(original_parent.branch.id(), parent.pend_id());
+                    assert!(!original_parent.indexed);
+                    Ok(())
+                })
+                .unwrap();
             child.release().unwrap();
             assert_eq!(
                 pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),

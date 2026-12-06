@@ -259,7 +259,9 @@ impl PendLocator {
         self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<AncestryLocator, Error> {
-        self.scope.records.plan(self.coordinates, self.sequence, plan)
+        self.scope
+            .records
+            .plan(self.coordinates, self.sequence, plan)
     }
 
     /// A founding root has no parent. Its retirement joins its actual
@@ -305,7 +307,9 @@ impl PendLocator {
         position: PositionRef,
         generation: Generation,
     ) -> Result<(), Error> {
-        self.scope.records.detach_holding(self, held, position, generation)
+        self.scope
+            .records
+            .detach_holding(self, held, position, generation)
     }
 
     pub(super) fn edge_pool(self) -> &'static Pool<'static, EdgeMaterial> {
@@ -321,7 +325,9 @@ impl PendLocator {
         held: &mut TurnAccess<'_>,
         count: usize,
     ) -> Result<(), Error> {
-        self.edge_pool().check_slots_held(held, count).map_err(Error::Pool)
+        self.edge_pool()
+            .check_slots_held(held, count)
+            .map_err(Error::Pool)
     }
 
     pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<NodeAccess<'a>, Error> {

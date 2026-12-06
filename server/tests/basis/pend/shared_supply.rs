@@ -14,7 +14,10 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             let receiver = receiver.prepare(held)?;
             let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
             let original = reference.locator();
-            Ok((receiver.install(held, HeldPend(reference)), BranchRevoker::issued(original)))
+            Ok((
+                receiver.install(held, HeldPend(reference)),
+                BranchRevoker::issued(original),
+            ))
         })?
     }
 

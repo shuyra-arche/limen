@@ -60,8 +60,8 @@ fn close_returns_all_unpublished_group_positions_in_one_step() {
 #[test]
 fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() {
     use crate::basis::pend::{
-        self, DeliveryMode, HoldingSlot, RecordCursor, RecordDiscovery,
-        RetirementProgress, RootSupply,
+        self, DeliveryMode, HoldingSlot, RecordCursor, RecordDiscovery, RetirementProgress,
+        RootSupply,
     };
     use crate::metal::sync::treaty::TurnWorkspace;
 
@@ -132,9 +132,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
             Err(Error::Pend(pend::Error::DistributionClosed))
         ));
         // The open direct source can still fill the same reservation and child record.
-        target
-            .derive(held, grant, supply, permit)
-            .unwrap();
+        target.derive(held, grant, supply, permit).unwrap();
     })
     .unwrap();
     assert_eq!(owner.receipts().result(receive), Ok(Some(handle)));

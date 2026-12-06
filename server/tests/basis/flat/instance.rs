@@ -128,14 +128,13 @@ impl FlatIssuer {
         receiver: &'static crate::basis::pend::HoldingSlot<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<FlatPermit>, crate::basis::pend::BranchRevoker), Error> {
-        use crate::basis::pend::{DerivationSupply, HOLDING_PINS, HOLDING_TURNS};
-        let supply = DerivationSupply::Pool(pool);
+        use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
         let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         self.plan_maintenance_delivery(flat, &mut plan);
         source.plan(&mut plan)?;
-        supply.plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = flat.locked(held)?;
@@ -146,7 +145,7 @@ impl FlatIssuer {
                 return Err(Error::Scope);
             }
             let receiver = receiver.prepare(held)?;
-            Ok(supply.derive(source, held, receiver, permit)?)
+            Ok(pool.derive(source, held, receiver, permit)?)
         })?
     }
 }

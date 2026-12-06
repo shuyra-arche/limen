@@ -3,8 +3,8 @@
 use super::{Error, Pool, Records, UnitId};
 use crate::{
     basis::pend::{
-        self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
-        HoldingAccess, HoldingSlot, PendPool,
+        self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+        PendPool,
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };

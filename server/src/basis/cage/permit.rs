@@ -3,8 +3,7 @@
 use super::{CageRef, Error};
 use crate::{
     basis::pend::{
-        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
-        PendPool,
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
