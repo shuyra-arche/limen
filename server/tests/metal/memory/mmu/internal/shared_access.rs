@@ -18,14 +18,15 @@ pub(super) unsafe fn check(
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
 ) {
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
     static RETURN: CellReturn = CellReturn::new();
-    static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
-    static REPLACEMENT: DirectSlot<CellPermit> = DirectSlot::new();
+    static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static REPLACEMENT: HoldingSlot<CellPermit> = HoldingSlot::new();
     static ACCESS: AccessPreparation = AccessPreparation::new();
 
     let before = allowance.balance().unwrap();
@@ -48,7 +49,7 @@ pub(super) unsafe fn check(
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
-    let (grant, _) = object.issue_access(&GRANT, bytes, request, Fast).unwrap();
+    let (grant, _) = object.issue_pooled_access(RootSupply::new(supply, &GRANT), bytes, request, Fast).unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
     let projection = unsafe {
         owner.map(
@@ -71,7 +72,7 @@ pub(super) unsafe fn check(
 
     // Releasing the submitting holding cannot drop the accepted physical use.
     grant.release().unwrap();
-    assert!(GRANT.reclaim(grant.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, grant.pend_id()).reclaim(Fast).is_err());
     owner
         .begin_protect(projection, 1, Rights::READ, None, Fast)
         .unwrap();
@@ -84,7 +85,7 @@ pub(super) unsafe fn check(
     // An independent branch may replace the old read access. The old
     // registration remains until the native replacement is committed.
     let (replacement, _) = object
-        .issue_access(&REPLACEMENT, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &REPLACEMENT), bytes, request, Fast)
         .unwrap();
     let next = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
     assert_eq!(
@@ -100,7 +101,7 @@ pub(super) unsafe fn check(
     let protecting = owner.nest().observe_projection(projection).unwrap();
     assert_eq!(protecting.access, access);
     assert_eq!(protecting.target_access, Some(next));
-    assert!(GRANT.reclaim(grant.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, grant.pend_id()).reclaim(Fast).is_err());
     assert!((0..8).any(
         |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
             == ProjectionProgress::Active
@@ -109,7 +110,7 @@ pub(super) unsafe fn check(
     assert_eq!(current.revision, 3);
     assert_eq!(current.access, next);
     assert_eq!(current.target_access, None);
-    GRANT.reclaim(grant.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, grant.pend_id()).reclaim(Fast).unwrap();
     store(address, 0x81);
     assert_eq!(load(address), 0x81);
 
@@ -138,7 +139,7 @@ pub(super) unsafe fn check(
     assert_eq!(wave.access, next);
     assert_eq!(wave.target_access, Some(target));
     replacement.release().unwrap();
-    assert!(REPLACEMENT.reclaim(replacement.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, replacement.pend_id()).reclaim(Fast).is_err());
 
     // The physical branch itself must discover the exact native Projection;
     // there is no ordinary Unmap request or surviving caller holding.
@@ -185,7 +186,7 @@ pub(super) unsafe fn check(
     assert!(detached);
     let returned = OBJECT.returned().unwrap().unwrap();
     returned.take().unwrap().release(Fast).ok().unwrap();
-    REPLACEMENT.reclaim(replacement.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, replacement.pend_id()).reclaim(Fast).unwrap();
     returned.retire(Fast).unwrap();
     let mut retired = None;
     unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();

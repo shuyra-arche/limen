@@ -739,6 +739,7 @@ fn check_private_image(
     other: &Tree<'_>,
     peer: nest::ContextId,
     peer_root: PhysicalAddress,
+    supply: &'static PendPool<CellPermit>,
 ) {
     use limen_server::basis::cell::AccessStorage;
     static IMAGE: mapping::image::Image = mapping::image::Image::new();
@@ -762,6 +763,7 @@ fn check_private_image(
             slot,
             address,
             (table.store, table.id),
+            supply,
             |run| {
                 assert_eq!(
                     mapping::descriptor((other_leaf.store, other_leaf.id), address),
@@ -965,7 +967,7 @@ fn check_processor_context(
         .range(ByteLength::new(PAGE))
         .unwrap();
     smp::check_fault(id, bind);
-    check_private_image(owner, primary, &peer, id, address);
+    check_private_image(owner, primary, &peer, id, address, supply);
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     unsafe {
         mapping::flat_recoverable::check(
@@ -981,6 +983,7 @@ fn check_processor_context(
             ALIAS + PAGE,
             &|at| (at as *const u64).read_volatile(),
             &|at, v| (at as *mut u64).write_volatile(v),
+            supply,
         );
     }
     let (project, project_revoker) = owner
@@ -1472,6 +1475,7 @@ pub fn check(boot: &mut Boot<'_>) {
             allowance,
             extent(data_start, data_start + 2 * PAGE),
             extent(data_start - PAGE, data_start),
+            cell_pend,
             dynamic_address,
             &[left, right],
             &[

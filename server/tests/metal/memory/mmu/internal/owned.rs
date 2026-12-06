@@ -129,7 +129,8 @@ impl Tree {
         let pages = LEVELS
             .checked_add(additional_pages)
             .expect("fixture capacity");
-        assert!(pages <= PAGES - 2);
+        let grains = usize::try_from(range.length().get() / PAGE).unwrap();
+        assert!(pages <= grains - 2);
         let start = range.start().get();
         let mut scratch = [None; 1];
         let mut regions = boot
@@ -140,7 +141,7 @@ impl Tree {
             granule: ByteLength::new(PAGE),
             maximum: ByteLength::new(range.length().get()),
             regions: 1,
-            grains: PAGES,
+            grains,
             roots: 8,
             allocations: pages,
             returns: pages,

@@ -26,7 +26,9 @@ mod mapping;
 #[path = "../internal/owned.rs"]
 mod tree;
 use tree::Tree;
-pub(super) const PAGES: usize = tree::PAGES;
+pub(super) const PAGES: usize = tree::PAGES + 2;
+#[path = "../../../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;
@@ -82,7 +84,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 9) };
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 11) };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -287,6 +289,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let data = extent(data_start, data_start + 2 * PAGE);
     let staging = extent(range.end().get() - PAGE, range.end().get());
     let issue_material = extent(range.end().get() - 4 * PAGE, range.end().get() - PAGE);
+    let cell_material = extent(range.end().get() - 6 * PAGE, range.end().get() - 4 * PAGE);
+    assert!(!data.overlaps(cell_material));
     assert!(range.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
         let start = spare_start + index as u64 * PAGE;
@@ -305,6 +309,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     );
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
+    let funding = unsafe { cell_supply::fund(tree.allowance, cell_material, memory::mapped) };
     unsafe {
         mapping::check(
             &mut owner,
@@ -315,6 +320,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             data,
             staging,
             issue_material,
+            funding.pend,
             dynamic_address,
             &[head],
             &[
@@ -359,6 +365,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     };
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
+    unsafe { funding.finish() };
     assert_eq!(tree.allowance.balance(), Ok(expanded));
     unsafe {
         mapping::check_pruning(

@@ -68,10 +68,11 @@ pub(super) unsafe fn check(
 
 #[inline(never)]
 unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
+    let supply = fill.cell_supply;
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static HOME: CageStorage = CageStorage::new();
-    static FILL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+    static FILL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 
     let flat = fill.flat;
     let (spending, closing, allocation, material) = unsafe {
@@ -110,8 +111,8 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     // The candidate has never had an ordinary Open aperture. Its original
     // publisher can issue only the exact round/receiver maintenance grant.
     let (physical, revoke) = object
-        .issue_access(
-            &FILL_GRANT,
+        .issue_pooled_access(
+            RootSupply::new(supply, &FILL_GRANT),
             fill.bytes,
             COPY.access_request(round, Rights::WRITE),
             Fast,
@@ -140,7 +141,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         .unwrap();
     physical.release().unwrap();
     let sweep = revoke.revoke().unwrap();
-    assert!(FILL_GRANT.reclaim(physical.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, physical.pend_id()).reclaim(Fast).is_err());
     let receiver = flat
         .maintenance_receiver(held, round, accesses[1], Fast)
         .unwrap();
@@ -156,7 +157,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         Ok(Some(MaintenanceOutcome::Completed))
     );
     COPY.acknowledge(accesses).unwrap();
-    FILL_GRANT.reclaim(physical.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
     for (flat, held, round, access) in [
         (
             fill.stage,
@@ -231,8 +232,9 @@ unsafe fn exercise(
     address: u64,
     load: &impl Fn(u64) -> u64,
 ) {
-    static GRANT: DirectSlot<CellPermit> = DirectSlot::new();
-    static WIDE: DirectSlot<CellPermit> = DirectSlot::new();
+    let supply = fill.cell_supply;
+    static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
+    static WIDE: HoldingSlot<CellPermit> = HoldingSlot::new();
     static INPUT: AccessPreparation = AccessPreparation::new();
     static OBSERVE: AccessPreparation = AccessPreparation::new();
 
@@ -246,7 +248,7 @@ unsafe fn exercise(
     let qualification = owner.qualification().id();
     let context = owner.context();
     let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
-    let (grant, _) = object.issue_access(&GRANT, bytes, read, Fast).unwrap();
+    let (grant, _) = object.issue_pooled_access(RootSupply::new(supply, &GRANT), bytes, read, Fast).unwrap();
     let prepare = |receiver, holding, request| {
         flat.select_recoverable_shared(
             held,
@@ -338,11 +340,11 @@ unsafe fn exercise(
     #[cfg(target_arch = "riscv64")]
     {
         use super::super::super::projections as remote;
-        static PEER_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+        static PEER_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
         static PEER_ACCESS: AccessPreparation = AccessPreparation::new();
         let (context, permit) = peer;
         let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
-        let (peer, revoke) = object.issue_access(&PEER_GRANT, bytes, read, Fast).unwrap();
+        let (peer, revoke) = object.issue_pooled_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast).unwrap();
         let attempt = nest
             .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
             .unwrap();
@@ -357,11 +359,11 @@ unsafe fn exercise(
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
         remote::read_word(target + 8, INITIAL_WORD);
         peer.release().unwrap();
-        assert!(PEER_GRANT.reclaim(peer.pend_id(), Fast).is_err());
+        assert!(cell_authority::root(supply, object, peer.pend_id()).reclaim(Fast).is_err());
         revoke.revoke().unwrap();
         assert!(!nest.recovery_ready(attempt, Fast).unwrap());
         remote::advance(view, ProjectionProgress::Removed);
-        PEER_GRANT.reclaim(peer.pend_id(), Fast).unwrap();
+        cell_authority::root(supply, object, peer.pend_id()).reclaim(Fast).unwrap();
         assert!(nest.recovery_ready(first, Fast).unwrap());
         nest.acknowledge_recovery(
             attempt,
@@ -376,10 +378,10 @@ unsafe fn exercise(
 
     // The accepted physical use changes only at native Protect completion.
     let writable = AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
-    let (wide, revoke) = object.issue_access(&WIDE, bytes, writable, Fast).unwrap();
+    let (wide, revoke) = object.issue_pooled_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast).unwrap();
     let next = prepare(&INPUT, wide, writable);
     grant.release().unwrap();
-    assert!(GRANT.reclaim(grant.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, object, grant.pend_id()).reclaim(Fast).is_err());
     assert_eq!(
         owner.begin_protect(
             projection,
@@ -395,7 +397,7 @@ unsafe fn exercise(
         |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
             == ProjectionProgress::Active
     ));
-    GRANT.reclaim(grant.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, object, grant.pend_id()).reclaim(Fast).unwrap();
 
     // An old successful request is historical evidence, not current Ready.
     assert!(!nest.recovery_ready(first, Fast).unwrap());
@@ -416,7 +418,7 @@ unsafe fn exercise(
     OBSERVE.cancel(current.access, Fast).unwrap();
     assert!(nest.recovery_ready(last, Fast).unwrap());
     wide.release().unwrap();
-    assert!(WIDE.reclaim(wide.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, object, wide.pend_id()).reclaim(Fast).is_err());
     revoke.revoke().unwrap();
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
@@ -427,7 +429,7 @@ unsafe fn exercise(
         unsafe { owner.advance_projection(projection, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    WIDE.reclaim(wide.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, object, wide.pend_id()).reclaim(Fast).unwrap();
     for (attempt, input, revision) in [
         (first, input, 1),
         (second, observation, 1),

@@ -2,24 +2,25 @@
 
 use super::{ContentEvidencePermit, PAGE, flat};
 use core::mem::MaybeUninit;
+#[path = "../../../../basis/pend/group.rs"]
+mod group;
+use group::{Group, group};
 use limen_server::{
     basis::pend::{
         EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress,
-        initial::{Handle, Initial, InitialSpend, Revoker},
+        initial::InitialSpend,
     },
     metal::{
         memory::{
             access::treaty::ram::MappedRange,
             allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-                Request, Search,
-                pool::{GroupId, GroupReceipt, GroupSlot, Pool, Stable},
+                AllocationConstruction, Allowance,
+                pool::{GroupSlot, Pool, Stable},
             },
         },
-        sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
+use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 type Records<P> = Stable<Pend<P>>;
 
@@ -38,25 +39,6 @@ static mut EVIDENCE_POOL: MaybeUninit<Pool<'static, Records<ContentEvidencePermi
 static mut EDGE_POOL: MaybeUninit<Pool<'static, EdgeMaterial>> = MaybeUninit::uninit();
 static mut RECOVERY_SUPPLY: MaybeUninit<PendPool<flat::RecoveryPermit>> = MaybeUninit::uninit();
 static mut EVIDENCE_SUPPLY: MaybeUninit<PendPool<ContentEvidencePermit>> = MaybeUninit::uninit();
-
-struct Group<T: 'static> {
-    pool: &'static Pool<'static, T>,
-    group: GroupId,
-    receipt: GroupReceipt,
-    spending: Handle,
-    closing: Revoker,
-}
-
-impl<T> Group<T> {
-    unsafe fn finish(self) {
-        self.pool.shut(self.group).unwrap();
-        unsafe { self.pool.begin_return(self.group, Fast) }.unwrap();
-        self.pool.finish_return(self.group, Fast).unwrap();
-        self.receipt.acknowledge(self.pool).unwrap();
-        self.closing.revoke().unwrap();
-        self.spending.release().unwrap();
-    }
-}
 
 pub(super) struct Funding {
     pub recovery: &'static PendPool<flat::RecoveryPermit>,
@@ -94,76 +76,6 @@ impl Funding {
     }
 }
 
-// Each group is backed by its own actual metadata allocation. The caller
-// keeps the fixture's qualified writable mapping and exclusive ownership.
-#[inline(never)]
-unsafe fn group<T>(
-    allowance: &Allowance,
-    physical: PhysicalRange,
-    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    index: usize,
-    directory: &'static mut [GroupSlot<'static, T>],
-    storage: &'static mut MaybeUninit<Pool<'static, T>>,
-) -> Group<T> {
-    let mut spending = None;
-    let mut closing = None;
-    unsafe {
-        SPENDING[index].publish_initial(
-            allowance,
-            ByteLength::new(PAGE),
-            Alignment::new(PAGE).unwrap(),
-            Initial {
-                spending: &mut spending,
-                closing: &mut closing,
-            },
-            Fast,
-        )
-    }
-    .unwrap();
-    let spending = spending.unwrap();
-    let request = Request::new(
-        ByteLength::new(PAGE),
-        Alignment::new(PAGE).unwrap(),
-        physical,
-        None,
-        RamPurpose::Metadata,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
-        .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original metadata page is available"),
-        }
-    };
-    let construction = &ALLOCATIONS[index];
-    assert_eq!(candidate.physical(), physical);
-    let id = spending.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(spending.issue(construction, Fast), Ok(id));
-    let mut allocation = None;
-    unsafe { construction.take(&mut allocation) }.unwrap();
-    let mut material = Some(
-        unsafe { MappedStorage::prepare(allocation.take().unwrap(), mapped(physical)) }
-            .ok()
-            .unwrap(),
-    );
-    let pool = storage.write(Pool::new(directory).unwrap());
-    let mut receipt = None;
-    let group = unsafe { pool.install(&mut material, &mut receipt) }.unwrap();
-    Group {
-        pool,
-        group,
-        receipt: receipt.unwrap(),
-        spending,
-        closing: closing.unwrap(),
-    }
-}
-
 /// Called once by the native fixture with three distinct, mapped pages.
 #[inline(never)]
 pub(super) unsafe fn fund(
@@ -185,7 +97,8 @@ pub(super) unsafe fn fund(
             allowance,
             page(0),
             mapped,
-            0,
+            &SPENDING[0],
+            &ALLOCATIONS[0],
             &mut *(&raw mut RECOVERY_GROUPS),
             &mut *(&raw mut RECOVERY_POOL),
         )
@@ -195,7 +108,8 @@ pub(super) unsafe fn fund(
             allowance,
             page(1),
             mapped,
-            1,
+            &SPENDING[1],
+            &ALLOCATIONS[1],
             &mut *(&raw mut EVIDENCE_GROUPS),
             &mut *(&raw mut EVIDENCE_POOL),
         )
@@ -205,7 +119,8 @@ pub(super) unsafe fn fund(
             allowance,
             page(2),
             mapped,
-            2,
+            &SPENDING[2],
+            &ALLOCATIONS[2],
             &mut *(&raw mut EDGE_GROUPS),
             &mut *(&raw mut EDGE_POOL),
         )

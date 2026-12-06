@@ -18,7 +18,7 @@ use limen_server::{
             FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
         nest::{ProjectionPhase, ProjectionProgress},
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     metal::{
         memory::{
@@ -36,7 +36,7 @@ use limen_treaty::model::{
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
-use super::range;
+use super::{cell_authority, range};
 
 const PAGE: u64 = 4096;
 const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
@@ -46,7 +46,7 @@ static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
-static PHYSICAL_GRANT: DirectSlot<CellPermit> = DirectSlot::new();
+static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();
 static mut ACCESS_STORES: [AccessStorage<1>; 4] = [const { AccessStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() }; 4];
@@ -81,6 +81,7 @@ unsafe fn native_private(
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
 ) -> (PrivateCell, AllocationId, HoldingAccess<CellPermit>) {
     let (material, spending, closing) =
         unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &ALLOCATION) };
@@ -101,7 +102,7 @@ unsafe fn native_private(
         Rights::READ_WRITE,
     );
     let (old, _) = object
-        .issue_access(&PHYSICAL_GRANT, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, request, Fast)
         .unwrap();
     let access = ACCESS.prepare(old, bytes, request, Fast).unwrap();
     let span = owner
@@ -124,7 +125,7 @@ unsafe fn native_private(
     }
 
     old.release().unwrap();
-    assert!(PHYSICAL_GRANT.reclaim(old.pend_id(), Fast).is_err());
+    assert!(cell_authority::root(supply, &object, old.pend_id()).reclaim(Fast).is_err());
     object.revoke(Fast).unwrap();
     let mut removing = false;
     for _ in 0..32 {
@@ -171,7 +172,7 @@ unsafe fn native_private(
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
     let private = returned.take().unwrap().into_private(Fast).ok().unwrap();
     assert_eq!(private.id(), original);
-    PHYSICAL_GRANT.reclaim(old.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &object, old.pend_id()).reclaim(Fast).unwrap();
     returned.retire(Fast).unwrap();
     assert_eq!(CELL_RETURN.reservation(), Ok(None));
     home.begin_close().unwrap();
@@ -191,6 +192,7 @@ pub(super) unsafe fn check(
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
 ) {
     write("BEGIN flat conversion\n");
     let before = allowance.balance().unwrap();
@@ -199,7 +201,7 @@ pub(super) unsafe fn check(
     let halves = [left_slot, right_slot];
     let (private, allocation, old) = unsafe {
         native_private(
-            owner, allowance, physical, mapped, input_slot, address, load, store,
+            owner, allowance, physical, mapped, input_slot, address, load, store, supply,
         )
     };
     let original = private.id();

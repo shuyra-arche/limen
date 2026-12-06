@@ -179,22 +179,9 @@ impl Supply {
     }
 }
 
-/// Recover a root through its exact publishing origin.
-pub(super) fn root(
-    supply: &'static PendPool<CellPermit>,
-    object: &cage::Published<CellObject>,
-    original: PendId,
-) -> PooledRecord<CellPermit> {
-    let mut cursor = RecordCursor::default();
-    for _ in 0..64 {
-        match object.discover_root(supply, &mut cursor, 64).unwrap() {
-            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
-        }
-    }
-    panic!("original Cell root must remain discoverable");
-}
+#[path = "../../../../../../basis/ordinary_ram/authority.rs"]
+mod authority;
+pub(super) use authority::root;
 
 /// Recover the exact child from its actual supply.
 pub(super) fn child(

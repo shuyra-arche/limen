@@ -27,7 +27,7 @@ use limen_server::{
         },
         nest::{ProjectionId, ProjectionProgress, SpanId},
         pend::{
-            self, DirectSlot, HoldingAccess, PendPool,
+            self, DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply,
             first_issue::{ReceiveId, Receiver},
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
@@ -49,7 +49,7 @@ use limen_treaty::model::{
     PageRange, PageSize, PhysicalRange,
 };
 
-use super::range;
+use super::{cell_authority, range};
 #[path = "issue_supply.rs"]
 mod issue_supply;
 #[cfg(target_arch = "riscv64")]
@@ -94,8 +94,8 @@ static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGE_HOME: CageStorage = CageStorage::new();
 static STAGE_CELL: ObjectSlot<CellObject> = ObjectSlot::new();
 static STAGE_CELL_RETURN: CellReturn = CellReturn::new();
-static STAGE_NATIVE: DirectSlot<CellPermit> = DirectSlot::new();
-static STAGE_BYTES: DirectSlot<CellPermit> = DirectSlot::new();
+static STAGE_NATIVE: HoldingSlot<CellPermit> = HoldingSlot::new();
+static STAGE_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
 static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
@@ -105,10 +105,10 @@ static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
     [const { AllocationConstruction::new() }; 2];
 static RECOVERED_CELL: ObjectSlot<CellObject> = ObjectSlot::new();
 static RECOVERED_RETURN: CellReturn = CellReturn::new();
-static RECOVERED_PRIMARY: DirectSlot<CellPermit> = DirectSlot::new();
+static RECOVERED_PRIMARY: HoldingSlot<CellPermit> = HoldingSlot::new();
 #[cfg(target_arch = "riscv64")]
-static RECOVERED_PEER: DirectSlot<CellPermit> = DirectSlot::new();
-static RECOVERED_BYTES: DirectSlot<CellPermit> = DirectSlot::new();
+static RECOVERED_PEER: HoldingSlot<CellPermit> = HoldingSlot::new();
+static RECOVERED_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
@@ -127,15 +127,14 @@ struct NativeGrants {
 }
 
 impl NativeGrants {
-    fn release(self) {
+    fn release(self, object: &Published<CellObject>, supply: &'static PendPool<CellPermit>) {
         self.primary.release().unwrap();
-        RECOVERED_PRIMARY
-            .reclaim(self.primary.pend_id(), Fast)
+        cell_authority::root(supply, object, self.primary.pend_id()).reclaim(Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         {
             self.peer.release().unwrap();
-            RECOVERED_PEER.reclaim(self.peer.pend_id(), Fast).unwrap();
+            cell_authority::root(supply, object, self.peer.pend_id()).reclaim(Fast).unwrap();
         }
     }
 }
@@ -507,6 +506,7 @@ unsafe fn prepare_stage(
     address: u64,
     bytes: ByteRange,
     store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
 ) -> Stage {
     let page = PageOffset::new(0);
     let window = PageRange::new(page, PageOffset::new(1)).unwrap();
@@ -562,7 +562,7 @@ unsafe fn prepare_stage(
         Rights::READ_WRITE,
     );
     let (stage_physical, _) = stage_object
-        .issue_access(&STAGE_NATIVE, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
     let stage_write = NATIVE_ACCESS
         .prepare(stage_physical, bytes, request, Fast)
@@ -594,12 +594,11 @@ unsafe fn prepare_stage(
         .unwrap();
     unsafe { drain(owner, &stage, stage_held, stage_round, stage_view) };
     stage_physical.release().unwrap();
-    STAGE_NATIVE
-        .reclaim(stage_physical.pend_id(), Fast)
+    cell_authority::root(supply, &stage_object, stage_physical.pend_id()).reclaim(Fast)
         .unwrap();
     let (stage_bytes, _) = stage_object
-        .issue_access(
-            &STAGE_BYTES,
+        .issue_pooled_access(
+            RootSupply::new(supply, &STAGE_BYTES),
             bytes,
             COPY.access_request(stage_round, Rights::READ_WRITE),
             Fast,
@@ -722,6 +721,7 @@ pub(crate) unsafe fn check(
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
+    supply: &'static PendPool<CellPermit>,
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
@@ -764,6 +764,7 @@ pub(crate) unsafe fn check(
             address,
             bytes,
             store,
+            supply,
         )
     };
     let stage_round = backing.round;
@@ -807,6 +808,7 @@ pub(crate) unsafe fn check(
     for cycle in 0..2 {
         let mut offer = recovery_fill::Fill {
             evidence_supply: funding.evidence,
+            cell_supply: supply,
             flat: &flat,
             stage: &stage,
             backing,
@@ -1285,10 +1287,10 @@ pub(crate) unsafe fn check(
             active.retire_peer(owner);
         }
         unsafe { drain(owner, &flat, held, resident_round, resident_view) };
-        grants.release();
+        grants.release(&object, supply);
         let (read, _) = object
-            .issue_access(
-                &RECOVERED_BYTES,
+            .issue_pooled_access(
+                RootSupply::new(supply, &RECOVERED_BYTES),
                 bytes,
                 COPY.access_request(resident_round, Rights::READ),
                 Fast,
@@ -1304,7 +1306,7 @@ pub(crate) unsafe fn check(
         };
         let saved = unsafe { copy(&flat, resident, &stage, backing) };
         read.release().unwrap();
-        RECOVERED_BYTES.reclaim(read.pend_id(), Fast).unwrap();
+        cell_authority::root(supply, &object, read.pend_id()).reclaim(Fast).unwrap();
         let preserve_boundary = ContentBoundary {
             held,
             maintenance: resident_round,
@@ -1406,14 +1408,14 @@ pub(crate) unsafe fn check(
     stage_current.release().unwrap();
     stage_successor.release().unwrap();
     stage_bytes.release().unwrap();
-    STAGE_BYTES.reclaim(stage_bytes.pend_id(), Fast).unwrap();
+    cell_authority::root(supply, &stage_object, stage_bytes.pend_id()).reclaim(Fast).unwrap();
     let request = cell::AccessRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ,
     );
     let (stage_physical, _) = stage_object
-        .issue_access(&STAGE_NATIVE, bytes, request, Fast)
+        .issue_pooled_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
     let stage_read = NATIVE_ACCESS
         .prepare(stage_physical, bytes, request, Fast)
@@ -1443,8 +1445,7 @@ pub(crate) unsafe fn check(
         .unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage_physical.release().unwrap();
-    STAGE_NATIVE
-        .reclaim(stage_physical.pend_id(), Fast)
+    cell_authority::root(supply, &stage_object, stage_physical.pend_id()).reclaim(Fast)
         .unwrap();
     stage_object.revoke(Fast).unwrap();
     assert_eq!(

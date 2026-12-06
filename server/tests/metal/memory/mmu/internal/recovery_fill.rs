@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) struct Fill<'a> {
     pub evidence_supply: &'static PendPool<ContentEvidencePermit>,
+    pub cell_supply: &'static PendPool<CellPermit>,
     pub flat: &'a Flat,
     pub stage: &'a Flat,
     pub backing: Maintained,
@@ -37,22 +38,22 @@ pub(super) struct Restored {
 impl Fill<'_> {
     #[inline(never)]
     pub(super) unsafe fn restore(&self, cycle: usize) -> Restored {
+        let supply = self.cell_supply;
         let (allocation, cell, object, input, ticket) = unsafe { self.candidate(cycle) };
         let restored = unsafe { copy(self.stage, self.backing, self.flat, input) };
         let (publication, restored_decision) = self.open(cycle, &object, input, ticket, restored);
         input.authority.release().unwrap();
-        RECOVERED_BYTES
-            .reclaim(input.authority.pend_id(), Fast)
+        cell_authority::root(supply, &object, input.authority.pend_id()).reclaim(Fast)
             .unwrap();
         let request = |context| {
             cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
         };
         let (primary, _) = object
-            .issue_access(&RECOVERED_PRIMARY, self.bytes, request(self.context), Fast)
+            .issue_pooled_access(RootSupply::new(supply, &RECOVERED_PRIMARY), self.bytes, request(self.context), Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         let (peer, _) = object
-            .issue_access(&RECOVERED_PEER, self.bytes, request(self.peer), Fast)
+            .issue_pooled_access(RootSupply::new(supply, &RECOVERED_PEER), self.bytes, request(self.peer), Fast)
             .unwrap();
         Restored {
             allocation,
@@ -81,6 +82,7 @@ impl Fill<'_> {
         Maintained,
         MaintenanceRequestId,
     ) {
+        let supply = self.cell_supply;
         let Self {
             allowance,
             candidate_ram,
@@ -135,8 +137,8 @@ impl Fill<'_> {
             Ok(MaintenancePhase::Quiescent { after: None })
         );
         assert!(matches!(
-            object.issue_access(
-                &RECOVERED_PRIMARY,
+            object.issue_pooled_access(
+                RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
                 cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
                 Fast
@@ -147,8 +149,8 @@ impl Fill<'_> {
 
         assert_eq!(RECOVERED_RETURN.reservation(), Ok(Some(cell)));
         let (physical, _) = object
-            .issue_access(
-                &RECOVERED_BYTES,
+            .issue_pooled_access(
+                RootSupply::new(supply, &RECOVERED_BYTES),
                 bytes,
                 COPY.access_request(round, Rights::WRITE),
                 Fast,
@@ -174,6 +176,7 @@ impl Fill<'_> {
         ticket: MaintenanceRequestId,
         restored: [AccessId; 2],
     ) -> (ContentPublication, flat::ContentDecision) {
+        let supply = self.cell_supply;
         let Self {
             flat,
             authority,
@@ -233,8 +236,8 @@ impl Fill<'_> {
             .is_err()
         );
         assert!(matches!(
-            object.issue_access(
-                &RECOVERED_PRIMARY,
+            object.issue_pooled_access(
+                RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
                 cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
                 Fast
