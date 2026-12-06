@@ -45,7 +45,7 @@ fn resolve_and_share_do_not_need_the_edge_supply_turn() {
     local::supply::<8>();
     let funding = fund_pend_pool::<u8>();
     let source = Box::leak(Box::new(HoldingSlot::new()));
-    let target = Box::leak(Box::new(HoldingSlot::new()));
+    let target = Box::leak(Box::new(HoldingSlot::<u8>::new()));
     let (original, _) = funding.supply.test_issue(source, 7).unwrap();
     let mut work = TurnWorkspace::<2>::new();
     let mut pins = [const { None }; 1];
