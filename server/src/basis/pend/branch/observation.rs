@@ -69,10 +69,10 @@ impl HoldingAccess<ShutPermit> {
     }
 
     pub(crate) fn shut_branch(self) -> Result<ShutBranch, Error> {
-        let mut workspace = TurnWorkspace::<HOLDING_TURNS>::new();
+        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS - 1 }>::new();
         let mut pins = [const { None }; super::MAX_DEPTH];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        self.plan(&mut plan)?;
+        self.plan_authority(&mut plan)?;
         plan.acquire(TurnMode::Slow, |held| Ok(self.resolve(held)?.branch()))?
     }
 }

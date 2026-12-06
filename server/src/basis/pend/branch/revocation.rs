@@ -153,6 +153,7 @@ impl Registration {
     }
 
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.branch.plan_edges(plan);
         self.branch.plan_chain(plan)
     }
 

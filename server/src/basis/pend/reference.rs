@@ -58,7 +58,15 @@ impl<Permit: Copy> HoldingLocator<Permit> {
         self.pend.id()
     }
 
+    /// Plan the complete authority and the original edge supply for a
+    /// possible derivation or use registration.
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.pend.plan_edges(plan);
+        self.plan_authority(plan)
+    }
+
+    /// Join only the exact holding position, branch chain and publishing Root.
+    pub(super) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
         self.pend.plan_chain(plan)
     }

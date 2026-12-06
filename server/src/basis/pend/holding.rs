@@ -7,7 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::branch::CHAIN_TURNS;
+use super::branch::{AUTHORITY_TURNS, CHAIN_TURNS};
 use super::branch::UseTarget;
 
 use super::{
@@ -16,7 +16,9 @@ use super::{
     reference::{HoldingLocator, PendRef, StorageBorrow},
 };
 
-/// A separate holding position and the full authorization path.
+/// The holding position and authority chain, without allocating edge material.
+pub(crate) const HOLDING_AUTHORITY_TURNS: usize = 1 + AUTHORITY_TURNS;
+/// The holding path and the edge supply needed for derivation or registration.
 pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 
 /// One original stable Node pin per branch on the complete authority path.
@@ -433,6 +435,10 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.0.plan(plan)
+    }
+
+    pub(crate) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.0.plan_authority(plan)
     }
 
     pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {

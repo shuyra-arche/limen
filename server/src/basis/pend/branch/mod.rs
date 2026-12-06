@@ -35,9 +35,10 @@ use super::{
 
 /// Maximum number of branch records in an admission chain.
 pub(crate) const MAX_DEPTH: usize = 4;
-/// A full path includes each Pend, the publishing Root, and at most one
-/// actual shared edge pool inherited by the complete branch tree.
-pub(crate) const CHAIN_TURNS: usize = MAX_DEPTH + 2;
+/// Authority requires each Pend and the publishing Root, not the edge supply.
+pub(crate) const AUTHORITY_TURNS: usize = MAX_DEPTH + 1;
+/// Derivation or use registration additionally joins the inherited edge pool.
+pub(crate) const CHAIN_TURNS: usize = AUTHORITY_TURNS + 1;
 
 const CHILDREN: usize = 4;
 const USES: usize = 4;
@@ -303,7 +304,6 @@ impl PendLocator {
     }
 
     pub(super) fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.plan_edges(plan);
         let mut current = self;
         for _ in 0..MAX_DEPTH {
             match current.plan_ancestry(plan)? {

@@ -124,10 +124,10 @@ pub fn derive_access(
 }
 
 fn distributing_cell(source: HoldingAccess<CellPermit>, mode: TurnMode) -> Result<CellRef, Error> {
-    let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
+    let mut discovery = TurnWorkspace::<{ HOLDING_TURNS - 1 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = discovery.plan_with_pins(&mut pins);
-    source.plan(&mut plan)?;
+    source.plan_authority(&mut plan)?;
     Ok(plan.acquire(mode, |held| {
         source.resolve_distribution(held).map(|permit| permit.cell)
     })??)

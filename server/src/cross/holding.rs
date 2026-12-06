@@ -5,11 +5,12 @@ use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use super::cage::{CageSource, CapturedCageSource, SourceError};
 use crate::basis::{
     cage::LocalHandle,
-    pend::{HOLDING_TURNS, HoldingAccess},
+    pend::{HOLDING_AUTHORITY_TURNS, HOLDING_TURNS, HoldingAccess},
 };
 
 // A bound source can add the original Unit and Cage Turns.
 pub(super) const CAGE_HOLDING_TURNS: usize = HOLDING_TURNS + 2;
+pub(super) const CAGE_AUTHORITY_TURNS: usize = HOLDING_AUTHORITY_TURNS + 2;
 
 /// A trusted source for an operation that uses a Pend. Domain admission
 /// still validates the resulting permit under the same Turn.
@@ -62,6 +63,13 @@ impl<Permit: Copy> Admission<Permit> {
             source.plan(plan);
         }
         Ok(self.holding.plan(plan)?)
+    }
+
+    pub(crate) fn plan_authority(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), SourceError> {
+        if let Some(source) = &self.source {
+            source.plan(plan);
+        }
+        Ok(self.holding.plan_authority(plan)?)
     }
 
     pub(crate) fn holding(
