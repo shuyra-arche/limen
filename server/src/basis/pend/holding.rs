@@ -7,8 +7,8 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::branch::UseTarget;
 use super::branch::CHAIN_TURNS;
+use super::branch::UseTarget;
 
 use super::{
     Error,
