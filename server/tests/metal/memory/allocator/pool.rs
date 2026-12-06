@@ -92,14 +92,21 @@ fn supply() -> ([Option<Allocation>; 2], Allowance) {
     (blocks, allowance.unwrap())
 }
 
-/// Host fixture with the same actual two independently funded pools as the
-/// native grouped issuers. The caller must settle all records before return.
-pub(crate) fn with_pend_pool<P: Copy + Send + Sync + 'static, R>(
-    run: impl FnOnce(
-        &'static crate::basis::pend::PendPool<P>,
-        &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
-    ) -> R,
-) -> R {
+/// Actual shared supply used by Host domain fixtures. The returned owner
+/// retains both upstream allocation receipts until explicitly settled.
+pub(crate) struct FundedPendPool<P: 'static> {
+    pub supply: &'static crate::basis::pend::PendPool<P>,
+    records: &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
+    edges: &'static Pool<'static, crate::basis::pend::EdgeMaterial>,
+    record_group: crate::metal::memory::allocator::treaty::pool::GroupId,
+    edge_group: crate::metal::memory::allocator::treaty::pool::GroupId,
+    record_receipt: crate::metal::memory::allocator::treaty::pool::GroupReceipt,
+    edge_receipt: crate::metal::memory::allocator::treaty::pool::GroupReceipt,
+    allowance: Allowance,
+    region: crate::metal::memory::allocator::treaty::RegionId,
+}
+
+pub(crate) fn fund_pend_pool<P: Copy + Send + Sync + 'static>() -> FundedPendPool<P> {
     use crate::basis::pend::{EdgeMaterial, Pend, PendPool};
     use std::boxed::Box;
 
@@ -124,18 +131,45 @@ pub(crate) fn with_pend_pool<P: Copy + Send + Sync + 'static, R>(
         unsafe { edges_pool.install(&mut mapped(&mut edges, &mut edge_page.0), &mut edge_receipt) }
             .unwrap();
     let supply = &*Box::leak(Box::new(PendPool::new(records_pool, edges_pool)));
-    let result = run(supply, records_pool);
-    records_pool.shut(record_group).unwrap();
-    unsafe { records_pool.begin_return(record_group, Fast) }.unwrap();
-    records_pool.finish_return(record_group, Fast).unwrap();
-    record_receipt.unwrap().acknowledge(records_pool).unwrap();
-    edges_pool.shut(edge_group).unwrap();
-    unsafe { edges_pool.begin_return(edge_group, Fast) }.unwrap();
-    edges_pool.finish_return(edge_group, Fast).unwrap();
-    edge_receipt.unwrap().acknowledge(edges_pool).unwrap();
-    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
-    allowance.shut(Some(region), Fast).unwrap();
-    allowance.reclaim(Fast).ok().unwrap();
+    FundedPendPool {
+        supply,
+        records: records_pool,
+        edges: edges_pool,
+        record_group,
+        edge_group,
+        record_receipt: record_receipt.unwrap(),
+        edge_receipt: edge_receipt.unwrap(),
+        allowance,
+        region,
+    }
+}
+
+impl<P> FundedPendPool<P> {
+    fn finish(self) {
+        self.records.shut(self.record_group).unwrap();
+        unsafe { self.records.begin_return(self.record_group, Fast) }.unwrap();
+        self.records.finish_return(self.record_group, Fast).unwrap();
+        self.record_receipt.acknowledge(self.records).unwrap();
+        self.edges.shut(self.edge_group).unwrap();
+        unsafe { self.edges.begin_return(self.edge_group, Fast) }.unwrap();
+        self.edges.finish_return(self.edge_group, Fast).unwrap();
+        self.edge_receipt.acknowledge(self.edges).unwrap();
+        assert_eq!(self.allowance.balance().unwrap().occupied().get(), 0);
+        self.allowance.shut(Some(self.region), Fast).unwrap();
+        self.allowance.reclaim(Fast).ok().unwrap();
+    }
+}
+
+/// The caller settles all records before returning the actual mapped groups.
+pub(crate) fn with_pend_pool<P: Copy + Send + Sync + 'static, R>(
+    run: impl FnOnce(
+        &'static crate::basis::pend::PendPool<P>,
+        &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
+    ) -> R,
+) -> R {
+    let funding = fund_pend_pool();
+    let result = run(funding.supply, funding.records);
+    funding.finish();
     result
 }
 

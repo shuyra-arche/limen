@@ -44,7 +44,12 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
             storage,
         )
         .unwrap_or_else(|(error, _)| panic!("prepare exact Recoverable Flat: {error:?}"));
-    let issuer = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+    let funding = Box::leak(Box::new(
+        crate::metal::memory::allocator::fund_pend_pool(),
+    ));
+    let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+        .claim(funding.supply)
+        .unwrap();
     let offer = prepared.offer(&issuer).unwrap();
     let delete_position = RECOVERY_ROLE_COUNT - 1;
     let receivers: [_; RECOVERY_ROLE_COUNT - 1] = core::array::from_fn(|_| {
@@ -94,7 +99,7 @@ fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
 
 fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
     std::thread::spawn(|| {
-        local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+        local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let (_, allowance) = source(&mut None, 8 * PAGE);
         let initial_budget = allowance.balance().unwrap();
         let (
@@ -272,8 +277,11 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
         confirmation.acknowledge(abandoned).unwrap();
+        let funding = Box::leak(Box::new(
+            crate::metal::memory::allocator::fund_pend_pool(),
+        ));
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
-            .claim()
+            .claim(funding.supply)
             .unwrap();
         assert!(matches!(
             flat.offer_content_evidence(&history, abandoned.spec, &issuer, Fast),
@@ -443,8 +451,11 @@ fn confirm(
     ContentEvidence,
     &'static ContentConfirmation,
 ) {
+    let funding = Box::leak(Box::new(
+        crate::metal::memory::allocator::fund_pend_pool(),
+    ));
     let issue = Box::leak(Box::new(ContentEvidenceIssue::new()))
-        .claim()
+        .claim(funding.supply)
         .unwrap();
     let offer = flat
         .offer_content_evidence(authority, spec, &issue, Fast)
@@ -479,7 +490,7 @@ fn shared_candidate_withdrawal_uses_original_return_even_after_root_retires() {
 }
 
 fn shared_candidate_withdrawal<const DELETE: bool>() {
-    local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+    local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let before = allowance.balance().unwrap();
     let (flat, delete, [content, _, current, _, _, settlement, _, hold, _]) = create_recoverable();
@@ -620,7 +631,7 @@ fn accepted_delete_preserves_the_original_resident_without_live_release() {
 }
 
 fn restore_and_preserve<const DELETE: bool>() {
-    local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+    local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let baseline = allowance.balance().unwrap();
     let (

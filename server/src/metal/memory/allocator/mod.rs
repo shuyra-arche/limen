@@ -24,4 +24,4 @@ use treaty::{Candidate, Error, RamPurpose, RegionDescription, RegionOrigin};
 #[path = "../../../../tests/metal/memory/allocator/mod.rs"]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{cell_allowance, one_cell_page, with_pend_pool};
+pub(crate) use tests::{cell_allowance, fund_pend_pool, one_cell_page, with_pend_pool};

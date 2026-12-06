@@ -6,7 +6,7 @@ use std::boxed::Box;
 #[test]
 fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let owner = Box::leak(Box::new(FlatRetirement::new()));
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
@@ -22,7 +22,12 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let pending = slot
             .prepare_recoverable(home.directory(), object, pages, granule, false, content)
             .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
-        let issuer = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        let funding = Box::leak(Box::new(
+            crate::metal::memory::allocator::fund_pend_pool(),
+        ));
+        let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
         let offer = pending.offer(&issuer).unwrap();
         let participants: [_; DELETE_POSITION] = core::array::from_fn(|_| {
             Box::leak(Box::new(RecoveryReceiver::new()))
@@ -63,7 +68,9 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             Err(Error::Pend(crate::basis::pend::Error::Installed))
         ));
         assert_eq!(pending.offer(&issuer).unwrap().id(), offer.id());
-        let other = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        let other = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
         assert!(pending.offer(&other).is_err());
         let abandoned = competing.offer(&other).unwrap();
         let spare = competing.into_storage().ok().unwrap();
@@ -260,7 +267,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
 #[test]
 fn a_short_original_root_preserves_the_entire_private_group() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let slot = Box::leak(Box::new(
             FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
@@ -279,7 +286,12 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             )
             .ok()
             .unwrap();
-        let issuer = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        let funding = Box::leak(Box::new(
+            crate::metal::memory::allocator::fund_pend_pool(),
+        ));
+        let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
         let offer = construction.offer(&issuer).unwrap();
         let retirement = Box::leak(Box::new(FlatRetirement::new()));
         let delete = retirement.claim_recoverable().unwrap();
