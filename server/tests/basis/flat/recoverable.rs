@@ -92,9 +92,50 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         );
         assert_eq!(offer.receipt(), Ok(None));
         assert!(owner.resume().unwrap().is_none());
+
+        // The original object has enough Root positions. Refuse the group
+        // solely because the actual Pend supply is one record short.
+        assert!(free >= RECOVERY_ROLE_COUNT);
+        let mut reservations = std::vec::Vec::new();
+        for _ in (RECOVERY_ROLE_COUNT - 1)..free {
+            let mut reservation = None;
+            funding.records.reserve(&mut reservation).unwrap();
+            reservations.push(reservation.unwrap());
+        }
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            RECOVERY_ROLE_COUNT - 1
+        );
+        assert_eq!(
+            pending.publish(&issuer, offer, consents, owner, mode),
+            Err(Error::Pend(crate::basis::pend::Error::Pool(
+                crate::metal::memory::allocator::treaty::pool::Error::Full
+            )))
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+        assert!(object.returned().unwrap().is_none());
+        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        for (receiver, consent) in participants.iter().zip(consents) {
+            assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
+            assert!(receiver.read(consent.id()).is_err());
+        }
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            RECOVERY_ROLE_COUNT - 1
+        );
+        for reservation in reservations {
+            reservation.cancel().ok().unwrap();
+        }
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+
         let receipts = pending
             .publish(&issuer, offer, consents, owner, mode)
             .unwrap();
+        assert_eq!(
+            funding.records.capacity().unwrap().free,
+            free - RECOVERY_ROLE_COUNT
+        );
         let (flat, _original_delete) = owner.resume().unwrap().unwrap();
         let pending = pending
             .into_storage()
