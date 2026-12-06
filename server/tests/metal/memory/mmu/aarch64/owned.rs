@@ -7,7 +7,7 @@ use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
 use limen_server::{
-    basis::nest::{MappingStorage, Nest, Progress, SpanStorage},
+    basis::nest::{MappingStorage, Nest, NestReserve, Progress, SpanStorage},
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
@@ -30,9 +30,10 @@ pub(super) const PAGES: usize = tree::PAGES + 4;
 #[path = "../../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
 #[path = "../../../../basis/pend/supply.rs"]
-mod flat_supply;
+mod pend_supply;
 use limen_server::basis::flat::FlatPermit;
-static mut FLAT_SUPPLY: flat_supply::Storage<FlatPermit> = flat_supply::Storage::new();
+static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
+static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;
@@ -88,7 +89,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 13) };
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 15) };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -295,6 +296,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let issue_material = extent(range.end().get() - 4 * PAGE, range.end().get() - PAGE);
     let flat_material = extent(range.end().get() - 8 * PAGE, range.end().get() - 6 * PAGE);
     let cell_material = extent(range.end().get() - 6 * PAGE, range.end().get() - 4 * PAGE);
+    let reserve_material = extent(range.end().get() - 10 * PAGE, range.end().get() - 8 * PAGE);
+    assert!(!data.overlaps(reserve_material));
     assert!(!data.overlaps(cell_material) && !data.overlaps(flat_material));
     assert!(range.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
@@ -318,6 +321,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let flat_funding = unsafe {
         (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped)
     };
+    let reserve_funding = unsafe {
+        (&mut *(&raw mut RESERVE_SUPPLY)).fund(tree.allowance, reserve_material, memory::mapped)
+    };
     unsafe {
         mapping::check(
             &mut owner,
@@ -330,6 +336,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             issue_material,
             funding.pend,
             flat_funding.pend,
+            reserve_funding.pend,
             dynamic_address,
             &[head],
             &[
@@ -375,6 +382,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
     unsafe {
+        reserve_funding.finish();
         flat_funding.finish();
         funding.finish();
     }

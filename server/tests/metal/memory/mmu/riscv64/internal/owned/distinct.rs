@@ -525,7 +525,7 @@ pub(super) fn map_peer(test: Peer) {
         .unwrap();
 }
 
-pub(super) fn close() {
+pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
     let (data, authority) = PEER_DATA.acquire(Option::take).unwrap().unwrap();
     assert_eq!(
@@ -558,7 +558,7 @@ pub(super) fn close() {
         unsafe { owner.advance_projection(pending, Fast) },
         Ok(ProjectionProgress::Pending)
     );
-    static QUALIFIED_RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static QUALIFIED_RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     owner.qualification().close().unwrap();
     assert_eq!(nest.observe(owner.id()).unwrap().phase, nest::Phase::Open);
     assert_eq!(
@@ -568,7 +568,11 @@ pub(super) fn close() {
     assert!(matches!(
         owner
             .reserve_issuer()
-            .issue_reserve(&QUALIFIED_RESERVE, mapping.range, Fast),
+            .issue_reserve(
+                RootSupply::new(reserve_supply, &QUALIFIED_RESERVE),
+                mapping.range,
+                Fast,
+            ),
         Err(nest::Error::Shut)
     ));
     assert_eq!(
@@ -689,6 +693,7 @@ pub(super) fn check(
     boot: &Boot<'_>,
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -736,6 +741,7 @@ pub(super) fn check(
             data: second,
             major,
         },
+        reserve_supply,
         || {
             assert_eq!(unsafe { word.read_volatile() }, MAJOR_WORD);
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, MAJOR_WORD);

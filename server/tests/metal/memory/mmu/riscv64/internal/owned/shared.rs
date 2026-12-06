@@ -278,7 +278,7 @@ pub(super) fn check(
     let interval = addr.range(bytes.length()).unwrap().into();
     let (reserve, revoker) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(reserve_supply, &RESERVE), interval, Fast)
+        .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), interval, Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(interval, reserve, Fast)

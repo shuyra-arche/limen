@@ -21,8 +21,8 @@ use limen_server::{
         cell::{CellPermit, CellSlot},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, DerivationSupply, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendId, PendPool,
-            PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
+            self, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor,
+            RecordDiscovery, RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -81,6 +81,7 @@ mod smp;
 
 #[path = "../../../internal/mapping.rs"]
 mod mapping;
+use mapping::reserve_authority::root as reserve_root;
 
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
@@ -999,6 +1000,7 @@ fn check_processor_context(
             &|at, v| (at as *mut u64).write_volatile(v),
             supply,
             flat_supply,
+            reserve_supply,
         );
     }
     let (project, project_revoker) = owner
@@ -1022,8 +1024,9 @@ fn check_processor_context(
         project_revoker,
         bootstrap,
         supply,
+        reserve_supply,
         |owner, additional, change, input| {
-            smp::check_unit_commit(&owner.reserve_issuer(), window, id);
+            smp::check_unit_commit(owner, window, id, reserve_supply);
             let unit = smp::start_ending_unit(smp::UnitGrants {
                 id,
                 other: owner.execution_binding(),
@@ -1419,7 +1422,7 @@ pub fn check(boot: &mut Boot<'_>) {
         )
         .ok()
         .unwrap();
-    distinct::check(&mut owner, &tree, boot, range, cell_pend);
+    distinct::check(&mut owner, &tree, boot, range, cell_pend, pend_supply);
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
@@ -1509,6 +1512,7 @@ pub fn check(boot: &mut Boot<'_>) {
             extent(data_start - PAGE, data_start),
             cell_pend,
             flat_pend,
+            pend_supply,
             dynamic_address,
             &[left, right],
             &[
@@ -1533,6 +1537,14 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     assert_eq!(allowance.balance(), Ok(expanded));
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
+    assert_eq!(
+        edge_pool.capacity().unwrap().free,
+        edge_pool.supply(edge_group).unwrap().geometry.slots
+    );
     unsafe {
         mapping::check_pruning(
             &mut owner,
@@ -1620,28 +1632,6 @@ fn refund_pool<T>(
     receipt.acknowledge(pool).unwrap();
 }
 
-fn reserve_root(
-    owner: &Custody<'_, '_>,
-    supply: &'static PendPool<NestReserve>,
-    original: PendId,
-) -> PooledRecord<NestReserve> {
-    let mut cursor = RecordCursor::default();
-    // The fixture supplies one actual record group. Each bounded step may
-    // return one candidate before the end of that same group.
-    for _ in 0..64 {
-        match owner
-            .nest()
-            .discover_reserve_root(owner.id(), supply, &mut cursor, 64)
-            .unwrap()
-        {
-            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
-        }
-    }
-    panic!("the exact reservation root remains in its original pool")
-}
-
 #[inline(never)]
 fn check_reserve_authority(
     owner: &mut Custody<'_, '_>,
@@ -1659,7 +1649,7 @@ fn check_reserve_authority(
     let window = page(start);
     let (original, revoker) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_eq!(
         owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
@@ -1686,7 +1676,7 @@ fn check_reserve_authority(
 
     let (reissued, _) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
@@ -1729,7 +1719,7 @@ fn check_reserve_authority(
         derive_reserve_to_cage(
             &owner.reserve_issuer(),
             reissued,
-            DerivationSupply::Pool(supply),
+            supply,
             &space,
             child_receive,
             page(start + PAGE).into(),
@@ -1741,7 +1731,7 @@ fn check_reserve_authority(
     let (child, child_revocation) = derive_reserve_to_cage(
         &owner.reserve_issuer(),
         reissued,
-        DerivationSupply::Pool(supply),
+        supply,
         &space,
         child_receive,
         window.into(),
@@ -1832,7 +1822,7 @@ fn check_pooled_pend(
     let window = address.range(ByteLength::new(PAGE)).unwrap();
     let (holding, revoker) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(window.into(), holding, Fast)
@@ -1861,7 +1851,7 @@ fn check_pooled_pend(
     root.reclaim(Fast).unwrap();
     let (next, _) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
@@ -1886,7 +1876,7 @@ fn check_cage_pooled_record(
         .unwrap();
     let (parent, parent_revoker) = owner
         .reserve_issuer()
-        .issue_pooled_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
         .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
@@ -1897,7 +1887,7 @@ fn check_cage_pooled_record(
             derive_reserve_to_cage(
                 &owner.reserve_issuer(),
                 parent,
-                DerivationSupply::Pool(supply),
+                supply,
                 &cage,
                 receive,
                 window.into(),
@@ -1923,7 +1913,7 @@ fn check_cage_pooled_record(
         derive_reserve_to_cage(
             &owner.reserve_issuer(),
             parent,
-            DerivationSupply::Pool(supply),
+            supply,
             &cage,
             receive,
             window.into(),
@@ -1945,7 +1935,7 @@ fn check_cage_pooled_record(
     let (handle, revoker) = derive_reserve_to_cage(
         &owner.reserve_issuer(),
         parent,
-        DerivationSupply::Pool(supply),
+        supply,
         &cage,
         receive,
         window.into(),

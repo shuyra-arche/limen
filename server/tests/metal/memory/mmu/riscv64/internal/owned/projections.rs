@@ -379,6 +379,7 @@ pub(super) fn check(
     revoker: BranchRevoker,
     bootstrap: HoldingAccess<nest::ContextPermit>,
     supply: &'static PendPool<CellPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
     close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -412,7 +413,15 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    check_reserved(owner, physical, context, grant, admin, peer_table);
+    check_reserved(
+        owner,
+        physical,
+        context,
+        grant,
+        admin,
+        peer_table,
+        reserve_supply,
+    );
     for primary_first in [true, false] {
         let access = PRIMARY
             .prepare(
@@ -831,20 +840,21 @@ fn check_reserved(
     project_grant: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
     peer_table: Node,
+    supply: &'static PendPool<NestReserve>,
 ) {
-    static ROOT: DirectSlot<nest::NestReserve> = DirectSlot::new();
-    static LEAF: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
+    static LEAF: HoldingSlot<NestReserve> = HoldingSlot::new();
     static CONTEXT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let (root, ancestor) = owner
         .reserve_issuer()
-        .issue_reserve(&ROOT, range.into(), Fast)
+        .issue_reserve(RootSupply::new(supply, &ROOT), range.into(), Fast)
         .unwrap();
     let (leaf, _) = owner
         .reserve_issuer()
-        .derive_reserve(root, &LEAF, range.into(), Fast)
+        .derive_reserve(root, supply, &LEAF, range.into(), Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(range.into(), leaf, Fast)
@@ -983,7 +993,13 @@ fn check_reserved(
     );
     grant.release().unwrap();
     leaf.release().unwrap();
+    mapping::reserve_authority::child(supply, leaf.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     root.release().unwrap();
+    reserve_root(owner, supply, root.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS reserved-dual context-only=1 original-span=1 ancestor-denied=1 independent-drain=1 span-retired=1\n",
     );

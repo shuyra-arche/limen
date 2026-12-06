@@ -6,8 +6,8 @@ use crate::{
         flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{
-            BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-            HoldingSlot, RootSupply,
+            BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_PINS, HOLDING_TURNS,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply,
         },
     },
     metal::{
@@ -53,28 +53,9 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         }
     }
 
-    /// Install an independent, revocable RESERVE root in the supplied actual
-    /// receiver. Every reservation still validates its exact native layout.
-    pub fn issue_reserve(
-        &self,
-        receiver: &'static DirectSlot<NestReserve>,
-        window: NestRange,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        let mut workspace = TurnWorkspace::<5>::new();
-        let mut plan = workspace.plan();
-        self.plan_reserve_issuer(&mut plan)?;
-        self.binding.owner().plan_origin(&mut plan)?;
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            self.check(held)?;
-            NestReserve::publish(self.binding, held, receiver, window)
-        })?
-    }
-
     /// Issue directly from the actual shared Pend pool to an independent
     /// holding position. Both are admitted with the original Nest Origin.
-    pub fn issue_pooled_reserve(
+    pub fn issue_reserve(
         &self,
         supply: RootSupply<NestReserve>,
         window: NestRange,
@@ -87,7 +68,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check(held)?;
-            NestReserve::publish_pooled(self.binding, held, supply, window)
+            NestReserve::publish(self.binding, held, supply, window)
         })?
     }
 
@@ -165,19 +146,21 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn derive_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        pool: &'static PendPool<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 4 }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
-        receiver.plan_publication(&mut plan);
+        DerivationSupply::Pool(pool).plan(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let narrowed = self.check_reserve_derivation(held, source, window)?;
-            receiver.derive(held, source, narrowed).map_err(Error::Pend)
+            self.check(held)?;
+            NestReserve::derive(self.binding, held, source, pool, receiver, window)
         })?
     }
 }

@@ -4,14 +4,13 @@ use limen_treaty::model::NestRange;
 
 use crate::{
     basis::pend::{
-        Discovery, HoldingAccess, PendPool, PreparedUse, RecordCursor, RecordDiscovery, RootSupply,
-        Sweep,
+        BranchRevoker, DerivationSupply, Discovery, HoldingAccess, HoldingSlot, PendPool,
+        PreparedUse, RecordCursor, RecordDiscovery, RootSupply, Sweep,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 use super::{ContextRef, Error, NestId, SpanId};
-use crate::basis::pend::{BranchRevoker, DirectSlot};
 
 /// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
@@ -25,18 +24,6 @@ impl NestReserve {
     pub(crate) fn publish(
         binding: ContextRef,
         held: &mut TurnAccess<'_>,
-        receiver: &'static DirectSlot<Self>,
-        window: NestRange,
-    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
-        let nest = binding.id();
-        binding
-            .owner()
-            .issue_root(held, nest, receiver, Self { nest, window })
-    }
-
-    pub(crate) fn publish_pooled(
-        binding: ContextRef,
-        held: &mut TurnAccess<'_>,
         supply: RootSupply<Self>,
         window: NestRange,
     ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
@@ -44,6 +31,26 @@ impl NestReserve {
         let origin = binding.owner().origin_held(held, nest)?;
         supply
             .issue(held, origin, Self { nest, window })
+            .map_err(Error::Pend)
+    }
+
+    pub(crate) fn derive(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        pool: &'static PendPool<Self>,
+        receiver: &'static HoldingSlot<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        binding.check_open(held)?;
+        let parent = source.resolve(held).map_err(Error::Pend)?;
+        if !parent.belongs_to(binding.id()) {
+            return Err(Error::Scope);
+        }
+        let narrowed = parent.narrow(window)?;
+        let receiver = receiver.prepare(held).map_err(Error::Pend)?;
+        DerivationSupply::Pool(pool)
+            .derive(source, held, receiver, narrowed)
             .map_err(Error::Pend)
     }
 

@@ -4,7 +4,10 @@ use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
         nest::{self, NestReserve, SpanId},
-        pend::{self, BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_TURNS, HoldingAccess},
+        pend::{
+            self, BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_PINS, HOLDING_TURNS,
+            HoldingAccess, PendPool,
+        },
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -141,7 +144,7 @@ impl ReserveDelivery {
 pub fn derive_reserve_to_cage(
     issuer: &ReserveIssuer<'_, '_, '_>,
     source: HoldingAccess<NestReserve>,
-    storage: DerivationSupply<NestReserve>,
+    pool: &'static PendPool<NestReserve>,
     owner: &CageOwner,
     receive: LocalReceive,
     window: NestRange,
@@ -149,8 +152,9 @@ pub fn derive_reserve_to_cage(
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
     let delivery = owner.delivery(receive)?;
     let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
-    let mut pins = [const { None }; HOLDING_TURNS];
+    let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
+    let storage = DerivationSupply::Pool(pool);
     issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);

@@ -25,9 +25,9 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{ProjectionId, ProjectionProgress, SpanId},
+        nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId},
         pend::{
-            self, DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply,
+            self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
             first_issue::{ReceiveId, Receiver},
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
@@ -49,7 +49,7 @@ use limen_treaty::model::{
     PageRange, PageSize, PhysicalRange,
 };
 
-use super::{cell_authority, flat_authority, range, retire_flat};
+use super::{cell_authority, flat_authority, range, reserve_authority, retire_flat};
 #[path = "issue_supply.rs"]
 mod issue_supply;
 #[cfg(target_arch = "riscv64")]
@@ -749,17 +749,18 @@ pub(crate) unsafe fn check(
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
     let funding = unsafe { issue_supply::fund(allowance, issue_material, mapped) };
-    recovery_source::closures(owner, address, funding.recovery);
-    use limen_server::basis::nest::{Error as NestError, NestReserve};
-    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
+    recovery_source::closures(owner, address, funding.recovery, reserve_supply);
+    use limen_server::basis::nest::Error as NestError;
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     let domain = range(address, address + 2 * PAGE);
     let (reserve, _) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE, domain.into(), Fast)
+        .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), domain.into(), Fast)
         .unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
@@ -1418,6 +1419,9 @@ pub(crate) unsafe fn check(
         previous = Some((held, publication, cell, allocation));
     }
     reserve.release().unwrap();
+    reserve_authority::root(owner, reserve_supply, reserve.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     pager.release().unwrap();
     write(
         "PASS recoverable-span fixed-window=1 capacity=1 source-before-span=1 stale=1 ordinary-map-denied=1\n",

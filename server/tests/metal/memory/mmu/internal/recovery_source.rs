@@ -1,7 +1,7 @@
 //! Settling an exact Select holding and a closing Flat before address reuse.
 use super::*;
 use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
-use limen_server::basis::nest::{Error as NestError, NestReserve, SpanPhase};
+use limen_server::basis::nest::{Error as NestError, SpanPhase};
 use limen_server::cross::mapping::internal::Custody;
 
 struct Funding {
@@ -36,13 +36,14 @@ pub(super) fn closures(
     owner: &mut Custody<'_, '_>,
     address: u64,
     supply: &'static PendPool<flat::RecoveryPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) {
     static mut FUNDING: [Funding; 3] = [const { Funding::new() }; 3];
-    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     let range = range(address, address + PAGE);
     let (grant, _) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE, range.into(), Fast)
+        .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), range.into(), Fast)
         .unwrap();
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
@@ -161,6 +162,9 @@ pub(super) fn closures(
         assert_eq!(issue_supply::drain(supply), RECOVERY_ROLE_COUNT);
     }
     grant.release().unwrap();
+    reserve_authority::root(owner, reserve_supply, grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     write(
         "PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1 source-sweep=1\n",
     );

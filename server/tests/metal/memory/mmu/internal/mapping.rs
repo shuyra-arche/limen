@@ -5,6 +5,8 @@ mod cell_authority;
 mod flat_authority;
 #[path = "../../../../basis/flat/native_destination.rs"]
 mod flat_home;
+#[path = "../../../../basis/nest/reserve_authority.rs"]
+pub(crate) mod reserve_authority;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -48,8 +50,7 @@ use limen_server::{
             RevocationProgress,
         },
         pend::{
-            self, DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply,
-            initial::InitialSpend,
+            self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
         },
     },
     metal::{
@@ -121,9 +122,9 @@ static DATA_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static CONTROL_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
 static SUCCESSOR_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static MAPPING_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
-static MAPPING_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
-static MAINTENANCE_NEST: DirectSlot<NestReserve> = DirectSlot::new();
+static MAPPING_ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
+static MAPPING_CHILD: HoldingSlot<NestReserve> = HoldingSlot::new();
+static MAINTENANCE_NEST: HoldingSlot<NestReserve> = HoldingSlot::new();
 static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
 static STAGING_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGING_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
@@ -371,6 +372,7 @@ pub(super) unsafe fn check(
     #[cfg(not(target_arch = "riscv64"))] issue_material: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
     address: u64,
     roots: &[Table],
     links: &[(Table, usize, Table)],
@@ -394,6 +396,7 @@ pub(super) unsafe fn check(
             &store,
             &read_only,
             supply,
+            reserve_supply,
         )
     };
     let (left, right) = (links[0].2, links[1].2);
@@ -413,6 +416,7 @@ pub(super) unsafe fn check(
             &store,
             supply,
             flat_supply,
+            reserve_supply,
         )
     };
     unsafe {
@@ -445,6 +449,7 @@ pub(super) unsafe fn check(
             &store,
             supply,
             flat_supply,
+            reserve_supply,
         )
     };
     static IMAGE: image::Image = image::Image::new();
@@ -492,6 +497,7 @@ unsafe fn check_translations(
     store: impl Fn(u64, u64),
     read_only: impl Fn(u64, PhysicalAddress, u64),
     supply: &'static PendPool<CellPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) -> (&'static CellSlot, AccessCursor, CellId) {
     const PAGE: u64 = 4096;
     const LENGTH: u64 = 2 * PAGE;
@@ -550,11 +556,21 @@ unsafe fn check_translations(
     let virtual_range = range(address, address + 2 * LENGTH);
     let (parent_holding, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(&MAPPING_ROOT, virtual_range.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &MAPPING_ROOT),
+            virtual_range.into(),
+            Fast,
+        )
         .unwrap();
     let (authorization, _) = owner
         .reserve_issuer()
-        .derive_reserve(parent_holding, &MAPPING_CHILD, virtual_range.into(), Fast)
+        .derive_reserve(
+            parent_holding,
+            reserve_supply,
+            &MAPPING_CHILD,
+            virtual_range.into(),
+            Fast,
+        )
         .unwrap();
     assert!(
         owner
@@ -1178,13 +1194,15 @@ unsafe fn check_translations(
         owner.nest().observe_projection(projection).unwrap().phase,
         ProjectionPhase::Removing
     );
-    // Successor retains only the original root position. Lose each dispatch
-    // hint, including the first handoff of the child.
+    // Recover the exact root from its original Pool. The weak observation
+    // retains no holding or dispatch hint, including after child handoff.
+    let original_root =
+        reserve_authority::root(owner, reserve_supply, parent_holding.pend_id());
     for _ in 0..3 {
         assert_eq!(
             owner.nest().advance_revoke(
                 owner.id(),
-                &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+                &original_root.resume_revocation().unwrap().unwrap(),
                 Fast
             ),
             Ok(RevocationProgress::Pending),
@@ -1197,7 +1215,7 @@ unsafe fn check_translations(
     assert_eq!(
         owner.nest().advance_revoke(
             owner.id(),
-            &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+            &original_root.resume_revocation().unwrap().unwrap(),
             Fast
         ),
         Ok(RevocationProgress::Pending),
@@ -1206,7 +1224,7 @@ unsafe fn check_translations(
     assert_eq!(
         owner.nest().advance_revoke(
             owner.id(),
-            &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+            &original_root.resume_revocation().unwrap().unwrap(),
             Fast
         ),
         Ok(RevocationProgress::Pending),
@@ -1229,7 +1247,7 @@ unsafe fn check_translations(
     assert_eq!(
         owner.nest().advance_revoke(
             owner.id(),
-            &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+            &original_root.resume_revocation().unwrap().unwrap(),
             Fast
         ),
         Ok(RevocationProgress::Pending),
@@ -1237,20 +1255,21 @@ unsafe fn check_translations(
     assert_eq!(
         owner.nest().advance_revoke(
             owner.id(),
-            &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+            &original_root.resume_revocation().unwrap().unwrap(),
             Fast
         ),
         Ok(RevocationProgress::Settled),
     );
     parent_holding.release().unwrap();
     assert_eq!(
-        MAPPING_ROOT.reclaim(parent_holding.pend_id(), Fast),
+        original_root.reclaim(Fast),
         Err(pend::Error::References)
     );
-    assert_eq!(MAPPING_CHILD.advance_child_reclamation(Fast), Ok(true));
-    MAPPING_ROOT
-        .reclaim(parent_holding.pend_id(), Fast)
-        .unwrap();
+    assert_eq!(
+        reserve_supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
+        Ok(pend::RetirementProgress::Reclaimed(authorization.pend_id()))
+    );
+    original_root.reclaim(Fast).unwrap();
     let next_span = owner.reserve_span(virtual_range.into()).unwrap();
     assert_ne!(next_span, span);
     assert_eq!(
@@ -1379,6 +1398,7 @@ unsafe fn check_cell_closure(
     store: &impl Fn(u64, u64),
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) {
     const PAGE: u64 = 4096;
     let balance = allowance.balance().unwrap();
@@ -1729,6 +1749,7 @@ unsafe fn check_cell_closure(
             mapped,
             supply,
             flat_supply,
+            reserve_supply,
         )
     };
     left_grants.hold.release().unwrap();
@@ -1942,6 +1963,7 @@ unsafe fn check_maintenance(
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) -> (ProjectionId, AccessId, AccessId) {
     let projection = mapping;
     let original = owner.nest().observe_projection(projection).unwrap();
@@ -1993,7 +2015,11 @@ unsafe fn check_maintenance(
     let nest_receive = space.reserve().unwrap();
     let (nest_holding, nest_revoker) = owner
         .reserve_issuer()
-        .issue_reserve(&MAINTENANCE_NEST, original.range, Fast)
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &MAINTENANCE_NEST),
+            original.range,
+            Fast,
+        )
         .unwrap();
     let nest_handle = transfer_reserve_to_cage(
         &owner.reserve_issuer(),
@@ -2066,8 +2092,8 @@ unsafe fn check_maintenance(
     space.receipts().forget(empty).unwrap();
     space.receipts().forget(nest_receive).unwrap();
     space.receipts().forget(next_receive).unwrap();
-    MAINTENANCE_NEST
-        .reclaim(nest_revoker.pend_id(), Fast)
+    reserve_authority::root(owner, reserve_supply, nest_revoker.pend_id())
+        .reclaim(Fast)
         .unwrap();
     let source = (CageSource::from_owner(&space), handle);
     assert_eq!(
