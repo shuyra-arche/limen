@@ -18,7 +18,6 @@ mod control;
 mod copy;
 #[path = "../../unit/creation.rs"]
 mod creation;
-#[path = "../../unit/material.rs"]
 mod grant_material;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;

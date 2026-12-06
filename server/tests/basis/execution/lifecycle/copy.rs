@@ -2,18 +2,21 @@ use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
-        cage::{CageStorage, Error as CageError},
-        cell::{AccessStorage, CellSlot},
-        copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullOutcome, PullSlot, Rights},
+        cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
+        cell::{AccessStorage, CellPermit, CellSlot},
+        copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullKey, PullOutcome, PullSlot, Rights},
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
-        pend::{DirectSlot, initial::Handle},
+        pend::{self, DirectSlot, Pend, initial::Handle},
     },
     cross::{
         cage::CageSource,
         copy::{Error as DeliveryError, Queue, read_payload, select_payload},
     },
     metal::{
-        memory::allocator::treaty::{Allocation, MappedStorage, Returned},
+        memory::allocator::treaty::{
+            Allocation, MappedStorage, Returned,
+            pool::{self, Reservation, Stable},
+        },
         platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
     },
@@ -43,7 +46,15 @@ pub(super) unsafe fn initialize() -> &'static PayloadSlot {
     let cell = unsafe {
         (&mut *(&raw mut CELL)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    unsafe { (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(flat, cell, &RETIREMENT)) }
+    unsafe {
+        (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(
+            flat,
+            cell,
+            &RETIREMENT,
+            super::grant_material::select_supply(),
+            super::grant_material::read_supply(),
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -59,6 +70,7 @@ pub(super) unsafe fn check(
     authority: Handle,
     scenario: Scenario,
 ) -> Returned {
+    let capacity = super::grant_material::payload_capacity();
     let promote = scenario == Scenario::Bytes;
     let physical = allocation.physical();
     let storage = unsafe { MappedStorage::prepare(allocation, super::memory::mapped(physical)) }
@@ -192,7 +204,18 @@ pub(super) unsafe fn check(
         receiver.receipts().forget(target).unwrap();
         key.forget().unwrap();
     } else {
+        if scenario == Scenario::Capabilities {
+            deny_delivery_without_read_record(&receiver, target, key);
+        }
         let received = QUEUE.receive(key, Fast).unwrap();
+        if scenario == Scenario::Capabilities {
+            assert_eq!(
+                super::grant_material::payload_capacity(),
+                [capacity[0] - 1, capacity[1] - 1]
+            );
+        } else {
+            assert_eq!(super::grant_material::payload_capacity(), capacity);
+        }
         assert!(
             matches!(received, PullOutcome::Delivered(receipt) if receipt.message == original && receipt.length == length)
         );
@@ -257,6 +280,13 @@ pub(super) unsafe fn check(
         if unsafe { payload.advance_retirement(&mut returned, Fast) }.unwrap()
             == CloseProgress::Retired
         {
+            let count = usize::from(scenario == Scenario::Capabilities);
+            assert_eq!(
+                super::grant_material::payload_capacity(),
+                [capacity[0] - count, capacity[1] - count]
+            );
+            super::grant_material::reclaim_payload(count);
+            assert_eq!(super::grant_material::payload_capacity(), capacity);
             let mut receipt = None;
             unsafe { returned.take().unwrap().begin_return(&mut receipt) }
                 .ok()
@@ -276,6 +306,38 @@ pub(super) unsafe fn check(
         }
     }
     panic!("physical Copy retirement did not settle");
+}
+
+// Reject the whole two-root delivery when its second typed supplier
+// cannot publish. The real reservations are retained and cancelled, not
+// synthetic counters. The caller retries the same original Pull.
+#[inline(never)]
+fn deny_delivery_without_read_record(receiver: &CageOwner, target: CopyReceive, key: PullKey) {
+    type Record = Stable<Pend<CellPermit>>;
+    const MAX: usize = 4096 / size_of::<Record>();
+    static mut RESERVED: [Option<Reservation<'static, 'static, Record>>; MAX] =
+        [const { None }; MAX];
+    let slots = unsafe { &mut *(&raw mut RESERVED) };
+    let read = super::grant_material::read_records();
+    let original = super::grant_material::payload_capacity();
+    assert!(original[1] > 0 && original[1] <= slots.len());
+    for slot in &mut slots[..original[1]] {
+        assert!(slot.is_none());
+        read.reserve(slot).unwrap();
+    }
+    assert_eq!(
+        QUEUE.receive(key, Fast),
+        Err(DeliveryError::Copy(copy::Error::Pend(pend::Error::Pool(
+            pool::Error::Full
+        ))))
+    );
+    assert_eq!(key.recall(), Ok(None));
+    assert!(receiver.receipts().payload_result(target).unwrap().is_none());
+    assert_eq!(super::grant_material::payload_capacity(), [original[0], 0]);
+    for slot in &mut slots[..original[1]] {
+        slot.take().unwrap().cancel().ok().unwrap();
+    }
+    assert_eq!(super::grant_material::payload_capacity(), original);
 }
 
 fn close(owner: &limen_server::basis::cage::CageOwner) {

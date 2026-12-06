@@ -43,7 +43,7 @@ const CONFIG: Config = Config {
 };
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<6> = window::Window::new();
+static WINDOW: window::Window<10> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -127,7 +127,7 @@ fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocatio
 
 pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     #[cfg(target_arch = "riscv64")]
-    let entire = extent(BASE, BASE + 6 * PAGE);
+    let entire = extent(BASE, BASE + 10 * PAGE);
     #[cfg(target_os = "uefi")]
     let entire = WINDOW.inspect(boot);
     let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
