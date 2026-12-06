@@ -140,6 +140,56 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
 }
 
 #[test]
+fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let capacity = funding.records.capacity().unwrap().free;
+    let queue = resident(Queue::<1>::new());
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 4,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+    );
+    let id = owner.id();
+    let receiver = resident(DirectSlot::with_pool(funding.supply));
+    let (first, revoker) = owner.issue(Rights::ALL, receiver, Slow).unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
+    let original = queue.reserve(id, first, 4, Slow).unwrap();
+    assert_eq!(queue.advance_producer(id, Slow), Ok(false));
+    assert_eq!(queue.peek(id, first, Slow), Ok(QueueStatus::Waiting));
+
+    revoker.revoke().unwrap();
+    assert_eq!(
+        queue.publish(original, first, b"lost", Slow),
+        Err(Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(queue.advance_producer(id, Slow), Ok(true));
+    first.release().unwrap();
+    receiver.reclaim(first.pend_id(), Slow).unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+
+    let (next, _) = owner.issue(Rights::ALL, receiver, Slow).unwrap();
+    assert_ne!(first.pend_id(), next.pend_id());
+    let replacement = queue.reserve(id, next, 4, Slow).unwrap();
+    assert_eq!(queue.cancel(original, first), Err(Error::Gone));
+    let message = queue.publish(replacement, next, b"next", Slow).unwrap();
+    assert_eq!(
+        queue.peek(id, next, Slow),
+        Ok(QueueStatus::Ready { message, length: 4 })
+    );
+    queue.delete(id, next, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    next.release().unwrap();
+    receiver.reclaim(next.pend_id(), Slow).unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+    funding.finish();
+}
+
+#[test]
 fn revocation_retires_only_the_unpublished_original_production() {
     crate::metal::processor::executor::local::supply::<12>();
     let queue = resident(Queue::<2>::new());

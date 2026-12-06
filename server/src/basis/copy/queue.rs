@@ -1,7 +1,7 @@
 use core::ptr;
 
 use crate::{
-    basis::pend::{HOLDING_TURNS, HoldingAccess},
+    basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     metal::{
         identity::treaty::{Generation, Key, Slot as Index},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
@@ -182,7 +182,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         apply: impl FnOnce(&mut State<N, D>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.0).expect("original Copy queue");
         permit.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -277,7 +278,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             return Ok(false);
         };
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.0).expect("original queue");
         let discovered = producer.plan(&mut plan);
         plan.acquire(mode, |held| {
