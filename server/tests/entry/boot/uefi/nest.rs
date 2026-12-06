@@ -265,7 +265,11 @@ fn check_open_receipt_retirement(
     let window = range(base, base + 4096);
     let issuer = &nest_owner.reserve_issuer();
     let (holding, revoker) = issuer
-        .issue_reserve(RootSupply::new(supply, &OPEN_RECEIPT_ROOT), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, &OPEN_RECEIPT_ROOT),
+            window.into(),
+            Fast,
+        )
         .unwrap();
     let kept = space.reserve().unwrap();
     let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();

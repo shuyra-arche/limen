@@ -17,6 +17,7 @@ use limen_server::{
             self, ContextId, ContextOperation, ContextPermit, ContextRights, Nest, NestReserve,
             RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
         },
+        pend::DirectSlot,
         sign::WaitOutcome,
     },
     cross::execution::{self, Current},

@@ -27,9 +27,7 @@ use limen_server::{
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
-    cross::{
-        delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
-    },
+    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,

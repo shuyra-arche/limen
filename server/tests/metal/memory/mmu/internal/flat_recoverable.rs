@@ -760,7 +760,11 @@ pub(crate) unsafe fn check(
     let domain = range(address, address + 2 * PAGE);
     let (reserve, _) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), domain.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &RESERVE),
+            domain.into(),
+            Fast,
+        )
         .unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();

@@ -566,13 +566,11 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         nest::Phase::Open
     );
     assert!(matches!(
-        owner
-            .reserve_issuer()
-            .issue_reserve(
-                RootSupply::new(reserve_supply, &QUALIFIED_RESERVE),
-                mapping.range,
-                Fast,
-            ),
+        owner.reserve_issuer().issue_reserve(
+            RootSupply::new(reserve_supply, &QUALIFIED_RESERVE),
+            mapping.range,
+            Fast,
+        ),
         Err(nest::Error::Shut)
     ));
     assert_eq!(

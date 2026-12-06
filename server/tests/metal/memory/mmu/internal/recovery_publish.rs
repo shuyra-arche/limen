@@ -4,6 +4,7 @@ use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput,
 };
+use limen_server::basis::pend::DirectSlot;
 use limen_server::cross::mapping::internal::Custody;
 
 #[inline(never)]

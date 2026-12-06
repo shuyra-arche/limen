@@ -49,9 +49,7 @@ use limen_server::{
             self, NestReserve, ProjectionId, ProjectionPhase, ProjectionProgress,
             RevocationProgress,
         },
-        pend::{
-            self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
-        },
+        pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     metal::{
         memory::{
@@ -1196,8 +1194,7 @@ unsafe fn check_translations(
     );
     // Recover the exact root from its original Pool. The weak observation
     // retains no holding or dispatch hint, including after child handoff.
-    let original_root =
-        reserve_authority::root(owner, reserve_supply, parent_holding.pend_id());
+    let original_root = reserve_authority::root(owner, reserve_supply, parent_holding.pend_id());
     for _ in 0..3 {
         assert_eq!(
             owner.nest().advance_revoke(
@@ -1261,10 +1258,7 @@ unsafe fn check_translations(
         Ok(RevocationProgress::Settled),
     );
     parent_holding.release().unwrap();
-    assert_eq!(
-        original_root.reclaim(Fast),
-        Err(pend::Error::References)
-    );
+    assert_eq!(original_root.reclaim(Fast), Err(pend::Error::References));
     assert_eq!(
         reserve_supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
         Ok(pend::RetirementProgress::Reclaimed(authorization.pend_id()))

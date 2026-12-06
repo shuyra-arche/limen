@@ -43,7 +43,11 @@ pub(super) fn closures(
     let range = range(address, address + PAGE);
     let (grant, _) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), range.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &RESERVE),
+            range.into(),
+            Fast,
+        )
         .unwrap();
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
