@@ -18,9 +18,7 @@ use limen_server::{
             FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
         nest::{ProjectionPhase, ProjectionProgress},
-        pend::{
-            HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
-        },
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     metal::{
         memory::{
@@ -60,7 +58,8 @@ static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static SELECT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static SPLIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static MERGE: HoldingSlot<FlatPermit> = HoldingSlot::new();
-static CONTROLS: [[HoldingSlot<FlatPermit>; 2]; 3] = [const { [const { HoldingSlot::new() }; 2] }; 3];
+static CONTROLS: [[HoldingSlot<FlatPermit>; 2]; 3] =
+    [const { [const { HoldingSlot::new() }; 2] }; 3];
 static MAINTENANCE: [MaintenanceRequest; 3] = [const { MaintenanceRequest::new() }; 3];
 static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
@@ -78,7 +77,10 @@ fn grant(
     role: FlatRight,
     slot: &'static HoldingSlot<FlatPermit>,
 ) -> Control {
-    issuer.issue(flat, RootSupply::new(flat_supply, slot), window, role, Fast).unwrap().0
+    issuer
+        .issue(flat, RootSupply::new(flat_supply, slot), window, role, Fast)
+        .unwrap()
+        .0
 }
 
 /// Retire the actual shared native access before recovering the local
@@ -250,7 +252,14 @@ pub(super) unsafe fn check(
     let end = PageOffset::new(2);
     let windows =
         [(start, end), (start, cut), (cut, end)].map(|(a, b)| PageRange::new(a, b).unwrap());
-    let hold = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Hold, &HOLD);
+    let hold = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Hold,
+        &HOLD,
+    );
     let holding_request = HOLD_REQUEST
         .prepare(
             HoldingOperation::HoldPrivate {
@@ -270,14 +279,45 @@ pub(super) unsafe fn check(
     assert_eq!(receipt.result, HoldingResult::Held(held));
     holding_request.acknowledge(receipt).unwrap();
     hold.release().unwrap();
-    flat_authority::root(flat_supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let controls: [[fixture::Control; 2]; 3] = core::array::from_fn(|index| {
-        [&CONTROLS[index][0], &CONTROLS[index][1]]
-            .map(|slot| grant(&flat, &issuer, flat_supply, windows[index], FlatRight::Maintain, slot))
+        [&CONTROLS[index][0], &CONTROLS[index][1]].map(|slot| {
+            grant(
+                &flat,
+                &issuer,
+                flat_supply,
+                windows[index],
+                FlatRight::Maintain,
+                slot,
+            )
+        })
     });
-    let select = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Select, &SELECT);
-    let split = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Split, &SPLIT);
-    let merge = grant(&flat, &issuer, flat_supply, windows[0], FlatRight::Merge, &MERGE);
+    let select = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Select,
+        &SELECT,
+    );
+    let split = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Split,
+        &SPLIT,
+    );
+    let merge = grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        windows[0],
+        FlatRight::Merge,
+        &MERGE,
+    );
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
@@ -409,7 +449,9 @@ pub(super) unsafe fn check(
         .unwrap();
     for root in controls.into_iter().flatten().chain([select, split, merge]) {
         root.release().unwrap();
-        flat_authority::root(flat_supply, &publication, root.pend_id()).reclaim(Fast).unwrap();
+        flat_authority::root(flat_supply, &publication, root.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     assert_eq!(allowance.balance(), Ok(before));
     retire_flat(&home, position, &publication);

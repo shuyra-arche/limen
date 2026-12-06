@@ -45,10 +45,22 @@ pub(crate) fn close_shared(
         .publish_in(home.directory(), &OBJECT, pages, granule, Fast)
         .unwrap();
     let (hold, _) = issuer
-        .issue(&flat, RootSupply::new(flat_supply, &HOLD), window, FlatRight::Hold, Fast)
+        .issue(
+            &flat,
+            RootSupply::new(flat_supply, &HOLD),
+            window,
+            FlatRight::Hold,
+            Fast,
+        )
         .unwrap();
     let (release, _) = issuer
-        .issue(&flat, RootSupply::new(flat_supply, &RELEASE), window, FlatRight::Release, Fast)
+        .issue(
+            &flat,
+            RootSupply::new(flat_supply, &RELEASE),
+            window,
+            FlatRight::Release,
+            Fast,
+        )
         .unwrap();
     let ticket = REQUEST
         .prepare(
@@ -87,8 +99,12 @@ pub(crate) fn close_shared(
     assert_eq!(returning.observe(), Ok(Some(cell)));
     hold.release().unwrap();
     release.release().unwrap();
-    flat_authority::root(flat_supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
-    flat_authority::root(flat_supply, &publication, release.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    flat_authority::root(flat_supply, &publication, release.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     home.begin_close().unwrap();
     assert!((0..32).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     let returned = OBJECT.returned().unwrap().unwrap();

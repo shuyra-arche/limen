@@ -774,7 +774,10 @@ fn check_memory(installed: Installed) -> Prepared {
     let staging = memory::extent(physical.end().get() - 4096, physical.end().get());
     let issue_material =
         memory::extent(physical.end().get() - 4 * 4096, physical.end().get() - 4096);
-    let flat_material = memory::extent(physical.end().get() - 8 * 4096, physical.end().get() - 6 * 4096);
+    let flat_material = memory::extent(
+        physical.end().get() - 8 * 4096,
+        physical.end().get() - 6 * 4096,
+    );
     let cell_material = memory::extent(
         physical.end().get() - 6 * 4096,
         physical.end().get() - 4 * 4096,
@@ -793,7 +796,9 @@ fn check_memory(installed: Installed) -> Prepared {
     });
     let head = (middle.store, middle.id);
     let funding = unsafe { cell_supply::fund(tree.allowance, cell_material, memory::mapped) };
-    let flat_funding = unsafe { (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped) };
+    let flat_funding = unsafe {
+        (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped)
+    };
     unsafe {
         mapping::check(
             &mut owner,
@@ -835,7 +840,10 @@ fn check_memory(installed: Installed) -> Prepared {
             },
         )
     };
-    unsafe { flat_funding.finish(); funding.finish(); }
+    unsafe {
+        flat_funding.finish();
+        funding.finish();
+    }
     uefi_fixture::check_major_guard();
     unsafe {
         mapping::check_pruning(

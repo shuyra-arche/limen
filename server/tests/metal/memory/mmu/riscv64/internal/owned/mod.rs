@@ -1427,7 +1427,9 @@ pub fn check(boot: &mut Boot<'_>) {
             },
         );
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap, cell_pend, flat_pend);
+    let pager = check_processor_context(
+        nest, &mut owner, &tree, boot, range, bootstrap, cell_pend, flat_pend,
+    );
     check_installation_close(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();

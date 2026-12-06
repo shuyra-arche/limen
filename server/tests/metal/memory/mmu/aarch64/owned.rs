@@ -315,7 +315,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
     let funding = unsafe { cell_supply::fund(tree.allowance, cell_material, memory::mapped) };
-    let flat_funding = unsafe { (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped) };
+    let flat_funding = unsafe {
+        (&mut *(&raw mut FLAT_SUPPLY)).fund(tree.allowance, flat_material, memory::mapped)
+    };
     unsafe {
         mapping::check(
             &mut owner,
@@ -372,7 +374,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     };
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
-    unsafe { flat_funding.finish(); funding.finish(); }
+    unsafe {
+        flat_funding.finish();
+        funding.finish();
+    }
     assert_eq!(tree.allowance.balance(), Ok(expanded));
     unsafe {
         mapping::check_pruning(

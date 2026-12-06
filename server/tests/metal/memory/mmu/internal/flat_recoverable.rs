@@ -16,9 +16,9 @@ use limen_server::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
             ContentEvidence, ContentEvidenceIssue, ContentEvidencePermit, ContentEvidenceReceiver,
             ContentPublication, ContentSpec, ContentState, ContentStorage, Flat, FlatId,
-            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest,
-            HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT, RecoveryHolding,
-            RecoveryIssue, RecoveryReceiver,
+            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            HoldingRequest, HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT,
+            RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
         flat::{MaintenanceControl, MaintenanceSlice},
         flat::{
@@ -534,7 +534,13 @@ unsafe fn prepare_stage(
     let (stage_cell, stage_allocation, stage_object) =
         unsafe { publish_stage(&stage_home, allowance, stage_ram, mapped, stage_cell_slot) };
     let stage_hold = stage_issuer
-        .issue(&stage, RootSupply::new(flat_supply, &STAGE_HOLD), window, FlatRight::Hold, Fast)
+        .issue(
+            &stage,
+            RootSupply::new(flat_supply, &STAGE_HOLD),
+            window,
+            FlatRight::Hold,
+            Fast,
+        )
         .unwrap()
         .0;
     let stage_holding_request = STAGE_HOLD_REQUEST
@@ -563,7 +569,9 @@ unsafe fn prepare_stage(
     assert_eq!(held_receipt.result, HoldingResult::Held(stage_held));
     stage_holding_request.acknowledge(held_receipt).unwrap();
     stage_hold.release().unwrap();
-    flat_authority::root(flat_supply, &publication, stage_hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let request = cell::AccessRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
@@ -580,7 +588,13 @@ unsafe fn prepare_stage(
     store(address + PAGE - 8, FAR_WORD);
     let [stage_current, stage_successor] = [&STAGE_CONTROL[0], &STAGE_CONTROL[1]].map(|slot| {
         stage_issuer
-            .issue(&stage, RootSupply::new(flat_supply, slot), window, FlatRight::Maintain, Fast)
+            .issue(
+                &stage,
+                RootSupply::new(flat_supply, slot),
+                window,
+                FlatRight::Maintain,
+                Fast,
+            )
             .unwrap()
             .0
     });
@@ -1425,9 +1439,13 @@ pub(crate) unsafe fn check(
         .unwrap();
     maintenance_done(stage_boundary, stage_request, MaintenanceResult::Opened);
     stage_current.release().unwrap();
-    flat_authority::root(flat_supply, &stage_publication, stage_current.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &stage_publication, stage_current.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     stage_successor.release().unwrap();
-    flat_authority::root(flat_supply, &stage_publication, stage_successor.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &stage_publication, stage_successor.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     stage_bytes.release().unwrap();
     cell_authority::root(supply, &stage_object, stage_bytes.pend_id())
         .reclaim(Fast)

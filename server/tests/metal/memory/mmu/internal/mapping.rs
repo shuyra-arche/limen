@@ -1,10 +1,10 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
 #[path = "../../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
-#[path = "../../../../basis/flat/native_destination.rs"]
-mod flat_home;
 #[path = "../../../../basis/flat/native_authority.rs"]
 mod flat_authority;
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -169,10 +169,23 @@ fn ordinary_grant(
     window: PageRange,
     right: FlatRight,
 ) -> HoldingAccess<FlatPermit> {
-    issuer.issue(flat, RootSupply::new(flat_supply, receiver), window, right, Fast).unwrap().0
+    issuer
+        .issue(
+            flat,
+            RootSupply::new(flat_supply, receiver),
+            window,
+            right,
+            Fast,
+        )
+        .unwrap()
+        .0
 }
 
-fn retire_flat(home: &CageOwner, position: &'static ObjectSlot<flat::FlatObject<()>>, object: &Published<flat::FlatObject<()>>) {
+fn retire_flat(
+    home: &CageOwner,
+    position: &'static ObjectSlot<flat::FlatObject<()>>,
+    object: &Published<flat::FlatObject<()>>,
+) {
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = position.returned().unwrap().unwrap();
@@ -404,7 +417,15 @@ pub(super) unsafe fn check(
     };
     unsafe {
         flat_conversion::check(
-            owner, allowance, physical, mapped, address, &load, &store, supply, flat_supply,
+            owner,
+            allowance,
+            physical,
+            mapped,
+            address,
+            &load,
+            &store,
+            supply,
+            flat_supply,
         )
     };
     #[cfg(target_arch = "riscv64")]
@@ -1477,14 +1498,16 @@ unsafe fn check_cell_closure(
         hold: ordinary_grant(
             &left,
             &left_issuer,
-            flat_supply, &LEFT_HOLD,
+            flat_supply,
+            &LEFT_HOLD,
             left_window,
             FlatRight::Hold,
         ),
         release: ordinary_grant(
             &left,
             &left_issuer,
-            flat_supply, &LEFT_RELEASE,
+            flat_supply,
+            &LEFT_RELEASE,
             left_window,
             FlatRight::Release,
         ),
@@ -1513,11 +1536,19 @@ unsafe fn check_cell_closure(
         )
         .unwrap();
     let right_window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
-    let right_hold = ordinary_grant(&right, &issuer, flat_supply, &RIGHT_HOLD, right_window, FlatRight::Hold);
+    let right_hold = ordinary_grant(
+        &right,
+        &issuer,
+        flat_supply,
+        &RIGHT_HOLD,
+        right_window,
+        FlatRight::Hold,
+    );
     let right_transfer = ordinary_grant(
         &right,
         &issuer,
-        flat_supply, &RIGHT_TRANSFER,
+        flat_supply,
+        &RIGHT_TRANSFER,
         right_window,
         FlatRight::Transfer,
     );
@@ -1658,9 +1689,17 @@ unsafe fn check_cell_closure(
     );
     settle_holding(original_transfer, Some(HoldingResult::Transferred(moved)));
     left_transfer.release().unwrap();
-    flat_authority::root(flat_supply, &left_publication, left_transfer.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &left_publication, left_transfer.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     right_transfer.release().unwrap();
-    flat_authority::root(flat_supply, &staging_flat.publication, right_transfer.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(
+        flat_supply,
+        &staging_flat.publication,
+        right_transfer.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
     assert_eq!(left.inspect(start).unwrap().unwrap().held, back);
     assert_eq!(right.inspect(destination), Ok(None));
     assert_eq!(owner.nest().observe_projection(projection), Ok(original));
@@ -1693,9 +1732,17 @@ unsafe fn check_cell_closure(
         )
     };
     left_grants.hold.release().unwrap();
-    flat_authority::root(flat_supply, &left_publication, left_grants.hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &left_publication, left_grants.hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     left_grants.release.release().unwrap();
-    flat_authority::root(flat_supply, &left_publication, left_grants.release.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(
+        flat_supply,
+        &left_publication,
+        left_grants.release.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
     let projection = mapping;
     let original = owner.nest().observe_projection(projection).unwrap();
     assert_eq!(
@@ -1902,7 +1949,13 @@ unsafe fn check_maintenance(
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
     let (current_root, original_revoker) = issuer
-        .issue(flat, RootSupply::new(flat_supply, &DATA_CONTROL), before.range, FlatRight::Maintain, Fast)
+        .issue(
+            flat,
+            RootSupply::new(flat_supply, &DATA_CONTROL),
+            before.range,
+            FlatRight::Maintain,
+            Fast,
+        )
         .unwrap();
     let (successor_root, _) = issuer
         .issue(
@@ -1917,7 +1970,14 @@ unsafe fn check_maintenance(
         let mut chain = [root; 4];
         for (index, receiver) in path.iter().enumerate() {
             chain[index + 1] = issuer
-                .derive_maintenance(flat, chain[index], flat_supply, receiver, before.range, Fast)
+                .derive_maintenance(
+                    flat,
+                    chain[index],
+                    flat_supply,
+                    receiver,
+                    before.range,
+                    Fast,
+                )
                 .unwrap()
                 .0;
         }
@@ -2251,15 +2311,19 @@ fn release_maintenance_chain(
         let mut cursor = pend::RecordCursor::default();
         let original = loop {
             match supply.discover_child(&mut cursor, 64).unwrap() {
-                pend::RecordDiscovery::Found(record) if record.pend_id() == holding.pend_id() => break record,
-                pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {},
+                pend::RecordDiscovery::Found(record) if record.pend_id() == holding.pend_id() => {
+                    break record;
+                }
+                pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {}
                 pend::RecordDiscovery::End => panic!("missing original Flat child"),
             }
         };
         original.reclaim(Fast).unwrap();
     }
     chain[0].release().unwrap();
-    flat_authority::root(supply, publication, chain[0].pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(supply, publication, chain[0].pend_id())
+        .reclaim(Fast)
+        .unwrap();
 }
 
 /// Save real bytes to an independently allocated staging Cell, clear
@@ -2437,8 +2501,20 @@ unsafe fn check_copy_and_zero(
         Ok(flat::RetirementProgress::Retired)
     );
     assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
-    flat_authority::root(flat_supply, &staging_fixture.publication, stage_control.pend_id()).reclaim(Fast).unwrap();
-    flat_authority::root(flat_supply, &staging_fixture.publication, stage_successor.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(
+        flat_supply,
+        &staging_fixture.publication,
+        stage_control.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
+    flat_authority::root(
+        flat_supply,
+        &staging_fixture.publication,
+        stage_successor.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Retired));
     assert_eq!(STAGING_RETURN.observe(), Ok(Some(staging)));
     assert_eq!(staging_delete.receiver().observe(), Ok(None));
@@ -2879,29 +2955,48 @@ unsafe fn check_flat_reuse(
     assert_ne!(cell, old_cell);
     assert_ne!(allocation, old_allocation);
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
-    let new_grant = ordinary_grant(&flat, &issuer, flat_supply, &REISSUE_HOLD, window, FlatRight::Hold);
+    let new_grant = ordinary_grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        &REISSUE_HOLD,
+        window,
+        FlatRight::Hold,
+    );
     assert_eq!(
         hold(&flat, old_held.start, &object, cell, original.hold),
         Err(flat::Error::Scope)
     );
     let held = hold(&flat, old_held.start, &object, cell, new_grant).unwrap();
     original.hold.release().unwrap();
-    flat_authority::root(flat_supply, &original.publication, original.hold.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &original.publication, original.hold.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     new_grant.release().unwrap();
-    flat_authority::root(flat_supply, &publication, new_grant.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, new_grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_ne!(held, old_held);
     let observed = flat.inspect(held.start).unwrap().unwrap();
     assert_eq!(observed.held, held);
     assert_eq!(observed.cell, cell);
     assert_eq!(observed.physical, physical);
-    let release_grant =
-        ordinary_grant(&flat, &issuer, flat_supply, &REISSUE_RELEASE, window, FlatRight::Release);
+    let release_grant = ordinary_grant(
+        &flat,
+        &issuer,
+        flat_supply,
+        &REISSUE_RELEASE,
+        window,
+        FlatRight::Release,
+    );
     assert_eq!(
         release(&flat, old_held, old_cell, release_grant, &STAGING_RETURN),
         Err(flat::Error::Scope)
     );
     release_grant.release().unwrap();
-    flat_authority::root(flat_supply, &publication, release_grant.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, release_grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(
         flat.begin_delete(original.delete, Fast),
         Err(flat::Error::Scope)
@@ -2961,12 +3056,18 @@ unsafe fn check_flat_reuse(
         .unwrap();
     limen_server::basis::flat::cancel_maintenance_offer(ticket, control).unwrap();
     old_permit.release().unwrap();
-    flat_authority::root(flat_supply, &original.publication, old_permit.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &original.publication, old_permit.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     retire_flat(&original.home, original.position, &original.publication);
     control.release().unwrap();
-    flat_authority::root(flat_supply, &publication, control.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, control.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     successor.release().unwrap();
-    flat_authority::root(flat_supply, &publication, successor.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, successor.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(flat.inspect(held.start), Ok(Some(observed)));
     assert_eq!(WRONG_RETURN.observe(), Ok(None));
     assert_eq!(STAGING_RETURN.reservation(), Ok(Some(cell)));
@@ -2978,7 +3079,8 @@ unsafe fn check_flat_reuse(
     let transfer_grant = ordinary_grant(
         &flat,
         &issuer,
-        flat_supply, &REISSUE_TRANSFER,
+        flat_supply,
+        &REISSUE_TRANSFER,
         window,
         FlatRight::Transfer,
     );
@@ -2994,7 +3096,9 @@ unsafe fn check_flat_reuse(
     )
     .unwrap();
     transfer_grant.release().unwrap();
-    flat_authority::root(flat_supply, &publication, transfer_grant.pend_id()).reclaim(Fast).unwrap();
+    flat_authority::root(flat_supply, &publication, transfer_grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(flat.inspect(held.start), Ok(None));
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
     assert_eq!(
