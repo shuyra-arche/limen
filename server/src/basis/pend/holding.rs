@@ -374,9 +374,7 @@ impl PreparedPosition {
             .storage
             .inspect(held, original.epoch, original.index)?;
         match self.admission {
-            PositionAdmission::Vacant(generation)
-                if state.next_generation() == Ok(generation) =>
-            {
+            PositionAdmission::Vacant(generation) if state.next_generation() == Ok(generation) => {
                 Ok(())
             }
             PositionAdmission::Reserved(generation)
