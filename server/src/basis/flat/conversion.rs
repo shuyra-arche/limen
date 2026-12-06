@@ -405,8 +405,7 @@ impl Flat {
                 let mut workspace = TurnWorkspace::<
                     { 5 + HOLDING_TURNS + (2 + HOLDING_TURNS) * MAX_CONVERSION_PARTS },
                 >::new();
-                let mut pins =
-                    [const { None }; (MAX_CONVERSION_PARTS + 1) * HOLDING_PINS];
+                let mut pins = [const { None }; (MAX_CONVERSION_PARTS + 1) * HOLDING_PINS];
                 let mut plan = workspace.plan_with_pins(&mut pins);
                 for (original, source) in originals.into_iter().zip(sources) {
                     original.plan(&mut plan);

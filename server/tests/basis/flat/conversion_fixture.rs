@@ -4,8 +4,8 @@ use limen_server::{
     basis::{
         cell::{AccessStorage, CellSlot, MaintenanceMode, MaintenancePhase},
         flat::{
-            ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt,
-            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
+            ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt, MaintenanceRequest,
+            MaintenanceRequestState, MaintenanceResult,
         },
         pend::HoldingAccess,
     },

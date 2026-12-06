@@ -1,8 +1,8 @@
 use super::{
     ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
     InitialSpend, LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange,
-    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return,
-    flat_retirement, flat_slot, holding_request, pages, source,
+    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_retirement,
+    flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
@@ -17,8 +17,8 @@ use crate::{
         },
         flat::ConversionSource,
         flat::{
-            self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject, FlatPermit,
-            FlatRight, HeldAt, HoldingOperation,
+            self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject,
+            FlatPermit, FlatRight, HeldAt, HoldingOperation,
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
@@ -58,7 +58,7 @@ fn publish<const HOLDINGS: usize>(
     (flat, issuer, delete, home, position, object)
 }
 
-fn grant(
+fn grant_flat(
     flat: &Flat,
     issuer: &FlatIssuer,
     supply: &'static PendPool<FlatPermit>,
@@ -341,14 +341,14 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let original_capacity = flat_funding.records.capacity().unwrap();
     let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
     let window = PageRange::new(start, end).unwrap();
-    let split_permit = grant(&flat, &issuer, supply, window, FlatRight::Split);
-    let merge_permit = grant(&flat, &issuer, supply, window, FlatRight::Merge);
-    let release = grant(&flat, &issuer, supply, window, FlatRight::Release);
-    let hold = grant(&flat, &issuer, supply, window, FlatRight::Hold);
-    let select = grant(&flat, &issuer, supply, window, FlatRight::Select);
-    let left_control = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
-    let right_control = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
-    let successor = grant(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let split_permit = grant_flat(&flat, &issuer, supply, window, FlatRight::Split);
+    let merge_permit = grant_flat(&flat, &issuer, supply, window, FlatRight::Merge);
+    let release = grant_flat(&flat, &issuer, supply, window, FlatRight::Release);
+    let hold = grant_flat(&flat, &issuer, supply, window, FlatRight::Hold);
+    let select = grant_flat(&flat, &issuer, supply, window, FlatRight::Select);
+    let left_control = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let right_control = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
+    let successor = grant_flat(&flat, &issuer, supply, window, FlatRight::Maintain);
     let held = place_private(&flat, start, Some(private), hold);
     let original_info = flat.inspect(start).unwrap().unwrap();
     assert_eq!(pending.observe(), Ok(Some(old_access)));
@@ -660,11 +660,11 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, first, third, end] = [0, 1, 3, 4].map(PageOffset::new);
         let full = PageRange::new(start, end).unwrap();
-        let hold = grant(&flat, &issuer, supply, full, FlatRight::Hold);
-        let split = grant(&flat, &issuer, supply, full, FlatRight::Split);
-        let merge = grant(&flat, &issuer, supply, full, FlatRight::Merge);
-        let control = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
-        let successor = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let hold = grant_flat(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant_flat(&flat, &issuer, supply, full, FlatRight::Split);
+        let merge = grant_flat(&flat, &issuer, supply, full, FlatRight::Merge);
+        let control = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
         let original = place_private(&flat, start, Some(private), hold);
         let source = quiesce(&flat, original, control, successor);
         let oversized = Box::leak(Box::new(FlatConversion::<33>::new()));
@@ -800,11 +800,11 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
         let full = PageRange::new(start, end).unwrap();
-        let hold = grant(&flat, &issuer, supply, full, FlatRight::Hold);
-        let split = grant(&flat, &issuer, supply, full, FlatRight::Split);
-        let control = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
-        let successor = grant(&flat, &issuer, supply, full, FlatRight::Maintain);
-        let release = grant(&flat, &issuer, supply, full, FlatRight::Release);
+        let hold = grant_flat(&flat, &issuer, supply, full, FlatRight::Hold);
+        let split = grant_flat(&flat, &issuer, supply, full, FlatRight::Split);
+        let control = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let successor = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
+        let release = grant_flat(&flat, &issuer, supply, full, FlatRight::Release);
         let ticket = holding_request()
             .prepare(
                 HoldingOperation::HoldShared {

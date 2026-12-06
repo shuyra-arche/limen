@@ -23,12 +23,12 @@ use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize
 
 #[path = "../ordinary_ram/allocation.rs"]
 mod allocation;
-#[path = "../pend/supply.rs"]
-mod supply;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../../benches/metal/machine/stack.rs"]
 mod stack;
+#[path = "../pend/supply.rs"]
+mod supply;
 #[cfg(target_os = "uefi")]
 #[path = "../../entry/boot/material/window.rs"]
 mod window;
@@ -117,12 +117,12 @@ fn material(boot: &Boot<'_>) -> (&'static Allowance, PhysicalRange, PhysicalRang
 
 #[path = "conversion_fixture.rs"]
 mod fixture;
+use fixture::Control;
 use fixture::{begin_maintenance, cell_slots, converted, quiesce};
 use limen_server::basis::{
     flat::{Flat, FlatIssuer},
     pend::{PendId, PendPool, RecordCursor, RecordDiscovery, RootSupply},
 };
-use fixture::Control;
 
 pub(super) fn pooled_grant(
     flat: &Flat,
@@ -156,8 +156,6 @@ pub(super) fn reclaim(
     }
     panic!("original Flat authorization must remain discoverable");
 }
-
-
 
 pub(crate) fn check(boot: &Boot<'_>) {
     let (allowance, physical, grants) = material(boot);

@@ -1,9 +1,7 @@
 //! Explicit, independently funded native authorization records and Edge supply.
 use core::mem::MaybeUninit;
 use limen_server::{
-    basis::{
-        pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
-    },
+    basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
     metal::memory::{
         access::treaty::ram::MappedRange,
         allocator::treaty::{
