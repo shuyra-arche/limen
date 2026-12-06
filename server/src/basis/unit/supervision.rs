@@ -1,11 +1,19 @@
 //! Direct supervision edges, prepaid independently at each supervisor record.
 use core::cmp::Ordering;
 
-use super::{Error, Record, UnitId};
+use super::{Error, Pool, Record, Records, State, UnitId};
 use crate::metal::{
     identity::treaty::Slot,
     index::{Link, Tree},
 };
+
+/// Creation identities are historical values. Neither role grants authority
+/// over the child or retains its creator's record.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Origin {
+    pub creator: Option<UnitId>,
+    pub supervisor: Option<UnitId>,
+}
 
 const PAGE_LIMIT: usize = 32;
 
@@ -195,5 +203,64 @@ impl Members {
                 })
             }
         }
+    }
+}
+
+impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
+    pub fn origin(&self, unit: UnitId) -> Result<Origin, Error> {
+        self.state.acquire(|units| Ok(units.record(unit)?.origin))?
+    }
+
+    /// Sample the first outstanding direct member.
+    pub fn member(&self, supervisor: UnitId) -> Result<Option<UnitId>, Error> {
+        self.state
+            .acquire(|units| Ok(units.record(supervisor)?.members.first()))?
+    }
+
+    /// Copy a page of direct members strictly after the supplied identity.
+    pub fn members(
+        &self,
+        supervisor: UnitId,
+        after: Option<UnitId>,
+        output: &mut [Option<UnitId>],
+    ) -> Result<MemberPage, Error> {
+        self.state
+            .acquire(|units| units.members(supervisor, after, output))?
+    }
+
+    /// Closing admission at BeginEnd and settling the last direct edge are
+    /// independent of publishing the supervisor's own End.
+    pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
+        self.state.acquire(|units| {
+            let record = units.record(supervisor)?;
+            Ok(!matches!(record.state, State::Live(_)) && record.members.is_empty())
+        })?
+    }
+}
+
+impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Supply> {
+    pub(crate) fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
+        if let Some(creator) = origin.creator {
+            self.require_live(creator)?;
+        }
+        if let Some(supervisor) = origin.supervisor {
+            let parent = self.record(supervisor)?;
+            if !matches!(parent.state, State::Live(_)) {
+                return Err(Error::NotLive);
+            }
+            if !parent.members.has_capacity() {
+                return Err(Error::Capacity);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn members(
+        &mut self,
+        supervisor: UnitId,
+        after: Option<UnitId>,
+        output: &mut [Option<UnitId>],
+    ) -> Result<MemberPage, Error> {
+        self.record(supervisor)?.members.page(after, output)
     }
 }

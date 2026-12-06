@@ -5,14 +5,14 @@ use core::num::NonZeroU64;
 use crate::metal::{identity::treaty::Slot, sync::treaty::TurnLock};
 
 use super::{
-    End, Error, KernelProfile, Lifecycle, MemberPage, Origin, Scope, State, UnitId,
-    inspection::Inspection, members::Members,
+    End, Error, KernelProfile, Lifecycle, Origin, Scope, State, UnitId,
+    execution::Execution, inspection::Inspection, supervision::Members,
 };
 
 /// Actual resident Unit record storage, supplied independently of stacks.
 pub struct Record<Binding, Material> {
     pub(super) generation: Option<NonZeroU64>,
-    pub(super) state: State<Bound<Binding, Material>>,
+    pub(super) state: State<Execution<Binding, Material>>,
     pub(super) origin: Origin,
     pub(super) hosted: bool,
     pub(super) members: Members,
@@ -31,11 +31,6 @@ impl<Binding, Material> Record<Binding, Material> {
         members: Members::Inline(None),
         inspection: Inspection::EMPTY,
     };
-}
-
-pub(super) struct Bound<Binding, Material> {
-    pub(super) binding: Binding,
-    pub(super) material: Material,
 }
 
 /// One protected owner of the resident records and their actual material supply.
@@ -65,36 +60,6 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
 
     pub fn lifecycle(&self, unit: UnitId) -> Result<Lifecycle, Error> {
         self.state.acquire(|units| units.lifecycle(unit))?
-    }
-
-    pub fn origin(&self, unit: UnitId) -> Result<Origin, Error> {
-        self.state.acquire(|units| Ok(units.record(unit)?.origin))?
-    }
-
-    /// Sample the first outstanding direct member.
-    pub fn member(&self, supervisor: UnitId) -> Result<Option<UnitId>, Error> {
-        self.state
-            .acquire(|units| Ok(units.record(supervisor)?.members.first()))?
-    }
-
-    /// Copy a page of direct members strictly after the supplied identity.
-    pub fn members(
-        &self,
-        supervisor: UnitId,
-        after: Option<UnitId>,
-        output: &mut [Option<UnitId>],
-    ) -> Result<MemberPage, Error> {
-        self.state
-            .acquire(|units| units.members(supervisor, after, output))?
-    }
-
-    /// Closing admission at BeginEnd and settling the last direct edge are
-    /// independent of publishing the supervisor's own End.
-    pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
-        self.state.acquire(|units| {
-            let record = units.record(supervisor)?;
-            Ok(!matches!(record.state, State::Live(_)) && record.members.is_empty())
-        })?
     }
 
     pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
@@ -253,35 +218,10 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
             self.records[supervisor.slot()].members.insert(id);
         }
         let record = &mut self.records[id.slot()];
-        record.state = State::Live(Bound { binding, material });
+        record.state = State::Live(Execution { binding, material });
         record.hosted = false;
         record.origin = origin;
         id
-    }
-
-    pub(crate) fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
-        if let Some(creator) = origin.creator {
-            self.require_live(creator)?;
-        }
-        if let Some(supervisor) = origin.supervisor {
-            let parent = self.record(supervisor)?;
-            if !matches!(parent.state, State::Live(_)) {
-                return Err(Error::NotLive);
-            }
-            if !parent.members.has_capacity() {
-                return Err(Error::Capacity);
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn members(
-        &mut self,
-        supervisor: UnitId,
-        after: Option<UnitId>,
-        output: &mut [Option<UnitId>],
-    ) -> Result<MemberPage, Error> {
-        self.record(supervisor)?.members.page(after, output)
     }
 
     /// Observe only the exact next free candidate or an original reservation.
@@ -324,7 +264,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &mut self.record(id)?.state {
-            State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
+            State::Live(bound) | State::Ending { execution: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
             State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
         })
@@ -332,7 +272,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 
     pub(crate) fn ending_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
         match &mut self.record(id)?.state {
-            State::Ending { binding, .. } => Ok(&binding.binding),
+            State::Ending { execution, .. } => Ok(&execution.binding),
             _ => Err(Error::NotEnding),
         }
     }
@@ -365,17 +305,17 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
     ) -> Result<Option<Binding>, Error> {
         let record = self.record(id)?;
         let supervisor = record.origin.supervisor;
-        let Some(binding) = record.state.finish_end()? else {
+        let Some(execution) = record.state.finish_end()? else {
             return Ok(None);
         };
-        restore(&mut self.supply, binding.material);
+        restore(&mut self.supply, execution.material);
         if let Some(supervisor) = supervisor {
             let parent = self
                 .record(supervisor)
                 .expect("original supervisor retained by edge");
             parent.members.remove(id);
         }
-        Ok(Some(binding.binding))
+        Ok(Some(execution.binding))
     }
 
     pub(crate) fn reap(&mut self, id: UnitId) -> Result<End, Error> {

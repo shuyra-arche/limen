@@ -1,6 +1,6 @@
 //! Source-local registration and retention for completion observations.
 
-use super::{Error, Record, Records, UnitId};
+use super::super::{Error, Record, Records, UnitId};
 use crate::{
     basis::{
         pend::{RegisteredUse, Registration},

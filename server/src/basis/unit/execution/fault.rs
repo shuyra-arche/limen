@@ -1,5 +1,5 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
-use super::{Error, KernelBinding, Pool, State, UnitId};
+use super::{KernelBinding, super::{Error, Pool, State, UnitId}};
 use crate::{
     basis::{
         nest::{ContextPermit, FaultNotice, RecoveryAttempt},
@@ -246,17 +246,17 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         let (units, state) = held
             .access_pair(&self.state, &slot.0)
             .expect("Unit and original fault protection");
-        let State::Ending { binding, .. } = &mut units.record(unit)?.state else {
+        let State::Ending { execution, .. } = &mut units.record(unit)?.state else {
             return Err(Error::NotEnding);
         };
-        let Some(original) = binding.binding.fault else {
+        let Some(original) = execution.binding.fault else {
             return Ok(());
         };
         if !core::ptr::eq(original, slot) {
             return Err(Error::Gone);
         }
         assert!(state.is_some_and(|record| record.unit == unit));
-        binding.binding.fault = None;
+        execution.binding.fault = None;
         *state = None;
         Ok(())
     }

@@ -5,16 +5,30 @@ use crate::{
     metal::processor::treaty::Continuation,
 };
 
+mod binding;
+pub mod fault;
+mod stack;
+
+pub(crate) use binding::ExecutionMemory;
+pub use binding::KernelBinding;
+pub use stack::Stacks;
+
 use super::{
-    End, Error, KernelBinding, Origin, State, UnitId,
+    End, Error, Origin, State, UnitId,
     record::{Pool, Record, Records, Reservation},
-    stack::{StackLease, StackPool, Stacks},
 };
+use stack::{StackLease, StackPool};
+
+/// The live or ending Unit owns these two pieces as one execution.
+pub(super) struct Execution<Binding, Material> {
+    pub(super) binding: Binding,
+    pub(super) material: Material,
+}
 
 /// Actual material owned by a live native Unit, including the outstanding
 /// resume obligation after withdrawal or a completed wait.
 pub struct Resident {
-    pub(super) stack: StackLease,
+    stack: StackLease,
     resume: Option<Resume>,
 }
 
@@ -94,7 +108,7 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.record(id)?.state {
-            State::Live(bound) | State::Ending { binding: bound, .. } => {
+            State::Live(bound) | State::Ending { execution: bound, .. } => {
                 Ok(bound.material.stack.range())
             }
             _ => Err(Error::NotLive),
@@ -177,8 +191,8 @@ impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
         match &self.record(unit)?.state {
             State::Ending {
                 end: End::Cancelled,
-                binding,
-            } if binding.binding.stoppable => Ok(Some(binding.material.stack.context())),
+                execution,
+            } if execution.binding.stoppable => Ok(Some(execution.material.stack.context())),
             _ => Ok(None),
         }
     }

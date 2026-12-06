@@ -1,7 +1,57 @@
 //! Logical publication and terminal decisions, independent of machine material.
 
-use super::{End, Error};
+use super::Error;
 use crate::metal::identity::treaty::Slot;
+
+use limen_treaty::model::InternalAddress;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum End {
+    Faulted(ExecutionFault),
+    Returned { value: u64 },
+    Cancelled,
+}
+
+/// The normalized value an observer may keep after all machine state is gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExecutionFault {
+    pub instruction: Option<InternalAddress>,
+    pub cause: ExecutionCause,
+    pub reason: FaultReason,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionCause {
+    Page,
+    Access,
+    Misaligned,
+    IllegalInstruction,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FaultReason {
+    Unsupported,
+    MissingInformation,
+    InspectionUnavailable,
+    NoRecoveryPath,
+    DeliveryUnavailable,
+    SourceShut,
+    TimedOut,
+    HandlerGone,
+}
+
+impl ExecutionFault {
+    /// The captured instruction and fault address belong to supervisor Work.
+    /// They remain available to its trusted dispatcher in the machine report.
+    pub(crate) fn kernel_page(reason: FaultReason) -> Self {
+        Self {
+            instruction: None,
+            cause: ExecutionCause::Page,
+            reason,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Lifecycle {
@@ -10,16 +60,16 @@ pub enum Lifecycle {
     Ended(End),
 }
 
-pub(super) enum State<Binding> {
+pub(super) enum State<Execution> {
     Vacant(Option<Slot>),
     Reserved,
     Retired,
-    Live(Binding),
-    Ending { end: End, binding: Binding },
+    Live(Execution),
+    Ending { end: End, execution: Execution },
     Ended(End),
 }
 
-impl<Binding> State<Binding> {
+impl<Execution> State<Execution> {
     pub(super) fn lifecycle(&self) -> Result<Lifecycle, Error> {
         match self {
             Self::Live(_) => Ok(Lifecycle::Live),
@@ -37,26 +87,26 @@ impl<Binding> State<Binding> {
             }
             _ => return Err(Error::NotLive),
         }
-        let Self::Live(binding) = core::mem::replace(self, Self::Vacant(None)) else {
+        let Self::Live(execution) = core::mem::replace(self, Self::Vacant(None)) else {
             unreachable!()
         };
-        *self = Self::Ending { end, binding };
+        *self = Self::Ending { end, execution };
         Ok(())
     }
 
     /// Called under the record owner's protection after its actual external
     /// obligations have settled. The caller must return the original material
     /// before making the protected End observable.
-    pub(super) fn finish_end(&mut self) -> Result<Option<Binding>, Error> {
+    pub(super) fn finish_end(&mut self) -> Result<Option<Execution>, Error> {
         let end = match self {
             Self::Ending { end, .. } => *end,
             Self::Ended(_) => return Ok(None),
             _ => return Err(Error::NotEnding),
         };
-        let Self::Ending { binding, .. } = core::mem::replace(self, Self::Ended(end)) else {
+        let Self::Ending { execution, .. } = core::mem::replace(self, Self::Ended(end)) else {
             unreachable!()
         };
-        Ok(Some(binding))
+        Ok(Some(execution))
     }
 }
 

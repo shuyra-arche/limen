@@ -1,6 +1,12 @@
 //! Resident result-retention capacity, independent of founding grants and waits.
 
-use super::{Error, Pool, Record, Records, State, UnitId, observation::Observers};
+mod observation;
+
+pub use observation::ObserverStorage;
+pub(crate) use observation::{Observation, ObservationLocator};
+use observation::Observers;
+
+use super::{Error, Pool, Record, Records, State, UnitId};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     metal::identity::treaty::Slot,
@@ -49,7 +55,7 @@ enum Grants {
 /// capacity and lifetimes. Either can retain the original completion record.
 pub(super) struct Inspection {
     grants: Grants,
-    pub(super) observers: Observers,
+    observers: Observers,
 }
 
 impl Inspection {
