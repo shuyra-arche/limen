@@ -46,11 +46,12 @@ guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
     // UEFI guests also publish and retire independent processor Contexts.
-    // Recoverable publication joins eighteen actual Turn nodes, including
-    // the independent record Pool. Retain the original dispatcher stack.
+    // Recoverable publication joins 18 nodes. A shared Candidate needs
+    // nine resource owners, four receiver/Node pairs and the shared
+    // Recovery Origin and Edge Pool (19). Retain the original stack.
     major: (
         if cfg!(target_os = "uefi") { 128 * 1024 } else { 32 * 1024 },
-        if cfg!(target_os = "uefi") { 18 } else { 5 }
+        if cfg!(target_os = "uefi") { 19 } else { 5 }
     ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]

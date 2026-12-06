@@ -100,8 +100,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
             &REQUEST,
             Fast,
         )
-        .ok()
-        .unwrap();
+        .unwrap_or_else(|(_, error)| panic!("original shared Candidate: {error:?}"));
     closing.revoke().unwrap();
     spending.release().unwrap();
     let original = flat.inspect(held.start).unwrap().unwrap();

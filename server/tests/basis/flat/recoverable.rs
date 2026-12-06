@@ -6,7 +6,7 @@ use std::boxed::Box;
 #[test]
 fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
         let owner = Box::leak(Box::new(FlatRetirement::new()));
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
@@ -129,6 +129,36 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         }
         assert_eq!(funding.records.capacity().unwrap().free, free);
 
+        // All logical and physical material is now available. The actual
+        // local executor is the only participant still one node short.
+        // Reject the same complete group without consuming any owner.
+        let refused = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
+                    pending.publish(&issuer, offer, consents, owner, mode)
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(
+            refused,
+            Err(Error::Acquire(
+                crate::metal::sync::treaty::TurnAcquireError::Capacity
+            ))
+        );
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+        assert!(object.returned().unwrap().is_none());
+        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+        for (receiver, consent) in participants.iter().zip(consents) {
+            assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
+            assert!(receiver.read(consent.id()).is_err());
+        }
+
+        // Eighteen actual local nodes suffice for the direct owner, with
+        // no enlarged stack and no split publication.
         let receipts = pending
             .publish(&issuer, offer, consents, owner, mode)
             .unwrap();
