@@ -1,6 +1,6 @@
 use super::*;
 use crate::basis::flat::{FlatRight, HoldingStorage, Phase};
-use crate::basis::pend::DirectSlot;
+use crate::basis::pend::{HoldingSlot, RootSupply};
 use std::boxed::Box;
 
 #[test]
@@ -261,11 +261,21 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
                 mode,
             )
             .unwrap();
-        let recipient = Box::leak(Box::new(DirectSlot::new()));
+        let ordinary_funding = crate::metal::memory::allocator::fund_pend_pool();
+        let recipient = Box::leak(Box::new(HoldingSlot::new()));
+        let before = ordinary_funding.records.capacity().unwrap();
         assert!(matches!(
-            ordinary.issue(&flat, recipient, extent, FlatRight::Hold, mode),
+            ordinary.issue(
+                &flat,
+                RootSupply::new(ordinary_funding.supply, recipient),
+                extent,
+                FlatRight::Hold,
+                mode
+            ),
             Err(Error::Scope)
         ));
+        assert_eq!(ordinary_funding.records.capacity().unwrap(), before);
+        ordinary_funding.finish();
 
         home.begin_close().unwrap();
         for _ in 0..128 {
