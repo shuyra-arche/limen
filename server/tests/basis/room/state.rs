@@ -210,7 +210,7 @@ fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
     let (_units, [head, middle, next, tail]) = room_units::<4>();
     let first = ProcessorId::new(1);
     let peer = ProcessorId::new(2);
-    let mut state = state(unit);
+    let mut state = state(head);
     state.attach(first).unwrap();
     state.attach(peer).unwrap();
     let original = state
@@ -367,4 +367,100 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
     assert_ne!(replacement, original.admission());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
     assert_eq!(state.candidate(peer), Ok(Some(unit)));
+}
+
+#[test]
+fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
+    let (_units, [u0, u1, u2, u3, u4, u5, u6, overflow]) = room_units::<8>();
+    let processor = ProcessorId::new(11);
+    let mut state = RoomState::new(
+        u0.scope(),
+        Box::leak(Box::new(Admissions::<7>::new())),
+        Box::leak(Box::new(Participants::<1>::new())),
+    );
+    state.attach(processor).unwrap();
+
+    let initial = [u3, u1, u5, u0, u6, u2, u4];
+    for unit in initial {
+        state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    }
+    assert_eq!(
+        state.submit(overflow, Processors::Any, Class::Ordinary),
+        Err(Error::Capacity)
+    );
+    assert_eq!(
+        state.submit(u3, Processors::Any, Class::Ordinary),
+        Err(Error::Busy)
+    );
+
+    // Remove a non-sorted mixture (including the first submitted node), then
+    // reuse those exact prepaid slots under fresh AdmissionIds.
+    for unit in [u3, u0, u5, u1] {
+        let original = state.admission(unit).unwrap();
+        state.withdraw_unstarted(unit, original).unwrap();
+        assert!(!state.admitted(unit));
+    }
+    for unit in [u3, u0, u5, u1] {
+        state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    }
+
+    for expected in [u6, u2, u4, u3, u0, u5, u1] {
+        let occupied = dispatch(&mut state, processor, expected);
+        state
+            .request_leave(occupied, LeaveDestination::Release)
+            .unwrap();
+        state.commit_leave(occupied).unwrap();
+    }
+    assert_eq!(state.admissions.tree.len(), 0);
+    assert!(state.admissions.tree.is_empty());
+    assert_eq!(state.candidate(processor), Ok(None));
+
+    let final_admission = state
+        .submit(overflow, Processors::Any, Class::Ordinary)
+        .unwrap();
+    assert!(state.admitted(overflow));
+    state.withdraw_unstarted(overflow, final_admission).unwrap();
+    assert!(state.admissions.tree.is_empty());
+}
+
+#[test]
+fn processor_index_reuses_slots_without_reusing_participation_rounds() {
+    let (_units, [unit]) = room_units::<1>();
+    let processors = [
+        ProcessorId::new(17),
+        ProcessorId::new(3),
+        ProcessorId::new(29),
+        ProcessorId::new(11),
+    ];
+    let mut state = RoomState::new(
+        unit.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<4>::new())),
+    );
+    for processor in processors {
+        state.attach(processor).unwrap();
+    }
+    let original = core::array::from_fn::<_, 4, _>(|i| {
+        state.participation(processors[i]).expect("indexed participant")
+    });
+    assert_eq!(state.participants.tree.len(), 4);
+    assert_eq!(state.attach(ProcessorId::new(41)), Err(Error::Capacity));
+
+    for processor in [processors[2], processors[0], processors[3], processors[1]] {
+        let id = state.participation(processor).unwrap();
+        assert_eq!(state.begin_detach(id), Ok(None));
+        state.check_detach(id, processor).unwrap();
+        state.commit_detach(id);
+        assert_eq!(state.participation(processor), None);
+    }
+    assert!(state.participants.tree.is_empty());
+
+    for processor in [processors[1], processors[3], processors[0], processors[2]] {
+        state.attach(processor).unwrap();
+        let replacement = state.participation(processor).unwrap();
+        let previous = original[processors.iter().position(|p| *p == processor).unwrap()];
+        assert_ne!(replacement, previous);
+        assert_eq!(state.check_detach(previous, processor), Err(Error::Gone));
+    }
+    assert_eq!(state.participants.tree.len(), 4);
 }

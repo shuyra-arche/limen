@@ -3,9 +3,12 @@
 use super::{
     AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState, ready::Ready,
 };
-use crate::basis::{
-    sign::{DeadlineId, TockId},
-    unit::UnitId,
+use crate::{
+    basis::{
+        sign::{DeadlineId, TockId},
+        unit::UnitId,
+    },
+    metal::identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -161,7 +164,7 @@ impl RoomState {
         self.ready_successor(original).is_some()
     }
 
-    fn ready_successor(&self, original: Occupancy) -> Option<(crate::metal::identity::treaty::Slot, super::OccupancyId)> {
+    fn ready_successor(&self, original: Occupancy) -> Option<(Slot, super::OccupancyId)> {
         let slot = self
             .admission_slot(original.unit, original.admission)
             .ok()?;

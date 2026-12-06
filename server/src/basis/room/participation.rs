@@ -230,8 +230,8 @@ impl RoomState {
                     .cmp(&self.participants.get(other).processor.get())
             })
             .expect("preflight unique ProcessorId");
-        let next = match self.participants.entries[slot.index()] {
-            ParticipantEntry::Free { next } => next,
+        let next = match &self.participants.entries[slot.index()] {
+            ParticipantEntry::Free { next } => *next,
             ParticipantEntry::Active(_) => unreachable!("free chain points to active participant"),
         };
 

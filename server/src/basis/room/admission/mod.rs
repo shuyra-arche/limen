@@ -39,6 +39,7 @@ impl Processors {
 
 /// Actual membership of a Unit in its selected dispatch class. Only a funded
 /// admission can retain the history of a charged departure.
+#[derive(Clone, Copy)]
 enum AdmissionClass {
     Ordinary,
     Funded { id: FundId, stack: FundedStack },
