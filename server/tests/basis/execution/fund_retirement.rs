@@ -56,7 +56,12 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     static FUNDED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = FUNDED_HOME[index].publish(units, unit);
     let (control, role) = unit_object
-        .issue_permit(units, UnitRights::STOP, RootSupply::new(unit_material::supply(), &CONTROL[index]), Slow)
+        .issue_permit(
+            units,
+            UnitRights::STOP,
+            RootSupply::new(unit_material::supply(), &CONTROL[index]),
+            Slow,
+        )
         .unwrap();
     let contender = (index == 1).then(|| {
         let other = unsafe { handoff::create_funded(units, room, fund, wait, span) }.unwrap();
@@ -64,7 +69,12 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         static CONTENDER_HOME: UnitHome = UnitHome::new();
         let (_home, other_object) = CONTENDER_HOME.publish(units, other);
         let (control, role) = other_object
-            .issue_permit(units, UnitRights::STOP, RootSupply::new(unit_material::supply(), &CONTROL[2]), Slow)
+            .issue_permit(
+                units,
+                UnitRights::STOP,
+                RootSupply::new(unit_material::supply(), &CONTROL[2]),
+                Slow,
+            )
             .unwrap();
         (other, control, role, other_object)
     });
@@ -112,11 +122,18 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     if index == 0 {
         assert_eq!(enter(), Err(FundError::Execution(Error::Budget)));
         let (submit, branch) = unit_object
-            .issue_permit(units, UnitRights::SUBMIT, RootSupply::new(unit_material::supply(), &NO_STOP), Slow)
+            .issue_permit(
+                units,
+                UnitRights::SUBMIT,
+                RootSupply::new(unit_material::supply(), &NO_STOP),
+                Slow,
+            )
             .unwrap();
         assert_eq!(stop(fund, proof(first), submit), Err(Error::Denied));
         submit.release().unwrap();
-        unit_material::roots::discover(&unit_object, unit_material::supply(), branch.pend_id()).reclaim(Slow).unwrap();
+        unit_material::roots::discover(&unit_object, unit_material::supply(), branch.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
     while clock.sample().unwrap().count() <= shuts {
         spin_loop();
@@ -156,14 +173,18 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
-    unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
+    unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     if let Some((other, other_control, role, other_object)) = contender {
         let next = denied.unwrap().0;
         assert_eq!(stop(fund, proof(next), other_control), Ok(Stop::Selected));
         handoff::finish_end(units, room, other).unwrap();
         other_control.release().unwrap();
         assert_eq!(other_object.reap(units, Slow), Ok(End::Cancelled));
-        unit_material::roots::discover(&other_object, unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
+        unit_material::roots::discover(&other_object, unit_material::supply(), role.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
     assert_eq!(
         room.closed_funded_period(dispatchers, fund, period)
@@ -184,7 +205,12 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = UNIT_HOME[index].publish(units, unit);
     let (control, role) = unit_object
-        .issue_permit(units, UnitRights::STOP, RootSupply::new(unit_material::supply(), &CONTROL[index]), Slow)
+        .issue_permit(
+            units,
+            UnitRights::STOP,
+            RootSupply::new(unit_material::supply(), &CONTROL[index]),
+            Slow,
+        )
         .unwrap();
     handoff::submit(units, room, unit).unwrap();
     for id in [old, fund] {
@@ -220,7 +246,9 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
         unit_object.reap(units, Slow),
         Ok(End::Returned { value: RETURNED })
     );
-    unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id()).reclaim(Slow).unwrap();
+    unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     // This short entry returned while its original stop comparison was still
     // armed. The owner must settle that effect before releasing the timer.
     drain(local, fund);

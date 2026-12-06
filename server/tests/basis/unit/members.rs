@@ -56,7 +56,12 @@ pub fn check(mut boot: Boot<'_>) {
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, parent_object) = UNIT_HOME.publish(&units, parent);
     let (inspect, _) = parent_object
-        .issue_permit(&units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &INSPECT), Slow)
+        .issue_permit(
+            &units,
+            UnitRights::INSPECT,
+            RootSupply::new(unit_material::supply(), &INSPECT),
+            Slow,
+        )
         .unwrap();
     let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
     let first = child().unwrap();

@@ -40,7 +40,10 @@ pub(crate) fn prepare(boot: &Boot<'_>) {
         .advance(ByteLength::new(2 * 4096))
         .unwrap();
     let (ticks, remaining) = remaining.split(split).unwrap();
-    let split = remaining.start().advance(ByteLength::new(2 * 4096)).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * 4096))
+        .unwrap();
     let (units, edges) = remaining.split(split).unwrap();
     // The enclosing guest owns this checked private conventional extent.
     unsafe {

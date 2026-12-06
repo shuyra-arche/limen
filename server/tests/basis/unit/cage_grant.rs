@@ -104,7 +104,12 @@ pub(super) fn check() {
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, creator_object) = UNIT_HOME.publish(units, creator);
     let (supervisor, _) = creator_object
-        .issue_permit(units, UnitRights::ADMIT_MEMBER, RootSupply::new(super::unit_material::supply(), &SUPERVISOR), Fast)
+        .issue_permit(
+            units,
+            UnitRights::ADMIT_MEMBER,
+            RootSupply::new(super::unit_material::supply(), &SUPERVISOR),
+            Fast,
+        )
         .unwrap();
     INPUT
         .acquire(|input| {
@@ -168,7 +173,13 @@ pub(super) fn check() {
         Ok(End::Returned { value: 83 })
     );
     supervisor.release().unwrap();
-    super::unit_roots::discover(&creator_object, super::unit_material::supply(), supervisor.pend_id()).reclaim(Fast).unwrap();
+    super::unit_roots::discover(
+        &creator_object,
+        super::unit_material::supply(),
+        supervisor.pend_id(),
+    )
+    .reclaim(Fast)
+    .unwrap();
     for grant in grants {
         grant.release().unwrap();
     }

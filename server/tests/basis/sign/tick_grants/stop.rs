@@ -75,7 +75,12 @@ fn run(
     let (_home, unit_object) =
         UNIT_HOME[2 * usize::from(stop) + usize::from(already_left)].publish(units, unit);
     let (controller, control_role) = unit_object
-        .issue_permit(units, UnitRights::STOP, RootSupply::new(records, &STOP), Slow)
+        .issue_permit(
+            units,
+            UnitRights::STOP,
+            RootSupply::new(records, &STOP),
+            Slow,
+        )
         .unwrap();
     SOURCE.acquire(|slot| *slot = Some(source)).unwrap();
     let admission = execution::submit(units, room, unit).unwrap();

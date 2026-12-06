@@ -168,7 +168,12 @@ pub(super) fn check<T>(
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let records = super::super::wait_material::unit::supply();
     let (inspect, revoke) = subject_object
-        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(records, &INSPECT), Slow)
+        .issue_permit(
+            units,
+            UnitRights::INSPECT,
+            RootSupply::new(records, &INSPECT),
+            Slow,
+        )
         .unwrap();
     let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
     INPUT
@@ -219,10 +224,7 @@ pub(super) fn check<T>(
     inspect.release().unwrap();
     execution::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
-    assert_eq!(
-        record.reclaim(Slow),
-        Err(pend::Error::References)
-    );
+    assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     record.reclaim(Slow).unwrap();
     watch.release().unwrap();

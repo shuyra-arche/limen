@@ -288,7 +288,12 @@ fn stop_pure(runtime: &'static Resident) {
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, unit_object) = UNIT_HOME[usize::from(already_left)].publish(units, unit);
         let (grant, role) = unit_object
-            .issue_permit(units, UnitRights::STOP, RootSupply::new(records, &STOP), Slow)
+            .issue_permit(
+                units,
+                UnitRights::STOP,
+                RootSupply::new(records, &STOP),
+                Slow,
+            )
             .unwrap();
         execution::submit(units, room, unit).unwrap();
         let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)

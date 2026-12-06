@@ -34,21 +34,41 @@ pub(super) fn check() {
     static INSPECTION_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = INSPECTION_HOME.publish(units, unit);
     let (root, original) = unit_object
-        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(super::unit_material::supply(), &ROOT), Slow)
+        .issue_permit(
+            units,
+            UnitRights::INSPECT,
+            RootSupply::new(super::unit_material::supply(), &ROOT),
+            Slow,
+        )
         .unwrap();
     super::trace_stack("direct inspection root issued");
     assert!(matches!(
-        units.derive_permit(root, super::unit_material::supply(), &CHILD, UnitRights::STOP, Slow),
+        units.derive_permit(
+            root,
+            super::unit_material::supply(),
+            &CHILD,
+            UnitRights::STOP,
+            Slow
+        ),
         Err(PermitError::Rights)
     ));
     let (child, derived) = units
-        .derive_permit(root, super::unit_material::supply(), &CHILD, UnitRights::INSPECT, Slow)
+        .derive_permit(
+            root,
+            super::unit_material::supply(),
+            &CHILD,
+            UnitRights::INSPECT,
+            Slow,
+        )
         .unwrap();
     let free = super::unit_material::records().capacity().unwrap().free;
     let shared = units.share_permit(root, &SHARED, Slow).unwrap();
     let moved = units.transfer_permit(root, &MOVED, Slow).unwrap();
     assert_eq!(shared.pend_id(), moved.pend_id());
-    assert_eq!(super::unit_material::records().capacity().unwrap().free, free);
+    assert_eq!(
+        super::unit_material::records().capacity().unwrap().free,
+        free
+    );
     assert!(root.release().is_err());
     end(unit);
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ended(End::Cancelled)));
@@ -66,8 +86,16 @@ pub(super) fn check() {
     ));
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     child.release().unwrap();
-    super::unit_derived::discover(super::unit_material::supply(), derived.pend_id()).reclaim(Slow).unwrap();
-    super::unit_roots::discover(&unit_object, super::unit_material::supply(), original.pend_id()).reclaim(Slow).unwrap();
+    super::unit_derived::discover(super::unit_material::supply(), derived.pend_id())
+        .reclaim(Slow)
+        .unwrap();
+    super::unit_roots::discover(
+        &unit_object,
+        super::unit_material::supply(),
+        original.pend_id(),
+    )
+    .reclaim(Slow)
+    .unwrap();
     super::trace_stack("direct inspection branch reclaimed");
 
     // Control grants can still exist when their target is reaped and reused.
@@ -91,11 +119,23 @@ pub(super) fn check() {
     let replacement = dormant();
     assert_ne!(replacement, next);
     assert!(matches!(
-        units.derive_permit(control, super::unit_material::supply(), &CHILD, UnitRights::STOP, Slow),
+        units.derive_permit(
+            control,
+            super::unit_material::supply(),
+            &CHILD,
+            UnitRights::STOP,
+            Slow
+        ),
         Err(PermitError::Unit(Error::Gone))
     ));
     control.release().unwrap();
-    super::unit_roots::discover(&next_object, super::unit_material::supply(), control_root.pend_id()).reclaim(Slow).unwrap();
+    super::unit_roots::discover(
+        &next_object,
+        super::unit_material::supply(),
+        control_root.pend_id(),
+    )
+    .reclaim(Slow)
+    .unwrap();
     end(replacement);
     assert_eq!(units.reap(replacement), Ok(End::Cancelled));
 }

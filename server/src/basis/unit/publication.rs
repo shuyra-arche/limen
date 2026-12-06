@@ -67,8 +67,7 @@ impl PublishedUnit {
             let units = held.access(&pool.state).expect("Unit owner");
             units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
-            let result =
-                supply.issue(held, self.object.origin(), UnitPermit::new(unit, rights))?;
+            let result = supply.issue(held, self.object.origin(), UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&pool.state)
                     .expect("Unit owner")

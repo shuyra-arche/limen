@@ -131,7 +131,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
             let receiver = receiver.prepare(held)?;
-            let result = supply.derive(held, source, receiver, UnitPermit::new(unit, rights))?;
+            let result = supply.derive(source, held, receiver, UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&self.state)
                     .expect("Unit owner")

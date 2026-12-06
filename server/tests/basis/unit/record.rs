@@ -121,7 +121,12 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     }
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
     let (grant, revoker) = published
-        .issue_permit(&pool, UnitRights::INSPECT, RootSupply::new(funding.supply, root), TurnMode::Slow)
+        .issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        )
         .unwrap();
     pool.state
         .acquire(|units| {
@@ -173,7 +178,12 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let root = Box::leak(Box::new(HoldingSlot::new()));
     let published = publish(&pool, id);
     let (grant, revoker) = published
-        .issue_permit(&pool, UnitRights::INSPECT, RootSupply::new(funding.supply, root), TurnMode::Slow)
+        .issue_permit(
+            &pool,
+            UnitRights::INSPECT,
+            RootSupply::new(funding.supply, root),
+            TurnMode::Slow,
+        )
         .unwrap();
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 7).unwrap();
     let member = Member { wait, index: 0 };

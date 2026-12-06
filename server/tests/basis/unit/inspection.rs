@@ -138,7 +138,12 @@ pub fn check(mut boot: Boot<'_>) {
     for (index, slot) in grants.iter_mut().enumerate() {
         *slot = Some(
             object
-                .issue_permit(units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &DIRECT[index]), Slow)
+                .issue_permit(
+                    units,
+                    UnitRights::INSPECT,
+                    RootSupply::new(unit_material::supply(), &DIRECT[index]),
+                    Slow,
+                )
                 .unwrap(),
         );
     }
@@ -159,13 +164,24 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     static HOME: guest::execution::UnitHome = guest::execution::UnitHome::new();
     let (_home, object) = HOME.publish(units, unit);
     let (root, revoker) = object
-        .issue_permit(units, UnitRights::INSPECT, RootSupply::new(unit_material::supply(), &DIRECT[0]), Slow)
+        .issue_permit(
+            units,
+            UnitRights::INSPECT,
+            RootSupply::new(unit_material::supply(), &DIRECT[0]),
+            Slow,
+        )
         .unwrap();
     let mut children = [const { None }; 5];
     for (index, child) in children.iter_mut().take(4).enumerate() {
         *child = Some(
             units
-                .derive_permit(root, unit_material::supply(), &DIRECT[index + 1], UnitRights::INSPECT, Slow)
+                .derive_permit(
+                    root,
+                    unit_material::supply(),
+                    &DIRECT[index + 1],
+                    UnitRights::INSPECT,
+                    Slow,
+                )
                 .unwrap(),
         );
     }
@@ -183,7 +199,13 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
             .unwrap(),
     );
     assert!(matches!(
-        units.derive_permit(root, unit_material::supply(), &DIRECT[6], UnitRights::INSPECT, Slow),
+        units.derive_permit(
+            root,
+            unit_material::supply(),
+            &DIRECT[6],
+            UnitRights::INSPECT,
+            Slow
+        ),
         Err(PermitError::Unit(Error::Capacity))
     ));
     let (released, branch) = children[1].take().unwrap();
@@ -194,12 +216,23 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
     units.collect_inspect(unit).unwrap();
     children[1] = Some(
         units
-            .derive_permit(root, unit_material::supply(), &DIRECT[2], UnitRights::INSPECT, Slow)
+            .derive_permit(
+                root,
+                unit_material::supply(),
+                &DIRECT[2],
+                UnitRights::INSPECT,
+                Slow,
+            )
             .unwrap(),
     );
     // Non-retaining rights consume no INSPECT position, even at full quota.
     let (control, control_branch) = object
-        .issue_permit(units, UnitRights::STOP, RootSupply::new(unit_material::supply(), &DIRECT[7]), Slow)
+        .issue_permit(
+            units,
+            UnitRights::STOP,
+            RootSupply::new(unit_material::supply(), &DIRECT[7]),
+            Slow,
+        )
         .unwrap();
     finish(units, room, unit);
     assert_eq!(object.reap(units, Slow), Err(Error::Inspected));
