@@ -49,10 +49,14 @@ use uefi::Status;
 mod cell_supply;
 #[path = "../../../basis/pend/supply.rs"]
 mod pend_supply;
+#[path = "../../../basis/pend/records.rs"]
+mod records;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
+static mut PUSH_SUPPLY: records::Storage<nest::delivery::Push> = records::Storage::new();
+static mut PULL_SUPPLY: records::Storage<nest::delivery::Pull> = records::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
 mod mapping;
 #[path = "../material/memory.rs"]
@@ -64,7 +68,7 @@ mod window;
 
 use tree::Tree;
 
-static WINDOW: window::Window<{ tree::PAGES + 6 }> = window::Window::new();
+static WINDOW: window::Window<{ tree::PAGES + 8 }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -626,7 +630,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             physical,
             &evidence,
             InternalFormat::X86_64(format),
-            17,
+            19,
         )
     };
     let [leaf, _, _, root] = tree.nodes;
@@ -828,6 +832,15 @@ fn check_memory(installed: Installed) -> Prepared {
         physical.end().get() - 10 * 4096,
         physical.end().get() - 8 * 4096,
     );
+    let push_material = memory::extent(
+        physical.end().get() - 14 * 4096,
+        physical.end().get() - 13 * 4096,
+    );
+    let pull_material = memory::extent(
+        physical.end().get() - 13 * 4096,
+        physical.end().get() - 12 * 4096,
+    );
+    assert!(!data.overlaps(push_material) && !data.overlaps(pull_material));
     assert!(!data.overlaps(reserve_material));
     assert!(!data.overlaps(cell_material) && !data.overlaps(flat_material));
     assert!(physical.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
@@ -849,6 +862,22 @@ fn check_memory(installed: Installed) -> Prepared {
     let reserve = unsafe {
         (&mut *(&raw mut RESERVE_SUPPLY)).fund(tree.allowance, reserve_material, memory::mapped)
     };
+    let push = unsafe {
+        (&mut *(&raw mut PUSH_SUPPLY)).fund(
+            tree.allowance,
+            push_material,
+            memory::mapped,
+            context.edges.pool,
+        )
+    };
+    let pull = unsafe {
+        (&mut *(&raw mut PULL_SUPPLY)).fund(
+            tree.allowance,
+            pull_material,
+            memory::mapped,
+            context.edges.pool,
+        )
+    };
     unsafe {
         mapping::check(
             &mut owner,
@@ -863,6 +892,7 @@ fn check_memory(installed: Installed) -> Prepared {
             flat_funding.pend,
             reserve.pend,
             context.pend,
+            (push.pend, pull.pend),
             alias + (1 << 30) + (1 << 21) - 4096,
             &[head],
             &[
@@ -894,6 +924,8 @@ fn check_memory(installed: Installed) -> Prepared {
     };
     mapping::context_authority::settle(nest(), owner.id(), context.pend);
     unsafe {
+        pull.finish();
+        push.finish();
         context.finish();
         flat_funding.finish();
         funding.finish();

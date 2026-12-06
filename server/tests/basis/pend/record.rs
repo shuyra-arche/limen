@@ -1,5 +1,25 @@
 use super::*;
 use std::boxed::Box;
+use crate::basis::pend::{
+    BranchRevoker, HoldingAccess,
+    holding::PositionRef,
+};
+
+// Only the old resident representation contracts still exercise this
+// fixture entrance. No domain consumer can publish a resident branch.
+impl<Permit: Copy + Send + Sync> DirectSlot<Permit> {
+    pub(crate) fn publish(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receiver = PositionRef::new(self, None, 0).prepare(held)?;
+        let reference = self.publish_record(held, permit, Ancestry::Private)?;
+        let root = reference.locator();
+        let holding = receiver.install(held, HeldPend(reference));
+        Ok((holding, BranchRevoker::issued(root)))
+    }
+}
 
 #[test]
 fn terminal_generation_cannot_reissue_a_reclaimed_record() {

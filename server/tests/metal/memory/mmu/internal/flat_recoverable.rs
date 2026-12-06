@@ -25,7 +25,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId},
+        nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId, delivery},
         pend::{
             self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
             first_issue::{ReceiveId, Receiver},
@@ -751,6 +751,7 @@ pub(crate) unsafe fn check(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<limen_server::basis::nest::ContextPermit>,
+    delivery_supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
@@ -929,6 +930,7 @@ pub(crate) unsafe fn check(
                 wrong_version,
                 load,
                 context_supply,
+                delivery_supplies,
             );
         }
         let resident_access = flat
@@ -1132,6 +1134,7 @@ pub(crate) unsafe fn check(
                     domain,
                     resident_address,
                     context_supply,
+                    delivery_supplies,
                 );
                 eviction = Some(active);
                 view

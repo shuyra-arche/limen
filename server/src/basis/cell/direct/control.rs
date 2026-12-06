@@ -46,11 +46,15 @@ impl Control {
     }
 
     pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.0).expect("original direct submission gate");
+        plan.insert(&self.0)
+            .expect("original direct submission gate");
     }
 
     pub(crate) fn open_held(&self, held: &mut TurnAccess<'_>) -> bool {
-        *held.access(&self.0).expect("original direct submission gate") == Admission::Open
+        *held
+            .access(&self.0)
+            .expect("original direct submission gate")
+            == Admission::Open
     }
 
     pub(crate) fn is_shut(&self) -> Result<bool, Error> {
@@ -74,7 +78,10 @@ impl Control {
         self.plan(&mut plan);
         slot.plan_publication(directory, &mut plan);
         plan.acquire(mode, |held| {
-            match *held.access(&self.0).expect("original direct submission gate") {
+            match *held
+                .access(&self.0)
+                .expect("original direct submission gate")
+            {
                 Admission::Private => {}
                 Admission::Open => return Err(Error::Occupied),
                 Admission::Shut => return Err(Error::Shut),
@@ -82,8 +89,13 @@ impl Control {
             let object = slot.publish_with(directory, held, |_| {
                 Ok::<_, crate::basis::cage::Error>(ControlOwner { control: self })
             })?;
-            *held.access(&self.0).expect("original direct submission gate") = Admission::Open;
-            Ok(PublishedControl { control: self, object })
+            *held
+                .access(&self.0)
+                .expect("original direct submission gate") = Admission::Open;
+            Ok(PublishedControl {
+                control: self,
+                object,
+            })
         })?
     }
 }

@@ -95,6 +95,9 @@ const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
 const MANAGEMENT_BASE: u64 = PEND_BASE + 10 * PAGE;
 const CONTEXT_BASE: u64 = PEND_BASE + 12 * PAGE;
 const CONTROL_BASE: u64 = PEND_BASE + 14 * PAGE;
+// The SMP fixture owns the intervening two pages at 0x8431_0000.
+const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
+const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -379,6 +382,8 @@ fn prepare_working_tree(
         MANAGEMENT_BASE,
         CONTEXT_BASE,
         CONTROL_BASE,
+        PUSH_BASE,
+        PULL_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -819,6 +824,10 @@ fn check_processor_context(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<nest::ContextPermit>,
+    delivery_supplies: (
+        &'static PendPool<nest::delivery::Push>,
+        &'static PendPool<nest::delivery::Pull>,
+    ),
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static PAGER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     let pager = owner
@@ -1034,6 +1043,7 @@ fn check_processor_context(
             flat_supply,
             reserve_supply,
             context_supply,
+            delivery_supplies,
         );
     }
     context_authority::settle(nest, owner.id(), context_supply);
@@ -1318,6 +1328,15 @@ pub fn check(boot: &mut Boot<'_>) {
     let control_funding =
         unsafe { (&mut *(&raw mut CONTROL_RECORDS)).install(boot, CONTROL_BASE, edge_pool) };
     let controls = control_funding.pend;
+    static mut PUSH_RECORDS: record_supply::Storage<nest::delivery::Push> =
+        record_supply::Storage::new();
+    static mut PULL_RECORDS: record_supply::Storage<nest::delivery::Pull> =
+        record_supply::Storage::new();
+    let push_funding =
+        unsafe { (&mut *(&raw mut PUSH_RECORDS)).install(boot, PUSH_BASE, edge_pool) };
+    let pull_funding =
+        unsafe { (&mut *(&raw mut PULL_RECORDS)).install(boot, PULL_BASE, edge_pool) };
+    let delivery_supplies = (push_funding.pend, pull_funding.pend);
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1377,7 +1396,14 @@ pub fn check(boot: &mut Boot<'_>) {
         count: 0,
     };
     direct_bytes::check(&tree, cell_pend, controls);
-    fixed::check(&tree, boot, cell_pend, management_pend, context_supply, controls);
+    fixed::check(
+        &tree,
+        boot,
+        cell_pend,
+        management_pend,
+        context_supply,
+        controls,
+    );
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -1523,6 +1549,7 @@ pub fn check(boot: &mut Boot<'_>) {
         flat_pend,
         pend_supply,
         context_supply,
+        delivery_supplies,
     );
     assert_eq!(
         pend_pool.capacity().unwrap().free,
@@ -1655,6 +1682,8 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(original));
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    pull_funding.refund();
+    push_funding.refund();
     control_funding.refund();
     context_funding.refund();
     management_supply.refund();

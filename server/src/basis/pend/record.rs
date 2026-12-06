@@ -21,10 +21,7 @@ use super::{
     location::{PendId, PendLocator, PendPool, Probe, lookup_error, resident_sequence},
     reference::{PendRef, RecordObservation},
 };
-use super::{
-    branch::{BranchRevoker, Sweep},
-    holding::{HeldPend, HoldingAccess, PositionRef},
-};
+use super::{branch::Sweep, holding::HeldPend};
 
 pub(super) enum Admission {
     Open,
@@ -708,34 +705,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         })??;
         drop(record);
         Ok(())
-    }
-}
-
-impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
-    fn issue_root(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: super::holding::PreparedPosition,
-        permit: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let reference = self.publish_record(held, permit, Ancestry::Private)?;
-        let root = reference.locator();
-        let holding = receiver.install(held, HeldPend(reference));
-        Ok((holding, BranchRevoker::issued(root)))
-    }
-}
-
-impl<Permit: Copy> DirectSlot<Permit> {
-    pub(crate) fn publish(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        permit: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error>
-    where
-        Permit: Send + Sync,
-    {
-        let receiver = PositionRef::new(self, None, 0).prepare(held)?;
-        self.issue_root(held, receiver, permit)
     }
 }
 

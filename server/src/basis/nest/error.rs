@@ -18,6 +18,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeliveryError {
+    Cage(crate::basis::cage::Error),
     Acquire(TurnAcquireError),
     Pend(pend::Error),
     Shut,
@@ -26,6 +27,11 @@ pub enum DeliveryError {
     Busy,
     Gone,
     Exhausted,
+}
+impl From<crate::basis::cage::Error> for DeliveryError {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 impl From<TurnAcquireError> for DeliveryError {
     fn from(e: TurnAcquireError) -> Self {

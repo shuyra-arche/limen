@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
-    RecoveryInput,
+    RecoveryInput, delivery,
 };
 use limen_server::cross::mapping::internal::Custody;
 
@@ -24,6 +24,7 @@ pub(super) fn check(
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
     context_supply: &'static PendPool<ContextPermit>,
+    delivery_supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
@@ -56,7 +57,7 @@ pub(super) fn check(
             Err(nest::Error::Scope)
         ));
     }
-    limen_server::verification::check_delivery(owner, terms, pager, reserve);
+    limen_server::verification::check_delivery(owner, terms, pager, reserve, delivery_supplies);
     #[cfg(target_arch = "riscv64")]
     super::super::super::fault_delivery::check(
         nest,
@@ -128,6 +129,7 @@ pub(super) fn check(
             .unwrap();
         },
         INITIAL_WORD,
+        delivery_supplies,
     );
     check_publication(
         nest,

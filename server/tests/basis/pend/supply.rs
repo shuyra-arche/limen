@@ -86,7 +86,7 @@ impl<P: Copy + Send + Sync + 'static> Storage<P> {
 pub(crate) struct Funding<P: 'static> {
     pub pend: &'static PendPool<P>,
     records: Group<Records<P>>,
-    edges: Group<EdgeMaterial>,
+    pub(crate) edges: Group<EdgeMaterial>,
 }
 
 impl<P> Funding<P> {

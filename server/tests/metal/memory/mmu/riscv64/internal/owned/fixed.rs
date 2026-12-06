@@ -172,7 +172,9 @@ fn seed_byte(
     controls: &'static PendPool<Permit>,
 ) -> BytePermit {
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
-    let (permit, _) = control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
+    let (permit, _) = control
+        .issue(RootSupply::new(controls, &CONTROL), Fast)
+        .unwrap();
     let write = prepare_byte(direct, Rights::READ_WRITE);
     DIRECT
         .submit_prepared(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
@@ -803,7 +805,12 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     DIRECT.forget(read).unwrap();
     permit.release().unwrap();
     DIRECT.shut().unwrap();
-    direct_control::finish(input.control, &DIRECT_CONTROL, input.controls, &[permit.pend_id()]);
+    direct_control::finish(
+        input.control,
+        &DIRECT_CONTROL,
+        input.controls,
+        &[permit.pend_id()],
+    );
     direct.release().unwrap();
     cell_access::root(supply, &input.object, direct.pend_id())
         .reclaim(Fast)

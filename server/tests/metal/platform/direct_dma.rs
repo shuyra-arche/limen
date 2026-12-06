@@ -18,9 +18,7 @@ use limen_server::{
             HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
             RetirementProgress,
         },
-        pend::{
-            HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
-        },
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     cross::access::{CoherentWindow, Command, Outcome, Owner},
     entry::boot::Boot,
@@ -516,9 +514,13 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap();
     static DMA_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
     static CPU_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
-    let dma_control = admin.publish_in(home.directory(), &DMA_OBJECT, Fast).unwrap();
+    let dma_control = admin
+        .publish_in(home.directory(), &DMA_OBJECT, Fast)
+        .unwrap();
     let cpu_control = unsafe { CPU.publish_in(home.directory(), &CPU_OBJECT, Fast) }.unwrap();
-    let (permit, revoke) = dma_control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
+    let (permit, revoke) = dma_control
+        .issue(RootSupply::new(controls, &CONTROL), Fast)
+        .unwrap();
     let prepare = |byte, rights| {
         INPUT
             .prepare(
@@ -530,7 +532,9 @@ pub(super) fn check(boot: &Boot<'_>) {
             .unwrap()
     };
     static CPU_CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
-    let (cpu, _) = cpu_control.issue(RootSupply::new(controls, &CPU_CONTROL), Fast).unwrap();
+    let (cpu, _) = cpu_control
+        .issue(RootSupply::new(controls, &CPU_CONTROL), Fast)
+        .unwrap();
     const WORD: u32 = 0x1db4_915e;
     cpu_word(cpu_physical, 8, Some(WORD), cpu);
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), 0);
@@ -570,7 +574,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 0);
     assert_eq!(INPUT.observe(), Ok(Some(read)));
     static EXPIRED: HoldingSlot<Permit> = HoldingSlot::new();
-    let (expired, branch) = dma_control.issue(RootSupply::new(controls, &EXPIRED), Fast).unwrap();
+    let (expired, branch) = dma_control
+        .issue(RootSupply::new(controls, &EXPIRED), Fast)
+        .unwrap();
     let stale = branch.revoke().unwrap();
     assert!(matches!(
         owner.submit(&INPUT, read, expired, Direction::ReadMemory, Fast),
@@ -702,7 +708,12 @@ pub(super) fn check(boot: &Boot<'_>) {
         &CELL_RETURN
     ));
     returned.retire(Fast).unwrap();
-    direct_control::finish(dma_control, &DMA_OBJECT, controls, &[permit.pend_id(), expired.pend_id()]);
+    direct_control::finish(
+        dma_control,
+        &DMA_OBJECT,
+        controls,
+        &[permit.pend_id(), expired.pend_id()],
+    );
     unsafe { control_funding.finish() };
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));

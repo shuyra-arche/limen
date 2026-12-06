@@ -374,6 +374,10 @@ pub(super) unsafe fn check(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     #[cfg(not(target_arch = "riscv64"))] context_supply: &'static PendPool<nest::ContextPermit>,
+    #[cfg(not(target_arch = "riscv64"))] delivery_supplies: (
+        &'static PendPool<nest::delivery::Push>,
+        &'static PendPool<nest::delivery::Pull>,
+    ),
     address: u64,
     roots: &[Table],
     links: &[(Table, usize, Table)],
@@ -452,6 +456,7 @@ pub(super) unsafe fn check(
             flat_supply,
             reserve_supply,
             context_supply,
+            delivery_supplies,
         )
     };
     static IMAGE: image::Image = image::Image::new();

@@ -362,17 +362,29 @@ pub(super) fn check(
     page: u64,
     mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,
+    supplies: (&'static PendPool<delivery::Push>, &'static PendPool<delivery::Pull>),
 ) {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
-    static PUSH: pend::DirectSlot<delivery::Push> = pend::DirectSlot::new();
-    static PULL: pend::DirectSlot<delivery::Pull> = pend::DirectSlot::new();
-    let (queue, owner) = unsafe {
+    static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+    static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
+    let (queue, owner, close) = unsafe {
         (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
     }
     .split();
-    let (push, revoker) = owner.issue_push(&PUSH, Fast).unwrap();
-    let (pull, _) = owner.issue_pull(&PULL, Fast).unwrap();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: cage::ObjectSlot<delivery::Owner> = cage::ObjectSlot::new();
+    let home = HOME.create().unwrap();
+    let queue_publication = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, revoker) = queue_publication
+        .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = queue_publication
+        .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
+        .unwrap();
     let start = Step::Start(nest, peer.0, peer.1, span, page + 8);
     smp::fault_work(start);
     assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Shut)));
@@ -417,7 +429,7 @@ pub(super) fn check(
         u64::from_le_bytes(bytes[32..].try_into().unwrap()),
         first_deadline
     );
-    assert_eq!(owner.claim_at(0), Ok(Some(claim)));
+    assert_eq!(close.claim_at(0), Ok(Some(claim)));
     queue.release_claim(claim).unwrap();
     let (next, same) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_ne!(claim, next);
@@ -523,11 +535,18 @@ pub(super) fn check(
         }
     }
     assert_eq!(nest.settle_fault_route(span, Fast), Err(nest::Error::Gone));
-    owner.shut().unwrap();
-    owner.close_route_at(0, Fast).unwrap();
-    assert_eq!(owner.drain_at(0), Ok(None));
+    close.shut().unwrap();
+    close.close_route_at(0, Fast).unwrap();
+    assert_eq!(close.drain_at(0), Ok(None));
     push.release().unwrap();
     pull.release().unwrap();
+    limen_server::verification::retire_delivery(
+        queue_publication,
+        &OBJECT,
+        supplies,
+        &[push.pend_id()],
+        pull.pend_id(),
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS fault-copy trusted-unit=1 wrong-route=1 stale-span=1 late-publish=1 protect-break=1 full=1 exact-replay=1 claim-takeover=1 revoked-push=1 revoke-discovery=1 descriptor=1 cleanup=1\n",
     );

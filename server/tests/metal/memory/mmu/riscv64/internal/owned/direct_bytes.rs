@@ -94,7 +94,9 @@ pub(super) fn check(
     let control = unsafe { OWNER.publish_in(home.directory(), &CONTROL_OBJECT, Fast) }.unwrap();
     let closing_control =
         unsafe { CLOSING.publish_in(home.directory(), &CLOSING_OBJECT, Fast) }.unwrap();
-    let (permit, revoke) = control.issue(RootSupply::new(controls, &CONTROL), Fast).unwrap();
+    let (permit, revoke) = control
+        .issue(RootSupply::new(controls, &CONTROL), Fast)
+        .unwrap();
     let (closing, _) = closing_control
         .issue(RootSupply::new(controls, &CLOSING_CONTROL), Fast)
         .unwrap();
@@ -218,7 +220,9 @@ pub(super) fn check(
     assert_eq!(OWNER.advance(cancelled, Fast), Ok(Outcome::Cancelled));
     OWNER.forget(cancelled).unwrap();
 
-    let (next, _) = control.issue(RootSupply::new(controls, &NEXT), Fast).unwrap();
+    let (next, _) = control
+        .issue(RootSupply::new(controls, &NEXT), Fast)
+        .unwrap();
     let accepted = PREPARATION
         .prepare(physical, byte, read_request, Fast)
         .unwrap();
@@ -250,7 +254,9 @@ pub(super) fn check(
         ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
-    let (last, _) = control.issue(RootSupply::new(controls, &LAST), Fast).unwrap();
+    let (last, _) = control
+        .issue(RootSupply::new(controls, &LAST), Fast)
+        .unwrap();
     let pending = PREPARATION.prepare(physical, byte, request, Fast).unwrap();
     OWNER
         .submit_prepared(&PREPARATION, pending, last, Operation::Write(0x44), Fast)

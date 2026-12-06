@@ -1,6 +1,6 @@
 //! The original fault route and both discoverable sides of its registration.
 use super::super::*;
-use super::{Owner, Push, Queue};
+use super::{Close, Push, Queue, QueuePhase};
 use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
 use crate::metal::sync::treaty::TurnAccess;
 
@@ -12,14 +12,14 @@ pub(super) struct RouteUse {
     grant: RegisteredUse,
 }
 
-impl Owner {
+impl Close {
     pub fn close_route_at(
         &self,
         at: usize,
         mode: TurnMode,
     ) -> Result<(), crate::basis::nest::Error> {
         let route = self.queue.0.acquire(|s| {
-            if s.open {
+            if s.phase != QueuePhase::Shut {
                 return Err(crate::basis::nest::Error::Busy);
             }
             Ok(s.routes
@@ -54,7 +54,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; pend::HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         push.plan(&mut plan).map_err(Error::Pend)?;
         let queue = plan.acquire(mode, |held| {
@@ -107,7 +107,7 @@ impl Nest {
                 return Err(Error::Busy);
             }
             let queue_state = held.access(&queue.0).expect("original queue");
-            if !queue_state.open {
+            if queue_state.phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
             let index = match source.route {

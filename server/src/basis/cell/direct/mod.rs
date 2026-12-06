@@ -11,9 +11,9 @@ use crate::basis::pend::{
 use limen_treaty::model::ByteLength;
 
 mod control;
+use crate::basis::cage::{Directory, ObjectSlot};
 pub(crate) use control::Control;
 pub use control::{ControlOwner, Permit, PublishedControl};
-use crate::basis::cage::{Directory, ObjectSlot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
