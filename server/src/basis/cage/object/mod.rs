@@ -517,33 +517,8 @@ impl Published<CageOwner> {
         })?
     }
 
-    pub fn issue_bind(
-        &self,
-        receiver: &'static crate::basis::pend::DirectSlot<super::CageBind>,
-        mode: TurnMode,
-    ) -> Result<
-        (
-            crate::basis::pend::HoldingAccess<super::CageBind>,
-            crate::basis::pend::BranchRevoker,
-        ),
-        Error,
-    > {
-        let child = self.reference()?;
-        let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
-        self.origin.plan(&mut plan);
-        child.plan(&mut plan);
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            child.locked(held)?.check_open()?;
-            Ok(self
-                .origin
-                .issue(held, receiver, super::CageBind::new(child))?)
-        })?
-    }
-
     /// Issue BIND directly from a shared Pend pool to an independent holding.
-    pub fn issue_pooled_bind(
+    pub fn issue_bind(
         &self,
         supply: RootSupply<super::CageBind>,
         mode: TurnMode,

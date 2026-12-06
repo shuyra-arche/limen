@@ -2070,19 +2070,19 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
 #[test]
 fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use crate::basis::{
-        cage::{CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
-        pend::{self, DirectSlot, EdgeMaterial, PreparedUse, SweepProgress, UseTarget},
+        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        pend::{
+            self, HoldingSlot, PreparedUse, RecordCursor, RecordDiscovery, RetirementProgress,
+            RootSupply, SweepProgress, UseTarget,
+        },
     };
     use crate::metal::identity::treaty::Generation;
     use std::boxed::Box;
 
-    let ([mut material, _], _) = supply();
-    let directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
-    let page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
-    let pool = &*Box::leak(Box::new(Pool::new(directory).unwrap()));
-    let mut receipt = None;
-    let group =
-        unsafe { pool.install(&mut mapped(&mut material, &mut page.0), &mut receipt) }.unwrap();
+    crate::metal::processor::executor::local::supply::<7>();
+    let funding = fund_pend_pool::<CageBind>();
+    let supply = funding.supply;
+    let pool = funding.edges;
     let capacity = pool.capacity().unwrap().free;
     assert!(capacity > 1);
     let mut reservations = Vec::new();
@@ -2099,23 +2099,41 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
         .publish_cage(Box::leak(Box::new(CageStorage::new())), object, Fast)
         .unwrap();
     let cage = subject.reference().unwrap();
-    let left = Box::leak(Box::new(DirectSlot::with_edges(pool)));
-    let right = Box::leak(Box::new(DirectSlot::with_edges(pool)));
-    let child = Box::leak(Box::new(DirectSlot::with_edges(pool)));
-    let other = Box::leak(Box::new(DirectSlot::with_edges(pool)));
-    let (first, first_revoker) = subject.issue_bind(left, Fast).unwrap();
-    let (second, revoker) = subject.issue_bind(right, Fast).unwrap();
+    let left = Box::leak(Box::new(HoldingSlot::new()));
+    let right = Box::leak(Box::new(HoldingSlot::new()));
+    let child = Box::leak(Box::new(HoldingSlot::new()));
+    let other = Box::leak(Box::new(HoldingSlot::new()));
+    let (first, first_revoker) = subject
+        .issue_bind(RootSupply::new(supply, left), Fast)
+        .unwrap();
+    let (second, revoker) = subject
+        .issue_bind(RootSupply::new(supply, right), Fast)
+        .unwrap();
+    let root = |original| {
+        let mut cursor = RecordCursor::default();
+        for _ in 0..64 {
+            match subject.discover_root(supply, &mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        panic!("original Cage root must remain discoverable");
+    };
     assert_eq!(pool.capacity().unwrap().free, 1);
 
-    let (derived, _) = cage.derive_bind(first, child, Fast).unwrap();
+    let (derived, _) = cage.derive_bind(first, supply, child, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
-        cage.derive_bind(second, other, Fast),
+        cage.derive_bind(second, supply, other, Fast),
         Err(CageError::Pend(pend::Error::Pool(Error::Full)))
     ));
     let original = derived.pend_id();
     derived.release().unwrap();
-    child.reclaim(original, Fast).unwrap();
+    assert_eq!(
+        supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
+        Ok(RetirementProgress::Reclaimed(original))
+    );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
     // Distinct authorization branches have separate ordinal spaces, but
@@ -2127,7 +2145,8 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
         Generation::FIRST,
     );
     let mut work = TurnWorkspace::<6>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; 4];
+    let mut plan = work.plan_with_pins(&mut pins);
     first.plan(&mut plan).unwrap();
     second.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
@@ -2145,7 +2164,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     .unwrap();
     assert_eq!(pool.capacity().unwrap().free, 1);
 
-    let mut plan = work.plan();
+    let mut plan = work.plan_with_pins(&mut pins);
     first.plan(&mut plan).unwrap();
     let accepted = plan
         .acquire(Fast, |held| {
@@ -2156,7 +2175,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     let registration = accepted.locator();
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
-        cage.derive_bind(second, other, Fast),
+        cage.derive_bind(second, supply, other, Fast),
         Err(CageError::Pend(pend::Error::Pool(Error::Full)))
     ));
     let sweep = first_revoker.revoke().unwrap();
@@ -2169,7 +2188,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     }
     let candidate = discovered.expect("original sustained use");
     assert!(candidate == registration);
-    let mut plan = work.plan();
+    let mut plan = work.plan_with_pins(&mut pins);
     registration.plan_retirement(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         assert_eq!(registration.check_handoff(held), Ok(true));
@@ -2183,7 +2202,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     assert_eq!(pool.capacity().unwrap().free, 1);
     assert_eq!(sweep.advance(Fast), Ok(SweepProgress::Settled));
 
-    let (derived, _) = cage.derive_bind(second, other, Fast).unwrap();
+    let (derived, _) = cage.derive_bind(second, supply, other, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free, 0);
     let sweep = revoker.revoke().unwrap();
     let mut settled = false;
@@ -2196,18 +2215,19 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     assert!(settled);
     // Sweep returns the edge independently of the child's old holding.
     assert_eq!(pool.capacity().unwrap().free, 1);
+    let second_record = root(second.pend_id());
     second.release().unwrap();
-    assert_eq!(
-        right.reclaim(second.pend_id(), Fast),
-        Err(pend::Error::References)
-    );
+    assert_eq!(second_record.reclaim(Fast), Err(pend::Error::References));
     derived.release().unwrap();
-    other.reclaim(derived.pend_id(), Fast).unwrap();
+    assert_eq!(
+        supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
+        Ok(RetirementProgress::Reclaimed(derived.pend_id()))
+    );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
     first.release().unwrap();
-    left.reclaim(first.pend_id(), Fast).unwrap();
-    right.reclaim(second.pend_id(), Fast).unwrap();
+    root(first.pend_id()).reclaim(Fast).unwrap();
+    second_record.reclaim(Fast).unwrap();
     subject.revoke(Fast).unwrap();
     assert!(matches!(
         subject.advance(Fast),
@@ -2220,10 +2240,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
         reservation.cancel().ok().unwrap();
     }
     assert_eq!(pool.capacity().unwrap().free, capacity);
-    pool.shut(group).unwrap();
-    unsafe { pool.begin_return(group, Fast) }.unwrap();
-    pool.finish_return(group, Fast).unwrap();
-    receipt.unwrap().acknowledge(pool).unwrap();
+    funding.finish();
 }
 
 #[test]
@@ -2231,7 +2248,10 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
         cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         cell::CellPermit,
-        pend::{self, DirectSlot, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply},
+        pend::{
+            self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
+            RootSupply,
+        },
     };
     use std::boxed::Box;
 
@@ -2274,9 +2294,11 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         .unwrap();
     let cage = published.reference().unwrap();
     let supply = &*Box::leak(Box::new(PendPool::new(records_pool, edges_pool)));
-    let root = &*Box::leak(Box::new(DirectSlot::with_pool(supply)));
-    let child = Box::leak(Box::new(DirectSlot::with_pool(supply)));
-    let (first, stale) = published.issue_bind(root, Fast).unwrap();
+    let root = &*Box::leak(Box::new(HoldingSlot::new()));
+    let child = Box::leak(Box::new(HoldingSlot::new()));
+    let (first, stale) = published
+        .issue_bind(RootSupply::new(supply, root), Fast)
+        .unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
 
@@ -2287,25 +2309,39 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         reserved.push(claim.unwrap());
     }
     assert_eq!(
-        cage.derive_bind(first, child, Fast).err(),
+        cage.derive_bind(first, supply, child, Fast).err(),
         Some(CageError::Pend(pend::Error::Pool(Error::Full)))
     );
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
     reserved.pop().unwrap().cancel().ok().unwrap();
-    let (second, _) = cage.derive_bind(first, child, Fast).unwrap();
+    let (second, _) = cage.derive_bind(first, supply, child, Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, 0);
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity - 1);
-    // Both branches use the same actual identity scope, but their
-    // publication numbers differ and neither supplier owns the other.
+    // The actual typed supplier has distinct root and child discovery.
+    // The receiving positions own neither record.
     assert_ne!(first.pend_id(), second.pend_id());
-    assert_eq!(
-        root.reclaim(second.pend_id(), Fast),
-        Err(pend::Error::Receiver)
-    );
-    assert_eq!(
-        child.reclaim(first.pend_id(), Fast),
-        Err(pend::Error::Receiver)
-    );
+    let mut roots = RecordCursor::default();
+    let RecordDiscovery::Found(first_record) =
+        published.discover_root(supply, &mut roots, 64).unwrap()
+    else {
+        panic!("the origin retains the original root");
+    };
+    assert_eq!(first_record.pend_id(), first.pend_id());
+    assert!(matches!(
+        published.discover_root(supply, &mut roots, 64),
+        Ok(RecordDiscovery::End)
+    ));
+    let mut children = RecordCursor::default();
+    let RecordDiscovery::Found(second_record) =
+        supply.discover_child(&mut children, 64).unwrap()
+    else {
+        panic!("the supply retains the original child");
+    };
+    assert_eq!(second_record.pend_id(), second.pend_id());
+    assert!(matches!(
+        supply.discover_child(&mut children, 64),
+        Ok(RecordDiscovery::End)
+    ));
 
     // A counted common view can observe the actual Node even when the
     // original Pool has no ordinary object capacity left.
@@ -2327,15 +2363,12 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
                 })
             );
             assert_eq!(
-                root.reclaim(first.pend_id(), Fast),
+                first_record.reclaim(Fast),
                 Err(pend::Error::References)
             );
         })
         .unwrap();
-    assert_eq!(
-        root.reclaim(first.pend_id(), Fast),
-        Err(pend::Error::References)
-    );
+    assert_eq!(first_record.reclaim(Fast), Err(pend::Error::References));
     second.release().unwrap();
     let mut cursor = pend::RecordCursor::default();
     let pend::RecordDiscovery::Found(discovered) = supply.discover_child(&mut cursor, 64).unwrap()
@@ -2350,26 +2383,23 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert_eq!(discovered.reclaim(Fast), Err(pend::Error::Receiver));
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);
     assert_eq!(records_pool.capacity().unwrap().free, 1);
-    // The old supplying position acknowledges the exact retired issue
-    // without returning another slot or touching a new publication.
-    child.reclaim(second.pend_id(), Fast).unwrap();
-    assert_eq!(
-        child.reclaim(second.pend_id(), Fast),
-        Err(pend::Error::Receiver)
-    );
+    // The old discovery is no longer a valid return appointment.
+    assert_eq!(second_record.reclaim(Fast), Err(pend::Error::Receiver));
     assert_eq!(records_pool.capacity().unwrap().free, 1);
-    root.reclaim(first.pend_id(), Fast).unwrap();
+    first_record.reclaim(Fast).unwrap();
     for reservation in reserved {
         reservation.cancel().ok().unwrap();
     }
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
 
-    let (next, revoker) = published.issue_bind(root, Fast).unwrap();
+    let (next, revoker) = published
+        .issue_bind(RootSupply::new(supply, root), Fast)
+        .unwrap();
     assert_ne!(first.pend_id(), next.pend_id());
     assert_eq!(stale.revoke().err(), Some(pend::Error::Receiver));
 
-    // The original supplier still owns retirement, but its Turn must no
-    // longer be needed for weak discovery and revocation of this branch.
+    // The independent receiving position must not be needed for weak
+    // discovery and revocation of this branch.
     std::thread::scope(|scope| {
         use std::{sync::mpsc::sync_channel, time::Duration};
 
@@ -2397,22 +2427,28 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         assert_eq!(result.unwrap().unwrap().pend_id(), next.pend_id());
     });
     next.release().unwrap();
-    root.reclaim(next.pend_id(), Fast).unwrap();
+    let RecordDiscovery::Found(record) =
+        published.discover_root(supply, &mut RecordCursor::default(), 64).unwrap()
+    else {
+        panic!("the new root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), next.pend_id());
+    record.reclaim(Fast).unwrap();
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity);
     // A receive position need not supply or retain a root record. It can
     // receive another grant while the old exhausted root still exists.
     let receiver = &*Box::leak(Box::new(HoldingSlot::new()));
     let (first_root, first_revoker) = published
-        .issue_pooled_bind(RootSupply::new(supply, receiver), Fast)
+        .issue_bind(RootSupply::new(supply, receiver), Fast)
         .unwrap();
     assert!(matches!(
-        published.issue_pooled_bind(RootSupply::new(supply, receiver), Fast),
+        published.issue_bind(RootSupply::new(supply, receiver), Fast),
         Err(CageError::Pend(pend::Error::Installed))
     ));
     assert_eq!(records_pool.capacity().unwrap().free, record_capacity - 1);
     first_root.release().unwrap();
     let (second_root, second_revoker) = published
-        .issue_pooled_bind(RootSupply::new(supply, receiver), Fast)
+        .issue_bind(RootSupply::new(supply, receiver), Fast)
         .unwrap();
     assert_ne!(first_root.pend_id(), second_root.pend_id());
     assert_eq!(first_root.release(), Err(pend::Error::Receiver));

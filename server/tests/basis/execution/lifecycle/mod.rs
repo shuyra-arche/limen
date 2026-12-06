@@ -13,6 +13,8 @@ mod bound_cage;
 mod buddy;
 #[path = "../../unit/cage_grant.rs"]
 mod cage_grant;
+#[path = "../../cage/material.rs"]
+mod cage_material;
 #[path = "../../unit/control.rs"]
 mod control;
 mod copy;
@@ -633,7 +635,6 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     queue_material::finish();
     copy_material::finish();
     unit_material::finish();
-    pend_material::finish();
     trace_stack("founding supply returned");
     permits::check();
     trace_stack("direct permits returned");
@@ -644,6 +645,8 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     bound_cage::check();
     trace_stack("bound Cage returned");
     cage_grant::check();
+    cage_material::finish();
+    pend_material::finish();
     trace_stack("Cage grants returned");
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();

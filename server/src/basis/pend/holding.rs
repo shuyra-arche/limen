@@ -171,7 +171,7 @@ impl<Permit: 'static> HoldingSlot<Permit> {
         let _ = plan.insert(&self.state);
     }
 
-    pub(super) fn prepare(
+    pub(in crate::basis) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {

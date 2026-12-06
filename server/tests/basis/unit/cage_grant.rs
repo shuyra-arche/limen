@@ -5,7 +5,7 @@ use guest::execution::UnitHome;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageRef, CageStorage, CageTarget},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
     cross::execution::{
@@ -24,8 +24,8 @@ static HOME: CageStorage = CageStorage::new();
 static OBJECT: cage::ObjectSlot<cage::CageOwner> = cage::ObjectSlot::new();
 static SPACE: CageStorage = CageStorage::new();
 static SUPERVISOR: DirectSlot<UnitPermit> = DirectSlot::new();
-static ROOTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
-static GRANTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
+static ROOTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
+static GRANTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
 static REQUEST: CreateSlot = CreateSlot::new();
 static ENTRY: KernelStart = KernelStart::new(member);
 static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
@@ -88,11 +88,16 @@ pub(super) fn check() {
         .publish_cage(&SPACE, &OBJECT, Fast)
         .unwrap();
     let space = owner.reference().unwrap();
+    let supply = super::cage_material::supply();
     let roots = ROOTS
         .each_ref()
-        .map(|slot| owner.issue_bind(slot, Fast).unwrap());
-    let grants =
-        core::array::from_fn(|n| space.derive_bind(roots[n].0, &GRANTS[n], Fast).unwrap().0);
+        .map(|slot| owner.issue_bind(RootSupply::new(supply, slot), Fast).unwrap());
+    let grants = core::array::from_fn(|n| {
+        space
+            .derive_bind(roots[n].0, supply, &GRANTS[n], Fast)
+            .unwrap()
+            .0
+    });
     let creator = unsafe { handoff::create(units, creator) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, creator_object) = UNIT_HOME.publish(units, creator);
@@ -161,11 +166,13 @@ pub(super) fn check() {
         Ok(End::Returned { value: 83 })
     );
     supervisor.release().unwrap();
-    for (i, ((root, _), grant)) in roots.into_iter().zip(grants).enumerate() {
+    for grant in grants {
         grant.release().unwrap();
+    }
+    super::cage_material::reclaim_children(2);
+    for (root, _) in roots {
         root.release().unwrap();
-        GRANTS[i].reclaim(grant.pend_id(), Fast).unwrap();
-        ROOTS[i].reclaim(root.pend_id(), Fast).unwrap();
+        super::cage_material::reclaim_root(&owner, root.pend_id(), Fast);
     }
     INPUT.acquire(|input| *input = None).unwrap();
     owner.revoke(Fast).unwrap();

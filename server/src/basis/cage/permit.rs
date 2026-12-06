@@ -2,7 +2,10 @@
 
 use super::{CageRef, Error};
 use crate::{
-    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess},
+    basis::pend::{
+        BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+        PendPool,
+    },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
@@ -26,22 +29,26 @@ impl CageRef {
     pub fn derive_bind(
         self,
         source: HoldingAccess<CageBind>,
-        receiver: &'static DirectSlot<CageBind>,
+        pool: &'static PendPool<CageBind>,
+        receiver: &'static HoldingSlot<CageBind>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<CageBind>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         source.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        let supply = DerivationSupply::Pool(pool);
+        supply.plan(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let grant = source.resolve(held)?;
             if grant.reference() != self {
                 return Err(Error::WrongAudience);
             }
             self.locked(held)?.check_open()?;
-            Ok(receiver.derive(held, source, grant)?)
+            let receiver = receiver.prepare(held)?;
+            Ok(supply.derive(source, held, receiver, grant)?)
         })?
     }
 }

@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         flat::{FlatObjectSlot, FlatRight, FlatSlot, HoldingStorage},
-        pend::DirectSlot,
+        pend::{DirectSlot, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
     },
     cross::cage::CageSource,
 };
@@ -111,10 +111,21 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         ))
     ));
     // The other object still issues into its own open Origin.
-    let bind_slot = Box::leak(Box::new(DirectSlot::new()));
-    let (bind, _) = child_object.issue_bind(bind_slot, mode).unwrap();
+    let funding = crate::metal::memory::allocator::fund_pend_pool();
+    let bind_slot = Box::leak(Box::new(HoldingSlot::new()));
+    let (bind, _) = child_object
+        .issue_bind(RootSupply::new(funding.supply, bind_slot), mode)
+        .unwrap();
     bind.release().unwrap();
-    bind_slot.reclaim(bind.pend_id(), mode).unwrap();
+    let RecordDiscovery::Found(record) = child_object
+        .discover_root(funding.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("original Cage root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), bind.pend_id());
+    record.reclaim(mode).unwrap();
+    funding.finish();
     home.begin_close().unwrap();
     for _ in 0..32 {
         if home.advance_close(mode).unwrap() == CloseProgress::Retired {
