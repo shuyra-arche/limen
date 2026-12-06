@@ -150,7 +150,9 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     ));
 
     assert!(matches!(
-        change(first, child_slot, |held| derive_resident(child_slot, held, first, 3)),
+        change(first, child_slot, |held| derive_resident(
+            child_slot, held, first, 3
+        )),
         Err(Error::References)
     ));
 
@@ -314,19 +316,25 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let (parent, revoke) = issue(storage).unwrap();
     let children: [_; CHILDREN] = core::array::from_fn(|_| {
         let slot = place();
-        let (holding, _) = change(parent, slot, |held| derive_resident(slot, held, parent, 3)).unwrap();
+        let (holding, _) =
+            change(parent, slot, |held| derive_resident(slot, held, parent, 3)).unwrap();
         (slot, holding)
     });
     let extra = place();
     assert!(matches!(
-        change(parent, extra, |held| derive_resident(extra, held, parent, 1)),
+        change(parent, extra, |held| derive_resident(
+            extra, held, parent, 1
+        )),
         Err(Error::Capacity)
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
     removed.reclaim(held.pend_id(), TurnMode::Slow).unwrap();
 
-    let (next, _) = change(parent, extra, |held| derive_resident(extra, held, parent, 1)).unwrap();
+    let (next, _) = change(parent, extra, |held| {
+        derive_resident(extra, held, parent, 1)
+    })
+    .unwrap();
     storage
         .state()
         .acquire(|slot| {
@@ -347,7 +355,9 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         Err(Error::Revoked)
     );
     assert!(matches!(
-        change(parent, removed, |held| derive_resident(removed, held, parent, 1)),
+        change(parent, removed, |held| derive_resident(
+            removed, held, parent, 1
+        )),
         Err(Error::Revoked)
     ));
     let (independent, _) = issue(removed).unwrap();
@@ -689,14 +699,18 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     let mut current = parent;
     let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
         let receiver = place();
-        let (child, _) =
-            change(current, receiver, |held| derive_resident(receiver, held, current, 3)).unwrap();
+        let (child, _) = change(current, receiver, |held| {
+            derive_resident(receiver, held, current, 3)
+        })
+        .unwrap();
         current = child;
         (receiver, child)
     });
     let extra = place();
     assert!(matches!(
-        change(current, extra, |held| derive_resident(extra, held, current, 1)),
+        change(current, extra, |held| derive_resident(
+            extra, held, current, 1
+        )),
         Err(Error::Capacity),
     ));
     let (independent, _) = issue(extra).unwrap();
@@ -733,8 +747,10 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
             parent.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
             start.wait();
-            plan.acquire(TurnMode::Slow, |held| derive_resident(receiver, held, parent, 3))
-                .unwrap()
+            plan.acquire(TurnMode::Slow, |held| {
+                derive_resident(receiver, held, parent, 3)
+            })
+            .unwrap()
         });
         start.wait();
         revoke.revoke().unwrap();

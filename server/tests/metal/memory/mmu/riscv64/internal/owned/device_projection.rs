@@ -458,8 +458,17 @@ pub(super) fn check(
             .next_mapping_projection(mapping.mapping(), Some(first)),
         Ok(None)
     );
-    let (mut other_custody, other_admin, third, other_pte, third_physical) =
-        third_view(owner, tree, format, mapping, &object, bytes, source, supply, context_supply);
+    let (mut other_custody, other_admin, third, other_pte, third_physical) = third_view(
+        owner,
+        tree,
+        format,
+        mapping,
+        &object,
+        bytes,
+        source,
+        supply,
+        context_supply,
+    );
     let other = other_custody.context();
     assert_eq!(
         owner.nest().mapping_projection_counts(mapping.mapping()),

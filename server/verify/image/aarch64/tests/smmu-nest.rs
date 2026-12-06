@@ -23,9 +23,9 @@ guest::entry! {
         dma_mask: platform::DmaMask::Full32,
     }),
     prepare: external_context::prepare,
-    // The previous external Mapping budget of 14 now also protects the
-    // independent Management holding and its actual Edge Pool. Its Node
-    // replaces the resident record lock and its Origin is still shared.
-    major: (128 * 1024, 14 + 2),
+    // Management and Context each join an independent holding and Edge
+    // Pool. Their pooled Nodes replace the resident records; the Nest
+    // Origin is shared. Keep the original stack and fund both paths.
+    major: (128 * 1024, 14 + 2 + 2),
     test: |boot| native::check(boot),
 }

@@ -1,14 +1,14 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
 #[path = "../../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
+#[path = "../../../../basis/nest/context_authority.rs"]
+pub(crate) mod context_authority;
 #[path = "../../../../basis/flat/native_authority.rs"]
 mod flat_authority;
 #[path = "../../../../basis/flat/native_destination.rs"]
 mod flat_home;
 #[path = "../../../../basis/nest/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
-#[path = "../../../../basis/nest/context_authority.rs"]
-pub(crate) mod context_authority;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;

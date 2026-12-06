@@ -912,7 +912,13 @@ fn check_reserved(
     unsafe { (ADDRESS as *mut u64).write_volatile(71) };
     issue(Command::Read(71));
     check_protect(
-        owner, extra, physical, project_grant, admin, peer_table, context_supply,
+        owner,
+        extra,
+        physical,
+        project_grant,
+        admin,
+        peer_table,
+        context_supply,
     );
     context_authority::settle(owner.nest(), owner.id(), context_supply);
     let _context_sweep = revoker.revoke().unwrap();

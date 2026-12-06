@@ -21,8 +21,8 @@ use limen_server::{
         cell::{CellPermit, CellSlot},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
-            self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor,
-            RecordDiscovery, RetirementProgress, RootSupply,
+            self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
+            RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
     },
@@ -1175,7 +1175,10 @@ fn check_installation_close(
         let (mut custody, admin, _) = owner
             .create_context(
                 root,
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN[index]), &CLOSE[index]),
+                ContextPublication::new(
+                    RootSupply::new(context_supply, &ADMIN[index]),
+                    &CLOSE[index],
+                ),
                 Fast,
             )
             .ok()

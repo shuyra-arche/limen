@@ -629,16 +629,6 @@ fn construct(boot: &Boot<'_>) -> Installed {
             17,
         )
     };
-    let context = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
-            tree.allowance,
-            memory::extent(
-                physical.end().get() - 12 * 4096,
-                physical.end().get() - 10 * 4096,
-            ),
-            memory::mapped,
-        )
-    };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(memory::extent(witness, witness + 4096)));
@@ -655,6 +645,16 @@ fn construct(boot: &Boot<'_>) -> Installed {
     }
     .unwrap();
     tree.link([0, 0, slot]);
+    let context = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            memory::extent(
+                physical.end().get() - 12 * 4096,
+                physical.end().get() - 10 * 4096,
+            ),
+            memory::mapped,
+        )
+    };
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {

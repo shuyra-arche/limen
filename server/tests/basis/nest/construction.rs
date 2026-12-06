@@ -167,21 +167,39 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
         )
         .unwrap();
     assert_eq!(contexts.records.capacity().unwrap().free + 2, available);
-    assert_eq!(nest.inspect_context(child, TurnMode::Slow).unwrap().phase, Phase::Open);
-    assert_eq!(nest.shut_context_authorized(child, TurnMode::Slow), Err(Error::Scope));
+    assert_eq!(
+        nest.inspect_context(child, TurnMode::Slow).unwrap().phase,
+        Phase::Open
+    );
+    assert_eq!(
+        nest.shut_context_authorized(child, TurnMode::Slow),
+        Err(Error::Scope)
+    );
     original.object.seal(TurnMode::Slow).unwrap();
-    assert_eq!(nest.inspect_context(child, TurnMode::Slow).unwrap().phase, Phase::Open);
+    assert_eq!(
+        nest.inspect_context(child, TurnMode::Slow).unwrap().phase,
+        Phase::Open
+    );
     nest.shut_context_authorized(grant, TurnMode::Slow).unwrap();
     nest.retire_empty_context(id).unwrap();
     context_close.acknowledge(nest, id, TurnMode::Slow).unwrap();
     child.release().unwrap();
     grant.release().unwrap();
-    contexts.child(child.pend_id()).reclaim(TurnMode::Slow).unwrap();
-    contexts.root(&original.object, grant.pend_id()).reclaim(TurnMode::Slow).unwrap();
+    contexts
+        .child(child.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    contexts
+        .root(&original.object, grant.pend_id())
+        .reclaim(TurnMode::Slow)
+        .unwrap();
     assert_eq!(contexts.records.capacity().unwrap().free, available);
     original.management.release().unwrap();
     original.object.revoke(TurnMode::Slow).unwrap();
-    assert!((0..16).any(|_| original.object.advance(TurnMode::Slow).unwrap() == ObjectProgress::Detached));
+    assert!(
+        (0..16)
+            .any(|_| original.object.advance(TurnMode::Slow).unwrap() == ObjectProgress::Detached)
+    );
     let returned = close.returned().unwrap().unwrap();
     let owner = returned.take().unwrap();
     owner.shut(TurnMode::Slow).unwrap();

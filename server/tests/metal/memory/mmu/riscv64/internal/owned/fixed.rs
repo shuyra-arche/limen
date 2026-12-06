@@ -572,7 +572,9 @@ fn retire(
         ))
     ));
     assert!(matches!(
-        fixed.context_supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
+        fixed
+            .context_supply
+            .advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
         Ok(RetirementProgress::Reclaimed(_))
     ));
     permit.release().unwrap();

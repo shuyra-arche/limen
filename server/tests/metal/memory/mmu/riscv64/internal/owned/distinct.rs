@@ -296,7 +296,10 @@ pub(super) fn check_empty_domain(
         let (context, admin, _) = nest
             .create_empty_context(
                 grant,
-                ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[i]), &CONTEXT_CLOSES[i]),
+                ContextPublication::new(
+                    RootSupply::new(context_supply, &CONTROLS[i]),
+                    &CONTEXT_CLOSES[i],
+                ),
                 Fast,
             )
             .unwrap();
@@ -307,7 +310,10 @@ pub(super) fn check_empty_domain(
     assert!(matches!(
         nest.create_empty_context(
             grant,
-            ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[3]), &CONTEXT_CLOSES[3]),
+            ContextPublication::new(
+                RootSupply::new(context_supply, &CONTROLS[3]),
+                &CONTEXT_CLOSES[3]
+            ),
             Fast
         ),
         Err(nest::Error::Capacity)
@@ -317,7 +323,10 @@ pub(super) fn check_empty_domain(
     let (reused, admin, _) = nest
         .create_empty_context(
             grant,
-            ContextPublication::new(RootSupply::new(context_supply, &CONTROLS[3]), &CONTEXT_CLOSES[3]),
+            ContextPublication::new(
+                RootSupply::new(context_supply, &CONTROLS[3]),
+                &CONTEXT_CLOSES[3],
+            ),
             Fast,
         )
         .unwrap();

@@ -25,12 +25,12 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
-#[path = "../../../metal/memory/mmu/internal/owned.rs"]
-mod tree;
 #[path = "../../../basis/pend/supply.rs"]
 mod pend_supply;
 #[path = "../../../basis/nest/retirement_owner.rs"]
 mod retirement_owner;
+#[path = "../../../metal/memory/mmu/internal/owned.rs"]
+mod tree;
 pub(super) const PAGES: usize = tree::PAGES;
 const PAGE: u64 = 4096;
 #[repr(C, align(4096))]
@@ -122,14 +122,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let (mut control, format) = unsafe { admit(boot.processor()) };
     let predecessor = control.current().unwrap();
     let mut tree = unsafe { tree::Tree::prepare(boot, range, evidence, format, 6) };
-    let context_funding = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
-            tree.allowance,
-            extent(range.end().get() - 2 * PAGE, range.end().get()),
-            memory::mapped,
-        )
-    };
-    let context_supply = context_funding.pend;
     #[cfg(target_arch = "x86_64")]
     let (branch, address) = {
         let old = firmware(&control);
@@ -161,6 +153,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, branch]);
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            extent(range.end().get() - 2 * PAGE, range.end().get()),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let primary_charge = tree.allowance.balance().unwrap();
     let nodes: [tree::Node; 4] = core::array::from_fn(|level| {
         let start = range.start().get() + (6 + level as u64) * PAGE;

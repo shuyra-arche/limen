@@ -132,10 +132,7 @@ pub struct ContextPublication {
 }
 
 impl ContextPublication {
-    pub const fn new(
-        supply: RootSupply<ContextPermit>,
-        close: &'static ContextClose,
-    ) -> Self {
+    pub const fn new(supply: RootSupply<ContextPermit>, close: &'static ContextClose) -> Self {
         Self { supply, close }
     }
 
@@ -263,7 +260,9 @@ impl Nest {
         let origin = self
             .state
             .acquire(|state| state.record(id).map(|record| record.origin))??;
-        supply.discover_root(origin, cursor, budget).map_err(Error::Pend)
+        supply
+            .discover_root(origin, cursor, budget)
+            .map_err(Error::Pend)
     }
 
     /// Derive a restricted grant for the exact managed Context, including

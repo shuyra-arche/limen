@@ -94,14 +94,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
         unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 17) };
-    let context_funding = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
-            tree.allowance,
-            extent(range.end().get() - 12 * PAGE, range.end().get() - 10 * PAGE),
-            memory::mapped,
-        )
-    };
-    let context_supply = context_funding.pend;
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -123,6 +115,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, 0]);
+    let context_funding = unsafe {
+        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+            tree.allowance,
+            extent(range.end().get() - 12 * PAGE, range.end().get() - 10 * PAGE),
+            memory::mapped,
+        )
+    };
+    let context_supply = context_funding.pend;
     let charged = tree.allowance.balance().unwrap();
 
     let root_address = root.store.material(root.id).unwrap().1.start().get();
