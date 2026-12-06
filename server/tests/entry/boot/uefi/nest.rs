@@ -45,14 +45,14 @@ use limen_server::{
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use uefi::Status;
 
+#[path = "../../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
 mod mapping;
 #[path = "../material/memory.rs"]
 mod memory;
 #[path = "../../../metal/memory/mmu/internal/owned.rs"]
 mod tree;
-#[path = "../../../basis/ordinary_ram/supply.rs"]
-mod cell_supply;
 #[path = "../material/window.rs"]
 mod window;
 
@@ -585,8 +585,15 @@ fn construct(boot: &Boot<'_>) -> Installed {
     let slot = (1..256)
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
-    let tree =
-        unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 11) };
+    let tree = unsafe {
+        Tree::prepare(
+            boot,
+            physical,
+            &evidence,
+            InternalFormat::X86_64(format),
+            11,
+        )
+    };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(memory::extent(witness, witness + 4096)));
@@ -763,7 +770,10 @@ fn check_memory(installed: Installed) -> Prepared {
     let staging = memory::extent(physical.end().get() - 4096, physical.end().get());
     let issue_material =
         memory::extent(physical.end().get() - 4 * 4096, physical.end().get() - 4096);
-    let cell_material = memory::extent(physical.end().get() - 6 * 4096, physical.end().get() - 4 * 4096);
+    let cell_material = memory::extent(
+        physical.end().get() - 6 * 4096,
+        physical.end().get() - 4 * 4096,
+    );
     assert!(!data.overlaps(cell_material));
     assert!(physical.covers(data) && !data.overlaps(staging) && !data.overlaps(issue_material));
     let [middle, left, right] = core::array::from_fn(|index| {
