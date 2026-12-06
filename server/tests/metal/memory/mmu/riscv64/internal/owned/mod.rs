@@ -63,6 +63,7 @@ use memory::{extent, mapped, retirement};
 #[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
+mod cell_access;
 mod device;
 mod device_projection;
 mod direct_bytes;
@@ -83,6 +84,7 @@ const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 // Keep the independently mapped device test window at PEND_BASE + 2..4 pages free.
+const CELL_PEND_BASE: u64 = PEND_BASE + 4 * PAGE;
 const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
@@ -359,7 +361,7 @@ fn prepare_working_tree(
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
-    for base in [PEND_BASE, EDGE_BASE] {
+    for base in [PEND_BASE, CELL_PEND_BASE, EDGE_BASE] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
 
@@ -1226,6 +1228,7 @@ pub fn check(boot: &mut Boot<'_>) {
     let pend_supply =
         unsafe { (&mut *(&raw mut PEND_SUPPLY)).write(PendPool::new(pend_pool, edge_pool)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
+    let cell_supply = cell_access::Supply::install(boot, edge_pool);
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1300,6 +1303,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);
 
+    cell_supply.check(&tree, edge_pool);
     check_leaf(&mut active, witness, read_only, writable);
     limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
 
@@ -1514,8 +1518,9 @@ pub fn check(boot: &mut Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
-    // Both real supplies remain mapped until the owning translation has
+    // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    cell_supply.refund();
     refund_pool(
         pend_pool,
         pend_group,
