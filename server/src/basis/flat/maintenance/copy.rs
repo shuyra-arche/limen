@@ -8,7 +8,7 @@ use super::{
 use crate::{
     basis::{
         cell::{AccessId, AccessRequest, CellRef, MaintenanceId, Rights},
-        pend::HOLDING_TURNS,
+        pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -99,7 +99,8 @@ impl Flat {
         }
         // Both logical and both physical holding paths can be disjoint.
         let mut workspace = TurnWorkspace::<{ 5 + 4 * HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 4 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         source.plan(&mut plan);
         target.plan(&mut plan);
         receiver.plan(&mut plan);

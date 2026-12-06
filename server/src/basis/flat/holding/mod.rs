@@ -15,7 +15,7 @@ use crate::basis::{
         AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit, CellRef,
         CellReturn, PrivateCell,
     },
-    pend::{HOLDING_TURNS, HoldingAccess},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
 use crate::metal::identity::treaty::{Generation, Key};
@@ -179,7 +179,8 @@ impl Flat {
             let range = self.range(at, cell)?;
             // Flat, physical Cell, request and the original HOLD path.
             let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             plan.insert(&self.slot.state).expect("target Flat");
             cell.slot().plan(&mut plan);
             hold.plan(&mut plan)?;
@@ -231,7 +232,8 @@ impl Flat {
             let (cell, returning) = source.discover_disposition(id, mode)?;
             let range = self.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             plan.insert(&self.slot.state).expect("target Flat");
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
@@ -289,7 +291,8 @@ impl Flat {
             let cell = original_plan.reference();
             let range = target.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
+            let mut pins = [const { None }; 2 * HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             original_plan.plan(&mut plan);
             plan.insert(&target.slot.state).expect("target Flat");
             transfer.plan(&mut plan)?;
@@ -340,7 +343,8 @@ impl Flat {
         let cell = original.reference();
         let pages = self.selected_pages(expected, range)?;
         let mut workspace = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         original.plan(&mut plan);
         receiver.plan_shared(&mut plan, cell, physical)?;
         select.plan(&mut plan)?;
@@ -402,7 +406,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         holding_request(ticket, input, || {
-            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
+            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,
                 |plan| {
@@ -446,10 +450,10 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
+        self.with_holding_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
     }
 
-    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, R>(
+    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, const PINS: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
@@ -458,7 +462,8 @@ impl Flat {
     ) -> Result<R, Error> {
         let original = self.prepare_holding(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         original.plan(&mut plan);
         extend(&mut plan)?;
         plan.acquire(mode, |held| {

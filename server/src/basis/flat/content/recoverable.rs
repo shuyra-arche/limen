@@ -7,7 +7,7 @@ use super::super::{
     TurnLock, TurnMode, TurnWorkspace,
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
-use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
+use crate::basis::pend::first_issue::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 use crate::basis::{
     cage::{Directory, DirectoryAppointment, ObjectSlot},
     pend::RootRef,
@@ -522,8 +522,9 @@ impl Flat {
         range: PageRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat slot");
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {

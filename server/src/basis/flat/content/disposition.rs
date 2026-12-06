@@ -22,7 +22,11 @@ use crate::{
             AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
             CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, initial::Handle},
+        pend::{
+            HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+            first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
+            initial::Handle,
+        },
     },
     metal::memory::allocator::treaty::MappedStorage,
 };
@@ -134,8 +138,9 @@ impl Flat {
         };
         let mut cleared = Some(InitializedCell::cleared(material));
         let result = (|| -> Result<_, Error> {
-            let mut workspace = TurnWorkspace::<18>::new();
-            let mut plan = workspace.plan();
+            let mut workspace = TurnWorkspace::<{ 10 + 4 * RECEIPT_TURNS }>::new();
+            let mut pins = [const { None }; 4 * RECEIPT_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             plan.insert(&self.slot.state).expect("original Flat");
             spending.plan_initial_access(&mut plan)?;
             slot.plan(&mut plan);
@@ -267,8 +272,9 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
         let cell = self.reference(at)?;
-        let mut workspace = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 3 + RECEIPT_TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS + HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat");
         select.plan(&mut plan)?;
         receiver.plan_shared(&mut plan, cell, physical)?;
@@ -320,7 +326,7 @@ impl Flat {
         evidence: &ContentEvidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<7, _>(
+        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
             |plan| {
@@ -383,7 +389,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (_, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<10, _>(
+        self.with_holding_plan::<{ 4 + 3 * RECEIPT_TURNS }, { 3 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
             |plan| {
@@ -461,7 +467,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (owner, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<7, _>(
+        self.with_holding_plan::<{ 5 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             boundary.held,
             mode,
             |plan| {
@@ -525,7 +531,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (owner, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<5, 0, _>(
             boundary.held,
             mode,
             |plan| {

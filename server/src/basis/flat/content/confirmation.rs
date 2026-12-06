@@ -3,7 +3,7 @@
 use core::num::NonZeroUsize;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::basis::pend::first_issue::{IssueId, ReceiveId};
+use crate::basis::pend::first_issue::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
@@ -138,8 +138,9 @@ impl Flat {
             Ok(cell) => cell,
             Err(error) => return replay()?.ok_or(error),
         };
-        let mut workspace = TurnWorkspace::<7>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 5 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         cell.slot().plan(&mut plan);
@@ -194,8 +195,9 @@ impl Flat {
         decision: ContentDecisionId,
         mode: TurnMode,
     ) -> Result<ContentDecision, Error> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -222,8 +224,9 @@ impl Flat {
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -248,8 +251,9 @@ impl Flat {
         expected: ContentDecision,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;

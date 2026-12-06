@@ -6,6 +6,7 @@ use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRol
 use crate::basis::{
     cell::CellRegion,
     flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    pend::first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.
@@ -38,8 +39,8 @@ impl Flat {
             source,
             select,
         };
-        let mut workspace = TurnWorkspace::<5>::new();
-        let mut pins = [const { None }; 4];
+        let mut workspace = TurnWorkspace::<{ 1 + 2 * RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; 2 * RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         window.plan(&mut plan)?;
         plan.acquire(mode, |held| window.validate(held))??;

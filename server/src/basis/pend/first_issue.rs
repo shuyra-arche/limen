@@ -16,6 +16,11 @@ use super::{
 /// Turn capacity for every receiver, issuer, and resource participant.
 pub const MAX_RECEIVERS: usize = 10;
 
+/// One founding receipt joins its receiving position, original Node, Origin,
+/// and the edge supply used by registered effects. A root has no ancestors.
+pub(crate) const RECEIPT_TURNS: usize = 4;
+pub(crate) const RECEIPT_PINS: usize = 1;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IssueId {
     slot: usize,
