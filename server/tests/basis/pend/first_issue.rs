@@ -195,7 +195,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
             let mut plan = work.plan_with_pins(&mut pins);
             hold_content.plan(&mut plan).unwrap();
             plan.acquire(TurnMode::Fast, |held| {
-                hold_content.prepare_use(held, target).unwrap().publish(held)
+                hold_content
+                    .prepare_use(held, target)
+                    .unwrap()
+                    .publish(held)
             })
             .unwrap()
         };
@@ -423,6 +426,116 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
             supply.advance_detached_reclamation(&mut RecordCursor::default(), 64),
             Ok(RetirementProgress::Reclaimed(original))
         );
+        assert_eq!(material.capacity().unwrap().free, free);
+    });
+}
+
+#[test]
+fn independent_pool_return_precedes_original_receipt_acknowledgement() {
+    use crate::basis::pend::{DistributionGate, RecordCursor, RecordDiscovery, Root};
+
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let owner = Box::leak(Box::new(Root::new()));
+        let gate = Box::leak(Box::new(DistributionGate::new()));
+        gate.open(Generation::FIRST);
+        let issuer = Box::leak(Box::new(FirstIssue::<u32, Permit, 1>::new()))
+            .claim(supply)
+            .unwrap();
+        let original = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
+        let successor = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
+
+        // Keep exactly one real record position available. A later issue
+        // cannot choose another slot to hide a stale-publication mistake.
+        let free = material.capacity().unwrap().free;
+        let mut reservations = std::vec::Vec::new();
+        for _ in 1..free {
+            let mut reservation = None;
+            material.reserve(&mut reservation).unwrap();
+            reservations.push(reservation.unwrap());
+        }
+        let publish = |receiver: &Receiver<u32, Permit>| {
+            let terms = [Permit::Content];
+            let offer = issuer.offer(SOURCE, terms).unwrap();
+            let accepted = [receiver
+                .consent(offer, 0, SOURCE, terms[0], TurnMode::Fast)
+                .unwrap()];
+            let mut work = TurnWorkspace::<4>::new();
+            let mut plan = work.plan();
+            owner.plan(&mut plan);
+            issuer.plan(offer, &accepted, &mut plan).unwrap();
+            let (receipts, origin) = plan
+                .acquire(TurnMode::Fast, |held| {
+                    let candidate = owner.candidate(held).unwrap();
+                    issuer
+                        .preflight(held, offer, SOURCE, terms, accepted)
+                        .unwrap()
+                        .publish(Some(candidate), |held, _, [root]| {
+                            let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
+                            assert!(origin == candidate);
+                            origin.attach_first(held, root);
+                            origin
+                        })
+                })
+                .unwrap();
+            issuer.acknowledge(offer, receipts).unwrap();
+            (receipts[0], origin, offer.id())
+        };
+
+        let (old, origin, issue) = publish(&original);
+        let (holding, _) = original.read(old).unwrap().unwrap();
+        assert_eq!(resolve(holding, issue, SOURCE), Ok(Permit::Content));
+        holding.release().unwrap();
+
+        let RecordDiscovery::Found(record) = supply
+            .discover_root(origin, &mut RecordCursor::default(), 64)
+            .unwrap()
+        else {
+            panic!("original Origin's retained record");
+        };
+        let old_id = record.pend_id();
+        record.reclaim(TurnMode::Fast).unwrap();
+        assert_eq!(material.capacity().unwrap().free, 1);
+        assert!(original.read(old).unwrap().is_none());
+
+        let retire = |origin: crate::basis::pend::RootRef| {
+            let mut work = TurnWorkspace::<1>::new();
+            let mut plan = work.plan();
+            origin.plan(&mut plan);
+            plan.acquire(TurnMode::Fast, |held| {
+                origin.revoke(held).unwrap();
+                assert_eq!(origin.drained(held), Ok(true));
+                origin.retire(held).unwrap();
+            })
+            .unwrap();
+        };
+        retire(origin);
+
+        let (new, next_origin, next_issue) = publish(&successor);
+        let (next, _) = successor.read(new).unwrap().unwrap();
+        let RecordDiscovery::Found(record) = supply
+            .discover_root(next_origin, &mut RecordCursor::default(), 64)
+            .unwrap()
+        else {
+            panic!("new Origin's retained record");
+        };
+        assert_ne!(record.pend_id(), old_id);
+        assert_eq!(material.capacity().unwrap().free, 0);
+
+        // The old receipt survives physical return, even when the same
+        // typed position and original Origin have already been reused.
+        original.acknowledge(old).unwrap();
+        assert!(matches!(original.read(old), Err(Error::Receiver)));
+        assert_eq!(resolve(next, next_issue, SOURCE), Ok(Permit::Content));
+        assert_eq!(material.capacity().unwrap().free, 0);
+
+        next.release().unwrap();
+        successor.acknowledge(new).unwrap();
+        retire(next_origin);
+        record.reclaim(TurnMode::Fast).unwrap();
+        for reservation in reservations {
+            reservation.cancel().ok().unwrap();
+        }
         assert_eq!(material.capacity().unwrap().free, free);
     });
 }
