@@ -2,22 +2,22 @@
 use super::{
     ATTRIBUTES, Alignment, Box, ByteLength, Fast, InitialPend, InitialSpend, LookupObservation,
     Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_flat_maintenance, begin_return,
-    flat_grant, flat_retirement, flat_slot, holding_request, pages, source,
+    flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         cell::{
             AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
             CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
             MaintenancePhase, Rights, direct::ByteRequest,
         },
         flat::{
-            self, Flat, FlatIssuer, FlatRight, HeldAt, HoldingOperation, HoldingResult,
+            self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingOperation, HoldingResult,
             MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero, RetirementProgress,
         },
-        pend::{HoldingSlot, RootSupply},
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     metal::{
         memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -25,6 +25,20 @@ use crate::{
     },
 };
 use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageRange, PageSize};
+
+fn grant(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    supply: &'static PendPool<FlatPermit>,
+    range: PageRange,
+    right: FlatRight,
+) -> HoldingAccess<FlatPermit> {
+    let receiver = Box::leak(Box::new(HoldingSlot::new()));
+    issuer
+        .issue_pooled(flat, RootSupply::new(supply, receiver), range, right, Fast)
+        .unwrap()
+        .0
+}
 
 fn placement<const DELETE: bool>() {
     local::supply::<16>();
@@ -112,17 +126,41 @@ fn placement<const DELETE: bool>() {
     let granule = PageSize::new(PAGE).unwrap();
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
-    let (left, issuer, left_delete) = flat_slot::<1>()
-        .publish_test_flat::<6>(pages, granule, flat_retirement(), Fast)
+    let flat_home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let left_position = Box::leak(Box::new(ObjectSlot::with_roots(Box::leak(Box::new(
+        ObjectRoots::<6>::new(),
+    )))));
+    let right_position = Box::leak(Box::new(ObjectSlot::with_roots(Box::leak(Box::new(
+        ObjectRoots::<4>::new(),
+    )))));
+    let (left, issuer, left_object, left_delete) = flat_slot::<1>()
+        .publish_supervised(
+            flat_home.directory(),
+            left_position,
+            pages,
+            granule,
+            flat_retirement(),
+            Fast,
+        )
         .unwrap();
-    let (right, right_issuer, right_delete) = flat_slot::<1>()
-        .publish_test_flat::<4>(pages, granule, flat_retirement(), Fast)
+    let (right, right_issuer, right_object, right_delete) = flat_slot::<1>()
+        .publish_supervised(
+            flat_home.directory(),
+            right_position,
+            pages,
+            granule,
+            flat_retirement(),
+            Fast,
+        )
         .unwrap();
-    let (hold, _) = flat_grant(&left, &issuer, range, FlatRight::Hold);
-    let (transfer, _) = flat_grant(&left, &issuer, range, FlatRight::Transfer);
-    let (select, _) = flat_grant(&left, &issuer, range, FlatRight::Select);
-    let (target_hold, _) = flat_grant(&right, &right_issuer, range, FlatRight::Hold);
-    let (release, _) = flat_grant(&right, &right_issuer, range, FlatRight::Release);
+    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let supply = flat_funding.supply;
+    let original_capacity = flat_funding.records.capacity().unwrap();
+    let hold = grant(&left, &issuer, supply, range, FlatRight::Hold);
+    let transfer = grant(&left, &issuer, supply, range, FlatRight::Transfer);
+    let select = grant(&left, &issuer, supply, range, FlatRight::Select);
+    let target_hold = grant(&right, &right_issuer, supply, range, FlatRight::Hold);
+    let release = grant(&right, &right_issuer, supply, range, FlatRight::Release);
     let operation = |at, publication| HoldingOperation::HoldShared {
         target: left.id(),
         at,
@@ -166,7 +204,13 @@ fn placement<const DELETE: bool>() {
         Err(flat::Error::Cell(CellError::Access))
     );
     duplicate.cancel().unwrap();
-    check_maintenance(&left, &issuer, &object, held, range);
+    for holding in check_maintenance(&left, &issuer, &object, held, range, supply) {
+        holding.release().unwrap();
+        flat_funding
+            .root(&left_object, holding.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
 
     // Preparation retains the exact Cell, not a second physical holding.
     let consumer = Box::leak(Box::new(ByteRequest::new()));
@@ -330,9 +374,34 @@ fn placement<const DELETE: bool>() {
     assert_eq!(refunded.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(before));
-    for holding in [hold, transfer, select, target_hold, release] {
-        holding.release().unwrap();
+    // Logical deletion and actual Cell refund do not reclaim the original
+    // authorization supply. Settle each root through its own Cage publication.
+    for (object, grants) in [
+        (&left_object, &[hold, transfer, select][..]),
+        (&right_object, &[target_hold, release][..]),
+    ] {
+        for &holding in grants {
+            holding.release().unwrap();
+            flat_funding
+                .root(object, holding.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
     }
+    assert_eq!(flat_funding.records.capacity().unwrap(), original_capacity);
+    flat_funding.finish();
+    for (object, position) in [
+        (&left_object, &*left_position),
+        (&right_object, &*right_position),
+    ] {
+        object.revoke(Fast).unwrap();
+        assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+        let returned = position.returned().unwrap().unwrap();
+        let _ = returned.take().unwrap();
+        returned.retire(Fast).unwrap();
+    }
+    flat_home.begin_close().unwrap();
+    assert!((0..16).any(|_| flat_home.advance_close(Fast).unwrap() == CloseProgress::Retired));
 }
 
 #[inline(never)]
@@ -342,9 +411,10 @@ fn check_maintenance(
     object: &Published<CellObject>,
     held: HeldAt,
     window: PageRange,
-) {
-    let (current, _) = flat_grant(flat, issuer, window, FlatRight::Maintain);
-    let (successor, _) = flat_grant(flat, issuer, window, FlatRight::Maintain);
+    supply: &'static PendPool<FlatPermit>,
+) -> [HoldingAccess<FlatPermit>; 2] {
+    let current = grant(flat, issuer, supply, window, FlatRight::Maintain);
+    let successor = grant(flat, issuer, supply, window, FlatRight::Maintain);
     let bytes = ByteOffset::new(0).range(ByteLength::new(8)).unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
@@ -457,9 +527,8 @@ fn check_maintenance(
     };
     assert_eq!(receipt.result, MaintenanceResult::Opened);
     ticket.acknowledge(receipt).unwrap();
-    current.release().unwrap();
-    successor.release().unwrap();
     funding.finish();
+    [current, successor]
 }
 
 #[test]
