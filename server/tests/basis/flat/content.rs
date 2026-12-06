@@ -573,9 +573,7 @@ fn issue(
     first_issue::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
-    let funding = Box::leak(Box::new(
-        crate::metal::memory::allocator::fund_pend_pool(),
-    ));
+    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();

@@ -230,7 +230,11 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let mut cursor = crate::basis::pend::RecordCursor::default();
         let mut reclaimed = 0;
         for _ in 0..64 {
-            match funding.supply.advance_detached_reclamation(&mut cursor, 64).unwrap() {
+            match funding
+                .supply
+                .advance_detached_reclamation(&mut cursor, 64)
+                .unwrap()
+            {
                 crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,

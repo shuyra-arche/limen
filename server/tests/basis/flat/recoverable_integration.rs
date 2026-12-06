@@ -44,9 +44,7 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
             storage,
         )
         .unwrap_or_else(|(error, _)| panic!("prepare exact Recoverable Flat: {error:?}"));
-    let funding = Box::leak(Box::new(
-        crate::metal::memory::allocator::fund_pend_pool(),
-    ));
+    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(RecoveryIssue::new()))
         .claim(funding.supply)
         .unwrap();
@@ -277,9 +275,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
         confirmation.acknowledge(abandoned).unwrap();
-        let funding = Box::leak(Box::new(
-            crate::metal::memory::allocator::fund_pend_pool(),
-        ));
+        let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
             .claim(funding.supply)
             .unwrap();
@@ -451,9 +447,7 @@ fn confirm(
     ContentEvidence,
     &'static ContentConfirmation,
 ) {
-    let funding = Box::leak(Box::new(
-        crate::metal::memory::allocator::fund_pend_pool(),
-    ));
+    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
     let issue = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();

@@ -29,7 +29,6 @@ pub(crate) use holding::{DeliveryMode, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
 pub use holding::{HoldingAccess, HoldingSlot};
 pub use location::{PendId, PendPool};
-pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, RecordSlot};
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;

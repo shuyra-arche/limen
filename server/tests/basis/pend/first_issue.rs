@@ -118,7 +118,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         }
         assert_eq!(
             issue_group(&issuer, offer, [one, two], &domain),
-            Err(Error::Pool(crate::metal::memory::allocator::treaty::pool::Error::Full))
+            Err(Error::Pool(
+                crate::metal::memory::allocator::treaty::pool::Error::Full
+            ))
         );
         assert_eq!(domain.acquire(|id| *id), Ok(None));
         assert_eq!(offer.receipt(), Ok(None));
@@ -143,7 +145,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 
         let (hold_content, content_revoker) = receiver.read(ids[0]).unwrap().unwrap();
         let (hold_recovery, _) = sibling.read(ids[1]).unwrap().unwrap();
-        let other = Box::leak(Box::new(FirstIssue::new())).claim(supply).unwrap();
+        let other = Box::leak(Box::new(FirstIssue::new()))
+            .claim(supply)
+            .unwrap();
         let other_offer = other.offer(SOURCE, PERMITS).unwrap();
         assert_eq!(
             resolve(hold_content, other_offer.id(), SOURCE),
@@ -208,7 +212,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert!(receiver.read(ids[0]).unwrap().is_none());
         receiver.acknowledge(ids[0]).unwrap();
         assert_eq!(
-            first.0.acquire(|state| matches!(state.record, ReceiveRecord::Vacant)),
+            first
+                .0
+                .acquire(|state| matches!(state.record, ReceiveRecord::Vacant)),
             Ok(true)
         );
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
@@ -238,7 +244,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         let mut cursor = crate::basis::pend::RecordCursor::default();
         let mut reclaimed = 0;
         for _ in 0..64 {
-            match supply.advance_detached_reclamation(&mut cursor, 64).unwrap() {
+            match supply
+                .advance_detached_reclamation(&mut cursor, 64)
+                .unwrap()
+            {
                 crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,
@@ -253,7 +262,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
     local::supply::<8>();
     with_pend_pool(|supply, material| {
-        let issuer = Box::leak(Box::new(FirstIssue::new())).claim(supply).unwrap();
+        let issuer = Box::leak(Box::new(FirstIssue::new()))
+            .claim(supply)
+            .unwrap();
         let receiver = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
         let sibling = Box::leak(Box::new(FirstReceiver::new())).claim().unwrap();
         let domain = TurnLock::new(None);
@@ -301,7 +312,10 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
         let mut cursor = crate::basis::pend::RecordCursor::default();
         let mut reclaimed = 0;
         for _ in 0..64 {
-            match supply.advance_detached_reclamation(&mut cursor, 64).unwrap() {
+            match supply
+                .advance_detached_reclamation(&mut cursor, 64)
+                .unwrap()
+            {
                 crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,
