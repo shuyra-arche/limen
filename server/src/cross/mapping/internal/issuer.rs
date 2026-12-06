@@ -7,7 +7,7 @@ use crate::{
         nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{
             BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-            RootSupply,
+            HoldingSlot, RootSupply,
         },
     },
     metal::{
@@ -95,7 +95,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn share_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Share, mode)
@@ -105,7 +105,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn transfer_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Transfer, mode)
@@ -142,20 +142,21 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     fn deliver_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_reserve_delivery(held, source)?;
+            let receiver = receiver.prepare(held).map_err(Error::Pend)?;
             source
-                .deliver(held, receiver, delivery_mode)
+                .deliver_to(held, receiver, delivery_mode)
                 .map_err(Error::Pend)
         })?
     }

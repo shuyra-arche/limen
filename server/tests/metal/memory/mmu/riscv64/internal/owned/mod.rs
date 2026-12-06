@@ -140,7 +140,8 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 const SHARE_VIEWS: usize = 3;
 const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
-static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
+static SHARE_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
+static TRANSFER_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
 type RecordPool = Pool<'static, Stable<Pend<NestReserve>>>;
 static mut PEND_GROUPS: [GroupSlot<'static, Stable<Pend<NestReserve>>>; 1] = [GroupSlot::EMPTY];
 static mut PEND_POOL: MaybeUninit<RecordPool> = MaybeUninit::uninit();
@@ -1686,9 +1687,19 @@ fn check_reserve_authority(
         .share_reserve(reissued, &SHARE_RECEIVER, Fast)
         .unwrap();
     assert_eq!(reissued.pend_id(), shared.pend_id());
-    let moved =
-        transfer_reserve_to_cage(&owner.reserve_issuer(), shared, &space, receive, Fast).unwrap();
+    assert!(matches!(
+        owner.reserve_issuer().transfer_reserve(shared, receiver, Fast),
+        Err(nest::Error::Pend(pend::Error::Installed))
+    ));
+    let direct = owner
+        .reserve_issuer()
+        .transfer_reserve(shared, &TRANSFER_RECEIVER, Fast)
+        .unwrap();
+    assert_eq!(reissued.pend_id(), direct.pend_id());
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
+    let moved =
+        transfer_reserve_to_cage(&owner.reserve_issuer(), direct, &space, receive, Fast).unwrap();
+    assert_eq!(direct.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
