@@ -41,8 +41,8 @@ fn last_binding_generation_settles_without_reusing_its_slot() {
     let mut plan = work.plan();
     cage.plan(&mut plan);
     plan.acquire(TurnMode::Slow, |held| {
-        let previous = Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap())
-            .unwrap();
+        let previous =
+            Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap()).unwrap();
         cage.locked(held).unwrap().resident.binding_slots[0] =
             BindingPosition::Vacant(Some(previous));
         let last = cage.bind(held).unwrap();
