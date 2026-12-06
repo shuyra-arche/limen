@@ -273,20 +273,28 @@ impl RoomState {
         &mut self,
         id: ParticipationId,
     ) -> Result<Option<Occupancy>, Error> {
-        let participant = self.participants.original(id)?;
-        if participant.class() != Class::Ordinary {
+        let (class, processor, gate, occupied_slot) = {
+            let participant = self.participants.original(id)?;
+            (
+                participant.class(),
+                participant.processor,
+                participant.gate,
+                participant.occupied,
+            )
+        };
+        if class != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        let occupied = participant.occupied.map(|slot| {
+        let occupied = occupied_slot.map(|slot| {
             let entry = self.admissions.get(slot);
             let Placement::Occupied { occupancy, .. } = entry.placement else {
                 unreachable!("participant's original occupancy")
             };
             assert_eq!(occupancy.participation, id);
-            assert_eq!(occupancy.processor, participant.processor);
+            assert_eq!(occupancy.processor, processor);
             occupancy
         });
-        if participant.gate == Gate::Open {
+        if gate == Gate::Open {
             self.participants.original_mut(id)?.gate = Gate::Shutting;
             self.notify_dispatchers();
         }

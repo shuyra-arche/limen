@@ -380,10 +380,12 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     );
     state.attach(processor).unwrap();
 
+    assert!(state.admissions.tree.is_empty());
     let initial = [u3, u1, u5, u0, u6, u2, u4];
     for unit in initial {
         state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
     }
+    assert_eq!(state.admissions.tree.len(), 7);
     assert_eq!(
         state.submit(overflow, Processors::Any, Class::Ordinary),
         Err(Error::Capacity)
@@ -393,16 +395,42 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         Err(Error::Busy)
     );
 
-    // Remove a non-sorted mixture (including the first submitted node), then
-    // reuse those exact prepaid slots under fresh AdmissionIds.
-    for unit in [u3, u0, u5, u1] {
-        let original = state.admission(unit).unwrap();
+    // The insertion order produces a root with two children. Removing it
+    // exercises successor transplant through the same production index.
+    let root = state.admissions.tree.root().unwrap();
+    let link = state.admissions.tree.link(root);
+    assert!(link.left.is_some() && link.right.is_some());
+    let root_unit = state.admissions.get(root).unit;
+    assert_eq!(root_unit, u3);
+
+    let stale = state.nominate(processor).unwrap().unwrap();
+    let removed = [u3, u0, u5, u1].map(|unit| {
+        (unit, state.admission(unit).expect("original admission"))
+    });
+    for (unit, original) in removed {
         state.withdraw_unstarted(unit, original).unwrap();
         assert!(!state.admitted(unit));
     }
-    for unit in [u3, u0, u5, u1] {
-        state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    assert_eq!(state.admissions.tree.len(), 3);
+    assert_eq!(state.check_candidate_ready(stale), Err(Error::Busy));
+
+    for (unit, original) in removed {
+        let replacement = state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+        assert_ne!(replacement, original);
     }
+
+    // Count actual comparisons along the production tree's ordered search.
+    let mut maximum = 0;
+    for unit in [u6, u2, u4, u3, u0, u5, u1] {
+        let mut checks = 0;
+        let found = state.admissions.tree.find(|slot| {
+            checks += 1;
+            unit.index_key().cmp(&state.admissions.get(slot).unit.index_key())
+        });
+        assert!(found.is_some());
+        maximum = maximum.max(checks);
+    }
+    assert!(maximum <= 6, "7-node red-black lookup used {maximum} comparisons");
 
     for expected in [u6, u2, u4, u3, u0, u5, u1] {
         let occupied = dispatch(&mut state, processor, expected);
@@ -440,10 +468,15 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
     for processor in processors {
         state.attach(processor).unwrap();
     }
-    let original = core::array::from_fn::<_, 4, _>(|i| {
+    let original: [ParticipationId; 4] = core::array::from_fn(|i| {
         state.participation(processors[i]).expect("indexed participant")
     });
     assert_eq!(state.participants.tree.len(), 4);
+    let root = state.participants.tree.root().unwrap();
+    let link = state.participants.tree.link(root);
+    assert!(link.left.is_some() && link.right.is_some());
+    let root_processor = state.participants.get(root).processor;
+    assert!(processors.contains(&root_processor));
     assert_eq!(state.attach(ProcessorId::new(41)), Err(Error::Capacity));
 
     for processor in [processors[2], processors[0], processors[3], processors[1]] {
@@ -454,6 +487,18 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         assert_eq!(state.participation(processor), None);
     }
     assert!(state.participants.tree.is_empty());
+
+    let mut maximum = 0;
+    for processor in processors {
+        let mut checks = 0;
+        let found = state.participants.tree.find(|slot| {
+            checks += 1;
+            processor.get().cmp(&state.participants.get(slot).processor.get())
+        });
+        assert!(found.is_none());
+        maximum = maximum.max(checks);
+    }
+    assert!(maximum <= 4, "empty ProcessorId lookups should not visit nodes");
 
     for processor in [processors[1], processors[3], processors[0], processors[2]] {
         state.attach(processor).unwrap();
