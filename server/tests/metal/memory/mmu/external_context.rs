@@ -40,6 +40,8 @@ use uefi::Status;
 mod cell_authority;
 #[path = "../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
+#[path = "../../../basis/pend/supply.rs"]
+mod pend_supply;
 #[path = "external_material.rs"]
 mod material;
 #[path = "../../../entry/boot/material/memory.rs"]
@@ -60,7 +62,8 @@ static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
+static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
+static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
@@ -97,12 +100,12 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
                 regions: 1,
                 grains: 32,
                 roots: 8,
-                allocations: 8,
-                returns: 8,
+                allocations: 10,
+                returns: 10,
                 allowances: 1,
                 edits: 128,
             },
-            6 * PAGE,
+            8 * PAGE,
             budget,
             &mut [],
         )
@@ -315,6 +318,14 @@ pub(crate) fn check(
         )
     };
     let supply = funding.pend;
+    let management_funding = unsafe {
+        (&mut *(&raw mut MANAGEMENT_SUPPLY)).fund(
+            allowance,
+            memory::extent(start + 16 * PAGE, start + 18 * PAGE),
+            memory::mapped,
+        )
+    };
+    let management_supply = management_funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {
         material::tree(
@@ -351,7 +362,13 @@ pub(crate) fn check(
         object,
         ..
     } = nest
-        .publish_empty(home.directory(), domain.into(), &CONTROL, &CLOSE, Fast)
+        .publish_empty(
+            home.directory(),
+            domain.into(),
+            RootSupply::new(management_supply, &CONTROL),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
@@ -451,10 +468,17 @@ pub(crate) fn check(
     assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
     custody.acknowledge(Fast).unwrap();
     ADMIN.reclaim(admin.pend_id(), Fast).unwrap();
-    CONTROL.reclaim(management.pend_id(), Fast).unwrap();
+    retirement_owner::root(management.pend_id(), |cursor| {
+        returned.discover_root(management_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
     returned.retire(Fast).unwrap();
     pages.settle();
-    unsafe { funding.finish() };
+    unsafe {
+        management_funding.finish();
+        funding.finish();
+    }
     assert_eq!(allowance.balance(), Ok(baseline));
     limen_server::metal::platform::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",

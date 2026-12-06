@@ -232,10 +232,12 @@ pub(super) struct Domain {
     nest: &'static Nest,
     id: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
+    object: Published<nest::NestOwner>,
+    supply: &'static PendPool<nest::NestManagement>,
 }
 
 #[inline(never)]
-pub(super) fn check_empty_domain() -> Domain {
+pub(super) fn check_empty_domain(supply: &'static PendPool<nest::NestManagement>) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
@@ -245,8 +247,8 @@ pub(super) fn check_empty_domain() -> Domain {
         limen_server::basis::cage::ObjectRoots::new();
     // These positions are lent once, exclusively to the stable Nest close receiver.
     static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
-    static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
+    static MANAGEMENT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+    static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
     static CONTEXT_CLOSES: [ContextClose; 4] = [const { ContextClose::new() }; 4];
     static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
@@ -277,7 +279,13 @@ pub(super) fn check_empty_domain() -> Domain {
         object,
         ..
     } = nest
-        .publish_empty(home.directory(), domain, &MANAGEMENT, &CLOSE, Fast)
+        .publish_empty(
+            home.directory(),
+            domain,
+            RootSupply::new(supply, &MANAGEMENT),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
@@ -331,18 +339,35 @@ pub(super) fn check_empty_domain() -> Domain {
         slot.reclaim(admin.pend_id(), Fast).unwrap();
     }
     assert!(matches!(
-        nest.publish_empty(home.directory(), window.into(), &NEXT, &CLOSE, Fast),
+        nest.publish_empty(
+            home.directory(),
+            window.into(),
+            RootSupply::new(supply, &NEXT),
+            &CLOSE,
+            Fast,
+        ),
         Err(nest::Error::Busy)
     ));
     custody.acknowledge(Fast).unwrap();
-    MANAGEMENT.reclaim(grant.pend_id(), Fast).unwrap();
+    retirement_owner::root(grant.pend_id(), |cursor| {
+        returned.discover_root(supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
     returned.retire(Fast).unwrap();
     let nest::NestPublication {
         id: next,
         management,
+        object,
         ..
     } = nest
-        .publish_empty(home.directory(), window.into(), &NEXT, &CLOSE, Fast)
+        .publish_empty(
+            home.directory(),
+            window.into(),
+            RootSupply::new(supply, &NEXT),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     assert_ne!(next, id);
     assert_eq!(custody.shut(Fast), Err(nest::Error::Gone));
@@ -350,6 +375,8 @@ pub(super) fn check_empty_domain() -> Domain {
         nest,
         id: next,
         management,
+        object,
+        supply,
     }
 }
 
@@ -365,6 +392,8 @@ pub(super) fn start(
         nest,
         id: next,
         management,
+        object,
+        supply,
     } = domain;
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
@@ -477,6 +506,11 @@ pub(super) fn start(
         .unwrap();
     assert_eq!(owner.reserve_span(outside.into()), Err(nest::Error::Scope));
     management.release().unwrap();
+    retirement_owner::root(management.pend_id(), |cursor| {
+        object.discover_root(supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
 }
 
 pub(super) fn map_peer(test: Peer) {
@@ -692,6 +726,7 @@ pub(super) fn check(
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
+    management_supply: &'static PendPool<nest::NestManagement>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -740,6 +775,7 @@ pub(super) fn check(
             major,
         },
         reserve_supply,
+        management_supply,
         || {
             assert_eq!(unsafe { word.read_volatile() }, MAJOR_WORD);
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, MAJOR_WORD);

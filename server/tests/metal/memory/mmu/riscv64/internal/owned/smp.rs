@@ -112,11 +112,12 @@ pub(super) fn distinct_nest(
     firmware: core::ops::Range<usize>,
     test: super::distinct::Peer,
     reserve_supply: &'static PendPool<NestReserve>,
+    management_supply: &'static PendPool<super::nest::NestManagement>,
     inspect: impl FnOnce(),
 ) {
     // Build and exercise the logical directory on the major before handing the
     // installed profile to the peer's bounded dispatcher stack.
-    let domain = super::distinct::check_empty_domain();
+    let domain = super::distinct::check_empty_domain(management_supply);
     issue(Work::DistinctStart(root, firmware, domain));
     await_flag(&DONE, "peer published its Nest");
     issue(Work::DistinctMap(test));

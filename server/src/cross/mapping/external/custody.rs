@@ -6,7 +6,7 @@ use crate::basis::{
         ContextId, ContextOperation, ContextPermit, ContextPublication, ContextRights, Error, Nest,
         NestId, NestLocator, NestManagement, Phase,
     },
-    pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess},
+    pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::cross::mapping::{context::RootObservation, effect::EffectStorage, internal};
 use crate::metal::{
@@ -33,7 +33,7 @@ pub unsafe fn attach<F: Format>(
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    attach_original::<F, { 4 + HOLDING_TURNS }>(
+    attach_original::<F, { 4 + HOLDING_TURNS }, HOLDING_PINS>(
         nest,
         root,
         initial,
@@ -66,7 +66,7 @@ where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
     let binding = owner.binding();
-    attach_original::<F, 5>(
+    attach_original::<F, 5, 0>(
         binding.owner(),
         root,
         initial,
@@ -86,7 +86,7 @@ where
 
 /// Both actual authorities finish their checks before this one publication.
 /// The callbacks cannot run after any receiver or native material changes.
-fn attach_original<F: Format, const TURNS: usize>(
+fn attach_original<F: Format, const TURNS: usize, const PINS: usize>(
     nest: &'static Nest,
     root: Root<CellPage, F>,
     initial: ContextPublication,
@@ -119,7 +119,8 @@ where
     }
     let mut original = Some(root);
     let mut workspace = TurnWorkspace::<TURNS>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&nest.state).expect("original Nest");
     plan_authority(&mut plan)
         .map_err(|error| (original.take().expect("unconsumed root"), error))?;

@@ -47,6 +47,7 @@ pub(super) struct Input {
     nest: &'static Nest,
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
+    management_supply: &'static PendPool<nest::NestManagement>,
     firmware: core::ops::Range<usize>,
 }
 
@@ -69,7 +70,7 @@ fn retain_byte(current: &mut Current) -> u64 {
 
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
-static MANAGE: DirectSlot<nest::NestManagement> = DirectSlot::new();
+static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
 static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
@@ -80,6 +81,7 @@ struct Fixed<'control, 'scope> {
     nest: &'static Nest,
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestManagement>,
     context: nest::ContextId,
     permit: pend::HoldingAccess<nest::ContextPermit>,
 }
@@ -99,7 +101,13 @@ fn open<'control, 'scope>(
         object,
         ..
     } = nest
-        .publish_empty(home.directory(), window.into(), &MANAGE, &CLOSE, Fast)
+        .publish_empty(
+            home.directory(),
+            window.into(),
+            RootSupply::new(input.management_supply, &MANAGE),
+            &CLOSE,
+            Fast,
+        )
         .unwrap();
     let (custody, permit, _) = unsafe {
         fixed_path::attach(
@@ -129,6 +137,7 @@ fn open<'control, 'scope>(
         nest,
         owner,
         management,
+        management_supply: input.management_supply,
         context,
         permit,
     }
@@ -545,7 +554,11 @@ fn retire(
     assert_eq!((withdrawn.access, withdrawn.revision), (access, 1));
     WITHDRAW.acknowledge(withdrawn).unwrap();
     close_owner.acknowledge(Fast).unwrap();
-    MANAGE.reclaim(management.pend_id(), Fast).unwrap();
+    retirement_owner::root(management.pend_id(), |cursor| {
+        metadata.discover_root(fixed.management_supply, cursor, 64)
+    })
+    .reclaim(Fast)
+    .unwrap();
     assert!(matches!(
         metadata.retire(Fast),
         Err(limen_server::basis::cage::Error::Pend(
@@ -783,7 +796,12 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
 }
 
 #[inline(never)]
-pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>, supply: &'static PendPool<CellPermit>) {
+pub(super) fn check(
+    tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    supply: &'static PendPool<CellPermit>,
+    management_supply: &'static PendPool<nest::NestManagement>,
+) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
@@ -837,6 +855,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>, supply: &'static PendPool<
         nest,
         object,
         supply,
+        management_supply,
         firmware: boot.device_tree().unwrap(),
     });
     home.begin_close().unwrap();

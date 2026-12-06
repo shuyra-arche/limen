@@ -1,7 +1,7 @@
 //! Publication of an Internal address domain before native installation.
 use super::*;
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply};
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
 
@@ -250,18 +250,18 @@ impl Nest {
         &'static self,
         destination: Directory<'_>,
         domain: NestRange,
-        receiver: &'static DirectSlot<NestManagement>,
+        supply: RootSupply<NestManagement>,
         close: &'static NestClose,
         mode: TurnMode,
     ) -> Result<NestPublication, Error> {
         // Directory and its authority, custody, Origin, Nest, close receiver,
-        // direct management position and optional Pend pool.
+        // independent management holding and actual Pend pool.
         let mut space = TurnWorkspace::<8>::new();
         let mut plan = space.plan();
         let destination = NestDestination::new(destination, close);
         destination.plan(&mut plan);
         plan.insert(&self.state).expect("original Nest");
-        receiver.plan_publication(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             let id = held
                 .access(&self.state)
@@ -269,8 +269,8 @@ impl Nest {
                 .next_nest(self)?;
             let (object, management, revoker) =
                 destination.publish_first(self, held, id, Some(domain), |held, origin| {
-                    receiver
-                        .publish_origin(held, origin, NestManagement(id))
+                    supply
+                        .install(held, origin, NestManagement(id))
                         .map_err(Error::Pend)
                 })?;
             Ok(NestPublication {
@@ -290,7 +290,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         management.plan(&mut plan).map_err(Error::Pend)?;
         initial.plan(&mut plan);
@@ -324,7 +325,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {

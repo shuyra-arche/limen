@@ -11,7 +11,7 @@ use crate::{
             ContextId, ContextPermit, ContextPublication, Error, Nest, NestDestination,
             NestLocator, NestManagement, NestOwner, Phase, Qualification,
         },
-        pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess},
+        pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
         identity::treaty::Slot,
@@ -169,7 +169,8 @@ impl Nest {
             return Err(Error::Busy);
         }
         let mut space = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest");
         source.plan(&mut plan)?;
         match destination {

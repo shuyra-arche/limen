@@ -44,6 +44,7 @@ fn authority<A: 'static>(output: &mut impl Write, name: &str) {
     record::<Stable<pend::Pend<A>>>(output, name, "StablePend");
     record::<pend::RecordSlot<A>>(output, name, "RecordSlot");
     record::<pend::DirectSlot<A>>(output, name, "DirectSlot");
+    record::<pend::HoldingSlot<A>>(output, name, "HoldingSlot");
     // Report the actual slot geometry, including metadata and alignment, for
     // the same 4 KiB material. An unsupported value must stay distinguishable
     // from an accepted layout; this does not allocate or install a Pool.
@@ -103,6 +104,7 @@ pub fn report() {
         "NestClose" => nest::NestClose,
         "ContextClose" => nest::ContextClose,
         "DirectSlot<NestManagement>" => pend::DirectSlot<nest::NestManagement>,
+        "HoldingSlot<NestManagement>" => pend::HoldingSlot<nest::NestManagement>,
         "DirectSlot<NestReserve>" => pend::DirectSlot<nest::NestReserve>,
         "DirectSlot<ContextPermit>" => pend::DirectSlot<nest::ContextPermit>,
         "MappingRetirement" => nest::MappingRetirement,

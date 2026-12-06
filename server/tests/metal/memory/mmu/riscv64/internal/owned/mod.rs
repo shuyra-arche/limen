@@ -64,7 +64,7 @@ use memory::{extent, mapped, retirement};
 mod pool_material;
 
 mod cell_access;
-mod flat_access;
+mod record_supply;
 use limen_server::basis::flat::FlatPermit;
 mod device;
 mod device_projection;
@@ -90,6 +90,7 @@ const PEND_BASE: u64 = 0x8430_0000;
 const CELL_PEND_BASE: u64 = PEND_BASE + 4 * PAGE;
 const FLAT_PEND_BASE: u64 = PEND_BASE + 6 * PAGE;
 const EDGE_BASE: u64 = PEND_BASE + 8 * PAGE;
+const MANAGEMENT_BASE: u64 = PEND_BASE + 10 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -366,7 +367,9 @@ fn prepare_working_tree(
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
-    for base in [PEND_BASE, CELL_PEND_BASE, FLAT_PEND_BASE, EDGE_BASE] {
+    for base in [
+        PEND_BASE, CELL_PEND_BASE, FLAT_PEND_BASE, EDGE_BASE, MANAGEMENT_BASE,
+    ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
 
@@ -1254,8 +1257,17 @@ pub fn check(boot: &mut Boot<'_>) {
     let pend_storage = pend_pool.supply(pend_group).unwrap();
     let cell_supply = cell_access::Supply::install(boot, edge_pool);
     let cell_pend = cell_supply.pend;
-    let flat_supply = flat_access::Supply::install(boot, edge_pool);
+    static mut FLAT_RECORDS: record_supply::Storage<FlatPermit> = record_supply::Storage::new();
+    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestManagement> =
+        record_supply::Storage::new();
+    let flat_supply = unsafe {
+        (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool)
+    };
     let flat_pend = flat_supply.pend;
+    let management_supply = unsafe {
+        (&mut *(&raw mut MANAGEMENT_RECORDS)).install(boot, MANAGEMENT_BASE, edge_pool)
+    };
+    let management_pend = management_supply.pend;
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1315,7 +1327,7 @@ pub fn check(boot: &mut Boot<'_>) {
         count: 0,
     };
     direct_bytes::check(&tree, cell_pend);
-    fixed::check(&tree, boot, cell_pend);
+    fixed::check(&tree, boot, cell_pend, management_pend);
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -1422,7 +1434,15 @@ pub fn check(boot: &mut Boot<'_>) {
         )
         .ok()
         .unwrap();
-    distinct::check(&mut owner, &tree, boot, range, cell_pend, pend_supply);
+    distinct::check(
+        &mut owner,
+        &tree,
+        boot,
+        range,
+        cell_pend,
+        pend_supply,
+        management_pend,
+    );
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
@@ -1582,6 +1602,7 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(original));
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    management_supply.refund();
     flat_supply.refund();
     cell_supply.refund();
     refund_pool(
