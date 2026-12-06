@@ -3,8 +3,8 @@
 use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::{
-    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
-    PendPool, RecordCursor, RecordDiscovery, RootSupply,
+    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+    HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
