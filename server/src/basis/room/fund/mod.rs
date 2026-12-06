@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     basis::sign::SignId,
+    metal::identity::treaty::Slot,
     metal::{
         chrono::treaty::DurationBounds,
         processor::treaty::{DispatchSet, ProcessorId},
@@ -153,10 +154,7 @@ impl RoomState {
             return Err(Error::Busy);
         }
         let slot = self.check_ready_after(original)?;
-        self.admissions.entries[slot]
-            .as_ref()
-            .expect("exact Ready")
-            .funded_stack(id)
+        self.admissions.get(slot).funded_stack(id)
     }
 
     pub(crate) fn check_fund_detach(
@@ -189,9 +187,7 @@ impl RoomState {
         id: FundId,
     ) -> Result<&'static mut [PeriodRecord], Error> {
         self.check_fund_detach(processor, id)?;
-        let participant = self.participants.entries[id.participant.slot]
-            .take()
-            .expect("original Fund");
+        let participant = self.participants.remove(id.participant);
         Ok(participant
             .into_fund()
             .expect("funded participation")
@@ -273,7 +269,7 @@ impl RoomState {
     }
 
     // Validate the original Fund before looking at either machine receipt.
-    fn funded_departure(&self, fund: FundId, occupancy: Occupancy) -> Result<usize, Error> {
+    fn funded_departure(&self, fund: FundId, occupancy: Occupancy) -> Result<Slot, Error> {
         self.check_funded(fund, occupancy)?;
         self.active(occupancy)
     }
@@ -283,7 +279,7 @@ impl RoomState {
     fn commit_funded(
         &mut self,
         occupancy: Occupancy,
-        slot: usize,
+        slot: Slot,
         evidence: DurationBounds,
         departure: Departure,
         destination: Option<LeaveDestination>,
@@ -304,9 +300,7 @@ impl RoomState {
                 self.request_leave(occupancy, destination)?;
             }
             (Departure::Deadline, None) => {
-                let entry = self.admissions.entries[slot]
-                    .as_ref()
-                    .expect("occupied Unit");
+                let entry = self.admissions.get(slot);
                 if !matches!(
                     entry.placement,
                     Placement::Occupied {
@@ -323,7 +317,8 @@ impl RoomState {
         self.commit_leave(occupancy)
             .expect("exact funded departure");
         self.periods_mut(index).settle(settlement);
-        if let Some(entry) = &mut self.admissions.entries[slot] {
+        if !matches!(departure, Departure::Returned) {
+            let entry = self.admissions.get_mut(slot);
             match departure {
                 Departure::Interrupted => entry.set_funded_stack(id, FundedStack::Interrupted),
                 Departure::Deadline => entry.set_funded_stack(id, FundedStack::Deadline),
@@ -335,18 +330,20 @@ impl RoomState {
     }
 
     fn periods(&self, id: ParticipationId) -> &Periods {
-        self.participants.entries[id.slot]
-            .as_ref()
-            .filter(|p| p.round == id.round)
-            .and_then(|p| p.fund().map(|fund| &fund.periods))
+        self.participants
+            .original(id)
+            .expect("funded participant")
+            .fund()
+            .map(|fund| &fund.periods)
             .expect("funded participant")
     }
 
     fn periods_mut(&mut self, id: ParticipationId) -> &mut Periods {
-        self.participants.entries[id.slot]
-            .as_mut()
-            .filter(|p| p.round == id.round)
-            .and_then(|p| p.fund_mut().map(|fund| &mut fund.periods))
+        self.participants
+            .original_mut(id)
+            .expect("funded participant")
+            .fund_mut()
+            .map(|fund| &mut fund.periods)
             .expect("funded participant")
     }
 }
