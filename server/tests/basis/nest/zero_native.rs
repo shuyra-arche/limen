@@ -7,19 +7,25 @@ use core::{
 };
 use limen_server::basis::cage::CageStorage;
 use limen_server::{
-    basis::{nest::*, pend::{DirectSlot, HoldingSlot, RootSupply}},
+    basis::{
+        nest::*,
+        pend::{DirectSlot, HoldingSlot, RootSupply},
+    },
     entry::boot::Boot,
-    metal::{memory::allocator::treaty::{Allowance, Config}, sync::treaty::TurnMode::Fast},
+    metal::{
+        memory::allocator::treaty::{Allowance, Config},
+        sync::treaty::TurnMode::Fast,
+    },
 };
 use limen_treaty::model::{ByteLength, NestAddress, NestRange};
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
+#[path = "../pend/supply.rs"]
+mod pend_supply;
 #[cfg(target_os = "uefi")]
 #[path = "../../entry/boot/material/window.rs"]
 mod window;
-#[path = "../pend/supply.rs"]
-mod pend_supply;
 
 const PAGE: u64 = 4096;
 #[cfg(target_os = "uefi")]

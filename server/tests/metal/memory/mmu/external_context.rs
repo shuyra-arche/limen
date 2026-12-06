@@ -40,14 +40,14 @@ use uefi::Status;
 mod cell_authority;
 #[path = "../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
-#[path = "../../../basis/pend/supply.rs"]
-mod pend_supply;
 #[path = "external_material.rs"]
 mod material;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
+#[path = "../../../basis/pend/supply.rs"]
+mod pend_supply;
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
 

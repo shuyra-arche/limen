@@ -368,7 +368,11 @@ fn prepare_working_tree(
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
     for base in [
-        PEND_BASE, CELL_PEND_BASE, FLAT_PEND_BASE, EDGE_BASE, MANAGEMENT_BASE,
+        PEND_BASE,
+        CELL_PEND_BASE,
+        FLAT_PEND_BASE,
+        EDGE_BASE,
+        MANAGEMENT_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -1260,13 +1264,11 @@ pub fn check(boot: &mut Boot<'_>) {
     static mut FLAT_RECORDS: record_supply::Storage<FlatPermit> = record_supply::Storage::new();
     static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestManagement> =
         record_supply::Storage::new();
-    let flat_supply = unsafe {
-        (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool)
-    };
+    let flat_supply =
+        unsafe { (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool) };
     let flat_pend = flat_supply.pend;
-    let management_supply = unsafe {
-        (&mut *(&raw mut MANAGEMENT_RECORDS)).install(boot, MANAGEMENT_BASE, edge_pool)
-    };
+    let management_supply =
+        unsafe { (&mut *(&raw mut MANAGEMENT_RECORDS)).install(boot, MANAGEMENT_BASE, edge_pool) };
     let management_pend = management_supply.pend;
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);

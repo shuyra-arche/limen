@@ -1,7 +1,9 @@
 //! Publication of an Internal address domain before native installation.
 use super::*;
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply};
+use crate::basis::pend::{
+    BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply,
+};
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
 
@@ -359,3 +361,7 @@ impl Nest {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/construction.rs"]
+mod tests;
