@@ -38,7 +38,7 @@ fn reserve(records: &mut TestRecords) -> Result<Reservation<Material>, Error> {
 }
 
 #[test]
-fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
+fn failed_claim_preserves_identity_and_cancel_consumes_it_and_returns_material() {
     let (mut units, address) = records::<2>();
     let first = units.vacant().unwrap();
     let preparation = reserve(&mut units).unwrap();
@@ -50,12 +50,16 @@ fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
         assert_eq!(core::ptr::from_ref(&*material), address);
         assert!(supply.replace(material).is_none());
     });
-    assert_eq!(units.vacant(), Ok(first));
+    let next = units.vacant().unwrap();
+    assert_eq!(next.slot(), first.slot());
+    assert_eq!(first.generation.checked_add(1), Some(next.generation));
+    assert_eq!(units.lifecycle(first), Err(Error::Gone));
     let preparation = reserve(&mut units).unwrap();
-    assert_eq!(preparation.id, first);
+    assert_eq!(preparation.id, next);
     units.check_origin(Origin::default()).unwrap();
     let id = units.commit_reserved(preparation, 9, Origin::default());
-    assert_eq!(id, first);
+    assert_eq!(id, next);
+    assert_eq!(units.lifecycle(first), Err(Error::Gone));
     assert_eq!(units.lifecycle(id), Ok(Lifecycle::Live));
     assert_eq!(
         units.finish_with(id, |_, _| panic!("early return")),
@@ -79,6 +83,85 @@ fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
     let next = units.vacant().unwrap();
     assert_ne!(next, id);
     assert_eq!(next.slot(), id.slot());
+}
+
+#[test]
+fn initial_inspect_matches_only_the_next_free_or_original_reserved_identity() {
+    let (mut units, _) = records::<1>();
+    let first = units.vacant().unwrap();
+    assert_eq!(units.check_initial_inspect(first, 1), Ok(()));
+    assert_eq!(units.check_initial_inspect(first, 5), Err(Error::Capacity));
+    let preparation = reserve(&mut units).unwrap();
+    assert_eq!(preparation.id, first);
+    assert_eq!(units.check_initial_inspect(first, 1), Ok(()));
+    assert_eq!(units.lifecycle(first), Err(Error::Gone));
+    units.cancel_with(preparation, |supply, material| {
+        assert!(supply.replace(material).is_none());
+    });
+
+    let next = units.vacant().unwrap();
+    assert_ne!(next, first);
+    assert_eq!(units.check_initial_inspect(first, 1), Err(Error::Gone));
+    assert_eq!(units.check_initial_inspect(next, 1), Ok(()));
+    let preparation = reserve(&mut units).unwrap();
+    assert_eq!(units.check_initial_inspect(first, 1), Err(Error::Gone));
+    assert_eq!(units.check_initial_inspect(next, 1), Ok(()));
+    let id = units.commit_reserved(preparation, 9, Origin::default());
+    assert_eq!(id, next);
+    assert_eq!(units.check_initial_inspect(id, 1), Err(Error::Gone));
+}
+
+#[test]
+fn cancelling_final_generation_returns_material_and_permanently_retires_slot() {
+    let (mut units, address) = records::<1>();
+    units.records[0].generation = NonZeroU64::new(u64::MAX - 1);
+    let last = units.vacant().unwrap();
+    assert_eq!(last.generation.get(), u64::MAX);
+    assert_eq!(units.check_initial_inspect(last, 1), Ok(()));
+    let preparation = reserve(&mut units).unwrap();
+    assert_eq!(units.check_initial_inspect(last, 1), Ok(()));
+    assert_eq!(units.lifecycle(last), Err(Error::Gone));
+    assert_eq!(units.vacant(), Err(Error::Capacity));
+    units.cancel_with(preparation, |supply, material| {
+        assert_eq!(core::ptr::from_ref(&*material), address);
+        assert!(supply.replace(material).is_none());
+    });
+    assert!(matches!(units.records[0].state, State::Retired));
+    assert_eq!(units.retired, 1);
+    assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
+    assert_eq!(reserve(&mut units).err(), Some(Error::IdentityExhausted));
+    assert_eq!(units.check_initial_inspect(last, 1), Err(Error::Gone));
+    assert_eq!(units.lifecycle(last), Err(Error::Gone));
+    assert!(units.supply.is_some());
+}
+
+#[test]
+fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
+    let (mut units, address) = records::<1>();
+    units.records[0].generation = NonZeroU64::new(u64::MAX - 1);
+    let preparation = reserve(&mut units).unwrap();
+    let id = preparation.id;
+    assert_eq!(id.generation.get(), u64::MAX);
+    assert_eq!(units.check_initial_inspect(id, 1), Ok(()));
+    assert_eq!(
+        units.commit_reserved(preparation, 9, Origin::default()),
+        id
+    );
+    units.begin_end(id, End::Cancelled).unwrap();
+    assert_eq!(
+        units.finish_with(id, |supply, material| {
+            assert_eq!(core::ptr::from_ref(&*material), address);
+            assert!(supply.replace(material).is_none());
+        }),
+        Ok(Some(9))
+    );
+    assert_eq!(units.lifecycle(id), Ok(Lifecycle::Ended(End::Cancelled)));
+    assert_eq!(units.vacant(), Err(Error::Capacity));
+    assert_eq!(units.reap(id), Ok(End::Cancelled));
+    assert_eq!(units.lifecycle(id), Err(Error::Gone));
+    assert_eq!(units.reap(id), Err(Error::Gone));
+    assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
+    assert!(units.supply.is_some());
 }
 
 #[test]

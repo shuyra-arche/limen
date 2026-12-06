@@ -154,6 +154,13 @@ creator from the running occupancy and accepts the applicable Cage, Context
 and supervisor permissions. Publication rechecks those permissions and the
 admission gates.
 
+A successful Unit reservation consumes the exact next 64-bit generation
+before publication. Failure to claim material does not consume a generation;
+cancellation returns the original private material but never rolls the
+generation back. Settling the final generation permanently retires its slot,
+even if it was never published. Founding INSPECT preflight distinguishes the
+next free candidate from an already reserved identity; neither is a live Unit.
+
 The accepted history owns both its immutable original request and its current
 Prepared, Published or Cancelled stage. An empty slot has no accepted history.
 Stage changes leave the larger request in resident storage. Immediate trusted

@@ -161,27 +161,14 @@ impl<B, M> Record<B, M> {
 }
 
 impl<B: 'static, M: 'static, S> Records<B, M, S> {
-    /// A private candidate is not a live Unit. Match its next generation and
-    /// reserved/vacant slot while the constructor holds the original pool.
+    /// A private candidate is not a live Unit. The record owner checks
+    /// either the next free identity or the already consumed reservation.
     pub(crate) fn check_initial_inspect(
         &self,
         candidate: UnitId,
         required: usize,
     ) -> Result<(), Error> {
-        if candidate.scope != self.scope {
-            return Err(Error::Gone);
-        }
-        let record = self.records.get(candidate.slot()).ok_or(Error::Gone)?;
-        let next = match record.generation {
-            Some(previous) => previous.checked_add(1).ok_or(Error::IdentityExhausted)?,
-            None => core::num::NonZeroU64::MIN,
-        };
-        if candidate.generation != next
-            || !matches!(record.state, State::Vacant(_) | State::Reserved)
-        {
-            return Err(Error::Gone);
-        }
-        if record.inspection.available() < required {
+        if self.candidate(candidate)?.inspection.available() < required {
             return Err(Error::Capacity);
         }
         Ok(())

@@ -216,7 +216,9 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         };
         let material = claim(&mut self.supply)?;
         self.free = next;
-        self.records[id.slot()].state = State::Reserved;
+        let record = &mut self.records[id.slot()];
+        record.generation = Some(id.generation);
+        record.state = State::Reserved;
         Ok(Reservation { id, material })
     }
 
@@ -229,10 +231,10 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         assert_eq!(id.scope, self.scope);
         let record = &mut self.records[id.slot()];
         assert!(matches!(record.state, State::Reserved));
-        // No public Unit or admission ever named this preparation.
+        assert_eq!(record.generation, Some(id.generation));
+        // Private preparation consumes its generation even if never published.
         restore(&mut self.supply, reservation.material);
-        record.state = State::Vacant(self.free);
-        self.free = Some(id.slot);
+        self.release_slot(id);
     }
 
     /// The caller has revalidated the origin under this same Unit Turn.
@@ -244,12 +246,13 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
     ) -> UnitId {
         let Reservation { id, material } = reservation;
         assert_eq!(id.scope, self.scope);
-        assert!(matches!(self.records[id.slot()].state, State::Reserved));
+        let record = &self.records[id.slot()];
+        assert!(matches!(record.state, State::Reserved));
+        assert_eq!(record.generation, Some(id.generation));
         if let Some(supervisor) = origin.supervisor {
             self.records[supervisor.slot()].members.insert(id);
         }
         let record = &mut self.records[id.slot()];
-        record.generation = Some(id.generation);
         record.state = State::Live(Bound { binding, material });
         record.hosted = false;
         record.origin = origin;
@@ -279,6 +282,24 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         output: &mut [Option<UnitId>],
     ) -> Result<MemberPage, Error> {
         self.record(supervisor)?.members.page(after, output)
+    }
+
+    /// Observe only the exact next free candidate or an original reservation.
+    /// This does not grant publication authority or resolve a live Unit.
+    pub(super) fn candidate(&self, id: UnitId) -> Result<&Record<Binding, Material>, Error> {
+        if self.scope != id.scope {
+            return Err(Error::Gone);
+        }
+        let record = self.records.get(id.slot()).ok_or(Error::Gone)?;
+        let matches = match record.state {
+            State::Vacant(_) => self.vacant() == Ok(id),
+            State::Reserved => record.generation == Some(id.generation),
+            _ => false,
+        };
+        if !matches {
+            return Err(Error::Gone);
+        }
+        Ok(record)
     }
 
     pub(super) fn record(&mut self, id: UnitId) -> Result<&mut Record<Binding, Material>, Error> {
@@ -358,7 +379,6 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
     }
 
     pub(crate) fn reap(&mut self, id: UnitId) -> Result<End, Error> {
-        let free = self.free;
         let record = self.record(id)?;
         let State::Ended(end) = record.state else {
             return Err(Error::NotEnded);
@@ -369,14 +389,22 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         if record.inspection.retained() {
             return Err(Error::Inspected);
         }
+        self.release_slot(id);
+        Ok(end)
+    }
+
+    /// Return an already settled original slot. Cancel and Reap share the
+    /// same generation-retirement rule; neither rolls a generation back.
+    fn release_slot(&mut self, id: UnitId) {
+        let record = &mut self.records[id.slot()];
+        assert_eq!(record.generation, Some(id.generation));
         if id.generation.get() == u64::MAX {
             record.state = State::Retired;
             self.retired += 1;
         } else {
-            record.state = State::Vacant(free);
+            record.state = State::Vacant(self.free);
             self.free = Some(id.slot);
         }
-        Ok(end)
     }
 }
 

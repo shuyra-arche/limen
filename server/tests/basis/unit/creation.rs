@@ -162,8 +162,8 @@ fn recover(input: &CreateInput) {
     key.acknowledge().unwrap();
     assert!(matches!(key.recall(), Err(Error::Gone)));
 
-    // Repeated full prepare/cancel on the same physical supplies cannot
-    // progressively consume stacks, Unit slots or Fresh generations in use.
+    // Repeated full prepare/cancel returns stacks and reusable Unit slots.
+    // Each successful Unit reservation still consumes its private generation.
     for _ in 0..5 {
         let token = prepared(input);
         let key = SLOT.key().unwrap();
