@@ -5,11 +5,11 @@ use limen_server::{
         cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
         cell::{AccessStorage, CellPermit, CellSlot},
         copy::{
-            self, CloseProgress, Limits, PayloadSlot, Permit, PullKey, PullOutcome, PullSlot,
-            Rights,
+            self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
+            PullSlot, QueueId, Rights,
         },
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
-        pend::{self, DirectSlot, Pend, initial::Handle},
+        pend::{self, DirectSlot, HoldingAccess, Pend, initial::Handle},
     },
     cross::{
         cage::CageSource,
@@ -17,7 +17,7 @@ use limen_server::{
     },
     metal::{
         memory::allocator::treaty::{
-            Allocation, MappedStorage, Returned,
+            Allocation, MappedStorage, Retired, Returned,
             pool::{self, Reservation, Stable},
         },
         platform::boot::treaty::write,
@@ -74,11 +74,6 @@ pub(super) unsafe fn check(
     scenario: Scenario,
 ) -> Returned {
     let capacity = super::copy_material::payload_capacity();
-    let promote = scenario == Scenario::Bytes;
-    let physical = allocation.physical();
-    let storage = unsafe { MappedStorage::prepare(allocation, super::memory::mapped(physical)) }
-        .map_err(|(_, _, error)| error)
-        .unwrap();
     let owner = QUEUE
         .create(Limits {
             message_bytes: 128,
@@ -92,6 +87,56 @@ pub(super) unsafe fn check(
         .unwrap();
     let queue = owner.id();
     let (authority_queue, _) = owner.issue(Rights::ALL, &ROOT, Fast).unwrap();
+    let (receiver, original, length, expected) =
+        unsafe { produce(payload, allocation, authority, scenario, queue, authority_queue) };
+    reject_delivery(queue, authority_queue);
+
+    let mut returned = None;
+    unsafe {
+        deliver(
+            payload,
+            scenario,
+            queue,
+            authority_queue,
+            &receiver,
+            original,
+            length,
+            &expected,
+            capacity,
+            &mut returned,
+        )
+    };
+    receiver.begin_close().unwrap();
+    close(&receiver);
+
+    let original = unsafe { finish_payload(payload, &mut returned, scenario, capacity) };
+    authority_queue.release().unwrap();
+    ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
+    home.begin_close().unwrap();
+    close(&home);
+    let returned = OBJECT.returned().unwrap().unwrap();
+    assert_eq!(returned.take().unwrap().id(), queue);
+    returned.retire(Fast).unwrap();
+    write("PASS copy lifecycle and physical return\n");
+    original
+}
+
+// Keep publication material and the promotion attempt in their own frame.
+// The dispatcher must not retain those temporaries through delivery or return.
+#[inline(never)]
+unsafe fn produce(
+    payload: &'static PayloadSlot,
+    allocation: Allocation,
+    authority: Handle,
+    scenario: Scenario,
+    queue: QueueId,
+    authority_queue: HoldingAccess<Permit>,
+) -> (CageOwner, MessageId, usize, [u8; 128]) {
+    let promote = scenario == Scenario::Bytes;
+    let physical = allocation.physical();
+    let storage = unsafe { MappedStorage::prepare(allocation, super::memory::mapped(physical)) }
+        .map_err(|(_, _, error)| error)
+        .unwrap();
     let inline = QUEUE.reserve(queue, authority_queue, 2, Fast).unwrap();
     let length = if promote { 64 } else { 128 };
     let message = QUEUE.reserve(queue, authority_queue, length, Fast).unwrap();
@@ -153,6 +198,11 @@ pub(super) unsafe fn check(
             .unwrap();
     }
 
+    (receiver, original, length, expected)
+}
+
+#[inline(never)]
+fn reject_delivery(queue: QueueId, authority_queue: HoldingAccess<Permit>) {
     let unavailable = UNAVAILABLE.create().unwrap();
     let rejected = unavailable.reserve_payload(queue, 128).unwrap();
     let key = QUEUE
@@ -176,16 +226,30 @@ pub(super) unsafe fn check(
     unavailable.receipts().forget(rejected).unwrap();
     key.forget().unwrap();
     close(&unavailable);
+}
 
+#[inline(never)]
+unsafe fn deliver(
+    payload: &'static PayloadSlot,
+    scenario: Scenario,
+    queue: QueueId,
+    authority_queue: HoldingAccess<Permit>,
+    receiver: &CageOwner,
+    original: MessageId,
+    length: usize,
+    expected: &[u8; 128],
+    capacity: [usize; 2],
+    returned: &mut Option<Retired>,
+) {
+    let promote = scenario == Scenario::Bytes;
     let target = if promote {
         receiver.reserve_bytes(queue, length).unwrap()
     } else {
         receiver.reserve_payload(queue, length).unwrap()
     };
     let key = QUEUE
-        .claim(queue, authority_queue, &receiver, target, &REQUEST, Fast)
+        .claim(queue, authority_queue, receiver, target, &REQUEST, Fast)
         .unwrap();
-    let mut returned = None;
     if scenario == Scenario::Close {
         QUEUE.delete(queue, authority_queue, Fast).unwrap();
         assert_eq!(
@@ -208,7 +272,7 @@ pub(super) unsafe fn check(
         key.forget().unwrap();
     } else {
         if scenario == Scenario::Capabilities {
-            deny_delivery_without_read_record(&receiver, target, key);
+            deny_delivery_without_read_record(receiver, target, key);
         }
         let received = QUEUE.receive(key, Fast).unwrap();
         if scenario == Scenario::Capabilities {
@@ -243,7 +307,7 @@ pub(super) unsafe fn check(
             let result = receiver.receipts().payload_result(target).unwrap().unwrap();
             assert_eq!(result.length(), 128);
             receiver.receipts().forget(target).unwrap();
-            let source = CageSource::from_owner(&receiver);
+            let source = CageSource::from_owner(receiver);
             assert!(select_payload(source, result, 64, 64, Fast).is_ok());
             assert!(select_payload(source, result, 64, 65, Fast).is_err());
             let mut output = [0; 64];
@@ -254,7 +318,7 @@ pub(super) unsafe fn check(
             assert!(read_payload(source, result, 65, &mut output, Fast).is_err());
 
             assert_eq!(
-                unsafe { payload.advance_retirement(&mut returned, Fast) },
+                unsafe { payload.advance_retirement(returned, Fast) },
                 Ok(CloseProgress::Pending)
             );
             source.release(result.select, Fast).unwrap();
@@ -262,11 +326,11 @@ pub(super) unsafe fn check(
             read_payload(source, result, 0, &mut output, Fast).unwrap();
             assert_eq!(output, expected[..64]);
             assert_eq!(
-                unsafe { payload.advance_retirement(&mut returned, Fast) },
+                unsafe { payload.advance_retirement(returned, Fast) },
                 Ok(CloseProgress::Pending)
             );
             assert_eq!(
-                unsafe { payload.advance_retirement(&mut returned, Fast) },
+                unsafe { payload.advance_retirement(returned, Fast) },
                 Ok(CloseProgress::Pending)
             );
             assert!(returned.is_none());
@@ -276,11 +340,17 @@ pub(super) unsafe fn check(
             assert_eq!(output, unchanged);
         }
     }
-    receiver.begin_close().unwrap();
-    close(&receiver);
+}
 
+#[inline(never)]
+unsafe fn finish_payload(
+    payload: &'static PayloadSlot,
+    returned: &mut Option<Retired>,
+    scenario: Scenario,
+    capacity: [usize; 2],
+) -> Returned {
     for _ in 0..12 {
-        if unsafe { payload.advance_retirement(&mut returned, Fast) }.unwrap()
+        if unsafe { payload.advance_retirement(returned, Fast) }.unwrap()
             == CloseProgress::Retired
         {
             let count = usize::from(scenario == Scenario::Capabilities);
@@ -297,14 +367,6 @@ pub(super) unsafe fn check(
             let receipt = receipt.unwrap();
             let original = receipt.finish(Fast).unwrap();
             receipt.acknowledge().unwrap();
-            authority_queue.release().unwrap();
-            ROOT.reclaim(authority_queue.pend_id(), Fast).unwrap();
-            home.begin_close().unwrap();
-            close(&home);
-            let returned = OBJECT.returned().unwrap().unwrap();
-            assert_eq!(returned.take().unwrap().id(), queue);
-            returned.retire(Fast).unwrap();
-            write("PASS copy lifecycle and physical return\n");
             return original;
         }
     }
