@@ -296,6 +296,10 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         Fast,
     )
     .unwrap();
+    let crate::basis::flat::MaintenanceRequestState::Done(released) = ticket.observe().unwrap() else {
+        panic!("original maintenance result");
+    };
+    ticket.acknowledge(released).unwrap();
     for grant in [hold, current, successor, release] {
         grant.release().unwrap();
         flat_funding

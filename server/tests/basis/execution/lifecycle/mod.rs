@@ -479,7 +479,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
-    let (allowance, region, physical, cell_supply) = initial.scratch.settle();
+    let (allowance, region, physical, cell_supply, flat_supply) = initial.scratch.settle();
     trace_storage();
     run_lifecycle(execution, initial);
     trace_stack("lifecycle returned");
@@ -489,7 +489,9 @@ fn schedule(initial: &'static Initial) -> ! {
         physical,
         &initial.root,
         cell_supply.pend,
+        flat_supply.pend,
     );
+    flat_supply.finish();
     cell_supply.finish();
     pend_material::finish();
     allowance.shut(Some(region), Fast).unwrap();

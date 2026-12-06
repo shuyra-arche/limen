@@ -12,13 +12,13 @@ use limen_server::{
             Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
         },
         flat::{
-            self, Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
             HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, MaintenanceOutcome,
             MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero,
         },
         pend::{
-            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
         },
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
@@ -37,6 +37,8 @@ use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize
 mod allocation;
 #[path = "../../ordinary_ram/authority.rs"]
 mod cell_authority;
+#[path = "../../flat/native_authority.rs"]
+mod flat_authority;
 
 use super::{dispatch, finish, memory::mapped};
 
@@ -52,7 +54,7 @@ static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static ZERO: MaintenanceZero = MaintenanceZero::new();
-static GRANTS: [DirectSlot<FlatPermit>; 4] = [const { DirectSlot::new() }; 4];
+static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
@@ -230,6 +232,7 @@ fn publish_cell(
 
 struct Fixture {
     flat: Flat,
+    flat_object: Published<FlatObject>,
     object: Published<CellObject>,
     cell: CellId,
     allocation: AllocationId,
@@ -238,7 +241,12 @@ struct Fixture {
 
 // Keep slot construction and grant publication off the resident wait frames.
 #[inline(never)]
-fn publish_fixture(allowance: &Allowance, physical: PhysicalRange, home: &CageOwner) -> Fixture {
+fn publish_fixture(
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+    supply: &'static PendPool<FlatPermit>,
+) -> Fixture {
     let (slot, cell) = unsafe {
         (
             (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
@@ -250,7 +258,7 @@ fn publish_fixture(allowance: &Allowance, physical: PhysicalRange, home: &CageOw
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
-    let (flat, issuer, _) = slot
+    let (flat, issuer, flat_object) = slot
         .publish_in(
             home.directory(),
             &OBJECT,
@@ -267,12 +275,19 @@ fn publish_fixture(allowance: &Allowance, physical: PhysicalRange, home: &CageOw
     ];
     let grants = core::array::from_fn(|index| {
         issuer
-            .issue(&flat, &GRANTS[index], range, rights[index], Fast)
+            .issue_pooled(
+                &flat,
+                RootSupply::new(supply, &GRANTS[index]),
+                range,
+                rights[index],
+                Fast,
+            )
             .unwrap()
             .0
     });
     Fixture {
         flat,
+        flat_object,
         object,
         cell,
         allocation,
@@ -301,7 +316,7 @@ fn return_cell(fixture: &Fixture, held: HeldAt, physical: PhysicalRange) {
 }
 
 #[inline(never)]
-fn close_flat(fixture: &Fixture, home: &CageOwner) {
+fn close_flat(fixture: &Fixture, home: &CageOwner, supply: &'static PendPool<FlatPermit>) {
     home.begin_close().unwrap();
     for _ in 0..32 {
         if home.advance_close(Fast).unwrap() == CloseProgress::Retired {
@@ -311,9 +326,11 @@ fn close_flat(fixture: &Fixture, home: &CageOwner) {
     let returned = OBJECT.returned().unwrap().unwrap();
     let (original, delete) = returned.take().unwrap().into_parts();
     assert_eq!(original.id(), fixture.flat.id());
-    for (slot, grant) in GRANTS.iter().zip(fixture.grants) {
+    for grant in fixture.grants {
         grant.release().unwrap();
-        slot.reclaim(grant.pend_id(), Fast).unwrap();
+        flat_authority::root(supply, &fixture.flat_object, grant.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     returned.retire(Fast).unwrap();
     original.begin_delete(delete, Fast).unwrap();
@@ -333,9 +350,10 @@ pub(super) fn check(
     physical: PhysicalRange,
     home: &CageOwner,
     supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
 ) {
     let before = allowance.balance().unwrap();
-    let fixture = publish_fixture(allowance, physical, home);
+    let fixture = publish_fixture(allowance, physical, home, flat_supply);
     let [hold, current, successor, _] = fixture.grants;
     let held = check_holding(
         runtime,
@@ -356,7 +374,7 @@ pub(super) fn check(
     );
     return_cell(&fixture, held, physical);
     assert_eq!(allowance.balance(), Ok(before));
-    close_flat(&fixture, home);
+    close_flat(&fixture, home, flat_supply);
     write(
         "PASS sign-flat-cell receipt=1 cancellation=1 reuse=1 quiescence=2 after=1 loser=1 refund=1\n",
     );

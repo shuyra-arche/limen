@@ -8,6 +8,7 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellPermit,
+        flat::FlatPermit,
         pend::{
             Pend, PendPool,
             initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
@@ -50,7 +51,7 @@ const CONFIG: Config = Config {
 };
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<16> = window::Window::new();
+static WINDOW: window::Window<18> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -68,6 +69,7 @@ static OWNER: Scratch = Scratch(RefCell::new(State {
     closing: None,
     receipt: None,
     cell_supply: None,
+    flat_supply: None,
 }));
 
 pub(super) struct Scratch(RefCell<State>);
@@ -78,24 +80,28 @@ struct State {
     spending: Option<Handle>,
     closing: Option<Revoker>,
     receipt: Option<ReturnReceipt>,
-    cell_supply: Option<CellFunding>,
+    cell_supply: Option<Funding<CellPermit>>,
+    flat_supply: Option<Funding<FlatPermit>>,
 }
 
-type CellRecords = Pool<'static, Stable<Pend<CellPermit>>>;
+type Records<P> = Pool<'static, Stable<Pend<P>>>;
 
 static mut CELL_GROUP: [GroupSlot<'static, Stable<Pend<CellPermit>>>; 1] = [GroupSlot::EMPTY];
-static mut CELL_RECORDS: MaybeUninit<CellRecords> = MaybeUninit::uninit();
+static mut CELL_RECORDS: MaybeUninit<Records<CellPermit>> = MaybeUninit::uninit();
 static mut CELL_SUPPLY: MaybeUninit<PendPool<CellPermit>> = MaybeUninit::uninit();
+static mut FLAT_GROUP: [GroupSlot<'static, Stable<Pend<FlatPermit>>>; 1] = [GroupSlot::EMPTY];
+static mut FLAT_RECORDS: MaybeUninit<Records<FlatPermit>> = MaybeUninit::uninit();
+static mut FLAT_SUPPLY: MaybeUninit<PendPool<FlatPermit>> = MaybeUninit::uninit();
 
 /// This original allocation survives the dispatcher transition and is
-/// returned after all Cell memory-wait authorities settle.
-pub(super) struct CellFunding {
-    pub pend: &'static PendPool<CellPermit>,
-    records: &'static CellRecords,
+/// returned after all memory-wait authorities settle.
+pub(super) struct Funding<P: 'static> {
+    pub pend: &'static PendPool<P>,
+    records: &'static Records<P>,
     original: super::pend_material::Return,
 }
 
-impl CellFunding {
+impl<P> Funding<P> {
     pub(super) fn finish(self) {
         super::pend_material::refund(self.records, self.original);
     }
@@ -156,7 +162,7 @@ fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocatio
 
 pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     #[cfg(target_arch = "riscv64")]
-    let entire = extent(BASE, BASE + 16 * PAGE);
+    let entire = extent(BASE, BASE + 18 * PAGE);
     #[cfg(target_os = "uefi")]
     let entire = WINDOW.inspect(boot);
     let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
@@ -181,8 +187,10 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
         .start()
         .advance(ByteLength::new(2 * PAGE))
         .unwrap();
-    let (cage, cell) = remaining.split(split).unwrap();
-    let cell_supply = unsafe {
+    let (cage, remaining) = remaining.split(split).unwrap();
+    let split = remaining.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let (cell, flat) = remaining.split(split).unwrap();
+    let (cell_supply, flat_supply) = unsafe {
         let edges = super::pend_material::prepare(boot, edges);
         super::unit_material::prepare(boot, unit, edges);
         super::copy_material::prepare(boot, payload, edges);
@@ -192,11 +200,12 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
             super::pend_material::install(boot, cell, &mut *(&raw mut CELL_GROUP));
         let records = (&mut *(&raw mut CELL_RECORDS)).write(records);
         let pend = (&mut *(&raw mut CELL_SUPPLY)).write(PendPool::new(records, edges));
-        CellFunding {
-            pend,
-            records,
-            original,
-        }
+        let cell = Funding { pend, records, original };
+        let (records, original) =
+            super::pend_material::install(boot, flat, &mut *(&raw mut FLAT_GROUP));
+        let records = (&mut *(&raw mut FLAT_RECORDS)).write(records);
+        let pend = (&mut *(&raw mut FLAT_SUPPLY)).write(PendPool::new(records, edges));
+        (cell, Funding { pend, records, original })
     };
     #[cfg(target_arch = "riscv64")]
     let evidence = retirement(boot, scope);
@@ -224,6 +233,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     let mut root = Some(unsafe { mapped(backing) });
     let mut owner = OWNER.0.borrow_mut();
     assert!(owner.cell_supply.replace(cell_supply).is_none());
+    assert!(owner.flat_supply.replace(flat_supply).is_none());
     let State {
         allocation,
         allowance,
@@ -258,7 +268,15 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
 }
 
 impl Scratch {
-    pub(super) fn settle(&self) -> (Allowance, RegionId, PhysicalRange, CellFunding) {
+    pub(super) fn settle(
+        &self,
+    ) -> (
+        Allowance,
+        RegionId,
+        PhysicalRange,
+        Funding<CellPermit>,
+        Funding<FlatPermit>,
+    ) {
         let mut owner = self.0.borrow_mut();
         let allowance = owner.allowance.take().unwrap();
         let source = allowance.source();
@@ -372,6 +390,7 @@ impl Scratch {
             region,
             physical,
             owner.cell_supply.take().unwrap(),
+            owner.flat_supply.take().unwrap(),
         )
     }
 }

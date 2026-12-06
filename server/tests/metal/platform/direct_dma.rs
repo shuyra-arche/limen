@@ -14,10 +14,10 @@ use limen_server::{
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
         },
         flat::{
-            Flat, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt, HoldingOperation,
             HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, RetirementProgress,
         },
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
+        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
     entry::boot::Boot,
@@ -42,10 +42,14 @@ mod cell_authority;
 mod cell_supply;
 #[path = "../../../verify/guest/pci/edu_request.rs"]
 mod edu;
+#[path = "../../basis/flat/native_authority.rs"]
+mod flat_authority;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
+#[path = "../../basis/pend/supply.rs"]
+mod pend_supply;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
 
@@ -67,7 +71,7 @@ static CELL_RETURN: CellReturn = CellReturn::new();
 static CPU_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static DMA_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static FLAT_OBJECT: FlatObjectSlot = FlatObjectSlot::new();
-static RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static CLOSE_REQUEST: HoldingRequest = HoldingRequest::new();
 
 struct CloseBeforeEnable {
@@ -115,12 +119,18 @@ struct ClosingFlat {
     flat: &'static Flat,
     held: HeldAt,
     release: HoldingAccess<FlatPermit>,
+    object: Published<FlatObject>,
+    supply: &'static PendPool<FlatPermit>,
 }
 
 #[inline(never)]
-fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> ClosingFlat {
+fn prepare_closing_flat(
+    object: &Published<CellObject>,
+    cell: CellId,
+    supply: &'static PendPool<FlatPermit>,
+) -> ClosingFlat {
     static HOME: CageStorage = CageStorage::new();
-    static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+    static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
     static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
     static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
@@ -131,7 +141,7 @@ fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> Closing
     let at = PageOffset::new(0);
     let pages = PageCount::new(1);
     let window = at.range(pages).unwrap();
-    let (flat, issuer, _) = slot
+    let (flat, issuer, publication) = slot
         .publish_in(
             home.directory(),
             &FLAT_OBJECT,
@@ -142,10 +152,10 @@ fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> Closing
         .unwrap();
     let flat: &'static Flat = unsafe { (&mut *(&raw mut FLAT)).write(flat) };
     let (hold, _) = issuer
-        .issue(flat, &HOLD, window, FlatRight::Hold, Fast)
+        .issue_pooled(flat, RootSupply::new(supply, &HOLD), window, FlatRight::Hold, Fast)
         .unwrap();
     let (release, _) = issuer
-        .issue(flat, &RELEASE, window, FlatRight::Release, Fast)
+        .issue_pooled(flat, RootSupply::new(supply, &RELEASE), window, FlatRight::Release, Fast)
         .unwrap();
     let ticket = HOLD_REQUEST
         .prepare(
@@ -166,12 +176,14 @@ fn prepare_closing_flat(object: &Published<CellObject>, cell: CellId) -> Closing
     assert_eq!(receipt.result, HoldingResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
     hold.release().unwrap();
-    HOLD.reclaim(hold.pend_id(), Fast).unwrap();
+    flat_authority::root(supply, &publication, hold.pend_id()).reclaim(Fast).unwrap();
     ClosingFlat {
         home,
         flat,
         held,
         release,
+        object: publication,
+        supply,
     }
 }
 
@@ -207,7 +219,9 @@ impl ClosingFlat {
     fn finish(self) {
         assert_eq!(self.flat.inspect(self.held.start), Ok(None));
         self.release.release().unwrap();
-        RELEASE.reclaim(self.release.pend_id(), Fast).unwrap();
+        flat_authority::root(self.supply, &self.object, self.release.pend_id())
+            .reclaim(Fast)
+            .unwrap();
         self.home.begin_close().unwrap();
         assert!((0..32).any(|_| self.home.advance_close(Fast).unwrap() == CloseProgress::Retired));
         let returned = FLAT_OBJECT.returned().unwrap().unwrap();
@@ -406,12 +420,12 @@ pub(super) fn check(boot: &Boot<'_>) {
                 regions: 1,
                 grains: 64,
                 roots: 8,
-                allocations: 5,
-                returns: 5,
+                allocations: 7,
+                returns: 7,
                 allowances: 1,
                 edits: 128,
             },
-            3 * PAGE,
+            5 * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -428,6 +442,14 @@ pub(super) fn check(boot: &Boot<'_>) {
         )
     };
     let supply = funding.pend;
+    static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
+    let flat_funding = unsafe {
+        (&mut *(&raw mut FLAT_SUPPLY)).fund(
+            allowance,
+            memory::extent(START + 10 * PAGE, START + 12 * PAGE),
+            memory::mapped,
+        )
+    };
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
@@ -446,7 +468,7 @@ pub(super) fn check(boot: &Boot<'_>) {
             None,
         )
     };
-    let closing = prepare_closing_flat(&object, cell);
+    let closing = prepare_closing_flat(&object, cell, flat_funding.pend);
     let extent = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
     let (cpu_physical, _) = object
         .issue_access(
@@ -588,6 +610,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert!(admin.detach().is_err());
     assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
     closing.finish();
+    unsafe { flat_funding.finish() };
     dma_physical.release().unwrap();
     assert!(
         cell_authority::root(supply, &object, dma_physical.pend_id())
