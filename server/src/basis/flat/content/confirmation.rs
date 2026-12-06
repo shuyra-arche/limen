@@ -138,7 +138,7 @@ impl Flat {
             Ok(cell) => cell,
             Err(error) => return replay()?.ok_or(error),
         };
-        let mut workspace = TurnWorkspace::<{ 5 + RECEIPT_TURNS }>::new();
+        let mut workspace = TurnWorkspace::<{ 6 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)

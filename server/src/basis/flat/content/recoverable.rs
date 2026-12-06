@@ -258,7 +258,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
         })?? {
             return Ok(receipts);
         }
-        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 8 }>::new();
+        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 9 }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.flat.slot.state)
             .expect("original Flat slot");

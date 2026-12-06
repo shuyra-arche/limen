@@ -95,8 +95,7 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .prepare_fault_retry(self.wait.notice)?;
-        let mut space =
-            TurnWorkspace::<{ 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;

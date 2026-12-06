@@ -895,17 +895,17 @@ impl Custody<'_, '_> {
         receiver: &'static ProtectCompletion,
         mode: TurnMode,
     ) -> Result<ProtectId, Error> {
-        let revision = self
-            .projection_editor()
-            .begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                Some(receiver),
-                mode,
-            )?;
+        let revision =
+            self.projection_editor()
+                .begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
+                    id,
+                    revision,
+                    rights,
+                    replacement,
+                    None,
+                    Some(receiver),
+                    mode,
+                )?;
         Ok(ProtectId {
             projection: id,
             revision,
@@ -1036,8 +1036,7 @@ impl Editor<'_, '_, '_> {
         let mut workspace = TurnWorkspace::<
             { 3 + PROJECTION_TURNS + BoundSource::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
         >::new();
-        let mut pins =
-            [const { None }; PROJECTION_PINS + BoundSource::PINS + 3 * HOLDING_PINS];
+        let mut pins = [const { None }; PROJECTION_PINS + BoundSource::PINS + 3 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;

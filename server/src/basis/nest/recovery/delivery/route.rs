@@ -61,8 +61,9 @@ impl Nest {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
-        let mut work =
-            TurnWorkspace::<{ 5 + BoundSource::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
+        let mut work = TurnWorkspace::<
+            { 5 + BoundSource::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
+        >::new();
         let mut pins = [const { None }; 1 + BoundSource::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");

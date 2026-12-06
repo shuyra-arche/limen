@@ -304,7 +304,7 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         self.plan_key(key, plan, select)
     }
 
-    fn position_key(
+    pub(crate) fn position_key(
         &self,
         coordinates: (u32, u32),
         publication: core::num::NonZeroU64,

@@ -68,6 +68,8 @@ trait PoolLookup: Sync {
     fn identity_scope(&self) -> usize;
     fn permit_type(&self) -> TypeId;
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>);
+    fn detach_empty(&'static self, original: PendLocator, held: &mut TurnAccess<'_>)
+        -> Result<(), Error>;
     fn detach_holding(
         &'static self,
         original: PendLocator,
@@ -118,6 +120,19 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
 
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = Pool::plan(self, plan);
+    }
+
+    fn detach_empty(
+        &'static self,
+        original: PendLocator,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        let location = original.pooled_location().ok_or(Error::Receiver)?;
+        let key = self
+            .position_key(location.coordinates, original.sequence())
+            .map_err(lookup_error)?;
+        self.detach_managed_held::<()>(held, key, None)
+            .map_err(lookup_error)
     }
 
     fn detach_holding(
@@ -343,6 +358,26 @@ impl PendLocator {
             AncestryLocator::Origin(origin) => origin.plan(plan),
             AncestryLocator::Private => {}
             AncestryLocator::Derived(_) => return Err(Error::Receiver),
+        }
+        Ok(())
+    }
+
+    pub(super) fn detach_empty_root(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let location = self.pooled_location().ok_or(Error::Protection)?;
+        let node = self.get(held)?;
+        if node.parent().is_some() {
+            return Err(Error::Receiver);
+        }
+        if node.holding_count() != 0 || !node.can_reclaim() {
+            return Err(Error::References);
+        }
+        let origin = node.origin();
+        if let Some(origin) = origin {
+            origin.check_reclaim(held)?;
+        }
+        location.scope.records.detach_empty(self, held)?;
+        if let Some(origin) = origin {
+            origin.release_root(held, self);
         }
         Ok(())
     }
