@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
+        cage::{self, CageBindingRef, CageLocator, CageOwner, Cancel, LocalHandle, LocalReceive},
         pend::{self, HoldingAccess},
         unit,
     },
@@ -67,12 +67,12 @@ enum Origin<'current> {
     Owner(&'current CageOwner),
     Bound {
         current: &'current Current,
-        reference: CageRef,
+        reference: CageLocator,
     },
 }
 
 impl<'owner> CageSource<'owner> {
-    pub(super) fn from_current(current: &'owner Current, reference: CageRef) -> Self {
+    pub(super) fn from_current(current: &'owner Current, reference: CageLocator) -> Self {
         Self(Origin::Bound { current, reference })
     }
 
@@ -82,7 +82,7 @@ impl<'owner> CageSource<'owner> {
 }
 
 impl CageSource<'_> {
-    fn reference(self) -> CageRef {
+    fn reference(self) -> CageLocator {
         match self.0 {
             Origin::Owner(owner) => owner.reference(),
             Origin::Bound { reference, .. } => reference,
@@ -226,7 +226,7 @@ struct BoundUnit {
 /// Exact original identity discovered under the issuing Unit's Current.
 /// A later worker must still prove that this Unit and binding are live.
 pub(crate) struct CapturedCageSource {
-    reference: CageRef,
+    reference: CageLocator,
     handle: LocalHandle,
     unit: Option<BoundUnit>,
 }

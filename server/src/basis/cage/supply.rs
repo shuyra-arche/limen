@@ -5,7 +5,7 @@ use core::ptr;
 use crate::metal::memory::allocator::treaty::pool::{self, Pool};
 
 use super::{
-    CageOwner, CageRef, CloseProgress, Error, Phase, ReceiveState, SUPPLIED_BINDINGS,
+    CageLocator, CageOwner, CloseProgress, Error, Phase, ReceiveState, SUPPLIED_BINDINGS,
     SUPPLIED_HANDLES, SUPPLIED_RECEIVES, Tables, TurnMode, TurnWorkspace,
 };
 
@@ -46,7 +46,7 @@ impl CageOwner {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(super) fn return_segment(
         self,
         pool: &'static Pool<'static, Segment>,

@@ -5,8 +5,8 @@ use crate::basis::pend::{
 };
 
 use super::{
-    CageBindingRef, CageId, CageRef, CageStorage, Error, Generation, Phase, State, TurnAccess,
-    TurnPlan,
+    CageBindingRef, CageId, CageLocator, CageStorage, Error, Generation, Phase, State,
+    TurnAccess, TurnPlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,7 +111,7 @@ impl State {
 
     pub(super) fn holding(
         &mut self,
-        cage: CageRef,
+        cage: CageLocator,
         id: LocalHandle,
     ) -> Result<ErasedHoldingRef, Error> {
         self.handle(id)?
@@ -120,7 +120,7 @@ impl State {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(super) fn position(self, index: usize) -> PositionRef {
         PositionRef::new(self.storage, Some(self.generation), index)
     }
@@ -157,7 +157,7 @@ impl CageRef {
 }
 
 pub(crate) struct HandleRelease {
-    pub(super) reference: CageRef,
+    pub(super) reference: CageLocator,
     pub(super) handle: LocalHandle,
     pub(super) holding: ErasedHoldingRef,
 }

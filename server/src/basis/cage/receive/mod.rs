@@ -1,7 +1,7 @@
 //! Receipt identities, audiences and protected delivery.
 
 use super::{CageBindingRef, TurnAccess};
-use super::{CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State};
+use super::{CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, State};
 
 mod copy;
 mod delivery;
@@ -387,7 +387,7 @@ impl Shape {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     /// Advance at most one receive obligation whose exact internal binding
     /// permanently returned, while the Cage is open or shutting.
     /// An already published holding remains installed.
@@ -469,7 +469,7 @@ impl CageOwner {
 }
 
 /// Trusted observation and settlement of owner-audience receipts.
-pub struct CageReceipts(pub(super) CageRef);
+pub struct CageReceipts(pub(super) CageLocator);
 
 impl CageReceipts {
     pub fn result(&self, receive: LocalReceive) -> Result<Option<LocalHandle>, Error> {

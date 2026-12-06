@@ -5,7 +5,7 @@ use core::ops::Range;
 use super::{UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
-        cage::{CageOwner, CageRef, CageTarget},
+        cage::{CageLocator, CageOwner, CageTarget},
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
@@ -187,7 +187,7 @@ pub unsafe fn create_migratable(units: &UnitPool, entry: Entry) -> Result<UnitId
 pub unsafe fn create_in_cage(
     units: &UnitPool,
     entry: Entry,
-    space: CageRef,
+    space: CageLocator,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), Some(space), None)
@@ -307,7 +307,7 @@ pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
     nest: &Custody<'_, '_>,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(
@@ -332,7 +332,7 @@ pub unsafe fn create_in_cpu_context(
     entry: Entry,
     slot: &ContextSlot,
     context: ContextId,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(
@@ -357,7 +357,7 @@ pub unsafe fn create_with_context_permit(
     entry: Entry,
     native: Binding,
     permit: HoldingAccess<ContextPermit>,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let binding = ordinary_binding(entry, Some(processor));
@@ -379,7 +379,7 @@ fn create_unit(
     units: &UnitPool,
     entry: Entry,
     affinity: Option<ProcessorId>,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
@@ -409,7 +409,7 @@ pub(in crate::cross::execution) fn publish_unit(
 pub(in crate::cross::execution) fn publish_unit_with_space(
     units: &UnitPool,
     binding: KernelBinding,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     match memory {
@@ -429,7 +429,7 @@ pub(in crate::cross::execution) fn publish_unit_with_space(
 fn publish_unit_in_context(
     units: &UnitPool,
     binding: KernelBinding,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Binding,
 ) -> Result<UnitId, Error> {
     let mut workspace = TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new();

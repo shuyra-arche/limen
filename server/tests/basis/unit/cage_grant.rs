@@ -4,7 +4,7 @@ use super::{dispatch, execution, finish};
 use guest::execution::UnitHome;
 use limen_server::{
     basis::{
-        cage::{self, CageBind, CageRef, CageStorage, CageTarget},
+        cage::{self, CageBind, CageLocator, CageStorage, CageTarget},
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
@@ -32,7 +32,7 @@ static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
 struct Inputs {
-    space: CageRef,
+    space: CageLocator,
     supervisor: HoldingAccess<UnitPermit>,
     grants: [HoldingAccess<CageBind>; 2],
 }

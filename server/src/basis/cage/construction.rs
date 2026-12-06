@@ -1,14 +1,14 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
 use super::{CageBinding, CageBorrow, CageOwner, Error, Phase, State, TurnAccess, TurnPlan};
-use super::{CageRef, CageStorage};
+use super::{CageLocator, CageStorage};
 
 /// The trusted constructor supplies either vacant resident storage or the exact
 /// generation of an existing namespace whose binding gate will be rechecked.
 #[derive(Clone, Copy)]
 pub enum CageTarget {
     Fresh(&'static CageStorage),
-    Existing(CageRef),
+    Existing(CageLocator),
 }
 
 impl PartialEq for CageTarget {
@@ -75,7 +75,7 @@ impl CageTarget {
 #[must_use]
 pub(crate) struct PreparedCage {
     target: CageTarget,
-    reference: CageRef,
+    reference: CageLocator,
     retention: Option<CageBorrow>,
 }
 

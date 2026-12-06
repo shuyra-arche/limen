@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cage::{CageBinding, CageRef},
+        cage::{CageBinding, CageLocator},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
         unit::{self, End, UnitId, Units},
@@ -74,7 +74,7 @@ impl Current {
         self.unit
     }
 
-    pub fn cage(&self) -> Result<Option<CageRef>, Error> {
+    pub fn cage(&self) -> Result<Option<CageLocator>, Error> {
         let occupancy = self.occupancy()?;
         with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(occupancy)?;

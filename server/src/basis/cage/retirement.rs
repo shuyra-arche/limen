@@ -3,7 +3,7 @@
 use crate::metal::memory::allocator::treaty::pool::Pool;
 
 use super::{
-    CageOwner, CageRef, CageStorage, Error, LocalHandle, Ordering, Phase, RECEIVES, ReceiveState,
+    CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, Phase, RECEIVES, ReceiveState,
     SUPPLIED_RECEIVES, Segment, State, TurnMode, TurnWorkspace, handle::HandleRelease,
 };
 
@@ -25,7 +25,7 @@ impl CageStorage {
     pub fn resume_close(&'static self) -> Result<Option<CageClose>, Error> {
         Ok(self.state.acquire(|state| {
             (state.phase == Phase::Shutting).then(|| {
-                CageClose(CageRef {
+                CageClose(CageLocator {
                     storage: self,
                     generation: state.generation.expect("original closing cage"),
                 })
@@ -45,7 +45,7 @@ impl CageOwner {
 }
 
 /// Access to an accepted close in its original Cage generation.
-pub struct CageClose(CageRef);
+pub struct CageClose(CageLocator);
 
 impl CageClose {
     /// Process one handle, one receive record, or final reclamation. Busy

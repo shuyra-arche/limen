@@ -7,7 +7,7 @@ use crate::{
 };
 
 use super::{
-    CageOwner, CageRef, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
+    CageLocator, CageOwner, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
 };
 use super::{InitialHandles, InitialReceive, State};
 
@@ -57,7 +57,7 @@ impl CageOwner {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Delivery {
-    reference: CageRef,
+    reference: CageLocator,
     receive: LocalReceive,
     handle: LocalHandle,
 }
@@ -122,7 +122,7 @@ impl Delivery {
 /// constructor preflights every position and owns the joint commit.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct InitialDelivery {
-    reference: CageRef,
+    reference: CageLocator,
     receive: InitialReceive,
     index: usize,
 }

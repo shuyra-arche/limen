@@ -3,7 +3,7 @@
 use super::{Error, Pool, Queue, UnitId, fault};
 use crate::{
     basis::{
-        cage::{CageBinding, CageRef},
+        cage::{CageBinding, CageLocator},
         nest::{ContextId, ExecutionRef, NestId},
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
@@ -74,7 +74,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
     }
 
     /// Observe the original Cage while the exact Unit retains its binding.
-    pub fn cage(&self, unit: UnitId) -> Result<Option<CageRef>, Error> {
+    pub fn cage(&self, unit: UnitId) -> Result<Option<CageLocator>, Error> {
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?

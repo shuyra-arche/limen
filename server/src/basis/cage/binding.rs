@@ -1,6 +1,6 @@
 //! Exact Unit bindings and their lifetime checks.
 
-use super::{BINDINGS, CageRef, Error, Generation, State, TurnAccess};
+use super::{BINDINGS, CageLocator, Error, Generation, State, TurnAccess};
 
 pub(super) enum BindingPosition {
     Vacant(Option<Generation>),
@@ -52,7 +52,7 @@ impl State {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
         let state = self.locked(held)?;
         state.check_open()?;
@@ -103,13 +103,13 @@ pub(crate) struct CageBinding(CageBindingRef);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct CageBindingRef {
-    reference: CageRef,
+    reference: CageLocator,
     slot: usize,
     generation: Generation,
 }
 
 impl CageBinding {
-    pub(crate) fn reference(&self) -> CageRef {
+    pub(crate) fn reference(&self) -> CageLocator {
         self.0.reference
     }
 

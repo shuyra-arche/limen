@@ -1,6 +1,6 @@
 //! The publishing directory owns typed custody until the prepaid return
 //! position has accepted it. Old direct Pend branches retain only the authorization Root.
-use super::{CageOwner, CageRef, CageStorage, Error, Phase};
+use super::{CageLocator, CageOwner, CageStorage, Error, Phase};
 use crate::{
     basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef, RootSupply, Sweep},
     metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -84,7 +84,7 @@ pub enum ObjectProgress {
 
 /// Management qualification for precisely one publication in the original directory.
 pub struct Published<T: 'static> {
-    home: CageRef,
+    home: CageLocator,
     slot: &'static ObjectSlot<T>,
     origin: RootRef,
 }
@@ -225,17 +225,17 @@ impl PrivateCage {
 }
 
 /// A publication position borrowed from the real private owner or the manager
-/// of its currently resident object. A CageRef alone cannot publish objects.
+/// of its currently resident object. A CageLocator alone cannot publish objects.
 #[derive(Clone, Copy)]
 pub struct Directory<'owner> {
-    home: CageRef,
+    home: CageLocator,
     authority: Option<&'owner RootRef>,
 }
 
 /// Original authority retained by a staged constructor until it rechecks the directory.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct DirectoryAppointment {
-    home: CageRef,
+    home: CageLocator,
     authority: Option<RootRef>,
 }
 
@@ -390,7 +390,7 @@ impl<T> Published<T> {
 }
 
 impl Entry {
-    fn advance(self, home: CageRef, mode: TurnMode) -> Result<ObjectProgress, Error> {
+    fn advance(self, home: CageLocator, mode: TurnMode) -> Result<ObjectProgress, Error> {
         if let Some(sweep) = self.origin.advance(mode)? {
             return Ok(ObjectProgress::AwaitUse(sweep));
         }
@@ -474,7 +474,7 @@ impl CageOwner {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(super) fn advance_object(self, mode: TurnMode) -> Result<Option<Sweep>, Error> {
         let entry = self.storage.state.acquire(|s| {
             self.check(s)?;
@@ -510,7 +510,7 @@ impl CageRef {
 }
 
 impl Published<CageOwner> {
-    pub fn reference(&self) -> Result<CageRef, Error> {
+    pub fn reference(&self) -> Result<CageLocator, Error> {
         self.slot.custody.acquire(|s| match s {
             Custody::Resident(key, owner) if *key == self.origin => Ok(owner.reference()),
             _ => Err(Error::Gone),

@@ -8,7 +8,7 @@ use crate::{
 
 use super::LocalHandle;
 use super::{
-    Audience, CageOwner, CageReceipts, CageRef, Error, LocalReceive, ReceiveState, Received,
+    Audience, CageLocator, CageOwner, CageReceipts, Error, LocalReceive, ReceiveState, Received,
     Reservation, Shape, State,
 };
 
@@ -143,7 +143,7 @@ impl CageReceipts {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct CopyDelivery {
-    cage: CageRef,
+    cage: CageLocator,
     receive: CopyReceive,
 }
 

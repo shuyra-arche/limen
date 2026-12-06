@@ -1,6 +1,6 @@
 //! Revocable permission to bind a newly created Unit to one Cage generation.
 
-use super::{CageRef, Error};
+use super::{CageLocator, Error};
 use crate::{
     basis::pend::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
@@ -11,18 +11,18 @@ use crate::{
 /// The BIND right grants admission into this exact namespace. A Unit's
 /// resulting binding has its own lifetime, through its original Ended commit.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct CageBind(CageRef);
+pub struct CageBind(CageLocator);
 
 impl CageBind {
-    pub(super) fn new(reference: CageRef) -> Self {
+    pub(super) fn new(reference: CageLocator) -> Self {
         Self(reference)
     }
-    pub fn reference(self) -> CageRef {
+    pub fn reference(self) -> CageLocator {
         self.0
     }
 }
 
-impl CageRef {
+impl CageLocator {
     /// Delegate BIND through a fresh descendant of the exact held branch.
     /// Revoking any ancestor closes subsequent delegated admissions.
     pub fn derive_bind(

@@ -177,7 +177,7 @@ impl CageStorage {
         })?
     }
 
-    fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageRef, Error> {
+    fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageLocator, Error> {
         if state.phase != Phase::Vacant {
             return Err(Error::Installed);
         }
@@ -188,7 +188,7 @@ impl CageStorage {
         if phase == Phase::Open {
             self.distribution.open(generation);
         }
-        Ok(CageRef {
+        Ok(CageLocator {
             storage: self,
             generation,
         })
@@ -209,19 +209,19 @@ pub struct CageId {
 
 /// An exact locator, without a binding or a counted temporary access.
 #[derive(Clone, Copy)]
-pub struct CageRef {
+pub struct CageLocator {
     storage: &'static CageStorage,
     generation: Generation,
 }
 
-impl PartialEq for CageRef {
+impl PartialEq for CageLocator {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.storage, other.storage) && self.generation == other.generation
     }
 }
-impl Eq for CageRef {}
+impl Eq for CageLocator {}
 
-impl CageRef {
+impl CageLocator {
     pub fn id(self) -> CageId {
         CageId {
             storage: ptr::from_ref(self.storage).addr(),
@@ -287,10 +287,10 @@ impl Drop for CageBorrow {
     }
 }
 
-pub struct CageOwner(CageRef);
+pub struct CageOwner(CageLocator);
 
 impl CageOwner {
-    pub fn reference(&self) -> CageRef {
+    pub fn reference(&self) -> CageLocator {
         self.0
     }
 
