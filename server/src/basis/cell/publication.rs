@@ -6,7 +6,7 @@ use super::{
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
-    pend::{BranchRevoker, DirectSlot, HoldingAccess, RootRef, RootSupply},
+    pend::{BranchRevoker, HoldingAccess, RootRef, RootSupply},
 };
 
 /// An unpublished ordinary Cell or the exact Cell returned by its original Cage.
@@ -386,31 +386,8 @@ impl Published<CellObject> {
         Ok(cell)
     }
 
-    /// Issue a shared access constraint from the exact resident Cell.
-    /// The immutable range and audience are part of the Pend, not a new
-    /// copyable grant source. Placement does not change the original ceiling.
-    pub fn issue_access(
-        &self,
-        receiver: &'static DirectSlot<CellPermit>,
-        range: ByteRange,
-        request: AccessRequest,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
-        let cell = self.access_cell(mode)?;
-        let mut workspace = TurnWorkspace::<5>::new();
-        let mut plan = workspace.plan();
-        self.plan_custody(&mut plan);
-        self.origin().plan(&mut plan);
-        cell.slot().plan(&mut plan);
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let permit = self.access_permit(held, cell, range, request)?;
-            Ok(self.origin().issue(held, receiver, permit)?)
-        })?
-    }
-
     /// Issue into independent typed record supply and holding positions.
-    pub fn issue_pooled_access(
+    pub fn issue_access(
         &self,
         supply: RootSupply<CellPermit>,
         range: ByteRange,

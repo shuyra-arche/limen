@@ -4,7 +4,7 @@ use super::super::{
     TurnWorkspace,
 };
 use crate::basis::pend::{
-    BranchRevoker, DerivationSupply, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+    BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
     HoldingSlot, PendPool,
 };
 
@@ -100,32 +100,8 @@ impl CellRef {
     }
 }
 
-/// Derive from the actual installed physical holding, without obtaining the
-/// original publication manager again. The exact Cell, all authorization
-/// ancestors and the receiver join the final protected narrowing.
-pub fn derive_access(
-    source: HoldingAccess<CellPermit>,
-    receiver: &'static DirectSlot<CellPermit>,
-    range: ByteRange,
-    request: AccessRequest,
-    mode: TurnMode,
-) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
-    let cell = distributing_cell(source, mode)?;
-
-    let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = workspace.plan_with_pins(&mut pins);
-    source.plan(&mut plan)?;
-    receiver.plan_publication(&mut plan);
-    cell.slot().plan(&mut plan);
-    plan.acquire(mode, |held| {
-        let child = narrow_access(held, source, cell, range, request)?;
-        Ok(receiver.derive(held, source, child)?)
-    })?
-}
-
 /// Derive an independently stored child into its exact receive position.
-pub fn derive_pooled_access(
+pub fn derive_access(
     source: HoldingAccess<CellPermit>,
     pool: &'static PendPool<CellPermit>,
     receiver: &'static HoldingSlot<CellPermit>,

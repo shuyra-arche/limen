@@ -15,7 +15,7 @@ use limen_server::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{
             self, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
-            CellReturn, Rights, derive_pooled_access,
+            CellReturn, Rights, derive_access,
         },
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
@@ -150,7 +150,7 @@ fn third_view(
     let context = native.context();
     let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
     let (physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &THIRD_PHYSICAL),
             bytes,
             request,
@@ -271,7 +271,7 @@ pub(super) fn check(
         Rights::READ_WRITE,
     );
     let (cpu_physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
             full,
             cpu_request,
@@ -279,7 +279,7 @@ pub(super) fn check(
         )
         .unwrap();
     let (device_physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &DEVICE_PHYSICAL),
             full,
             AccessRequest::for_requester(context, source.id(), Rights::READ_WRITE),
@@ -367,7 +367,7 @@ pub(super) fn check(
         (other, device_access(source.id()), nest::Error::Scope),
     ] {
         let (alternate, _) = object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(supply, &ALTERNATE_PHYSICAL),
                 range,
                 request,
@@ -421,7 +421,7 @@ pub(super) fn check(
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let prior_request = device_access(prior);
     let (alternate, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &ALTERNATE_PHYSICAL),
             bytes,
             prior_request,
@@ -783,7 +783,7 @@ pub(super) fn check(
         Err(cell::Error::Scope)
     );
     let (alternate, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &ALTERNATE_PHYSICAL),
             bytes,
             foreign,
@@ -818,14 +818,14 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
     let (original_grant, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &QUALIFIED_PHYSICAL),
             full,
             qualified,
             Fast,
         )
         .unwrap();
-    let (frozen, _) = derive_pooled_access(
+    let (frozen, _) = derive_access(
         original_grant,
         supply,
         &FROZEN_PHYSICAL,
@@ -840,12 +840,12 @@ pub(super) fn check(
         (bytes, Rights::READ.into()),
     ] {
         assert!(matches!(
-            derive_pooled_access(frozen, supply, &CHILD_PHYSICAL, range, request, Fast),
+            derive_access(frozen, supply, &CHILD_PHYSICAL, range, request, Fast),
             Err(cell::Error::Scope)
         ));
     }
     let (child, _) =
-        derive_pooled_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
+        derive_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
     let access = DEVICE.prepare(child, bytes, selected, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
@@ -1050,7 +1050,7 @@ pub(super) fn check(
     assert_ne!(allocation, next_allocation);
     assert!(DEVICE.prepare(child, bytes, selected, Fast).is_err());
     let (physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &REOPEN_PHYSICAL),
             bytes,
             cpu_request,

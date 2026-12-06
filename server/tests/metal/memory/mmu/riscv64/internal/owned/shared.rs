@@ -263,7 +263,7 @@ pub(super) fn check(
     );
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let (authority, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), full, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), full, request, Fast)
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let addr = InternalAddress::new(VA);

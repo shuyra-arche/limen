@@ -111,7 +111,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     // The candidate has never had an ordinary Open aperture. Its original
     // publisher can issue only the exact round/receiver maintenance grant.
     let (physical, revoke) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &FILL_GRANT),
             fill.bytes,
             COPY.access_request(round, Rights::WRITE),
@@ -248,7 +248,7 @@ unsafe fn exercise(
     let qualification = owner.qualification().id();
     let context = owner.context();
     let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
-    let (grant, _) = object.issue_pooled_access(RootSupply::new(supply, &GRANT), bytes, read, Fast).unwrap();
+    let (grant, _) = object.issue_access(RootSupply::new(supply, &GRANT), bytes, read, Fast).unwrap();
     let prepare = |receiver, holding, request| {
         flat.select_recoverable_shared(
             held,
@@ -344,7 +344,7 @@ unsafe fn exercise(
         static PEER_ACCESS: AccessPreparation = AccessPreparation::new();
         let (context, permit) = peer;
         let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
-        let (peer, revoke) = object.issue_pooled_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast).unwrap();
+        let (peer, revoke) = object.issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast).unwrap();
         let attempt = nest
             .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
             .unwrap();
@@ -378,7 +378,7 @@ unsafe fn exercise(
 
     // The accepted physical use changes only at native Protect completion.
     let writable = AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
-    let (wide, revoke) = object.issue_pooled_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast).unwrap();
+    let (wide, revoke) = object.issue_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast).unwrap();
     let next = prepare(&INPUT, wide, writable);
     grant.release().unwrap();
     assert!(cell_authority::root(supply, object, grant.pend_id()).reclaim(Fast).is_err());

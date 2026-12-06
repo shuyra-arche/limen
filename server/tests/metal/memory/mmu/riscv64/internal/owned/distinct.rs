@@ -98,7 +98,7 @@ impl Data {
     ) -> HoldingAccess<CellPermit> {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         data.object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(data.supply, &self.physical),
                 bytes,
                 AccessRequest::for_admitted(

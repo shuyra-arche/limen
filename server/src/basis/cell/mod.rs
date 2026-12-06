@@ -243,7 +243,7 @@ pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;
 pub use access::{AccessCursor, AccessDiscovery};
-pub use access::{CellPermit, derive_access, derive_pooled_access};
+pub use access::{CellPermit, derive_access};
 pub use disposition::CellReturn;
 pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};

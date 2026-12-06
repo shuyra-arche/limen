@@ -179,7 +179,7 @@ fn transfer(
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
     let request = AccessRequest::for_requester(context, source.id(), rights);
     let (physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     let access = INPUT.prepare(physical, bytes, request, Fast).unwrap();
     let view = owner

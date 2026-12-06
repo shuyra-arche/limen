@@ -175,7 +175,7 @@ fn placement<const DELETE: bool>() {
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
     let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     let (physical_holding, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(funding.supply, physical_grant),
             byte,
             access_request,
@@ -350,7 +350,7 @@ fn check_maintenance(
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let ordinary_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (ordinary, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(funding.supply, ordinary_slot),
             bytes,
             AccessRequest::for_direct_bytes(consumer, Rights::WRITE),
@@ -377,7 +377,7 @@ fn check_maintenance(
     let slot = Box::leak(Box::new(HoldingSlot::new()));
     let request = zero.access_request(round);
     let (grant, revoke) = object
-        .issue_pooled_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
+        .issue_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
         .unwrap();
     let slice = |authority, after| MaintenanceSlice {
         held,
@@ -427,7 +427,7 @@ fn check_maintenance(
     );
 
     let (grant, revoke) = object
-        .issue_pooled_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
+        .issue_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
         .unwrap();
     let cleared = flat
         .prepare_zero(slice(grant, Some(access)), zero, Fast)

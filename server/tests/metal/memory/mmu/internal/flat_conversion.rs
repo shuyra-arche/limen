@@ -102,7 +102,7 @@ unsafe fn native_private(
         Rights::READ_WRITE,
     );
     let (old, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, request, Fast)
         .unwrap();
     let access = ACCESS.prepare(old, bytes, request, Fast).unwrap();
     let span = owner

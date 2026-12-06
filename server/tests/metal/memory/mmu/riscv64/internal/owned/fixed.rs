@@ -689,11 +689,11 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE);
     let (physical, physical_revoke) = input
         .object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     let (direct, _) = input
         .object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &DIRECT_PHYSICAL),
             bytes,
             AccessRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
@@ -705,7 +705,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .unwrap();
     let (neighbor_physical, _) = input
         .object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &NEIGHBOR_PHYSICAL),
             neighbor_bytes,
             AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
@@ -757,7 +757,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .unwrap();
     let (next, _) = input
         .object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     retire(&mut fixed, execution, next, mapping, access, exclusion);
     next.release().unwrap();

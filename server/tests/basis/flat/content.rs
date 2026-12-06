@@ -241,7 +241,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let physical = Box::leak(Box::new(HoldingSlot::new()));
     let (authority, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(funding.supply, physical),
             bytes,
             receiver.access_request(maintenance),

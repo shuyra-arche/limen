@@ -1095,7 +1095,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let read_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     let write_request = AccessRequest::for_direct_bytes(consumer, Rights::READ_WRITE);
     let (physical_grant, revoke_physical) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(physical_funding.supply, grant_slot),
             range,
             write_request,
@@ -1502,7 +1502,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let zero_slot = Box::leak(Box::new(HoldingSlot::new()));
             let other_slot = Box::leak(Box::new(HoldingSlot::new()));
             let (zero_grant, _) = object
-                .issue_pooled_access(
+                .issue_access(
                     RootSupply::new(physical_funding.supply, zero_slot),
                     half,
                     work.access_request(round),
@@ -1510,7 +1510,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 )
                 .unwrap();
             let (other_grant, _) = object
-                .issue_pooled_access(
+                .issue_access(
                     RootSupply::new(physical_funding.supply, other_slot),
                     half,
                     other_work.access_request(round),
@@ -1698,7 +1698,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(MaintenancePhase::Quiescent { after: None })
             );
             let (read_only_grant, _) = object
-                .issue_pooled_access(
+                .issue_access(
                     RootSupply::new(physical_funding.supply, zero_slot),
                     half,
                     work.access_request(final_round),
@@ -1743,7 +1743,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(MaintenancePhase::Quiescent { after: None })
             );
             let (revoked_grant, revoke_zero) = object
-                .issue_pooled_access(
+                .issue_access(
                     RootSupply::new(physical_funding.supply, zero_slot),
                     half,
                     work.access_request(revoked_round),
@@ -3304,7 +3304,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
             AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, Error as CellError,
-            MaintenancePhase, Rights, derive_pooled_access,
+            MaintenancePhase, Rights, derive_access,
         },
         flat,
         flat::MaintenanceSlice,
@@ -3484,14 +3484,14 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         let funding = super::fund_pend_pool::<CellPermit>();
         let root = Box::leak(Box::new(HoldingSlot::new()));
         let (mut grant, revoker) = object
-            .issue_pooled_access(RootSupply::new(funding.supply, root), range, request, Fast)
+            .issue_access(RootSupply::new(funding.supply, root), range, request, Fast)
             .unwrap();
         let mut path = Vec::new();
         path.push((funding.root(object, grant.pend_id()), grant));
         if DEEP {
             for _ in 1..MAX_DEPTH {
                 let position = Box::leak(Box::new(HoldingSlot::new()));
-                grant = derive_pooled_access(grant, funding.supply, position, range, request, Fast)
+                grant = derive_access(grant, funding.supply, position, range, request, Fast)
                     .unwrap()
                     .0;
                 path.push((funding.child(grant.pend_id()), grant));

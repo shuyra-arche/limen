@@ -4,7 +4,7 @@ use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
         AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-        Rights, derive_pooled_access, direct::ByteRequest,
+        Rights, derive_access, direct::ByteRequest,
     },
 };
 use limen_treaty::model::ByteOffset;
@@ -107,10 +107,10 @@ impl Supply {
         let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
         let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ);
         let (parent, revoke) = object
-            .issue_pooled_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
+            .issue_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
             .unwrap();
         let (derived, _) =
-            derive_pooled_access(parent, self.pend, &CHILD, byte, request, Fast).unwrap();
+            derive_access(parent, self.pend, &CHILD, byte, request, Fast).unwrap();
         assert_eq!(self.records.capacity().unwrap().free, records - 2);
         assert_eq!(edges.capacity().unwrap().free, edge_count - 1);
         let access = PREPARATION.prepare(derived, byte, request, Fast).unwrap();

@@ -253,7 +253,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
     let (old, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(funding.supply, grant),
             byte_range,
             request,

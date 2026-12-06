@@ -49,11 +49,11 @@ impl Fill<'_> {
             cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
         };
         let (primary, _) = object
-            .issue_pooled_access(RootSupply::new(supply, &RECOVERED_PRIMARY), self.bytes, request(self.context), Fast)
+            .issue_access(RootSupply::new(supply, &RECOVERED_PRIMARY), self.bytes, request(self.context), Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         let (peer, _) = object
-            .issue_pooled_access(RootSupply::new(supply, &RECOVERED_PEER), self.bytes, request(self.peer), Fast)
+            .issue_access(RootSupply::new(supply, &RECOVERED_PEER), self.bytes, request(self.peer), Fast)
             .unwrap();
         Restored {
             allocation,
@@ -137,7 +137,7 @@ impl Fill<'_> {
             Ok(MaintenancePhase::Quiescent { after: None })
         );
         assert!(matches!(
-            object.issue_pooled_access(
+            object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
                 cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
@@ -149,7 +149,7 @@ impl Fill<'_> {
 
         assert_eq!(RECOVERED_RETURN.reservation(), Ok(Some(cell)));
         let (physical, _) = object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(supply, &RECOVERED_BYTES),
                 bytes,
                 COPY.access_request(round, Rights::WRITE),
@@ -236,7 +236,7 @@ impl Fill<'_> {
             .is_err()
         );
         assert!(matches!(
-            object.issue_pooled_access(
+            object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
                 cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),

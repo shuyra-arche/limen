@@ -445,7 +445,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let closing = prepare_closing_flat(&object, cell);
     let extent = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
     let (cpu_physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
             extent,
             AccessRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
@@ -453,7 +453,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         )
         .unwrap();
     let (dma_physical, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &DMA_PHYSICAL),
             extent,
             owner.access_request(Rights::READ_WRITE),

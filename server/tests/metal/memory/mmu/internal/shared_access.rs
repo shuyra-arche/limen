@@ -49,7 +49,7 @@ pub(super) unsafe fn check(
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
-    let (grant, _) = object.issue_pooled_access(RootSupply::new(supply, &GRANT), bytes, request, Fast).unwrap();
+    let (grant, _) = object.issue_access(RootSupply::new(supply, &GRANT), bytes, request, Fast).unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
     let projection = unsafe {
         owner.map(
@@ -85,7 +85,7 @@ pub(super) unsafe fn check(
     // An independent branch may replace the old read access. The old
     // registration remains until the native replacement is committed.
     let (replacement, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &REPLACEMENT), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &REPLACEMENT), bytes, request, Fast)
         .unwrap();
     let next = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
     assert_eq!(

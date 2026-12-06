@@ -69,7 +69,7 @@ impl Fixture {
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let (holding, _) = self
             .object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(supply, position),
                 range,
                 AccessRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
@@ -442,7 +442,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     assert!(capacity >= 3);
     let (parent, revoke) = fixture
         .object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(funding.supply, root),
             full,
             read,
@@ -453,7 +453,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
 
     // Both rejected constraints preserve the actual pool and receiver.
     assert!(matches!(
-        derive_pooled_access(
+        derive_access(
             parent,
             funding.supply,
             receiver,
@@ -464,7 +464,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_pooled_access(
+        derive_access(
             parent,
             funding.supply,
             receiver,
@@ -476,13 +476,13 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     ));
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
     let (child, _) =
-        derive_pooled_access(parent, funding.supply, receiver, half, read, TurnMode::Fast).unwrap();
+        derive_access(parent, funding.supply, receiver, half, read, TurnMode::Fast).unwrap();
     assert!(matches!(
-        derive_pooled_access(child, funding.supply, next, full, read, TurnMode::Fast),
+        derive_access(child, funding.supply, next, full, read, TurnMode::Fast),
         Err(Error::Scope)
     ));
     let (grandchild, _) =
-        derive_pooled_access(child, funding.supply, next, half, read, TurnMode::Fast).unwrap();
+        derive_access(child, funding.supply, next, half, read, TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
 
     // Prepare through the complete pooled ancestry, not just derive it.

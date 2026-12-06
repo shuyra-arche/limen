@@ -143,13 +143,13 @@ pub(crate) unsafe fn check(
     };
     assert_eq!(
         object
-            .issue_pooled_access(RootSupply::new(supply, &fixture.grant), bytes, request(Rights::READ_WRITE), Fast)
+            .issue_access(RootSupply::new(supply, &fixture.grant), bytes, request(Rights::READ_WRITE), Fast)
             .err(),
         Some(cell::Error::Scope)
     );
     let request = request(Rights::READ_EXECUTE);
     let (grant, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &fixture.grant), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &fixture.grant), bytes, request, Fast)
         .unwrap();
     let access = fixture.access.prepare(grant, bytes, request, Fast).unwrap();
     let id = unsafe {

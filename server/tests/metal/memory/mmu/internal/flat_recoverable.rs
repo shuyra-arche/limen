@@ -562,7 +562,7 @@ unsafe fn prepare_stage(
         Rights::READ_WRITE,
     );
     let (stage_physical, _) = stage_object
-        .issue_pooled_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
     let stage_write = NATIVE_ACCESS
         .prepare(stage_physical, bytes, request, Fast)
@@ -597,7 +597,7 @@ unsafe fn prepare_stage(
     cell_authority::root(supply, &stage_object, stage_physical.pend_id()).reclaim(Fast)
         .unwrap();
     let (stage_bytes, _) = stage_object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &STAGE_BYTES),
             bytes,
             COPY.access_request(stage_round, Rights::READ_WRITE),
@@ -1289,7 +1289,7 @@ pub(crate) unsafe fn check(
         unsafe { drain(owner, &flat, held, resident_round, resident_view) };
         grants.release(&object, supply);
         let (read, _) = object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(supply, &RECOVERED_BYTES),
                 bytes,
                 COPY.access_request(resident_round, Rights::READ),
@@ -1415,7 +1415,7 @@ pub(crate) unsafe fn check(
         Rights::READ,
     );
     let (stage_physical, _) = stage_object
-        .issue_pooled_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
     let stage_read = NATIVE_ACCESS
         .prepare(stage_physical, bytes, request, Fast)

@@ -4,7 +4,7 @@ use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
         AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error,
-        Rights, derive_pooled_access,
+        Rights, derive_access,
         direct::{ByteRequest, Operation, Outcome, Permit},
     },
 };
@@ -67,10 +67,10 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
     let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ_WRITE);
     let (physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
         .unwrap();
     let (wrong, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &WRONG_PHYSICAL),
             byte,
             AccessRequest::for_direct_bytes(&WRONG, Rights::READ_WRITE),
@@ -78,7 +78,7 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         )
         .unwrap();
     let (other, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &OTHER_PHYSICAL),
             byte,
             AccessRequest::for_direct_bytes(&CLOSING, Rights::READ_WRITE),
@@ -101,11 +101,11 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         .reclaim(Fast)
         .unwrap();
     assert!(matches!(
-        derive_pooled_access(physical, supply, &DERIVED, other_byte, request, Fast),
+        derive_access(physical, supply, &DERIVED, other_byte, request, Fast),
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_pooled_access(
+        derive_access(
             physical,
             supply,
             &DERIVED,
@@ -116,7 +116,7 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         Err(Error::Scope)
     ));
     assert!(matches!(
-        derive_pooled_access(
+        derive_access(
             physical,
             supply,
             &DERIVED,
@@ -126,7 +126,7 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         ),
         Err(Error::Scope)
     ));
-    let (derived, _) = derive_pooled_access(
+    let (derived, _) = derive_access(
         physical,
         supply,
         &DERIVED,
@@ -223,15 +223,15 @@ pub(super) fn check(tree: &Tree<'_>, supply: &'static PendPool<CellPermit>) {
         .unwrap();
 
     let (physical, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
         .unwrap();
     object.seal(Fast).unwrap();
     assert!(matches!(
-        derive_pooled_access(physical, supply, &DERIVED, byte, request, Fast),
+        derive_access(physical, supply, &DERIVED, byte, request, Fast),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     assert!(matches!(
-        object.issue_pooled_access(
+        object.issue_access(
             RootSupply::new(supply, &WRONG_PHYSICAL),
             byte,
             request,

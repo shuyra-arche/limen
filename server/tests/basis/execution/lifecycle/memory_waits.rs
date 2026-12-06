@@ -469,7 +469,7 @@ fn check_maintenance(
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let (physical, revoker) = object
-        .issue_pooled_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, ZERO.access_request(round), Fast)
+        .issue_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, ZERO.access_request(round), Fast)
         .unwrap();
     let access = flat
         .prepare_zero(

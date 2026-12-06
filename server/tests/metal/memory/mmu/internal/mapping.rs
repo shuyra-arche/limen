@@ -479,7 +479,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         object
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(supply, &TRANSLATION_PHYSICAL),
                 bytes,
                 cell::AccessRequest::for_admitted(
@@ -493,7 +493,7 @@ unsafe fn check_translations(
         Some(cell::Error::Scope)
     );
     let (authority, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &TRANSLATION_PHYSICAL), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &TRANSLATION_PHYSICAL), bytes, request, Fast)
         .unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let (parent_holding, revoker) = owner
@@ -532,7 +532,7 @@ unsafe fn check_translations(
             Rights::READ_WRITE,
         );
         object
-            .issue_pooled_access(RootSupply::new(supply, &TRANSLATION_OTHER), bytes, request, Fast)
+            .issue_access(RootSupply::new(supply, &TRANSLATION_OTHER), bytes, request, Fast)
             .unwrap()
             .0
     });
@@ -1062,7 +1062,7 @@ unsafe fn check_translations(
     // Revoke a distinct physical branch for the unaccepted replacement.
     // The current projection retains its own live physical registration.
     let (late_authority, late_revoker) = object
-        .issue_pooled_access(RootSupply::new(supply, &TRANSLATION_LATE), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &TRANSLATION_LATE), bytes, request, Fast)
         .unwrap();
     let late = FIRST_ACCESS
         .prepare(late_authority, bytes, request, Fast)
@@ -1344,7 +1344,7 @@ unsafe fn check_cell_closure(
         Rights::READ_WRITE,
     );
     let (authority, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &DATA_PHYSICAL), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &DATA_PHYSICAL), bytes, request, Fast)
         .unwrap();
     let read = FIRST_ACCESS
         .prepare(authority, bytes, request, Fast)
@@ -2438,7 +2438,7 @@ unsafe fn check_effects(
     let source_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let stage_bytes = ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap();
     let (source_authority, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &DATA_EFFECT),
             source_range,
             copy.access_request(round, Rights::READ),
@@ -2446,7 +2446,7 @@ unsafe fn check_effects(
         )
         .unwrap();
     let (stage_authority, _) = stage_object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &STAGING_EFFECT),
             stage_bytes,
             copy.access_request(stage_round, Rights::WRITE),
@@ -2611,7 +2611,7 @@ unsafe fn check_effects(
 
     let zero = &MAINTENANCE_ZERO;
     let (zero_authority, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &DATA_EFFECT), source_range, zero.access_request(round), Fast)
+        .issue_access(RootSupply::new(supply, &DATA_EFFECT), source_range, zero.access_request(round), Fast)
         .unwrap();
     let zero_slice = MaintenanceSlice {
         authority: zero_authority,
@@ -2657,7 +2657,7 @@ unsafe fn check_effects(
     cell_authority::root(supply, object, zero_authority.pend_id()).reclaim(Fast).unwrap();
     let restore_range = ByteRange::new(ByteOffset::new(16), ByteOffset::new(24)).unwrap();
     let (restore_authority, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &DATA_EFFECT),
             restore_range,
             copy.access_request(round, Rights::WRITE),
@@ -2665,7 +2665,7 @@ unsafe fn check_effects(
         )
         .unwrap();
     let (read_authority, _) = stage_object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &STAGING_EFFECT),
             stage_bytes,
             copy.access_request(stage_round, Rights::READ),

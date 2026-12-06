@@ -188,7 +188,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let physical_slot = Box::leak(Box::new(HoldingSlot::new()));
         let byte_request = AccessRequest::for_direct_bytes(direct, Rights::READ);
         assert!(matches!(
-            published.issue_pooled_access(
+            published.issue_access(
                 RootSupply::new(physical_funding.supply, physical_slot),
                 bytes,
                 byte_request,
@@ -228,7 +228,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let (select, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Select);
         let zero = Box::leak(Box::new(MaintenanceZero::new()));
         let (maintenance_grant, _) = published
-            .issue_pooled_access(
+            .issue_access(
                 RootSupply::new(physical_funding.supply, physical_slot),
                 bytes,
                 zero.access_request(round),
@@ -733,7 +733,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     assert!(matches!(
-        published.issue_pooled_access(
+        published.issue_access(
             RootSupply::new(physical_funding.supply, grant),
             bytes,
             access_request,
@@ -791,7 +791,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
     let access = Box::leak(Box::new(AccessPreparation::new()));
     let (physical_holding, _) = published
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(physical_funding.supply, grant),
             bytes,
             access_request,

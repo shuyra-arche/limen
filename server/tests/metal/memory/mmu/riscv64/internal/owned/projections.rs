@@ -244,7 +244,7 @@ fn check_shared_project(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
     let (primary, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &FIRST),
             bytes,
             primary_request,
@@ -252,7 +252,7 @@ fn check_shared_project(
         )
         .unwrap();
     let (peer, revoke) = object
-        .issue_pooled_access(RootSupply::new(supply, &SECOND), bytes, peer_request, Fast)
+        .issue_access(RootSupply::new(supply, &SECOND), bytes, peer_request, Fast)
         .unwrap();
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
@@ -395,7 +395,7 @@ pub(super) fn check(
         cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
     let peer = cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
     let (primary, _) = object
-        .issue_pooled_access(
+        .issue_access(
             RootSupply::new(supply, &PRIMARY_PHYSICAL),
             full,
             primary,
@@ -403,7 +403,7 @@ pub(super) fn check(
         )
         .unwrap();
     let (peer, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &PEER_PHYSICAL), full, peer, Fast)
+        .issue_access(RootSupply::new(supply, &PEER_PHYSICAL), full, peer, Fast)
         .unwrap();
     let physical = PhysicalGrants { primary, peer };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();

@@ -51,7 +51,7 @@ pub(super) fn check(
         Rights::READ_WRITE,
     );
     let (cpu, _) = object
-        .issue_pooled_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
         .unwrap();
     let access = CPU_ACCESS.prepare(cpu, bytes, request, Fast).unwrap();
     let inline = unsafe {
@@ -71,7 +71,7 @@ pub(super) fn check(
     let context = native.context();
     let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
     let (physical, revoke) = object
-        .issue_pooled_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
+        .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();
     let access = DEVICE_ACCESS
         .prepare(physical, bytes, request, Fast)
