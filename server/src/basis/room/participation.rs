@@ -331,10 +331,7 @@ impl RoomState {
 impl Room {
     /// Close this ordinary attachment to new dispatches. An existing dispatch
     /// still owes its original Leave and is returned for qualified Stop handling.
-    pub fn begin_detach(
-        &self,
-        participation: Participation,
-    ) -> Result<Option<Occupancy>, Error> {
+    pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
         self.check_scope(participation.room)?;
         self.state
             .acquire(|state| state.begin_detach(participation.id))
