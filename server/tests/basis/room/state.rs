@@ -380,6 +380,14 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     );
     state.attach(processor).unwrap();
 
+    assert!(!Admissions::<0>::new().accepts());
+    assert!(!Participants::<0>::new().accepts());
+    let (_foreign_pool, [foreign]) = room_units::<1>();
+    assert_ne!(foreign.scope(), u0.scope());
+    assert_eq!(
+        state.submit(foreign, Processors::Any, Class::Ordinary),
+        Err(Error::Gone)
+    );
     assert!(state.admissions.tree.is_empty());
     let initial = [u3, u1, u5, u0, u6, u2, u4];
     for unit in initial {
