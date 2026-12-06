@@ -3,7 +3,7 @@ use core::num::{NonZeroU64, NonZeroUsize};
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    Box, Fast, PAGE, begin_return, flat_grant, flat_retirement, flat_slot, one_cell_page, source,
+    Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source,
 };
 use crate::{
     basis::{
@@ -16,7 +16,7 @@ use crate::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
             ContentEvidence, ContentEvidenceIssue, ContentEvidenceReceiver,
             ContentHistoryDiscovery, ContentSpec, ContentState, ContentStorage, Flat, FlatDelete,
-            FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+            FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
         flat::{
             HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
@@ -197,8 +197,8 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             Err(CellError::Shut)
         ));
         assert_eq!(access.observe(), Ok(None));
-        let (ordinary, issuer, ordinary_delete) = flat_slot::<1>()
-            .publish_test_flat::<4>(
+        let (ordinary, issuer, ordinary_delete, ordinary_home, ordinary_position, ordinary_object) =
+            flat_slot::<1>().publish_test_owner::<4>(
                 PageCount::new(1),
                 PageSize::new(PAGE).unwrap(),
                 flat_retirement(),
@@ -206,7 +206,21 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             )
             .unwrap();
         let window = PageRange::new(page, PageOffset::new(1)).unwrap();
-        let (hold, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Hold);
+        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let grant = |right| {
+            let receiver = Box::leak(Box::new(HoldingSlot::new()));
+            issuer
+                .issue_pooled(
+                    &ordinary,
+                    RootSupply::new(flat_funding.supply, receiver),
+                    window,
+                    right,
+                    Fast,
+                )
+                .unwrap()
+                .0
+        };
+        let hold = grant(FlatRight::Hold);
         let placement = Box::leak(Box::new(HoldingRequest::new()))
             .prepare(
                 HoldingOperation::HoldShared {
@@ -225,7 +239,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         );
         placement.cancel().unwrap();
         assert_eq!(ordinary.inspect(page), Ok(None));
-        let (select, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Select);
+        let select = grant(FlatRight::Select);
         let zero = Box::leak(Box::new(MaintenanceZero::new()));
         let (maintenance_grant, _) = published
             .issue_access(
@@ -262,6 +276,21 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         ordinary_delete
             .acknowledge(ordinary_delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
+        for grant in [hold, select] {
+            grant.release().unwrap();
+            flat_funding
+                .root(&ordinary_object, grant.pend_id())
+                .reclaim(Fast)
+                .unwrap();
+        }
+        flat_funding.finish();
+        ordinary_object.revoke(Fast).unwrap();
+        assert_eq!(ordinary_object.advance(Fast).unwrap(), ObjectProgress::Detached);
+        let returned = ordinary_position.returned().unwrap().unwrap();
+        let _ = returned.take().unwrap();
+        returned.retire(Fast).unwrap();
+        ordinary_home.begin_close().unwrap();
+        assert!((0..16).any(|_| ordinary_home.advance_close(Fast).unwrap() == CloseProgress::Retired));
         assert_eq!(
             allowance.balance().unwrap().occupied().get(),
             initial_budget.occupied().get() + PAGE
