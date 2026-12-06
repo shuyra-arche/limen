@@ -27,8 +27,9 @@ guest::entry! {
     prepare: native::prepare,
     // The Debug Recoverable scenario reached its native assertions
     // and then tripped the 96 KiB major-stack guard. Admit its own larger
-    // stack and seventeen actual Turn nodes for Recoverable publication.
-    major: (128 * 1024, 17),
+    // stack. Recoverable publication joins eighteen actual Turn nodes,
+    // including the new independent record Pool.
+    major: (128 * 1024, 18),
     test: |boot| {
         if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
             unsafe { WATERMARK = Some(stack::Watermark::paint(boot.stack_range())); }

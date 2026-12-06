@@ -21,7 +21,9 @@ guest::entry! {
     // The nested Debug recovery and maintenance fixtures used all but 464
     // bytes of the original 128 KiB major stack in a native high-water check.
     // The separate resident Pager Unit has its own prepaid stack.
-    major: (192 * 1024, 17),
+    // Ten receivers, issuer, record Pool, Flat, content, Cage, custody,
+    // Origin and retirement owner require eighteen distinct Turn nodes.
+    major: (192 * 1024, 18),
     test: |mut boot| {
         let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
             .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });

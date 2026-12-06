@@ -46,10 +46,11 @@ guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
     // UEFI guests also publish and retire independent processor Contexts.
-    // Retain the full joint-operation Turn supply and dispatcher stack.
+    // Recoverable publication joins eighteen actual Turn nodes, including
+    // the independent record Pool. Retain the original dispatcher stack.
     major: (
         if cfg!(target_os = "uefi") { 128 * 1024 } else { 32 * 1024 },
-        if cfg!(target_os = "uefi") { 17 } else { 5 }
+        if cfg!(target_os = "uefi") { 18 } else { 5 }
     ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
