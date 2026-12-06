@@ -528,7 +528,8 @@ impl super::Custody<'_, '_> {
             ..
         } = offer;
         let mut space = TurnWorkspace::<TURNS>::new();
-        let mut pins = [const { [const { None }; crate::basis::nest::projection::ACTIVE_VIEW_PINS] }; P];
+        let mut pins =
+            [const { [const { None }; crate::basis::nest::projection::ACTIVE_VIEW_PINS] }; P];
         let mut plan = space.plan_with_pins(pins.as_flattened_mut());
         plan.insert(binding.state()).expect("original Nest");
         views.plan(&mut plan)?;
