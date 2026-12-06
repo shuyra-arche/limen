@@ -9,8 +9,9 @@ use crate::metal::processor::treaty::ProcessorId;
 use core::num::NonZeroU64;
 use std::boxed::Box;
 
-fn state() -> RoomState {
+fn state(unit: UnitId) -> RoomState {
     RoomState::new(
+        unit.scope(),
         Box::leak(Box::new(Admissions::<4>::new())),
         Box::leak(Box::new(Participants::<2>::new())),
     )
@@ -27,7 +28,7 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     let (_units, [unit, second]) = room_units::<2>();
     let first = ProcessorId::new(1);
     let peer = ProcessorId::new(2);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(first).unwrap();
     state.attach(peer).unwrap();
     assert_eq!(state.attach(first), Err(Error::Busy));
@@ -112,13 +113,13 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
 fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
     let (_units, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(1);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(processor).unwrap();
     state
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let slot = state.unit_slot(unit).unwrap();
-    let Placement::Ready(ready) = &mut state.admissions.entries[slot].as_mut().unwrap().placement
+    let Placement::Ready(ready) = &mut state.admissions.get_mut(slot).placement
     else {
         panic!("original Ready");
     };
@@ -141,7 +142,7 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
 fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let (_units, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(7);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(processor).unwrap();
     let admission = state
         .submit(unit, Processors::Any, Class::Ordinary)
@@ -209,7 +210,7 @@ fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
     let (_units, [head, middle, next, tail]) = room_units::<4>();
     let first = ProcessorId::new(1);
     let peer = ProcessorId::new(2);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(first).unwrap();
     state.attach(peer).unwrap();
     let original = state
@@ -258,7 +259,7 @@ fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
 fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round() {
     let (_units, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(3);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(processor).unwrap();
     let original = state
         .submit(unit, Processors::Any, Class::Ordinary)
@@ -299,7 +300,7 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
 #[test]
 fn fault_rearm_requires_the_immediate_ready_successor() {
     let (_, [unit]) = room_units::<1>();
-    let mut state = state();
+    let mut state = state(unit);
     let processor = ProcessorId::new(1);
     state.attach(processor).unwrap();
     state
@@ -336,7 +337,7 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
     let (_, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(1);
     let peer = ProcessorId::new(2);
-    let mut state = state();
+    let mut state = state(unit);
     state.attach(processor).unwrap();
     state.attach(peer).unwrap();
     state

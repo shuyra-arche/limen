@@ -24,6 +24,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     let sign = Sign::<2, Occupancy>::new(clock);
     assert_eq!(sign.clock.processor(), processor.get());
     let mut state = RoomState::new(
+        unit.scope(),
         Box::leak(Box::new(Admissions::<2>::new())),
         Box::leak(Box::new(Participants::<2>::new())),
     );
@@ -292,6 +293,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     let first_sign = Sign::<2, Occupancy>::new(first_clock);
     let second_sign = Sign::<2, Occupancy>::new(second_clock);
     let mut state = RoomState::new(
+        first.scope(),
         Box::leak(Box::new(Admissions::<4>::new())),
         Box::leak(Box::new(Participants::<3>::new())),
     );
