@@ -133,7 +133,7 @@ pub(super) fn pooled_grant(
     receiver: &'static HoldingSlot<FlatPermit>,
 ) -> Control {
     issuer
-        .issue_pooled(flat, RootSupply::new(supply, receiver), window, role, Fast)
+        .issue(flat, RootSupply::new(supply, receiver), window, role, Fast)
         .unwrap()
         .0
 }

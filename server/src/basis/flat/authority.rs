@@ -3,8 +3,8 @@
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::{
     basis::pend::{
-        BranchRevoker, DerivationSupply, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-        HoldingLocator, HoldingSlot, PendPool, RootSupply,
+        BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator,
+        HoldingSlot, PendPool, RootSupply,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -39,28 +39,8 @@ pub struct FlatIssuer {
 }
 
 impl FlatIssuer {
-    pub fn issue(
-        &self,
-        flat: &Flat,
-        receiver: &'static DirectSlot<FlatPermit>,
-        range: PageRange,
-        right: FlatRight,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        let permit = self.permit(flat, range, right)?;
-        let mut workspace = TurnWorkspace::<4>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&flat.slot.state).expect("original Flat issuer");
-        receiver.plan_publication(&mut plan);
-        self.origin.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            self.check_ordinary(flat, held)?;
-            Ok(self.origin.issue(held, receiver, permit)?)
-        })?
-    }
-
     /// The original publisher issues a typed record independently of its holding.
-    pub fn issue_pooled(
+    pub fn issue(
         &self,
         flat: &Flat,
         supply: RootSupply<FlatPermit>,
@@ -136,31 +116,8 @@ impl Flat {
 }
 
 impl FlatIssuer {
-    /// Publish a narrower maintenance grant under the original live grant.
-    /// The recipient obtains one independent holding. Revoking an ancestor
-    /// still closes the whole descendant chain.
-    pub fn derive_maintenance(
-        &self,
-        flat: &Flat,
-        source: HoldingAccess<FlatPermit>,
-        receiver: &'static DirectSlot<FlatPermit>,
-        range: PageRange,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = work.plan();
-        self.plan_maintenance_delivery(flat, &mut plan);
-        source.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let permit = self.check_maintenance_delivery(flat, held, source)?;
-            permit.verify_range(flat.id, range, FlatRight::Maintain)?;
-            Ok(receiver.derive(held, source, FlatPermit { range, ..permit })?)
-        })?
-    }
-
     /// Derive from the original live branch using its actual edge supply.
-    pub fn derive_pooled_maintenance(
+    pub fn derive_maintenance(
         &self,
         flat: &Flat,
         source: HoldingAccess<FlatPermit>,

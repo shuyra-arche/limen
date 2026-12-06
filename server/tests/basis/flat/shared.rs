@@ -35,7 +35,7 @@ fn grant(
 ) -> HoldingAccess<FlatPermit> {
     let receiver = Box::leak(Box::new(HoldingSlot::new()));
     issuer
-        .issue_pooled(flat, RootSupply::new(supply, receiver), range, right, Fast)
+        .issue(flat, RootSupply::new(supply, receiver), range, right, Fast)
         .unwrap()
         .0
 }

@@ -534,7 +534,7 @@ unsafe fn prepare_stage(
     let (stage_cell, stage_allocation, stage_object) =
         unsafe { publish_stage(&stage_home, allowance, stage_ram, mapped, stage_cell_slot) };
     let stage_hold = stage_issuer
-        .issue_pooled(&stage, RootSupply::new(flat_supply, &STAGE_HOLD), window, FlatRight::Hold, Fast)
+        .issue(&stage, RootSupply::new(flat_supply, &STAGE_HOLD), window, FlatRight::Hold, Fast)
         .unwrap()
         .0;
     let stage_holding_request = STAGE_HOLD_REQUEST
@@ -580,7 +580,7 @@ unsafe fn prepare_stage(
     store(address + PAGE - 8, FAR_WORD);
     let [stage_current, stage_successor] = [&STAGE_CONTROL[0], &STAGE_CONTROL[1]].map(|slot| {
         stage_issuer
-            .issue_pooled(&stage, RootSupply::new(flat_supply, slot), window, FlatRight::Maintain, Fast)
+            .issue(&stage, RootSupply::new(flat_supply, slot), window, FlatRight::Maintain, Fast)
             .unwrap()
             .0
     });

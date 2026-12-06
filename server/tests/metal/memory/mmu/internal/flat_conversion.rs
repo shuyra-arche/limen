@@ -78,7 +78,7 @@ fn grant(
     role: FlatRight,
     slot: &'static HoldingSlot<FlatPermit>,
 ) -> Control {
-    issuer.issue_pooled(flat, RootSupply::new(flat_supply, slot), window, role, Fast).unwrap().0
+    issuer.issue(flat, RootSupply::new(flat_supply, slot), window, role, Fast).unwrap().0
 }
 
 /// Retire the actual shared native access before recovering the local

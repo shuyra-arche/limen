@@ -210,7 +210,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let grant = |right| {
             let receiver = Box::leak(Box::new(HoldingSlot::new()));
             issuer
-                .issue_pooled(
+                .issue(
                     &ordinary,
                     RootSupply::new(flat_funding.supply, receiver),
                     window,

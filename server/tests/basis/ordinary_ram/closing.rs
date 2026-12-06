@@ -45,10 +45,10 @@ pub(crate) fn close_shared(
         .publish_in(home.directory(), &OBJECT, pages, granule, Fast)
         .unwrap();
     let (hold, _) = issuer
-        .issue_pooled(&flat, RootSupply::new(flat_supply, &HOLD), window, FlatRight::Hold, Fast)
+        .issue(&flat, RootSupply::new(flat_supply, &HOLD), window, FlatRight::Hold, Fast)
         .unwrap();
     let (release, _) = issuer
-        .issue_pooled(&flat, RootSupply::new(flat_supply, &RELEASE), window, FlatRight::Release, Fast)
+        .issue(&flat, RootSupply::new(flat_supply, &RELEASE), window, FlatRight::Release, Fast)
         .unwrap();
     let ticket = REQUEST
         .prepare(

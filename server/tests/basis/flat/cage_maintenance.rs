@@ -69,7 +69,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let wrong = &*Box::leak(Box::new(HoldingSlot::new()));
 
     let (held, revoker) = issuer
-        .issue_pooled(
+        .issue(
             &flat,
             RootSupply::new(supply, root),
             full,
@@ -80,7 +80,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let occupied = flat_funding.records.capacity().unwrap();
     assert!(
         issuer
-            .issue_pooled(
+            .issue(
                 &flat,
                 RootSupply::new(supply, root),
                 full,
@@ -99,7 +99,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
             .spawn(move || {
                 crate::metal::processor::executor::local::supply::<6>();
                 assert!(matches!(
-                    issuer.derive_pooled_maintenance(flat, held, supply, child, narrow, mode),
+                    issuer.derive_maintenance(flat, held, supply, child, narrow, mode),
                     Err(crate::basis::flat::Error::Acquire(
                         crate::metal::sync::treaty::TurnAcquireError::Capacity
                     ))
@@ -110,17 +110,17 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     });
     assert_eq!(flat_funding.records.capacity().unwrap(), occupied);
     let (derived, child_revoker) = issuer
-        .derive_pooled_maintenance(&flat, held, supply, child, narrow, mode)
+        .derive_maintenance(&flat, held, supply, child, narrow, mode)
         .unwrap();
     let unused = &*Box::leak(Box::new(HoldingSlot::new()));
     let before = flat_funding.records.capacity().unwrap();
     assert!(matches!(
-        issuer.derive_pooled_maintenance(&flat, derived, supply, unused, full, mode),
+        issuer.derive_maintenance(&flat, derived, supply, unused, full, mode),
         Err(crate::basis::flat::Error::Scope)
     ));
     assert_eq!(flat_funding.records.capacity().unwrap(), before);
     let (release, release_revoker) = issuer
-        .issue_pooled(
+        .issue(
             &flat,
             RootSupply::new(supply, wrong),
             full,
@@ -169,7 +169,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
 
     published.seal(mode).unwrap();
     assert!(matches!(
-        issuer.issue_pooled(
+        issuer.issue(
             &flat,
             RootSupply::new(supply, root),
             full,
@@ -217,7 +217,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     assert_eq!(binding.id(), flat.id());
     assert!(
         issuer
-            .issue_pooled(
+            .issue(
                 &binding,
                 RootSupply::new(supply, root),
                 full,
@@ -227,7 +227,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
             .is_err()
     );
     let (renewed, _) = next_issuer
-        .issue_pooled(
+        .issue(
             &binding,
             RootSupply::new(supply, root),
             full,

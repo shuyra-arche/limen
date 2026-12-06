@@ -273,7 +273,7 @@ fn publish_fixture(
     ];
     let grants = core::array::from_fn(|index| {
         issuer
-            .issue_pooled(
+            .issue(
                 &flat,
                 RootSupply::new(supply, &GRANTS[index]),
                 range,

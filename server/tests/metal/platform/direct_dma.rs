@@ -155,7 +155,7 @@ fn prepare_closing_flat(
         .unwrap();
     let flat: &'static Flat = unsafe { (&mut *(&raw mut FLAT)).write(flat) };
     let (hold, _) = issuer
-        .issue_pooled(
+        .issue(
             flat,
             RootSupply::new(supply, &HOLD),
             window,
@@ -164,7 +164,7 @@ fn prepare_closing_flat(
         )
         .unwrap();
     let (release, _) = issuer
-        .issue_pooled(
+        .issue(
             flat,
             RootSupply::new(supply, &RELEASE),
             window,

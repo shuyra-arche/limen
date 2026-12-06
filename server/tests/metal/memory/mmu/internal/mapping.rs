@@ -169,7 +169,7 @@ fn ordinary_grant(
     window: PageRange,
     right: FlatRight,
 ) -> HoldingAccess<FlatPermit> {
-    issuer.issue_pooled(flat, RootSupply::new(flat_supply, receiver), window, right, Fast).unwrap().0
+    issuer.issue(flat, RootSupply::new(flat_supply, receiver), window, right, Fast).unwrap().0
 }
 
 fn retire_flat(home: &CageOwner, position: &'static ObjectSlot<flat::FlatObject<()>>, object: &Published<flat::FlatObject<()>>) {
@@ -1490,7 +1490,7 @@ unsafe fn check_cell_closure(
         ),
     };
     let (left_transfer, transfer_revoker) = left_issuer
-        .issue_pooled(
+        .issue(
             &left,
             RootSupply::new(flat_supply, &LEFT_TRANSFER),
             left_window,
@@ -1902,10 +1902,10 @@ unsafe fn check_maintenance(
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
     let (current_root, original_revoker) = issuer
-        .issue_pooled(flat, RootSupply::new(flat_supply, &DATA_CONTROL), before.range, FlatRight::Maintain, Fast)
+        .issue(flat, RootSupply::new(flat_supply, &DATA_CONTROL), before.range, FlatRight::Maintain, Fast)
         .unwrap();
     let (successor_root, _) = issuer
-        .issue_pooled(
+        .issue(
             flat,
             RootSupply::new(flat_supply, &DATA_SUCCESSOR),
             before.range,
@@ -1917,7 +1917,7 @@ unsafe fn check_maintenance(
         let mut chain = [root; 4];
         for (index, receiver) in path.iter().enumerate() {
             chain[index + 1] = issuer
-                .derive_pooled_maintenance(flat, chain[index], flat_supply, receiver, before.range, Fast)
+                .derive_maintenance(flat, chain[index], flat_supply, receiver, before.range, Fast)
                 .unwrap()
                 .0;
         }
@@ -2325,7 +2325,7 @@ unsafe fn check_copy_and_zero(
         .unwrap()
         .range;
     let (old_permit, _) = staging_issuer
-        .issue_pooled(
+        .issue(
             staging_flat,
             RootSupply::new(flat_supply, &STAGING_OLD_PERMIT),
             stage_range,
@@ -2334,7 +2334,7 @@ unsafe fn check_copy_and_zero(
         )
         .unwrap();
     let (stage_control, _) = staging_issuer
-        .issue_pooled(
+        .issue(
             staging_flat,
             RootSupply::new(flat_supply, &STAGING_CONTROL),
             stage_range,
@@ -2343,7 +2343,7 @@ unsafe fn check_copy_and_zero(
         )
         .unwrap();
     let (stage_successor, _) = staging_issuer
-        .issue_pooled(
+        .issue(
             staging_flat,
             RootSupply::new(flat_supply, &STAGING_SUCCESSOR),
             stage_range,
@@ -2910,7 +2910,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(
         original
             .issuer
-            .issue_pooled(
+            .issue(
                 &flat,
                 RootSupply::new(flat_supply, &STAGING_CONTROL),
                 observed.range,
@@ -2921,7 +2921,7 @@ unsafe fn check_flat_reuse(
         Some(flat::Error::Scope)
     );
     let (control, _) = issuer
-        .issue_pooled(
+        .issue(
             &flat,
             RootSupply::new(flat_supply, &STAGING_CONTROL),
             observed.range,
@@ -2930,7 +2930,7 @@ unsafe fn check_flat_reuse(
         )
         .unwrap();
     let (successor, _) = issuer
-        .issue_pooled(
+        .issue(
             &flat,
             RootSupply::new(flat_supply, &STAGING_SUCCESSOR),
             observed.range,

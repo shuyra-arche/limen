@@ -161,7 +161,7 @@ impl FundedFlat {
         let funding = super::fund_pend_pool();
         let receiver = Box::leak(Box::new(HoldingSlot::new()));
         let (grant, revoke) = issuer
-            .issue_pooled(
+            .issue(
                 flat,
                 RootSupply::new(funding.supply, receiver),
                 range,
