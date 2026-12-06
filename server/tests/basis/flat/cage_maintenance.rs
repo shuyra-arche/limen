@@ -14,8 +14,8 @@ use super::{Error, TurnMode, share_maintenance_to_cage};
 
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
-    // The pooled parent path joins four Turns, Flat, record supply and receiver.
-    crate::metal::processor::executor::local::supply::<7>();
+    // Deriving from a child adds its own Node to the seven-Turn root path.
+    crate::metal::processor::executor::local::supply::<8>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(HoldingStorage::<2>::new()));
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
@@ -77,6 +77,38 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
             mode,
         )
         .unwrap();
+    let occupied = flat_funding.records.capacity().unwrap();
+    assert!(
+        issuer
+            .issue_pooled(
+                &flat,
+                RootSupply::new(supply, root),
+                full,
+                FlatRight::Maintain,
+                mode,
+            )
+            .is_err()
+    );
+    assert_eq!(flat_funding.records.capacity().unwrap(), occupied);
+    // An actual root derivation requires seven distinct Turns. Refusal
+    // at six must not consume the receiving position or the original pool.
+    std::thread::scope(|scope| {
+        let issuer = &issuer;
+        let flat = &flat;
+        scope
+            .spawn(move || {
+                crate::metal::processor::executor::local::supply::<6>();
+                assert!(matches!(
+                    issuer.derive_pooled_maintenance(flat, held, supply, child, narrow, mode),
+                    Err(crate::basis::flat::Error::Acquire(
+                        crate::metal::sync::treaty::TurnAcquireError::Capacity
+                    ))
+                ));
+            })
+            .join()
+            .unwrap();
+    });
+    assert_eq!(flat_funding.records.capacity().unwrap(), occupied);
     let (derived, child_revoker) = issuer
         .derive_pooled_maintenance(&flat, held, supply, child, narrow, mode)
         .unwrap();
