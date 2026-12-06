@@ -23,6 +23,9 @@ guest::entry! {
         dma_mask: platform::DmaMask::Full32,
     }),
     prepare: external_context::prepare,
-    major: (128 * 1024, 14),
+    // The previous external Mapping budget of 14 now also protects the
+    // independent Management holding and its actual Edge Pool. Its Node
+    // replaces the resident record lock and its Origin is still shared.
+    major: (128 * 1024, 14 + 2),
     test: |boot| native::check(boot),
 }

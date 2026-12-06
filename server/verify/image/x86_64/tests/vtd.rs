@@ -33,7 +33,10 @@ guest::entry! {
         fixture::q35::calibrate()?;
         external_context::prepare()
     },
-    major: (128 * 1024, 14),
+    // The previous external Mapping budget of 14 now also protects the
+    // independent Management holding and its actual Edge Pool. Its Node
+    // replaces the resident record lock and its Origin is still shared.
+    major: (128 * 1024, 14 + 2),
     test: |boot| {
         // The native scenario consumes this boot admission once. There is no
         // independently collected case sharing its device state.
