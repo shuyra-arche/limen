@@ -36,16 +36,16 @@ use limen_treaty::model::{
 };
 #[path = "../../../verify/guest/pci/aperture.rs"]
 mod aperture;
+#[path = "../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "../../../verify/guest/pci/edu_request.rs"]
 mod edu;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
-#[path = "../../basis/ordinary_ram/authority.rs"]
-mod cell_authority;
-#[path = "../../basis/ordinary_ram/supply.rs"]
-mod cell_supply;
 #[path = "../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
 
@@ -421,7 +421,11 @@ pub(super) fn check(boot: &Boot<'_>) {
     let allowance = allowance.as_ref().unwrap();
     let original = allowance.balance().unwrap();
     let funding = unsafe {
-        cell_supply::fund(allowance, memory::extent(START + 8 * PAGE, START + 10 * PAGE), memory::mapped)
+        cell_supply::fund(
+            allowance,
+            memory::extent(START + 8 * PAGE, START + 10 * PAGE),
+            memory::mapped,
+        )
     };
     let supply = funding.pend;
     let slot = unsafe {
@@ -553,7 +557,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     cpu.release().unwrap();
     CPU.shut().unwrap();
     cpu_physical.release().unwrap();
-    cell_authority::root(supply, &object, cpu_physical.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, cpu_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
@@ -583,7 +589,11 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
     closing.finish();
     dma_physical.release().unwrap();
-    assert!(cell_authority::root(supply, &object, dma_physical.pend_id()).reclaim(Fast).is_err());
+    assert!(
+        cell_authority::root(supply, &object, dma_physical.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         AccessDiscovery::More => None,
@@ -623,7 +633,9 @@ pub(super) fn check(boot: &Boot<'_>) {
         AccessDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
-    cell_authority::root(supply, &object, dma_physical.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, dma_physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();

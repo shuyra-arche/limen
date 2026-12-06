@@ -129,12 +129,15 @@ struct NativeGrants {
 impl NativeGrants {
     fn release(self, object: &Published<CellObject>, supply: &'static PendPool<CellPermit>) {
         self.primary.release().unwrap();
-        cell_authority::root(supply, object, self.primary.pend_id()).reclaim(Fast)
+        cell_authority::root(supply, object, self.primary.pend_id())
+            .reclaim(Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         {
             self.peer.release().unwrap();
-            cell_authority::root(supply, object, self.peer.pend_id()).reclaim(Fast).unwrap();
+            cell_authority::root(supply, object, self.peer.pend_id())
+                .reclaim(Fast)
+                .unwrap();
         }
     }
 }
@@ -594,7 +597,8 @@ unsafe fn prepare_stage(
         .unwrap();
     unsafe { drain(owner, &stage, stage_held, stage_round, stage_view) };
     stage_physical.release().unwrap();
-    cell_authority::root(supply, &stage_object, stage_physical.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, &stage_object, stage_physical.pend_id())
+        .reclaim(Fast)
         .unwrap();
     let (stage_bytes, _) = stage_object
         .issue_access(
@@ -1306,7 +1310,9 @@ pub(crate) unsafe fn check(
         };
         let saved = unsafe { copy(&flat, resident, &stage, backing) };
         read.release().unwrap();
-        cell_authority::root(supply, &object, read.pend_id()).reclaim(Fast).unwrap();
+        cell_authority::root(supply, &object, read.pend_id())
+            .reclaim(Fast)
+            .unwrap();
         let preserve_boundary = ContentBoundary {
             held,
             maintenance: resident_round,
@@ -1408,7 +1414,9 @@ pub(crate) unsafe fn check(
     stage_current.release().unwrap();
     stage_successor.release().unwrap();
     stage_bytes.release().unwrap();
-    cell_authority::root(supply, &stage_object, stage_bytes.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &stage_object, stage_bytes.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let request = cell::AccessRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
@@ -1445,7 +1453,8 @@ pub(crate) unsafe fn check(
         .unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage_physical.release().unwrap();
-    cell_authority::root(supply, &stage_object, stage_physical.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, &stage_object, stage_physical.pend_id())
+        .reclaim(Fast)
         .unwrap();
     stage_object.revoke(Fast).unwrap();
     assert_eq!(

@@ -8,7 +8,10 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellPermit,
-        pend::{Pend, PendPool, initial::{Handle, Initial as InitialPend, InitialSpend, Revoker}},
+        pend::{
+            Pend, PendPool,
+            initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+        },
     },
     entry::boot::Boot,
     metal::{
@@ -174,7 +177,10 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
         .advance(ByteLength::new(2 * PAGE))
         .unwrap();
     let (queue, remaining) = remaining.split(split).unwrap();
-    let split = remaining.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
     let (cage, cell) = remaining.split(split).unwrap();
     let cell_supply = unsafe {
         let edges = super::pend_material::prepare(boot, edges);
@@ -182,10 +188,15 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
         super::copy_material::prepare(boot, payload, edges);
         super::queue_material::prepare(boot, queue, edges);
         super::cage_material::prepare(boot, cage, edges);
-        let (records, original) = super::pend_material::install(boot, cell, &mut *(&raw mut CELL_GROUP));
+        let (records, original) =
+            super::pend_material::install(boot, cell, &mut *(&raw mut CELL_GROUP));
         let records = (&mut *(&raw mut CELL_RECORDS)).write(records);
         let pend = (&mut *(&raw mut CELL_SUPPLY)).write(PendPool::new(records, edges));
-        CellFunding { pend, records, original }
+        CellFunding {
+            pend,
+            records,
+            original,
+        }
     };
     #[cfg(target_arch = "riscv64")]
     let evidence = retirement(boot, scope);
@@ -356,6 +367,11 @@ impl Scratch {
         write(
             "PASS boot-scratch runtime-stack=1 retired=1 returned=1 same-range=1 new-generation=1\n",
         );
-        (allowance, region, physical, owner.cell_supply.take().unwrap())
+        (
+            allowance,
+            region,
+            physical,
+            owner.cell_supply.take().unwrap(),
+        )
     }
 }

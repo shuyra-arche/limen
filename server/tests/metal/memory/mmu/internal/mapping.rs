@@ -1,8 +1,8 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
-#[path = "../../../../basis/flat/native_destination.rs"]
-mod flat_home;
 #[path = "../../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
+#[path = "../../../../basis/flat/native_destination.rs"]
+mod flat_home;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
@@ -45,7 +45,10 @@ use limen_server::{
             self, NestReserve, ProjectionId, ProjectionPhase, ProjectionProgress,
             RevocationProgress,
         },
-        pend::{self, DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            self, DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply,
+            initial::InitialSpend,
+        },
     },
     metal::{
         memory::{
@@ -381,7 +384,11 @@ pub(super) unsafe fn check(
             supply,
         )
     };
-    unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store, supply) };
+    unsafe {
+        flat_conversion::check(
+            owner, allowance, physical, mapped, address, &load, &store, supply,
+        )
+    };
     #[cfg(target_arch = "riscv64")]
     let _ = (nest, pager);
     #[cfg(not(target_arch = "riscv64"))]
@@ -493,7 +500,12 @@ unsafe fn check_translations(
         Some(cell::Error::Scope)
     );
     let (authority, _) = object
-        .issue_access(RootSupply::new(supply, &TRANSLATION_PHYSICAL), bytes, request, Fast)
+        .issue_access(
+            RootSupply::new(supply, &TRANSLATION_PHYSICAL),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let (parent_holding, revoker) = owner
@@ -532,7 +544,12 @@ unsafe fn check_translations(
             Rights::READ_WRITE,
         );
         object
-            .issue_access(RootSupply::new(supply, &TRANSLATION_OTHER), bytes, request, Fast)
+            .issue_access(
+                RootSupply::new(supply, &TRANSLATION_OTHER),
+                bytes,
+                request,
+                Fast,
+            )
             .unwrap()
             .0
     });
@@ -699,7 +716,9 @@ unsafe fn check_translations(
     };
     if let Some(other) = other {
         other.release().unwrap();
-        cell_authority::root(supply, &object, other.pend_id()).reclaim(Fast).unwrap();
+        cell_authority::root(supply, &object, other.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
@@ -1062,7 +1081,12 @@ unsafe fn check_translations(
     // Revoke a distinct physical branch for the unaccepted replacement.
     // The current projection retains its own live physical registration.
     let (late_authority, late_revoker) = object
-        .issue_access(RootSupply::new(supply, &TRANSLATION_LATE), bytes, request, Fast)
+        .issue_access(
+            RootSupply::new(supply, &TRANSLATION_LATE),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let late = FIRST_ACCESS
         .prepare(late_authority, bytes, request, Fast)
@@ -1237,9 +1261,11 @@ unsafe fn retire_translation(
     let original = returned.take().unwrap();
     assert_eq!(original.id(), cell);
     original.release(Fast).ok().unwrap();
-    cell_authority::root(supply, object, late_authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, object, late_authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
-    cell_authority::root(supply, object, authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, object, authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
     returned.retire(Fast).unwrap();
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(Some(cell)));
@@ -1344,7 +1370,12 @@ unsafe fn check_cell_closure(
         Rights::READ_WRITE,
     );
     let (authority, _) = object
-        .issue_access(RootSupply::new(supply, &DATA_PHYSICAL), bytes, request, Fast)
+        .issue_access(
+            RootSupply::new(supply, &DATA_PHYSICAL),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let read = FIRST_ACCESS
         .prepare(authority, bytes, request, Fast)
@@ -1788,7 +1819,9 @@ unsafe fn check_cell_closure(
     assert_eq!(cell_return.observe(), Ok(None));
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     authority.release().unwrap();
-    cell_authority::root(supply, &object, authority.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, authority.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     returned.retire(Fast).unwrap();
     cell_home.begin_close().unwrap();
     assert!((0..16).any(|_| cell_home.advance_close(Fast).unwrap() == CloseProgress::Retired));
@@ -2603,15 +2636,22 @@ unsafe fn check_effects(
 
     // Keep the original zero regression and the stage's accepted content.
     source_authority.release().unwrap();
-    cell_authority::root(supply, object, source_authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, object, source_authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
     stage_authority.release().unwrap();
-    cell_authority::root(supply, stage_object, stage_authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, stage_object, stage_authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
 
     let zero = &MAINTENANCE_ZERO;
     let (zero_authority, _) = object
-        .issue_access(RootSupply::new(supply, &DATA_EFFECT), source_range, zero.access_request(round), Fast)
+        .issue_access(
+            RootSupply::new(supply, &DATA_EFFECT),
+            source_range,
+            zero.access_request(round),
+            Fast,
+        )
         .unwrap();
     let zero_slice = MaintenanceSlice {
         authority: zero_authority,
@@ -2654,7 +2694,9 @@ unsafe fn check_effects(
     );
 
     zero_authority.release().unwrap();
-    cell_authority::root(supply, object, zero_authority.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, object, zero_authority.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     let restore_range = ByteRange::new(ByteOffset::new(16), ByteOffset::new(24)).unwrap();
     let (restore_authority, _) = object
         .issue_access(
@@ -2711,10 +2753,12 @@ unsafe fn check_effects(
     );
 
     restore_authority.release().unwrap();
-    cell_authority::root(supply, object, restore_authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, object, restore_authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
     read_authority.release().unwrap();
-    cell_authority::root(supply, stage_object, read_authority.pend_id()).reclaim(Fast)
+    cell_authority::root(supply, stage_object, read_authority.pend_id())
+        .reclaim(Fast)
         .unwrap();
 
     restored

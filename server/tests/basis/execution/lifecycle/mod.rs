@@ -483,7 +483,13 @@ fn schedule(initial: &'static Initial) -> ! {
     trace_storage();
     run_lifecycle(execution, initial);
     trace_stack("lifecycle returned");
-    memory_waits::check(execution, &allowance, physical, &initial.root, cell_supply.pend);
+    memory_waits::check(
+        execution,
+        &allowance,
+        physical,
+        &initial.root,
+        cell_supply.pend,
+    );
     cell_supply.finish();
     pend_material::finish();
     allowance.shut(Some(region), Fast).unwrap();

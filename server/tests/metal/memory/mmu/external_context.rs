@@ -21,7 +21,9 @@ use limen_server::{
             NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             SpanStorage,
         },
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+        },
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
@@ -34,16 +36,16 @@ use limen_treaty::model::{
 };
 use uefi::Status;
 
+#[path = "../../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../../basis/ordinary_ram/supply.rs"]
+mod cell_supply;
 #[path = "external_material.rs"]
 mod material;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
 #[path = "../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
-#[path = "../../../basis/ordinary_ram/authority.rs"]
-mod cell_authority;
-#[path = "../../../basis/ordinary_ram/supply.rs"]
-mod cell_supply;
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
 
@@ -264,7 +266,9 @@ fn transfer(
         Err(nest::Error::Gone)
     );
     physical.release().unwrap();
-    cell_authority::root(supply, &object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
@@ -303,7 +307,13 @@ pub(crate) fn check(
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     let (allowance, start) = prepare_ram(boot);
     let baseline = allowance.balance().unwrap();
-    let funding = unsafe { cell_supply::fund(allowance, memory::extent(start + 14 * PAGE, start + 16 * PAGE), memory::mapped) };
+    let funding = unsafe {
+        cell_supply::fund(
+            allowance,
+            memory::extent(start + 14 * PAGE, start + 16 * PAGE),
+            memory::mapped,
+        )
+    };
     let supply = funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {

@@ -10,7 +10,7 @@ use crate::basis::{
         ProjectionProgress, Qualification, RequesterSlotId, State,
         projection::{ProjectPosition, RequesterAudience},
     },
-    pend::{CHAIN_TURNS, HOLDING_TURNS, HoldingAccess},
+    pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::metal::{
     memory::mmu::external::table::LeafAccess,
@@ -175,7 +175,8 @@ impl Custody {
                     .map_err(Error::Table)?;
                 let native_range = prepared.range();
                 let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
-                let mut plan = workspace.plan();
+                let mut pins = [const { None }; 3 * HOLDING_PINS];
+                let mut plan = workspace.plan_with_pins(&mut pins);
                 plan.insert(binding.state()).expect("original Nest");
                 qualification.plan(&mut plan)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
@@ -378,7 +379,8 @@ impl Custody {
                     .range(native_range.length())
                     .expect("checked device interval");
                 let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
-                let mut plan = space.plan();
+                let mut pins = [const { None }; 3 * HOLDING_PINS];
+                let mut plan = space.plan_with_pins(&mut pins);
                 plan.insert(binding.state()).expect("original Nest");
                 source.qualification().plan(&mut plan)?;
                 management.plan(&mut plan).map_err(Error::Pend)?;

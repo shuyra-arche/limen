@@ -43,17 +43,28 @@ impl Fill<'_> {
         let restored = unsafe { copy(self.stage, self.backing, self.flat, input) };
         let (publication, restored_decision) = self.open(cycle, &object, input, ticket, restored);
         input.authority.release().unwrap();
-        cell_authority::root(supply, &object, input.authority.pend_id()).reclaim(Fast)
+        cell_authority::root(supply, &object, input.authority.pend_id())
+            .reclaim(Fast)
             .unwrap();
         let request = |context| {
             cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
         };
         let (primary, _) = object
-            .issue_access(RootSupply::new(supply, &RECOVERED_PRIMARY), self.bytes, request(self.context), Fast)
+            .issue_access(
+                RootSupply::new(supply, &RECOVERED_PRIMARY),
+                self.bytes,
+                request(self.context),
+                Fast,
+            )
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         let (peer, _) = object
-            .issue_access(RootSupply::new(supply, &RECOVERED_PEER), self.bytes, request(self.peer), Fast)
+            .issue_access(
+                RootSupply::new(supply, &RECOVERED_PEER),
+                self.bytes,
+                request(self.peer),
+                Fast,
+            )
             .unwrap();
         Restored {
             allocation,

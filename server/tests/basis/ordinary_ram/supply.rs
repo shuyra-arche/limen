@@ -77,5 +77,9 @@ pub(crate) unsafe fn fund(
         )
     };
     let pend = unsafe { (&mut *(&raw mut PEND)).write(PendPool::new(records.pool, edges.pool)) };
-    Funding { pend, records, edges }
+    Funding {
+        pend,
+        records,
+        edges,
+    }
 }

@@ -17,7 +17,9 @@ use limen_server::{
             MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero,
         },
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+        },
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::End,
@@ -469,7 +471,12 @@ fn check_maintenance(
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let (physical, revoker) = object
-        .issue_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, ZERO.access_request(round), Fast)
+        .issue_access(
+            RootSupply::new(supply, &PHYSICAL_GRANT),
+            bytes,
+            ZERO.access_request(round),
+            Fast,
+        )
         .unwrap();
     let access = flat
         .prepare_zero(
@@ -511,7 +518,9 @@ fn check_maintenance(
     ZERO.acknowledge(access).unwrap();
     revoker.revoke().unwrap();
     physical.release().unwrap();
-    cell_authority::root(supply, object, physical.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     synchronize(flat, held, round, Some(access));
     selected(runtime);
     depart(runtime, original);

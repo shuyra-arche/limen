@@ -143,13 +143,23 @@ pub(crate) unsafe fn check(
     };
     assert_eq!(
         object
-            .issue_access(RootSupply::new(supply, &fixture.grant), bytes, request(Rights::READ_WRITE), Fast)
+            .issue_access(
+                RootSupply::new(supply, &fixture.grant),
+                bytes,
+                request(Rights::READ_WRITE),
+                Fast
+            )
             .err(),
         Some(cell::Error::Scope)
     );
     let request = request(Rights::READ_EXECUTE);
     let (grant, _) = object
-        .issue_access(RootSupply::new(supply, &fixture.grant), bytes, request, Fast)
+        .issue_access(
+            RootSupply::new(supply, &fixture.grant),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let access = fixture.access.prepare(grant, bytes, request, Fast).unwrap();
     let id = unsafe {
@@ -228,7 +238,9 @@ pub(crate) unsafe fn check(
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
     let returned = fixture.object.returned().unwrap().unwrap();
     returned.take().unwrap().release(Fast).ok().unwrap();
-    cell_authority::root(supply, &object, grant.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     returned.retire(Fast).unwrap();
     let mut retired = None;
     unsafe { fixture.returning.retire(cell, &mut retired, Fast) }.unwrap();

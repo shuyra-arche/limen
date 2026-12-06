@@ -844,8 +844,7 @@ pub(super) fn check(
             Err(cell::Error::Scope)
         ));
     }
-    let (child, _) =
-        derive_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
+    let (child, _) = derive_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
     let access = DEVICE.prepare(child, bytes, selected, Fast).unwrap();
     assert_eq!(
         native.project_reserved(

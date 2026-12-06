@@ -18,7 +18,9 @@ use limen_server::{
             FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
         nest::{ProjectionPhase, ProjectionProgress},
-        pend::{DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            DirectSlot, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend,
+        },
     },
     metal::{
         memory::{
@@ -102,7 +104,12 @@ unsafe fn native_private(
         Rights::READ_WRITE,
     );
     let (old, _) = object
-        .issue_access(RootSupply::new(supply, &PHYSICAL_GRANT), bytes, request, Fast)
+        .issue_access(
+            RootSupply::new(supply, &PHYSICAL_GRANT),
+            bytes,
+            request,
+            Fast,
+        )
         .unwrap();
     let access = ACCESS.prepare(old, bytes, request, Fast).unwrap();
     let span = owner
@@ -125,7 +132,11 @@ unsafe fn native_private(
     }
 
     old.release().unwrap();
-    assert!(cell_authority::root(supply, &object, old.pend_id()).reclaim(Fast).is_err());
+    assert!(
+        cell_authority::root(supply, &object, old.pend_id())
+            .reclaim(Fast)
+            .is_err()
+    );
     object.revoke(Fast).unwrap();
     let mut removing = false;
     for _ in 0..32 {
@@ -172,7 +183,9 @@ unsafe fn native_private(
     let returned = CELL_OBJECT.returned().unwrap().unwrap();
     let private = returned.take().unwrap().into_private(Fast).ok().unwrap();
     assert_eq!(private.id(), original);
-    cell_authority::root(supply, &object, old.pend_id()).reclaim(Fast).unwrap();
+    cell_authority::root(supply, &object, old.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     returned.retire(Fast).unwrap();
     assert_eq!(CELL_RETURN.reservation(), Ok(None));
     home.begin_close().unwrap();

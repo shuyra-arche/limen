@@ -7,7 +7,7 @@ use crate::{
             NestLocator, NestManagement, Phase, Placement, Progress, ProjectionId, ProjectionPhase,
             ProjectionProgress,
         },
-        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_TURNS, HoldingAccess},
+        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
         identity::treaty::Slot,
@@ -56,7 +56,8 @@ pub unsafe fn attach<'control, 'scope>(
         return Err(Error::Scope);
     }
     let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; 1 * HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&nest.state).expect("original Nest");
     management.plan(&mut plan).map_err(Error::Pend)?;
     initial.plan(&mut plan);
@@ -217,7 +218,8 @@ impl Custody<'_, '_> {
         }
         let binding = self.locator();
         let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 1 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         self.payload.source.source.plan(&mut plan)?;
@@ -296,7 +298,8 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let qualification = self.payload.source.source.qualification();
         let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest");
         input.plan_access(&mut plan).map_err(Error::Cell)?;
         self.payload.source.source.plan(&mut plan)?;
@@ -358,7 +361,8 @@ impl Custody<'_, '_> {
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
         let mut workspace = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest owner");
         self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;
@@ -411,7 +415,8 @@ impl Custody<'_, '_> {
         let admission = binding.projection_admission(id)?;
         let qualification = self.payload.source.source.qualification();
         let mut ws = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("Nest");
         self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;

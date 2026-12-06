@@ -106,4 +106,3 @@ pub(crate) unsafe fn group<T>(
         closing: closing.unwrap(),
     }
 }
-

@@ -109,8 +109,7 @@ impl Supply {
         let (parent, revoke) = object
             .issue_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
             .unwrap();
-        let (derived, _) =
-            derive_access(parent, self.pend, &CHILD, byte, request, Fast).unwrap();
+        let (derived, _) = derive_access(parent, self.pend, &CHILD, byte, request, Fast).unwrap();
         assert_eq!(self.records.capacity().unwrap().free, records - 2);
         assert_eq!(edges.capacity().unwrap().free, edge_count - 1);
         let access = PREPARATION.prepare(derived, byte, request, Fast).unwrap();
