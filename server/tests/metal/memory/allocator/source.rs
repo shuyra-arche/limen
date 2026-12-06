@@ -3496,7 +3496,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
                     .0;
                 path.push((funding.child(grant.pend_id()), grant));
             }
-            let receiver = Box::leak(Box::new(HoldingSlot::new()));
+            let receiver = Box::leak(Box::new(HoldingSlot::<CellPermit>::new()));
             let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = work.plan_with_pins(&mut pins);

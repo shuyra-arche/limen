@@ -415,7 +415,10 @@ fn check_maintenance(
     grant.release().unwrap();
     funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();
     ordinary.release().unwrap();
-    funding.root(object, ordinary.pend_id()).reclaim(Fast).unwrap();
+    funding
+        .root(object, ordinary.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Quiescent {

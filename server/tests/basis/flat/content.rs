@@ -265,7 +265,10 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     flat.cancel_zero(held, maintenance, access, receiver, Fast)
         .unwrap();
     authority.release().unwrap();
-    funding.root(&object, authority.pend_id()).reclaim(Fast).unwrap();
+    funding
+        .root(&object, authority.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     funding.finish();
     let after = ContentBoundary {
         after: Some(access),

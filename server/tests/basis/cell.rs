@@ -508,11 +508,15 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     );
     revoke.revoke().unwrap();
     grandchild.release().unwrap();
-    funding.child(grandchild.pend_id())
+    funding
+        .child(grandchild.pend_id())
         .reclaim(TurnMode::Fast)
         .unwrap();
     child.release().unwrap();
-    funding.child(child.pend_id()).reclaim(TurnMode::Fast).unwrap();
+    funding
+        .child(child.pend_id())
+        .reclaim(TurnMode::Fast)
+        .unwrap();
     root_record.reclaim(TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
     fixture.finish(&[]);
