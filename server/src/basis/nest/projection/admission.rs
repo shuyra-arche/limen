@@ -1,6 +1,6 @@
 //! Exact live projection admission and complete bounded Context discovery.
 use super::*;
-use crate::basis::nest::MappingObservation;
+use crate::basis::{flat::BoundSource, nest::MappingObservation, pend::HOLDING_PINS};
 
 /// The trusted address owner selects both endpoints. The receiving Context
 /// must still join the original Context branch and Cell in the publication.
@@ -76,10 +76,13 @@ impl Nest {
     }
 }
 
-// Stable views retain Context, Span and current physical authority. A
-// protection wave may also retain the target revision's physical authority.
-pub(crate) const ACTIVE_VIEW_TURNS: usize = 4 + 3 * CHAIN_TURNS;
-pub(crate) const PROJECTION_TURNS: usize = 6 + 4 * CHAIN_TURNS;
+// A view joins its Nest, qualification, physical Cell, and any original
+// recovery source. Stable views retain three grant chains; a protection
+// wave may retain a fourth. The recovery source owns two founding pins.
+pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + BoundSource::TURNS + 3 * CHAIN_TURNS;
+pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
+pub(crate) const PROJECTION_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
+pub(crate) const PROJECTION_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
 
 impl NestLocator {
     pub(crate) fn require_context(
@@ -111,7 +114,7 @@ impl NestLocator {
             Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
         })??;
         let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
-        let mut pins = [const { None }; PROJECTION_TURNS];
+        let mut pins = [const { None }; PROJECTION_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -153,7 +156,7 @@ impl NestLocator {
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
-        let mut pins = [const { None }; PROJECTION_TURNS];
+        let mut pins = [const { None }; PROJECTION_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;

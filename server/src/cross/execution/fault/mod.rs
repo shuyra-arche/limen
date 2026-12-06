@@ -9,6 +9,7 @@ pub use parked::Parked;
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
+        flat::BoundSource,
         nest::FaultNotice,
         nest::{ContextId, ContextPermit, RecoveryAttempt, recovery::fault::FaultTarget},
         pend::{self, HoldingAccess},
@@ -326,9 +327,11 @@ impl<'a> Stopped<'a> {
         let request = target
             .nest()
             .prepare_request(target.terms, continuation.permit)?;
-        let mut space =
-            TurnWorkspace::<{ 10 + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<
+            { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
         plan.insert(&self.slot.0).expect("original fault");

@@ -13,7 +13,7 @@ use crate::{
         cage::{self, CageBind, CageTarget},
         nest::{
             self, ContextPermit,
-            projection::{ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
+            projection::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
@@ -34,6 +34,7 @@ use state::Stage;
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
 
 pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
+pub(super) const UNIT_PROJECTION_PINS: usize = UNIT_VIEW_LIMIT * ACTIVE_VIEW_PINS;
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.
@@ -585,7 +586,7 @@ fn with_context<R>(
     let views = memory.logical.unit_views(memory.qualification())?;
     with_workspace::<
         { 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
-        { 3 * HOLDING_PINS + UNIT_VIEW_LIMIT * 3 * HOLDING_PINS },
+        { 3 * HOLDING_PINS + UNIT_PROJECTION_PINS },
         _,
     >(key, request, room, Some(&views), operation)
 }

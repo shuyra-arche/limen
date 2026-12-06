@@ -4,7 +4,11 @@ use super::{
     TurnMode, TurnWorkspace, UnitPool, check_dispatchers, pend,
 };
 
-use crate::basis::unit::{End, ExecutionFault, FaultReason};
+use crate::basis::{
+    flat::BoundSource,
+    nest::projection::PROJECTION_TURNS,
+    unit::{End, ExecutionFault, FaultReason},
+};
 
 #[derive(Clone, Copy)]
 enum Decision {
@@ -91,8 +95,10 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .prepare_fault_retry(self.wait.notice)?;
-        let mut space = TurnWorkspace::<{ 11 + 3 * pend::CHAIN_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut space =
+            TurnWorkspace::<{ 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.slot.0).expect("fault");
@@ -132,7 +138,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 13 + 5 * pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 7 + PROJECTION_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -226,7 +232,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 11 + 5 * pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 5 + PROJECTION_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {

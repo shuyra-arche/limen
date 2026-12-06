@@ -5,7 +5,10 @@ use super::super::{
     recovery::RecoveryExtent,
 };
 use super::super::{MappingId, Placement};
-use crate::basis::{nest::projection::PROJECTION_TURNS, pend::CHAIN_TURNS};
+use crate::basis::{
+    nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+    pend::{CHAIN_TURNS, HOLDING_PINS},
+};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
 impl Nest {
@@ -63,8 +66,9 @@ impl Nest {
             Err(e) => return Err(e),
         };
         let qualification = admission.qualification();
-        let mut space = TurnWorkspace::<{ N }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<N>::new();
+        let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         join(&mut plan);

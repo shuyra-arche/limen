@@ -4,8 +4,8 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        nest::projection::PROJECTION_TURNS,
-        pend::{self, CHAIN_TURNS},
+        nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+        pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
         sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -238,7 +238,7 @@ fn service_source<const C: usize, const M: usize>(
         Err(error) => return Err(error),
     };
     let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + CHAIN_TURNS }>::new();
-    let mut pins = [const { None }; PROJECTION_TURNS + CHAIN_TURNS];
+    let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
     link.plan(&mut plan)?;

@@ -153,7 +153,8 @@ fn occupy_fixed<R>(
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
     let mut workspace = TurnWorkspace::<{ 4 + super::creation::UNIT_PROJECTION_TURNS }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; super::creation::UNIT_PROJECTION_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
     binding.plan(&mut plan)?;
