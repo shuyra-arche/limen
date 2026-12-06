@@ -4,8 +4,8 @@ use limen_treaty::model::PageRange;
 
 use crate::{
     basis::{
+        cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
         cell::{MaintenanceId, MaintenanceMode},
-        pend::first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
     },
     metal::sync::treaty::{TurnAccess, TurnMode},
 };

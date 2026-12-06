@@ -10,11 +10,9 @@ use core::{marker::PhantomData, num::NonZeroU64};
 
 use crate::{
     basis::{
+        cage::consent::{self, IssueId},
         cell::{AccessId, MaintenanceId},
-        pend::{
-            self,
-            first_issue::{self, IssueId},
-        },
+        pend,
     },
     metal::{identity::treaty::Key, sync::treaty::TurnAccess},
 };
@@ -111,12 +109,12 @@ impl ContentEvidencePermit {
     }
 }
 
-pub type ContentEvidenceIssue = first_issue::FirstIssue<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceIssuer = first_issue::Issuer<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceOffer = first_issue::Offer<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceReceiver = first_issue::FirstReceiver<FlatId, ContentEvidencePermit>;
-pub type ContentEvidenceConsent = first_issue::Consent<FlatId, ContentEvidencePermit>;
-pub type ContentEvidence = first_issue::Holding<FlatId, ContentEvidencePermit>;
+pub type ContentEvidenceIssue = consent::OfferSlot<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceIssuer = consent::Issuer<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceOffer = consent::Offer<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceReceiver = consent::ConsentSlot<FlatId, ContentEvidencePermit>;
+pub type ContentEvidenceConsent = consent::Consent<FlatId, ContentEvidencePermit>;
+pub type ContentEvidence = consent::Holding<FlatId, ContentEvidencePermit>;
 
 /// The original decision and its actual independently received evidence.
 #[derive(Clone, Copy, Eq, PartialEq)]

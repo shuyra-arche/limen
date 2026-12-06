@@ -81,3 +81,70 @@ fn resolve_and_share_do_not_need_the_edge_supply_turn() {
         .unwrap();
     funding.finish();
 }
+
+#[test]
+fn pooled_last_holding_settles_the_origin_before_returning_material() {
+    use crate::{
+        basis::pend::{
+            DistributionGate, HoldingSlot, RecordCursor, RetirementProgress, Root, RootSupply,
+        },
+        metal::{memory::allocator::with_pend_pool, processor::executor::local},
+    };
+
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let owner = Box::leak(Box::new(Root::new()));
+        let gate = Box::leak(Box::new(DistributionGate::new()));
+        gate.open(Generation::FIRST);
+        let receiver = Box::leak(Box::new(HoldingSlot::new()));
+        let initial = RootSupply::new(supply, receiver);
+        let free = material.capacity().unwrap().free;
+        let mut work = TurnWorkspace::<4>::new();
+        let mut plan = work.plan();
+        owner.plan(&mut plan);
+        initial.plan(&mut plan);
+        let (origin, root) = plan
+            .acquire(TurnMode::Fast, |held| {
+                let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
+                let (root, _) = initial.issue(held, origin, 7u8).unwrap();
+                (origin, root)
+            })
+            .unwrap();
+        let original = root.pend_id();
+        assert_eq!(material.capacity().unwrap().free, free - 1);
+
+        root.with_borrow(TurnMode::Fast, |_| {
+            let mut work = TurnWorkspace::<4>::new();
+            let mut pins = [const { None }; 1];
+            let mut plan = work.plan_with_pins(&mut pins);
+            root.plan_root_retirement(&mut plan).unwrap();
+            plan.acquire(TurnMode::Fast, |held| {
+                assert_eq!(
+                    root.release_pooled_root_locked(held),
+                    Err(Error::References)
+                );
+                assert_eq!(root.resolve(held), Ok(7u8));
+            })
+            .unwrap();
+        })
+        .unwrap();
+
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        root.plan_root_retirement(&mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            root.release_pooled_root_locked(held).unwrap();
+            assert_eq!(root.release_locked(held), Err(Error::Exhausted));
+            origin.revoke(held).unwrap();
+            assert_eq!(origin.drained(held), Ok(true));
+            origin.retire(held).unwrap();
+        })
+        .unwrap();
+        assert_eq!(material.capacity().unwrap().free, free - 1);
+        assert_eq!(
+            supply.advance_detached_reclamation(&mut RecordCursor::default(), 64),
+            Ok(RetirementProgress::Reclaimed(original))
+        );
+        assert_eq!(material.capacity().unwrap().free, free);
+    });
+}

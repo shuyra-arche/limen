@@ -6,9 +6,9 @@ use super::{
 };
 pub(in crate::basis) mod access;
 
-use crate::basis::pend::{
-    HoldingIdentity,
-    first_issue::{IssueId, ReceiveId},
+use crate::basis::{
+    cage::consent::{IssueId, ReceiveId},
+    pend::HoldingIdentity,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]

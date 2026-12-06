@@ -7,7 +7,7 @@ use super::super::{
     TurnLock, TurnMode, TurnWorkspace,
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
-use crate::basis::pend::first_issue::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
+use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 use crate::basis::{
     cage::{Directory, DirectoryAppointment, ObjectSlot},
     pend::RootRef,
@@ -70,13 +70,13 @@ impl RecoveryPermit {
     }
 }
 
-pub type RecoveryIssue = first_issue::FirstIssue<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryIssuer = first_issue::Issuer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryOffer = first_issue::Offer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryReceiver = first_issue::FirstReceiver<FlatId, RecoveryPermit>;
-pub type RecoveryConsent = first_issue::Consent<FlatId, RecoveryPermit>;
-pub type RecoveryHolding = first_issue::Holding<FlatId, RecoveryPermit>;
-pub type RecoveryReference = first_issue::Reference<FlatId, RecoveryPermit>;
+pub type RecoveryIssue = consent::OfferSlot<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryIssuer = consent::Issuer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryOffer = consent::Offer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryReceiver = consent::ConsentSlot<FlatId, RecoveryPermit>;
+pub type RecoveryConsent = consent::Consent<FlatId, RecoveryPermit>;
+pub type RecoveryHolding = consent::Holding<FlatId, RecoveryPermit>;
+pub type RecoveryReference = consent::Reference<FlatId, RecoveryPermit>;
 
 /// Unique private disposition returned when this sharing cycle ends.
 pub struct RecoverableObject {
@@ -285,7 +285,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                         let prepared =
                             issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
                         let (receipts, (object, roots)) =
-                            prepared.publish(Some(origin), |held, _, roots| {
+                            prepared.publish(origin, |held, _, roots| {
                                 let delete = retirement.publish_recovery(
                                     held,
                                     &self.flat,

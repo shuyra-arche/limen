@@ -29,6 +29,12 @@ pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
 /// or end its contribution under the original ledger's Turn.
 pub(in crate::basis) struct HeldPend(pub(super) PendRef);
 
+impl HeldPend {
+    pub(in crate::basis) fn has_permit<Permit: 'static>(&self) -> bool {
+        self.0.locator().has_permit::<Permit>()
+    }
+}
+
 pub struct HoldingPosition {
     generation: Option<Generation>,
     state: PositionState,
@@ -321,7 +327,7 @@ impl PositionRef {
             .expect("checked holding position")
     }
 
-    pub(super) fn prepare(self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
+    pub(in crate::basis) fn prepare(self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
         let generation = self
             .storage
             .inspect(held, self.epoch, self.index)?
@@ -571,6 +577,53 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     ) -> Result<super::branch::PreparedUse, Error> {
         self.resolve(held)?;
         self.0.pend.prepare_use_after(held, target, earlier)
+    }
+}
+
+/// Evidence of an exact founding publication, retained by its actual receipt
+/// owner. It neither contributes another holding nor keeps storage alive.
+/// Only the original record publisher constructs it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::basis) struct RootReceipt<Permit: 'static>(HoldingAccess<Permit>);
+
+impl<Permit: Copy> RootReceipt<Permit> {
+    pub(super) fn published(holding: HoldingAccess<Permit>) -> Self {
+        Self(holding)
+    }
+
+    pub(in crate::basis) fn holding(self) -> HoldingAccess<Permit> {
+        self.0
+    }
+
+    pub(in crate::basis) fn revoker(self) -> super::BranchRevoker {
+        super::BranchRevoker::issued(self.0.0.pend)
+    }
+
+    pub(in crate::basis) fn plan_retirement(
+        self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.0.plan_root_retirement(plan)
+    }
+
+    /// The receipt owner must first recheck its exact generation. A live
+    /// registered relationship refuses retirement even if the holder left.
+    pub(in crate::basis) fn check_relationships(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        if !self.0.0.pend.get(held)?.can_reclaim() {
+            return Err(Error::References);
+        }
+        Ok(())
+    }
+
+    pub(in crate::basis) fn detach_empty(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.0.0.pend.detach_empty_root(held)
+    }
+
+    pub(in crate::basis) fn release_last(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.0.release_pooled_root_locked(held)
     }
 }
 

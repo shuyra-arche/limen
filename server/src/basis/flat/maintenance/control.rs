@@ -1,11 +1,9 @@
 //! Acting maintenance authority and projection of an original consent.
 
 use crate::basis::{
+    cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, Reference},
     cell::ControlRef,
-    pend::{
-        HoldingAccess, HoldingLocator,
-        first_issue::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, Reference},
-    },
+    pend::{HoldingAccess, HoldingLocator},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 

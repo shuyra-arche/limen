@@ -1,7 +1,7 @@
 //! Bounded decision storage and history under the original Flat Turn.
 
 use crate::{
-    basis::{cell::MaintenancePhase, pend::first_issue::IssueId},
+    basis::{cage::consent::IssueId, cell::MaintenancePhase},
     metal::identity::treaty::{Entry, GenerationTable, ReserveError},
 };
 

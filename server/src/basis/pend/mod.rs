@@ -1,7 +1,6 @@
 //! Held authorization, supplied branch records and compact founding issues.
 
 mod branch;
-pub mod first_issue;
 mod holding;
 pub mod initial;
 mod location;
@@ -25,7 +24,9 @@ pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
-pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
+pub(super) use holding::{
+    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, RootReceipt,
+};
 pub use holding::{HoldingAccess, HoldingSlot};
 pub use location::{PendId, PendPool};
 pub use record::Pend;

@@ -6,7 +6,7 @@ use super::super::{
     content::DELETE_POSITION,
 };
 use super::FlatReturn;
-use crate::basis::{cell::CellReturn, pend::first_issue};
+use crate::basis::{cage::consent, cell::CellReturn};
 use limen_treaty::model::{PageCount, PageSize};
 
 #[derive(Clone, Copy)]
@@ -197,7 +197,7 @@ impl FlatRetirement {
 
 /// The real resident DELETE recipient's consent-only side. The publication
 /// installs its operative holding into the retirement owner itself.
-pub struct RecoveryDeleteReceiver(first_issue::Receiver<FlatId, RecoveryPermit>);
+pub struct RecoveryDeleteReceiver(consent::Receiver<FlatId, RecoveryPermit>);
 
 impl RecoveryDeleteReceiver {
     pub fn consent(

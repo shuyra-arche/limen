@@ -4,9 +4,9 @@ use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageOffset, PageRang
 
 use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRole};
 use crate::basis::{
+    cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::CellRegion,
     flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
-    pend::first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.

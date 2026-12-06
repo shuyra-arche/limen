@@ -6,7 +6,10 @@ use limen_server::cross::mapping::internal::Custody;
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use limen_server::{
     basis::{
-        cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
+        cage::{
+            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+            consent::{ReceiveId, Receiver},
+        },
         cell::{
             self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellId, CellObject,
             CellPermit, CellReturn, CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase,
@@ -28,7 +31,6 @@ use limen_server::{
         nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId, delivery},
         pend::{
             self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
-            first_issue::{ReceiveId, Receiver},
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
     },

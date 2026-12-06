@@ -9,7 +9,7 @@ use super::{
     BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
     PreparedPosition, RootRef, Sweep,
     branch::{self, Ancestry},
-    holding::HeldPend,
+    holding::{HeldPend, RootReceipt},
     location::lookup_error,
     record::Pend,
     reference::PendRef,
@@ -152,10 +152,23 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         permit: Permit,
         origin: RootRef,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receipt = self.issue_root_receipt(held, receiver, permit, origin)?;
+        Ok((receipt.holding(), receipt.revoker()))
+    }
+
+    /// The exact founding receipt is a projection of the installed holding,
+    /// not a second record or an independently constructible revoker.
+    pub(in crate::basis) fn issue_root_receipt(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        permit: Permit,
+        origin: RootRef,
+    ) -> Result<RootReceipt<Permit>, Error> {
         let (_, reference) = self.publish_record(held, &permit, Ancestry::Origin(origin))?;
-        let original = reference.locator();
-        let holding = receiver.install(held, HeldPend(reference));
-        Ok((holding, BranchRevoker::issued(original)))
+        Ok(RootReceipt::published(
+            receiver.install(held, HeldPend(reference)),
+        ))
     }
 
     /// A private domain owns the lifetime of the exact root, not its

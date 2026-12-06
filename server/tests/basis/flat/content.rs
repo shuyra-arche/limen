@@ -644,7 +644,7 @@ fn issue(
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
 ) -> (
     ContentEvidence,
-    first_issue::Revoker<FlatId, ContentEvidencePermit>,
+    consent::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
     let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
@@ -687,7 +687,7 @@ fn publish_prepared(
 ) -> (
     ContentDecisionId,
     ContentEvidence,
-    first_issue::Revoker<FlatId, ContentEvidencePermit>,
+    consent::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let mut id = None;
     let (proof, revoke) = issue(spec, |held, issue| {
@@ -708,8 +708,8 @@ fn resolve<R>(
     proof: &ContentEvidence,
     operation: impl for<'held> FnOnce(FlatTurn<'held>, ResolvedContentEvidence<'held>) -> R,
 ) -> Result<R, ContentError> {
-    let mut workspace = TurnWorkspace::<{ first_issue::RECEIPT_TURNS }>::new();
-    let mut pins = [const { None }; first_issue::RECEIPT_PINS];
+    let mut workspace = TurnWorkspace::<{ consent::RECEIPT_TURNS }>::new();
+    let mut pins = [const { None }; consent::RECEIPT_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     proof.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {

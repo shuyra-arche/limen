@@ -3,6 +3,7 @@
 use super::{CageBindingRef, TurnAccess};
 use super::{CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, State};
 
+pub mod consent;
 mod copy;
 mod delivery;
 

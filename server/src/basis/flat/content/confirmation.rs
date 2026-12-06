@@ -3,7 +3,7 @@
 use core::num::NonZeroUsize;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::basis::pend::first_issue::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
+use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
@@ -102,7 +102,7 @@ impl Flat {
     }
 
     /// Confirm the actual source's accepted declaration, not merely possibly
-    /// initialized bytes. FirstIssue, the original decision and its resident
+    /// initialized bytes. The consent group, the original decision and its resident
     /// request receipt become visible in one joint Turn.
     pub fn confirm_content(
         &self,
@@ -166,7 +166,7 @@ impl Flat {
             let origin = self.locked(held)?.recovery_contract()?.origin;
             origin.issue_with(held, |held| {
                 let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-                let (_, result) = issue_plan.publish(Some(origin), |held, issue, [grant]| {
+                let (_, result) = issue_plan.publish(origin, |held, issue, [grant]| {
                     let state = self.locked(held).expect("preflighted content owner");
                     let (content, holding) = state
                         .content_and_holding_mut(boundary.held)

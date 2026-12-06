@@ -17,14 +17,16 @@ use super::{
 };
 use crate::{
     basis::{
-        cage::{Directory, ObjectSlot, Published},
+        cage::{
+            Directory, ObjectSlot, Published,
+            consent::{RECEIPT_PINS, RECEIPT_TURNS},
+        },
         cell::{
             AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
             CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
         },
         pend::{
             HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-            first_issue::{RECEIPT_PINS, RECEIPT_TURNS},
             initial::Handle,
         },
     },

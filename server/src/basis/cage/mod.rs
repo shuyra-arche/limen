@@ -22,6 +22,7 @@ pub use permit::CageBind;
 pub use receive::CopyDelivery;
 pub use receive::CopyReceive;
 pub use receive::PayloadResult;
+pub use receive::consent;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
