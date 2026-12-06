@@ -167,6 +167,7 @@ impl From<room::Error> for Error {
             room::Error::Dispatcher(error) => error.into(),
             room::Error::Busy => Self::Busy,
             room::Error::Capacity => Self::Capacity,
+            room::Error::IdentityExhausted => Self::IdentityExhausted,
             room::Error::Gone => Self::Gone,
             room::Error::State => Self::State,
             room::Error::Unsupported => Self::Unsupported,

@@ -1,21 +1,27 @@
 //! Bounded Room participation, Unit admission and exact execution occupancy.
 
+mod admission;
+mod execution;
+mod fund;
 mod identity;
+mod occupancy;
+mod participation;
+mod ready;
+mod wait;
+
+use admission::{AdmissionStore, LeaveRequest, Placement};
+pub use admission::Admissions;
+pub(crate) use admission::{LeaveDestination, Processors};
+pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+pub(crate) use fund::{FundedStack, Schedule};
 use identity::OccupancyId;
 pub(crate) use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};
-
-mod execution;
-mod fund;
-mod participation;
-mod state;
-mod wait;
-
-pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
-pub(crate) use fund::{FundedStack, Schedule};
-pub use state::{Admissions, IdleObservation, Participants};
-pub(crate) use state::{DispatchCandidate, LeaveDestination, Processors, RoomState};
-use state::{LeaveRequest, Placement};
+use participation::ParticipantStore;
+pub use participation::Participants;
+pub(crate) use ready::DispatchCandidate;
+pub use ready::IdleObservation;
+use ready::ReadyIndex;
 
 use super::unit::{Scope as UnitScope, UnitId};
 use crate::metal::{
@@ -29,11 +35,48 @@ pub enum Error {
     Dispatcher(DispatchError),
     Busy,
     Capacity,
+    IdentityExhausted,
     Gone,
     State,
     Unsupported,
     Budget,
     Timing,
+}
+
+/// The immutable dispatch class appointed at Unit creation. Room owns its
+/// interpretation and the actual admission and funded material.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Class {
+    Ordinary,
+    Funded(FundId),
+}
+
+/// Closing a gate forbids new admission or occupancy, not original settlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Gate {
+    Open,
+    Shutting,
+}
+
+pub(crate) struct RoomState {
+    admissions: AdmissionStore,
+    participants: ParticipantStore,
+    ready: ReadyIndex,
+}
+
+impl RoomState {
+    fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        admissions: &'static mut Admissions<ADMISSIONS>,
+        participants: &'static mut Participants<PARTICIPANTS>,
+    ) -> Self {
+        assert!(admissions.accepts() && participants.accepts());
+        let (admissions, ready) = admissions.establish();
+        Self {
+            admissions,
+            participants: participants.establish(),
+            ready,
+        }
+    }
 }
 
 /// Independently supplied admissions and participants for one dispatcher scope.
@@ -108,3 +151,7 @@ impl RoomState {
         self.commit_leave(receipt.occupancy())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/room/state.rs"]
+mod tests;

@@ -7,9 +7,9 @@ use super::{
 use crate::{
     basis::{
         pend::HOLDING_PINS,
-        room::{FundId, FundedStack, LeaveDestination, Occupancy, Room},
+        room::{Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::{End, Lifecycle, Queue, UnitPermit, UnitRights},
+        unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
     metal::{
@@ -107,7 +107,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
                 return Ok(prior);
             }
             let (binding, context) = units.live(unit)?;
-            if binding.queue != Queue::Ordinary
+            if binding.class != Class::Ordinary
                 || binding.span.is_none()
                 || binding.affinity != Some(processor)
             {
@@ -211,7 +211,7 @@ pub fn stop_funded_ready_with_permit<'a>(
                 .access_pair(&units.state, &room.state)
                 .expect("Unit and Room");
             let (binding, context) = units.live(unit)?;
-            if binding.queue != Queue::Funded(fund) || binding.affinity != Some(processor) {
+            if binding.class != Class::Funded(fund) || binding.affinity != Some(processor) {
                 return Err(Error::Gone);
             }
             let stack = room.retiring_stack(processor, fund, original)?;

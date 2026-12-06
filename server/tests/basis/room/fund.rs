@@ -65,7 +65,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
     assert_eq!(state.closed_period(processor, fund, key), Err(Error::Gone));
     let admission = state
-        .submit(unit, Processors::Any, Queue::Funded(fund))
+        .submit(unit, Processors::Any, Class::Funded(fund))
         .unwrap();
     let (stale, period) = state
         .funded_candidate(processor, fund, ceiling)
@@ -74,7 +74,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!((stale.unit(), period), (unit, key));
     state.withdraw_unstarted(unit, admission).unwrap();
     state
-        .submit(unit, Processors::Any, Queue::Funded(fund))
+        .submit(unit, Processors::Any, Class::Funded(fund))
         .unwrap();
     assert_eq!(
         state.occupy_funded(fund, stale, key, ceiling),
@@ -94,7 +94,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     state.begin_fund_detach(fund).unwrap();
     assert_eq!(state.check_fund_detach(processor, fund), Err(Error::Busy));
     assert_eq!(
-        state.submit(late, Processors::Any, Queue::Funded(fund)),
+        state.submit(late, Processors::Any, Class::Funded(fund)),
         Err(Error::State)
     );
 
@@ -274,7 +274,80 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     state.attach(processor).unwrap();
     assert_eq!(state.begin_fund_detach(fund), Err(Error::Gone));
     assert_eq!(
-        state.submit(late, Processors::Any, Queue::Funded(fund)),
+        state.submit(late, Processors::Any, Class::Funded(fund)),
         Err(Error::Gone)
     );
+}
+
+#[test]
+fn distinct_funds_have_independent_fifo_and_retirement() {
+    let (_, [ordinary, first, second, successor]) = room_units::<4>();
+    let ordinary_processor = ProcessorId::new(1);
+    let first_processor = ProcessorId::new(2);
+    let second_processor = ProcessorId::new(3);
+    let first_timing = controlled_timing(first_processor);
+    let second_timing = controlled_timing(second_processor);
+    let first_clock = first_timing.clock();
+    let second_clock = second_timing.clock();
+    let first_sign = Sign::<2, Occupancy>::new(first_clock);
+    let second_sign = Sign::<2, Occupancy>::new(second_clock);
+    let mut state = RoomState::new(
+        Box::leak(Box::new(Admissions::<4>::new())),
+        Box::leak(Box::new(Participants::<3>::new())),
+    );
+    state.attach(ordinary_processor).unwrap();
+    let first_id = FundId {
+        room: first.scope(),
+        participant: state.attachment_position(first_processor).unwrap(),
+    };
+    let first_records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let first_schedule = Schedule::new(
+        &first_timing,
+        first_clock.deadline(100),
+        first_clock.deadline(200),
+        millis(100),
+        millis(30),
+        first_records,
+    ).unwrap();
+    state.attach_fund(first_processor, first_id, first_schedule, first_sign.identity(), first_records);
+    let second_id = FundId {
+        room: second.scope(),
+        participant: state.attachment_position(second_processor).unwrap(),
+    };
+    let second_records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let second_schedule = Schedule::new(
+        &second_timing,
+        second_clock.deadline(100),
+        second_clock.deadline(200),
+        millis(100),
+        millis(30),
+        second_records,
+    ).unwrap();
+    state.attach_fund(second_processor, second_id, second_schedule, second_sign.identity(), second_records);
+
+    let first_admission = state.submit(first, Processors::Any, Class::Funded(first_id)).unwrap();
+    state.submit(ordinary, Processors::Any, Class::Ordinary).unwrap();
+    let second_admission = state.submit(second, Processors::Any, Class::Funded(second_id)).unwrap();
+    let successor_admission = state.submit(successor, Processors::Any, Class::Funded(first_id)).unwrap();
+    assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
+    let candidate = |state: &RoomState, processor, fund| {
+        state.funded_candidate(processor, fund, millis(30)).unwrap().map(|(candidate, _)| candidate.unit())
+    };
+    assert_eq!(candidate(&state, first_processor, first_id), Some(first));
+    assert_eq!(candidate(&state, second_processor, second_id), Some(second));
+    state.begin_fund_detach(first_id).unwrap();
+    assert_eq!(state.check_fund_detach(first_processor, first_id), Err(Error::Busy));
+    state.withdraw_unstarted(first, first_admission).unwrap();
+    assert_eq!(candidate(&state, first_processor, first_id), Some(successor));
+    assert_eq!(state.submit(first, Processors::Any, Class::Funded(first_id)), Err(Error::State));
+    state.withdraw_unstarted(successor, successor_admission).unwrap();
+    assert_eq!(candidate(&state, first_processor, first_id), None);
+    state.detach_fund(first_processor, first_id).unwrap();
+    state.attach(first_processor).unwrap();
+    assert_eq!(state.begin_fund_detach(first_id), Err(Error::Gone));
+    assert_eq!(candidate(&state, second_processor, second_id), Some(second));
+    assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
+    state.withdraw_unstarted(second, second_admission).unwrap();
+    state.begin_fund_detach(second_id).unwrap();
+    state.detach_fund(second_processor, second_id).unwrap();
 }

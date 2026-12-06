@@ -2,9 +2,9 @@
 
 use crate::{
     basis::{
-        room::{self, Occupancy, Room},
+        room::{self, Class, Occupancy, Room},
         sign::{TockId, WaitResult},
-        unit::{Lifecycle, Queue},
+        unit::Lifecycle,
     },
     metal::{
         processor::treaty::{Continuation, ProcessorId},
@@ -24,7 +24,7 @@ pub(super) fn check_arm(
     units.check_wait_result_slot(current.unit)?;
     let (binding, continuation) = units.live(current.unit)?;
     if current.funded.is_some()
-        || binding.queue != Queue::Ordinary
+        || binding.class != Class::Ordinary
         || (timed && binding.affinity != Some(ProcessorId::new(original.processor())))
     {
         return Err(Error::Unsupported);

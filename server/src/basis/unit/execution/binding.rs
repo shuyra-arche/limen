@@ -1,11 +1,12 @@
 //! Kernel placement policy and the bindings retained through execution.
 
-use super::super::{Error, Pool, Queue, UnitId};
+use super::super::{Error, Pool, UnitId};
 use super::fault;
 use crate::{
     basis::{
         cage::{CageBinding, CageLocator},
         nest::{ContextId, ExecutionRef, NestId},
+        room::Class,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -50,7 +51,7 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
     pub(crate) affinity: Option<ProcessorId>,
-    pub(crate) queue: Queue,
+    pub(crate) class: Class,
     pub(crate) memory: ExecutionMemory<Native>,
     pub(crate) cage: Option<CageBinding>,
     pub(crate) span: Option<(usize, usize)>,
@@ -65,7 +66,7 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
             entry: entry_point,
             stoppable: false,
             affinity,
-            queue: Queue::Ordinary,
+            class: Class::Ordinary,
             memory: ExecutionMemory::Direct,
             cage: None,
             span: None,

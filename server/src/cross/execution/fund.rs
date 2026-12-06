@@ -14,11 +14,11 @@ use super::{
 use crate::{
     basis::{
         room::{
-            ChargeSettlement, FundId, LeaveDestination, Occupancy, PeriodKey, PeriodRecord,
+            ChargeSettlement, Class, FundId, LeaveDestination, Occupancy, PeriodKey, PeriodRecord,
             PeriodSettlement, Room, Schedule,
         },
         sign::{Sign, SignId},
-        unit::{End, KernelProfile, Queue, UnitId},
+        unit::{End, KernelProfile, UnitId},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
@@ -406,7 +406,7 @@ pub unsafe fn create_funded(
         return Err(Error::State);
     }
     let mut binding = KernelBinding::new(entry, Some(affinity));
-    binding.queue = Queue::Funded(fund);
+    binding.class = Class::Funded(fund);
     binding.span = Some((span.start, span.end));
     publish_unit(units, binding)
 }
@@ -433,7 +433,7 @@ pub unsafe fn create_funded_segment(
         ClaimError::Processor => Error::Unsupported,
     })?;
     let mut binding = KernelBinding::new(entry, Some(processor));
-    binding.queue = Queue::Funded(fund);
+    binding.class = Class::Funded(fund);
     binding.span = Some(span);
     binding.extension = Some(lease);
     publish_unit(units, binding)
@@ -564,7 +564,7 @@ pub fn enter_funded<const N: usize>(
             room.check_candidate_ready(candidate)?;
             let wait_accepted = units.funded_wait_reply(candidate.unit())?;
             let (binding, context) = units.live(candidate.unit())?;
-            if binding.queue != Queue::Funded(fund) {
+            if binding.class != Class::Funded(fund) {
                 return Err(Error::Gone);
             }
             let entry = binding.entry;
@@ -710,7 +710,7 @@ fn settle_funded<const N: usize>(
         let result = plan
             .acquire(TurnMode::Slow, |held| {
                 let units = held.access(&units.state).expect("original Unit");
-                if units.live(occupancy.unit())?.0.queue != Queue::Funded(fund) {
+                if units.live(occupancy.unit())?.0.class != Class::Funded(fund) {
                     return Err(Error::Gone);
                 }
                 let wait_accepted = units.funded_wait_reply(occupancy.unit())?;
@@ -772,7 +772,7 @@ fn settle_funded<const N: usize>(
     confirm_timer(&local)?;
     let result = with_unit_room(units, room, |units, room| {
         let (binding, _) = units.live(occupancy.unit())?;
-        if binding.queue != Queue::Funded(fund) {
+        if binding.class != Class::Funded(fund) {
             return Err(Error::Gone);
         }
         let result = room.settle_funded(fund, leave, &closed.receipt, destination)?;

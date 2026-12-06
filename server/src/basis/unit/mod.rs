@@ -24,15 +24,6 @@ pub(crate) use record::room_units;
 pub use record::{Pool, Record, UnitCustody};
 pub use supervision::{MemberPage, MemberStorage, Origin};
 
-use super::room::FundId;
-
-/// The dispatch class appointed when publishing the original Unit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Queue {
-    Ordinary,
-    Funded(FundId),
-}
-
 /// The placement policy supplied for this Unit pool.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum KernelProfile {
