@@ -1,9 +1,12 @@
 //! Participant identity, independent admission gate and exact reverse occupancy.
 
 use core::num::NonZeroU64;
-use crate::metal::processor::treaty::ProcessorId;
+use crate::metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId};
 
-use super::{Class, Error, Gate, Occupancy, ParticipationId, Placement, RoomState, fund::Fund};
+use super::{
+    Class, Error, Gate, Occupancy, Participation, ParticipationId, Placement, Room, RoomState,
+    fund::Fund,
+};
 
 pub(super) enum ParticipationClass {
     Ordinary,
@@ -19,7 +22,11 @@ pub(super) struct Participant {
 }
 
 impl Participant {
-    pub(super) fn new(processor: ProcessorId, round: NonZeroU64, class: ParticipationClass) -> Self {
+    pub(super) fn new(
+        processor: ProcessorId,
+        round: NonZeroU64,
+        class: ParticipationClass,
+    ) -> Self {
         Self {
             round,
             processor,
@@ -179,15 +186,9 @@ impl RoomState {
         }
         Ok(participation)
     }
-}
-
-impl RoomState {
-    fn original_participant(&self, id: ParticipationId) -> Result<&Participant, Error> {
-        self.participants.original(id)
-    }
 
     pub(super) fn begin_detach(&mut self, id: ParticipationId) -> Result<Option<Occupancy>, Error> {
-        let participant = self.original_participant(id)?;
+        let participant = self.participants.original(id)?;
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
@@ -198,6 +199,8 @@ impl RoomState {
             let Placement::Occupied { occupancy, .. } = entry.placement else {
                 unreachable!("participant's original occupancy")
             };
+            assert!(occupancy.participation == id);
+            assert_eq!(occupancy.processor, participant.processor);
             occupancy
         });
         if participant.gate == Gate::Open {
@@ -215,7 +218,7 @@ impl RoomState {
         id: ParticipationId,
         processor: ProcessorId,
     ) -> Result<(), Error> {
-        let participant = self.original_participant(id)?;
+        let participant = self.participants.original(id)?;
         if participant.processor != processor {
             return Err(Error::Gone);
         }
@@ -235,9 +238,70 @@ impl RoomState {
     /// The Room's own check_detach must still hold in this same Turn.
     pub(super) fn commit_detach(&mut self, id: ParticipationId) {
         debug_assert!(
-            self.original_participant(id)
+            self.participants.original(id)
                 .is_ok_and(|p| p.gate == Gate::Shutting && p.occupied.is_none())
         );
         self.participants.entries[id.slot] = None;
+    }
+}
+
+impl Room {
+    /// Close this ordinary attachment to new dispatches. An existing dispatch
+    /// still owes its original Leave. Its owner may use the returned occupancy
+    /// to request a qualified stop, or wait for a cooperative return.
+    /// Repeating the operation observes the remaining obligation.
+    pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
+        self.check_scope(participation.room)?;
+        self.state
+            .acquire(|state| state.begin_detach(participation.id))
+            .map_err(Error::Acquire)?
+    }
+}
+
+impl Room {
+    /// Observe the current attachment from the local resident dispatcher.
+    pub fn local_participation(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<Participation, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| {
+                Ok(Participation {
+                    room: self.unit_scope,
+                    id: state.participation(processor).ok_or(Error::Gone)?,
+                })
+            })
+            .map_err(Error::Acquire)?
+    }
+
+    /// Remove the closed attachment on its original resident dispatcher stack.
+    /// The Executor and its machine resources stay resident. The platform
+    /// retains its existing clock service, notification and recovery duties.
+    pub fn detach(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        participation: Participation,
+    ) -> Result<(), Error> {
+        self.check_scope(participation.room)?;
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(DispatchError::Context));
+        }
+        let (processor, local) = dispatchers
+            .resident_dispatcher()
+            .map_err(Error::Dispatcher)?;
+        self.state
+            .acquire(|state| {
+                state.check_detach(participation.id, processor)?;
+                if local.running().is_some()
+                    || local.stopped().is_some()
+                    || !local.accounting().available()
+                {
+                    return Err(Error::Busy);
+                }
+                state.commit_detach(participation.id);
+                Ok(())
+            })
+            .map_err(Error::Acquire)?
     }
 }

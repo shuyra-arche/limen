@@ -4,8 +4,8 @@ use core::{
     marker::PhantomData,
     sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}},
 };
-use crate::{basis::unit::UnitId, metal::processor::treaty::ProcessorId};
-use super::{Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, RoomState};
+use crate::{basis::unit::UnitId, metal::processor::treaty::{DispatchSet, ProcessorId}};
+use super::{Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState};
 
 #[derive(Clone, Copy)]
 pub(super) struct Ready {
@@ -121,13 +121,17 @@ impl RoomState {
         let admission = self.admissions.entries[slot].as_ref().expect("original admission");
         assert_eq!(admission.gate, Gate::Open);
         let class = admission.class();
+        let ready = self.ready_mut(slot);
+        assert!(ready.previous.is_none() && ready.next.is_none());
         let list = self.ready_list_mut(class);
         assert_ne!(list.first, Some(slot));
         assert_ne!(list.last, Some(slot));
         let previous = list.last.replace(slot);
         self.ready_mut(slot).previous = previous;
         if let Some(previous) = previous {
-            self.ready_mut(previous).next = Some(slot);
+            let predecessor = self.ready_mut(previous);
+            assert!(predecessor.next.is_none());
+            predecessor.next = Some(slot);
         } else {
             self.ready_list_mut(class).first = Some(slot);
         }
@@ -139,14 +143,22 @@ impl RoomState {
         let class = self.admissions.entries[slot].as_ref().expect("original admission").class();
         let Ready { previous, next, .. } = *self.ready_mut(slot);
         if let Some(previous) = previous {
-            self.ready_mut(previous).next = next;
+            let predecessor = self.ready_mut(previous);
+            assert_eq!(predecessor.next, Some(slot));
+            predecessor.next = next;
         } else {
-            self.ready_list_mut(class).first = next;
+            let list = self.ready_list_mut(class);
+            assert_eq!(list.first, Some(slot));
+            list.first = next;
         }
         if let Some(next) = next {
-            self.ready_mut(next).previous = previous;
+            let successor = self.ready_mut(next);
+            assert_eq!(successor.previous, Some(slot));
+            successor.previous = previous;
         } else {
-            self.ready_list_mut(class).last = previous;
+            let list = self.ready_list_mut(class);
+            assert_eq!(list.last, Some(slot));
+            list.last = previous;
         }
     }
 
@@ -231,5 +243,19 @@ impl RoomState {
                 observed: self.ready.revision.load(Relaxed),
                 local: PhantomData,
             }))
+    }
+}
+
+impl Room {
+    /// Observe the original participant's empty compatible queue. Platforms
+    /// use the observation to recheck publication during actual idle wait.
+    pub fn observe_idle(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<Option<IdleObservation>, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|room| room.observe_idle(processor))
+            .map_err(Error::Acquire)?
     }
 }

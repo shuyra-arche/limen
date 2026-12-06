@@ -4,11 +4,11 @@ use core::time::Duration;
 
 use super::{
     Class, DispatchCandidate, Error, FundId, Gate, LeaveDestination, LeaveRequest, Occupancy, ParticipationId,
-    Placement, RoomState, participation::{Participant, ParticipationClass}, ready::ReadyList,
+    Placement, Room, RoomState, participation::{Participant, ParticipationClass}, ready::ReadyList,
 };
 use crate::{
     basis::sign::SignId,
-    metal::{chrono::treaty::DurationBounds, processor::treaty::ProcessorId},
+    metal::{chrono::treaty::DurationBounds, processor::treaty::{DispatchSet, ProcessorId}},
 };
 
 mod execution;
@@ -67,7 +67,7 @@ impl RoomState {
         sign: SignId,
         records: &'static mut [PeriodRecord],
     ) {
-        assert_eq!(self.attachment_position(processor), Ok(fund.participant));
+        debug_assert_eq!(self.attachment_position(processor), Ok(fund.participant));
         let periods = Periods::new(fund, schedule.quota, records);
         let material = Fund {
             schedule,
@@ -102,7 +102,7 @@ impl RoomState {
         if participant.processor != processor {
             return Err(Error::Gone);
         }
-        self.fund_for(id)
+        participant.fund().filter(|fund| fund.identity() == id).ok_or(Error::Gone)
     }
 
     pub(super) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
@@ -319,6 +319,33 @@ impl RoomState {
             .filter(|p| p.round == id.round)
             .and_then(|p| p.fund_mut().map(|fund| &mut fund.periods))
             .expect("funded participant")
+    }
+}
+
+impl Room {
+    /// Observe the current window of the original idle funded participant.
+    pub fn funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+    ) -> Result<PeriodKey, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.funded_period(processor, fund))
+            .map_err(Error::Acquire)?
+    }
+
+    /// Read the immutable settlement of a closed original window.
+    pub fn closed_funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+        key: PeriodKey,
+    ) -> Result<PeriodSettlement, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.closed_period(processor, fund, key))
+            .map_err(Error::Acquire)?
     }
 }
 

@@ -6,7 +6,7 @@ pub(crate) use placement::LeaveDestination;
 pub(super) use placement::{LeaveRequest, Placement};
 
 use super::{
-    AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, RoomState,
+    AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
     ready::{Ready, ReadyIndex},
 };
 use crate::{basis::unit::UnitId, metal::processor::treaty::ProcessorId};
@@ -292,5 +292,16 @@ impl RoomState {
 
     pub(crate) fn admitted(&self, unit: UnitId) -> bool {
         self.admission(unit).is_some()
+    }
+}
+
+impl Room {
+    /// Release this exact admission before its first Occupy. A suspended
+    /// continuation still needs its original return or settlement path.
+    pub fn withdraw_unstarted(&self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+        self.check_scope(unit.scope())?;
+        self.state
+            .acquire(|room| room.withdraw_unstarted(unit, admission))
+            .map_err(Error::Acquire)?
     }
 }

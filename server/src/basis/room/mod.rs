@@ -1,7 +1,6 @@
 //! Bounded Room participation, Unit admission and exact execution occupancy.
 
 mod admission;
-mod execution;
 mod fund;
 mod identity;
 mod occupancy;
@@ -25,7 +24,7 @@ use ready::ReadyIndex;
 
 use super::unit::{Scope as UnitScope, UnitId};
 use crate::metal::{
-    processor::treaty::{DispatchError, DispatchIdentity, LeaveReceipt},
+    processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, ProcessorId},
     sync::treaty::{TurnAcquireError, TurnLock},
 };
 
@@ -117,38 +116,21 @@ impl Room {
         Ok(())
     }
 
+    pub(super) fn local_dispatcher(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<ProcessorId, Error> {
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(DispatchError::Context));
+        }
+        dispatchers.current_processor().map_err(Error::Dispatcher)
+    }
+
     pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
         FundId {
             room: self.unit_scope,
             participant,
         }
-    }
-
-    /// Release this exact admission before its first Occupy. A suspended
-    /// continuation still needs its original return or settlement path.
-    pub fn withdraw_unstarted(&self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
-        self.check_scope(unit.scope())?;
-        self.state
-            .acquire(|room| room.withdraw_unstarted(unit, admission))
-            .map_err(Error::Acquire)?
-    }
-
-    /// Close this ordinary attachment to new dispatches. An existing dispatch
-    /// still owes its original Leave. Its owner may use the returned occupancy
-    /// to request a qualified stop, or wait for a cooperative return.
-    /// Repeating the operation observes the remaining obligation.
-    pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
-        self.check_scope(participation.room)?;
-        self.state
-            .acquire(|state| state.begin_detach(participation.id))
-            .map_err(Error::Acquire)?
-    }
-}
-
-impl RoomState {
-    pub(crate) fn vacate(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
-        self.check_unfunded(receipt.occupancy())?;
-        self.commit_leave(receipt.occupancy())
     }
 }
 

@@ -1,7 +1,10 @@
 //! Exact bilateral occupancy, original departure and its software settlement.
 
-use crate::{basis::unit::UnitId, metal::processor::treaty::ProcessorId};
-use super::{Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId, Placement, RoomState, ready::Ready, wait::Park};
+use crate::{basis::unit::UnitId, metal::processor::treaty::{LeaveReceipt, ProcessorId}};
+use super::{
+    Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
+    Placement, RoomState, ready::Ready, wait::Park,
+};
 
 impl RoomState {
     pub(crate) fn occupy_candidate(
@@ -46,7 +49,8 @@ impl RoomState {
             return Err(Error::IdentityExhausted);
         }
         self.unlink_ready(slot);
-        self.admissions.entries[slot].as_mut().expect("original Ready").placement = Placement::Occupied {
+        let admission = self.admissions.entries[slot].as_mut().expect("original Ready");
+        admission.placement = Placement::Occupied {
             occupancy,
             leave: None,
         };
@@ -100,7 +104,9 @@ impl RoomState {
             )),
             LeaveDestination::Wait(registration) => LeaveRequest::Wait {
                 park: Park::Deadline(registration),
-                next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?),
+                next: OccupancyId(
+                    occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
+                ),
             },
             LeaveDestination::Observe(wait) => {
                 if class != Class::Ordinary {
@@ -108,7 +114,9 @@ impl RoomState {
                 }
                 LeaveRequest::Wait {
                     park: Park::Observed(wait),
-                    next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?),
+                    next: OccupancyId(
+                    occupancy.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?,
+                ),
                 }
             }
             LeaveDestination::Release => LeaveRequest::Release,
@@ -160,5 +168,10 @@ impl RoomState {
             .expect("participant")
             .occupied = None;
         Ok(())
+    }
+
+    pub(crate) fn vacate(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
+        self.check_unfunded(receipt.occupancy())?;
+        self.commit_leave(receipt.occupancy())
     }
 }

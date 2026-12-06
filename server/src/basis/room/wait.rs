@@ -1,6 +1,8 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::{AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState, ready::Ready};
+use super::{
+    AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState, ready::Ready,
+};
 use crate::basis::{
     sign::{DeadlineId, TockId},
     unit::UnitId,
@@ -34,7 +36,8 @@ impl RoomState {
         if entry.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        if entry.gate == Gate::Shutting || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
+        if entry.gate == Gate::Shutting
+            || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);
         }
@@ -167,7 +170,8 @@ impl RoomState {
     ) -> Result<(), Error> {
         let (slot, next) = self.ready_successor(original).ok_or(Error::Gone)?;
         self.unlink_ready(slot);
-        self.admissions.entries[slot].as_mut().expect("original Ready").placement = Placement::Waiting {
+        let admission = self.admissions.entries[slot].as_mut().expect("original Ready");
+        admission.placement = Placement::Waiting {
             occupancy: original,
             park: Park::Deadline(tock),
             next,
