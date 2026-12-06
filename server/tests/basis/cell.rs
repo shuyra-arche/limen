@@ -420,10 +420,8 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
     let read = AccessRequest::for_direct_bytes(fixture.consumer, Rights::READ);
     let write = AccessRequest::for_direct_bytes(fixture.consumer, Rights::WRITE);
-    let foreign = AccessRequest::for_direct_bytes(
-        Box::leak(Box::new(ByteRequest::new())),
-        Rights::READ,
-    );
+    let foreign =
+        AccessRequest::for_direct_bytes(Box::leak(Box::new(ByteRequest::new())), Rights::READ);
     let capacity = funding.records.capacity().unwrap().free;
     assert!(capacity >= 3);
     let (parent, revoke) = fixture
