@@ -31,6 +31,7 @@ mod cage;
 mod capacity;
 mod copy;
 mod copy_push;
+mod derived;
 mod multiple;
 mod publication;
 mod shut;
@@ -136,7 +137,10 @@ fn run(runtime: &'static &'static Resident) -> ! {
     independent_listeners(runtime);
     stop::check(runtime);
     cage::check();
-    capacity::check(wait_material::sign::supply(), wait_material::sign::records());
+    capacity::check(
+        wait_material::sign::supply(),
+        wait_material::sign::records(),
+    );
     copy::check(runtime);
     copy_push::check(runtime);
     multiple::check(runtime);
@@ -286,7 +290,13 @@ fn independent_listeners(runtime: &'static Resident) {
         holding: root,
         revoker: _,
     } = supply
-        .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
+        .create_tick(
+            home.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow,
+        )
         .unwrap();
     let (ancestor, revoke_first) = tick
         .derive_permit(root, records, &ANCESTORS[0], SignRights::LISTEN, Slow)
@@ -434,7 +444,7 @@ fn independent_listeners(runtime: &'static Resident) {
     let retired = returned.take().unwrap();
     retired.retire().unwrap();
     for holding in [second, sender_grant] {
-        publication::child(records, holding.pend_id())
+        derived::discover(records, holding.pend_id())
             .reclaim(Slow)
             .unwrap();
     }
@@ -468,9 +478,13 @@ fn independent_listeners(runtime: &'static Resident) {
     assert_eq!(tick.lower_with_permit(fresh, Slow), Ok(true));
     first.release().unwrap();
     for holding in [first, parent, ancestor] {
-        publication::child(records, holding.pend_id()).reclaim(Slow).unwrap();
+        derived::discover(records, holding.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
-    publication::root(&object, records, root.pend_id()).reclaim(Slow).unwrap();
+    publication::root(&object, records, root.pend_id())
+        .reclaim(Slow)
+        .unwrap();
     returned.retire(Slow).unwrap();
     fresh.release().unwrap();
     for _ in 0..8 {
@@ -533,7 +547,9 @@ fn quiet_revocation(runtime: &'static Resident, root: HoldingAccess<SignPermit>)
     leaf.release().unwrap();
     parent.release().unwrap();
     for holding in [leaf, parent] {
-        publication::child(records, holding.pend_id()).reclaim(Slow).unwrap();
+        derived::discover(records, holding.pend_id())
+            .reclaim(Slow)
+            .unwrap();
     }
     QUIET.acquire(|slot| *slot = None).unwrap();
     empty(runtime);

@@ -35,7 +35,6 @@ use limen_server::{
 use limen_treaty::model::InternalAddress;
 use uefi_fixture::q35;
 
-
 #[path = "../../metal/interrupt/x86_64/prepare.rs"]
 mod hardware;
 #[path = "x86_64_stop.rs"]

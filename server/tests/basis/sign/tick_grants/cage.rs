@@ -37,7 +37,13 @@ pub(super) fn check() {
         holding: source,
         revoker: root,
     } = supply
-        .create_tick(owner.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
+        .create_tick(
+            owner.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow,
+        )
         .unwrap();
     let TickPublication {
         object: other_object,
@@ -100,7 +106,7 @@ pub(super) fn check() {
     let returned = super::publication::detach(&object, &SLOT);
     returned.take().unwrap().retire().unwrap();
     child.release().unwrap();
-    super::publication::child(records, role.pend_id())
+    super::derived::discover(records, role.pend_id())
         .reclaim(Slow)
         .unwrap();
     super::publication::root(&object, records, root.pend_id())

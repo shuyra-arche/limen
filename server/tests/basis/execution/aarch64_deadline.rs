@@ -22,7 +22,6 @@ use limen_server::{
     },
 };
 
-
 #[path = "aarch64_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]

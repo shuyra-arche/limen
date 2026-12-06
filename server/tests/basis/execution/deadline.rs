@@ -30,7 +30,6 @@ use limen_server::{
     },
 };
 
-
 #[path = "native_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/riscv64/internal/timer/reception.rs"]

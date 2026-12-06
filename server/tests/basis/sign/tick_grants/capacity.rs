@@ -35,8 +35,7 @@ type Record = Stable<Pend<SignPermit>>;
 #[inline(never)]
 fn exhausted<R>(backing: &'static Pool<'static, Record>, operation: impl FnOnce() -> R) -> R {
     const MAX: usize = 4096 / size_of::<Record>();
-    let mut reserved: [Option<Reservation<'static, 'static, Record>>; MAX] =
-        [const { None }; MAX];
+    let mut reserved: [Option<Reservation<'static, 'static, Record>>; MAX] = [const { None }; MAX];
     let capacity = backing.capacity().unwrap().free;
     assert!(capacity > 0 && capacity <= reserved.len());
     for slot in &mut reserved[..capacity] {
@@ -66,7 +65,13 @@ pub(super) fn check(
     let unfunded =
         unsafe { Tick::with_grants(&mut *(&raw mut UNFUNDED), &mut *(&raw mut UNFUNDED_INDEX)) };
     assert!(matches!(
-        unfunded.create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow),
+        unfunded.create_tick(
+            home.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow
+        ),
         Err(GrantError::Tick(TickError::Capacity))
     ));
     let TickPublication {
@@ -85,7 +90,13 @@ pub(super) fn check(
         .unwrap();
     assert!(
         supply
-            .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &RECYCLED), Slow)
+            .create_tick(
+                home.directory(),
+                &SLOT,
+                SignRights::ALL,
+                RootSupply::new(records, &RECYCLED),
+                Slow
+            )
             .is_err()
     );
     assert_eq!(
@@ -111,14 +122,26 @@ pub(super) fn check(
         holding: root,
         revoker: _,
     } = supply
-        .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
+        .create_tick(
+            home.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow,
+        )
         .unwrap();
     assert_eq!(tick.lower_with_permit(root, Slow), Ok(false));
     assert!(SLOT.returned().unwrap().is_none());
     // A failed second publication neither consumes a receiver nor resets the level.
     tick.raise_with_permit(root, Slow).unwrap();
     assert!(matches!(
-        supply.create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &NEXT), Slow),
+        supply.create_tick(
+            home.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &NEXT),
+            Slow
+        ),
         Err(GrantError::Tick(TickError::State))
     ));
     assert_eq!(tick.lower_with_permit(root, Slow), Ok(true));
@@ -134,7 +157,11 @@ pub(super) fn check(
     let old_record = super::publication::root(&old_object, records, old.pend_id());
     assert!(matches!(
         exhausted(backing, || tick.derive_permit(
-            root, records, &RECYCLED, SignRights::RAISE, Slow
+            root,
+            records,
+            &RECYCLED,
+            SignRights::RAISE,
+            Slow
         )),
         Err(Error::Pend(pend::Error::Pool(pool::Error::Full)))
     ));
@@ -170,7 +197,7 @@ pub(super) fn check(
     let returned = super::publication::detach(&object, &SLOT);
     returned.take().unwrap().retire().unwrap();
     for holding in [child, next] {
-        super::publication::child(records, holding.pend_id())
+        super::derived::discover(records, holding.pend_id())
             .reclaim(Slow)
             .unwrap();
     }

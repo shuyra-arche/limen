@@ -89,7 +89,13 @@ pub(super) fn check<T>(
             holding: source,
             revoker: role,
         } = supply
-            .create_tick(home.directory(), &SLOT, SignRights::LISTEN, RootSupply::new(records, &ROOT), Slow)
+            .create_tick(
+                home.directory(),
+                &SLOT,
+                SignRights::LISTEN,
+                RootSupply::new(records, &ROOT),
+                Slow,
+            )
             .unwrap();
         INPUT
             .acquire(|input| *input = Some((source, case)))
@@ -124,10 +130,7 @@ pub(super) fn check<T>(
         }
         let record = publication::root(&object, records, role.pend_id());
         source.release().unwrap();
-        assert_eq!(
-            record.reclaim(Slow),
-            Err(pend::Error::References)
-        );
+        assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
         // Plain service cannot take over the finite clock's registration.
         assert_eq!(
             execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN)

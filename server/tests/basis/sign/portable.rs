@@ -15,6 +15,8 @@ use crate::{
 
 #[path = "tick_grants/capacity.rs"]
 mod capacity;
+#[path = "tick_grants/derived.rs"]
+mod derived;
 #[path = "tick_grants/publication.rs"]
 mod publication;
 
@@ -49,7 +51,13 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
         holding,
         revoker,
     } = supply
-        .create_tick(owner.directory(), slot, SignRights::ALL, RootSupply::new(records, root), Slow)
+        .create_tick(
+            owner.directory(),
+            slot,
+            SignRights::ALL,
+            RootSupply::new(records, root),
+            Slow,
+        )
         .unwrap();
     // Direct Share and Transfer allocate only a holding contribution. The
     // destination can later receive a separately funded derived record.
@@ -98,7 +106,7 @@ fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     tick.collect_grants(id, 2).unwrap();
     let returned = publication::detach(&object, slot);
     returned.take().unwrap().retire().unwrap();
-    publication::child(records, child_revoker.pend_id())
+    derived::discover(records, child_revoker.pend_id())
         .reclaim(Slow)
         .unwrap();
     publication::root(&object, records, revoker.pend_id())
@@ -137,7 +145,13 @@ fn shutting_original_cage_returns_tick_while_external_grant_is_still_installed()
     let root = &*Box::leak(Box::new(HoldingSlot::new()));
     let child = &*Box::leak(Box::new(HoldingSlot::new()));
     let old = supply
-        .create_tick(home.directory(), original, SignRights::ALL, RootSupply::new(records, root), Slow)
+        .create_tick(
+            home.directory(),
+            original,
+            SignRights::ALL,
+            RootSupply::new(records, root),
+            Slow,
+        )
         .unwrap();
     home.begin_close().unwrap();
     tick.raise_with_permit(old.holding, Slow).unwrap();

@@ -54,7 +54,7 @@ fn listen(current: &mut Current) -> u64 {
 
 fn retained(role: &BranchRevoker) {
     assert_eq!(
-        super::publication::child(super::wait_material::sign::supply(), role.pend_id())
+        super::derived::discover(super::wait_material::sign::supply(), role.pend_id())
             .reclaim(Slow),
         Err(pend::Error::References)
     );
@@ -125,7 +125,7 @@ fn run(
     retained(&role);
     assert_eq!(service(runtime, &SET), 1);
     assert_eq!(service(runtime, &SET), 0);
-    super::publication::child(super::wait_material::sign::supply(), role.pend_id())
+    super::derived::discover(super::wait_material::sign::supply(), role.pend_id())
         .reclaim(Slow)
         .unwrap();
     if stop {
@@ -159,7 +159,13 @@ pub(super) fn check(runtime: &'static Resident) {
         holding: producer,
         revoker: original,
     } = supply
-        .create_tick(home.directory(), &SLOT, SignRights::ALL, RootSupply::new(records, &ROOT), Slow)
+        .create_tick(
+            home.directory(),
+            &SLOT,
+            SignRights::ALL,
+            RootSupply::new(records, &ROOT),
+            Slow,
+        )
         .unwrap();
     for stop in [false, true] {
         for already_left in [false, true] {
