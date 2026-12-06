@@ -122,5 +122,5 @@ impl Bytes {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/copy.rs"]
+#[path = "../../../tests/basis/copy/mod.rs"]
 mod tests;
