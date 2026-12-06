@@ -457,23 +457,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         self.pool.map(|pool| pool.scope.edge_pool()).or(self.edges)
     }
 
-    pub(super) fn supplies(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        original: PendLocator,
-    ) -> Result<bool, Error> {
-        let slot = held.access(&self.state).ok_or(Error::Protection)?;
-        Ok(match &slot.ledger {
-            Ledger::Resident(record) => record
-                .as_ref()
-                .is_some_and(|record| record.node.locator == original),
-            Ledger::Pooled(key) => key.is_some_and(|key| {
-                let pool = self.pool.expect("original typed supply");
-                PendLocator::pooled(&pool.scope, key) == original
-            }),
-        })
-    }
-
     #[cfg(test)]
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
         &self.state
@@ -745,6 +728,7 @@ impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
 }
 
 impl<Permit: Copy> DirectSlot<Permit> {
+    #[cfg(test)]
     pub(crate) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,

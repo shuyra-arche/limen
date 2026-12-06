@@ -7,7 +7,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{self, DirectSlot, HoldingAccess, HoldingSlot, RootSupply, ShutPermit},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply, ShutPermit},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -35,7 +35,7 @@ static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
-static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
+static WATCH: HoldingSlot<ShutPermit> = HoldingSlot::new();
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
@@ -175,7 +175,12 @@ pub(super) fn check<T>(
             Slow,
         )
         .unwrap();
-    let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
+    let (watch, _) = revoke
+        .issue_shut_observer(
+            RootSupply::new(super::super::wait_material::shut::supply(), &WATCH),
+            Slow,
+        )
+        .unwrap();
     INPUT
         .acquire(|input| {
             *input = Some(Input {
@@ -228,7 +233,10 @@ pub(super) fn check<T>(
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     record.reclaim(Slow).unwrap();
     watch.release().unwrap();
-    WATCH.reclaim(watch.pend_id(), Slow).unwrap();
+    super::super::wait_material::shut::reclaim_root(
+        subject_object.publication(),
+        watch.pend_id(),
+    );
     execution::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();

@@ -3,7 +3,9 @@
 use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::reference::PendRef;
 use crate::{
-    basis::pend::{DirectSlot, HOLDING_TURNS, HoldingAccess},
+    basis::pend::{
+        DerivationSupply, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
+    },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -27,33 +29,22 @@ impl BranchRevoker {
     /// can survive the observed branch's own closure, or be revoked separately.
     pub fn issue_shut_observer(
         &self,
-        receiver: &'static DirectSlot<ShutPermit>,
+        supply: RootSupply<ShutPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ShutPermit>, BranchRevoker), Error> {
-        if self
-            .target
-            .resident_storage()
-            .is_some_and(|storage| core::ptr::addr_eq(storage, receiver))
-        {
-            return Err(Error::Receiver);
-        }
         let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
         let mut pins = [const { None }; super::MAX_DEPTH + 1];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.authority.plan_chain(&mut plan)?;
         self.target.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if receiver.supplies(held, self.target)? {
-                return Err(Error::Receiver);
-            }
             let (origin, _) = self.authority.check_ancestry(held, true)?;
+            // Only the original published authority may appoint an external
+            // observer. A private branch cannot found a second shared origin.
+            let origin = origin.ok_or(Error::DistributionClosed)?;
             self.target.get(held)?;
-            let permit = ShutPermit(ShutBranch(self.target));
-            match origin {
-                Some(origin) => origin.issue(held, receiver, permit),
-                None => receiver.publish(held, permit),
-            }
+            supply.issue(held, origin, ShutPermit(ShutBranch(self.target)))
         })?
     }
 }
@@ -62,17 +53,21 @@ impl HoldingAccess<ShutPermit> {
     /// Derive observation of the same condition and branch generation.
     pub fn derive_shut_observer(
         self,
-        receiver: &'static DirectSlot<ShutPermit>,
+        pool: &'static PendPool<ShutPermit>,
+        receiver: &'static HoldingSlot<ShutPermit>,
         mode: TurnMode,
     ) -> Result<(Self, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 2 }>::new();
         let mut pins = [const { None }; super::MAX_DEPTH];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        let supply = DerivationSupply::Pool(pool);
+        supply.plan(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
-            receiver.derive(held, self, permit)
+            let receiver = receiver.prepare(held)?;
+            supply.derive(self, held, receiver, permit)
         })?
     }
 

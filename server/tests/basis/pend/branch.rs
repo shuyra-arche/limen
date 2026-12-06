@@ -189,30 +189,105 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
 
 #[test]
 fn cancelled_shut_observation_preparation_returns_its_target_reference() {
-    let original = place();
-    let observer = Box::leak(Box::new(DirectSlot::new()));
-    let (holding, revoker) = issue(original).unwrap();
+    use crate::basis::{
+        cage::{CageBind, CageStorage, ObjectSlot},
+        pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
+    };
+    use crate::metal::{memory::allocator::fund_pend_pool, processor::executor::local};
+
+    local::supply::<8>();
+    let targets = fund_pend_pool::<CageBind>();
+    let observers = fund_pend_pool::<ShutPermit>();
+    let original = Box::leak(Box::new(HoldingSlot::new()));
+    let observer = Box::leak(Box::new(HoldingSlot::new()));
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let published = home
+        .directory()
+        .publish_cage(
+            Box::leak(Box::new(CageStorage::new())),
+            Box::leak(Box::new(ObjectSlot::new())),
+            TurnMode::Slow,
+        )
+        .unwrap();
+    let (holding, revoker) = published
+        .issue_bind(RootSupply::new(targets.supply, original), TurnMode::Slow)
+        .unwrap();
+
+    // Private authority cannot found a shared observation grant. Its refusal
+    // must leave the actual supply and receiving position untouched.
+    let private = place();
+    let (private_holding, private_revoker) = issue(private).unwrap();
+    let available = observers.records.capacity().unwrap().free;
+    assert!(matches!(
+        private_revoker.issue_shut_observer(
+            RootSupply::new(observers.supply, observer),
+            TurnMode::Slow
+        ),
+        Err(Error::DistributionClosed)
+    ));
+    assert_eq!(observers.records.capacity().unwrap().free, available);
+    private_holding.release().unwrap();
+    private
+        .reclaim(private_holding.pend_id(), TurnMode::Slow)
+        .unwrap();
+
+    let mut reserved = std::vec::Vec::new();
+    for _ in 0..available {
+        let mut slot = None;
+        observers.records.reserve(&mut slot).unwrap();
+        reserved.push(slot.unwrap());
+    }
+    assert!(matches!(
+        revoker.issue_shut_observer(
+            RootSupply::new(observers.supply, observer),
+            TurnMode::Slow,
+        ),
+        Err(Error::Pool(crate::metal::memory::allocator::treaty::pool::Error::Full))
+    ));
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
+    assert_eq!(observers.records.capacity().unwrap().free, available);
     let (watch, _) = revoker
-        .issue_shut_observer(observer, TurnMode::Slow)
+        .issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow)
         .unwrap();
     let branch = watch.shut_branch().unwrap();
     let mut work = TurnWorkspace::<1>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
     branch.plan(&mut plan).unwrap();
     let prepared = plan
         .acquire(TurnMode::Slow, |held| branch.prepare_registration(held))
         .unwrap()
         .unwrap();
 
+    let RecordDiscovery::Found(record) = published
+        .discover_root(targets.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("the original observed root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), holding.pend_id());
     holding.release().unwrap();
-    assert_eq!(
-        original.reclaim(holding.pend_id(), TurnMode::Slow),
-        Err(Error::References)
-    );
+    assert_eq!(record.reclaim(TurnMode::Slow), Err(Error::References));
     drop(prepared);
-    original.reclaim(holding.pend_id(), TurnMode::Slow).unwrap();
+    record.reclaim(TurnMode::Slow).unwrap();
+    // No retained target survives merely because the observation grant is held.
+    let mut plan = work.plan_with_pins(&mut pins);
+    assert_eq!(branch.plan(&mut plan), Err(Error::Receiver));
+    drop(plan);
+    let RecordDiscovery::Found(record) = published
+        .discover_root(observers.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("the original observation root remains discoverable");
+    };
+    assert_eq!(record.pend_id(), watch.pend_id());
     watch.release().unwrap();
-    observer.reclaim(watch.pend_id(), TurnMode::Slow).unwrap();
+    record.reclaim(TurnMode::Slow).unwrap();
+    assert_eq!(observers.records.capacity().unwrap().free, available);
+    observers.finish();
+    targets.finish();
 }
 
 #[test]

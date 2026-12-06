@@ -9,6 +9,8 @@ pub(crate) mod copy;
 mod memory;
 #[path = "../pend/material.rs"]
 mod pend_material;
+#[path = "../pend/shut_material.rs"]
+pub(crate) mod shut;
 #[path = "../sign/material.rs"]
 pub(crate) mod sign;
 #[path = "../unit/material.rs"]
@@ -20,7 +22,7 @@ pub(crate) mod unit_roots;
 mod window;
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<8> = window::Window::new();
+static WINDOW: window::Window<10> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -30,7 +32,7 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
 #[inline(never)]
 pub(crate) fn prepare(boot: &Boot<'_>) {
     #[cfg(target_arch = "riscv64")]
-    let scope = memory::extent(0x8440_0000, 0x8440_8000);
+    let scope = memory::extent(0x8440_0000, 0x8440_a000);
     #[cfg(target_os = "uefi")]
     let scope = WINDOW.inspect(boot);
     let split = scope.start().advance(ByteLength::new(2 * 4096)).unwrap();
@@ -44,13 +46,19 @@ pub(crate) fn prepare(boot: &Boot<'_>) {
         .start()
         .advance(ByteLength::new(2 * 4096))
         .unwrap();
-    let (units, edges) = remaining.split(split).unwrap();
+    let (units, remaining) = remaining.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * 4096))
+        .unwrap();
+    let (observations, edges) = remaining.split(split).unwrap();
     // The enclosing guest owns this checked private conventional extent.
     unsafe {
         let edges = pend_material::prepare(boot, edges);
         copy::prepare(boot, queue, edges);
         sign::prepare(boot, ticks, edges);
         unit::prepare(boot, units, edges);
+        shut::prepare(boot, observations, edges);
     }
 }
 
@@ -58,5 +66,6 @@ pub(crate) fn finish() {
     copy::finish();
     sign::finish();
     unit::finish();
+    shut::finish();
     pend_material::finish();
 }

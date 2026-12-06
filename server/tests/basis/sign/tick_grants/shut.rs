@@ -5,8 +5,8 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         pend::{
-            self, DirectSlot, HoldingAccess, HoldingSlot, RootSupply, ShutPermit, Sweep,
-            SweepProgress,
+            self, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit,
+            Sweep, SweepProgress,
         },
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
@@ -112,8 +112,8 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
     let records = super::wait_material::unit::supply();
     static PARENT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
-    static ORIGINAL: DirectSlot<ShutPermit> = DirectSlot::new();
-    static REPLACEMENT: DirectSlot<ShutPermit> = DirectSlot::new();
+    static ORIGINAL: HoldingSlot<ShutPermit> = HoldingSlot::new();
+    static REPLACEMENT: HoldingSlot<ShutPermit> = HoldingSlot::new();
 
     let (parent, revoker) = object
         .issue_permit(
@@ -128,7 +128,12 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
         .derive_permit(parent, records, &TARGET, UnitRights::STOP, Slow)
         .unwrap();
     let record = super::unit_derived::discover(records, target.pend_id());
-    let (original, _) = target_revoker.issue_shut_observer(&ORIGINAL, Slow).unwrap();
+    let (original, _) = target_revoker
+        .issue_shut_observer(
+            RootSupply::new(super::wait_material::shut::supply(), &ORIGINAL),
+            Slow,
+        )
+        .unwrap();
 
     give(original);
     let listener = submit(runtime, wait);
@@ -158,7 +163,10 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
         .unwrap();
     assert_ne!(replacement.pend_id(), target.pend_id());
     let (fresh, _) = replacement_revoker
-        .issue_shut_observer(&REPLACEMENT, Slow)
+        .issue_shut_observer(
+            RootSupply::new(super::wait_material::shut::supply(), &REPLACEMENT),
+            Slow,
+        )
         .unwrap();
     replacement_revoker.revoke().unwrap();
 
@@ -178,8 +186,8 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
 
     original.release().unwrap();
     fresh.release().unwrap();
-    ORIGINAL.reclaim(original.pend_id(), Slow).unwrap();
-    REPLACEMENT.reclaim(fresh.pend_id(), Slow).unwrap();
+    super::wait_material::shut::reclaim_root(object.publication(), original.pend_id());
+    super::wait_material::shut::reclaim_root(object.publication(), fresh.pend_id());
     replacement.release().unwrap();
     super::wait_material::unit_roots::discover(object, records, replacement.pend_id())
         .reclaim(Slow)
@@ -193,8 +201,8 @@ fn inherited_close(runtime: &'static Resident, object: &PublishedUnit) {
 fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
     let records = super::wait_material::unit::supply();
     static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
-    static ROOT: DirectSlot<ShutPermit> = DirectSlot::new();
-    static CHILD: DirectSlot<ShutPermit> = DirectSlot::new();
+    static ROOT: HoldingSlot<ShutPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<ShutPermit> = HoldingSlot::new();
 
     let (target, target_revoker) = object
         .issue_permit(
@@ -205,8 +213,15 @@ fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
         )
         .unwrap();
     let record = super::wait_material::unit_roots::discover(object, records, target.pend_id());
-    let (root, revoke) = target_revoker.issue_shut_observer(&ROOT, Slow).unwrap();
-    let (watch, _) = root.derive_shut_observer(&CHILD, Slow).unwrap();
+    let (root, revoke) = target_revoker
+        .issue_shut_observer(
+            RootSupply::new(super::wait_material::shut::supply(), &ROOT),
+            Slow,
+        )
+        .unwrap();
+    let (watch, _) = root
+        .derive_shut_observer(super::wait_material::shut::supply(), &CHILD, Slow)
+        .unwrap();
     give(watch);
     let listener = submit(runtime, wait);
     let original_leave = dispatch(runtime, listener);
@@ -221,8 +236,15 @@ fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
     watch.release().unwrap();
     root.release().unwrap();
     finish_sweep(&observer_sweep);
-    CHILD.reclaim(watch.pend_id(), Slow).unwrap();
-    ROOT.reclaim(root.pend_id(), Slow).unwrap();
+    let RecordDiscovery::Found(child) = super::wait_material::shut::supply()
+        .discover_child(&mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("the original derived observer remains discoverable");
+    };
+    assert_eq!(child.pend_id(), watch.pend_id());
+    child.reclaim(Slow).unwrap();
+    super::wait_material::shut::reclaim_root(object.publication(), root.pend_id());
 
     vacate(runtime, original_leave);
     assert_eq!(service(runtime, &SINGLE), SETTLED);
@@ -234,7 +256,7 @@ fn observer_revocation(runtime: &'static Resident, object: &PublishedUnit) {
 fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
     let records = super::wait_material::unit::supply();
     static TARGET: HoldingSlot<UnitPermit> = HoldingSlot::new();
-    static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
+    static WATCH: HoldingSlot<ShutPermit> = HoldingSlot::new();
     let (target, revoke) = object
         .issue_permit(
             &runtime.units,
@@ -244,7 +266,12 @@ fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
         )
         .unwrap();
     let record = super::wait_material::unit_roots::discover(object, records, target.pend_id());
-    let (permit, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
+    let (permit, _) = revoke
+        .issue_shut_observer(
+            RootSupply::new(super::wait_material::shut::supply(), &WATCH),
+            Slow,
+        )
+        .unwrap();
     give(permit);
     let listener = submit(runtime, wait_tick);
     let original_leave = dispatch(runtime, listener);
@@ -263,7 +290,7 @@ fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
     assert_eq!(service(runtime, &MIXED), SETTLED);
     finish(runtime, listener, 43);
     permit.release().unwrap();
-    WATCH.reclaim(permit.pend_id(), Slow).unwrap();
+    super::wait_material::shut::reclaim_root(object.publication(), permit.pend_id());
 }
 
 pub(super) fn check(runtime: &'static Resident) {
