@@ -91,30 +91,53 @@ impl Admission {
     }
 }
 
-/// Stable storage for one Room's admissions and its Ready revision.
+/// A slot is either available on the free chain or belongs to one exact
+/// admission. Its Tree links are stored separately and never move.
+pub(super) enum AdmissionEntry {
+    Free { next: Option<Slot> },
+    Active(Admission),
+}
+
+impl AdmissionEntry {
+    const EMPTY: Self = Self::Free { next: None };
+}
+
+/// Stable, caller-supplied storage for admissions and their ordered identity index.
 pub struct Admissions<const CAPACITY: usize> {
-    entries: [Option<Admission>; CAPACITY],
+    entries: [AdmissionEntry; CAPACITY],
+    links: [Link; CAPACITY],
     ready_revision: AtomicU64,
 }
 
 impl<const CAPACITY: usize> Admissions<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { None }; CAPACITY],
+            entries: [const { AdmissionEntry::EMPTY }; CAPACITY],
+            links: [Link::EMPTY; CAPACITY],
             ready_revision: AtomicU64::new(0),
         }
     }
 
     pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0
-            && self.entries.iter().all(Option::is_none)
+            && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
+            && self.entries.iter().all(|entry| matches!(entry, AdmissionEntry::Free { next: None }))
             && self.ready_revision.load(Relaxed) == 0
     }
 
     pub(super) fn establish(&'static mut self) -> (AdmissionStore, ReadyIndex) {
+        let mut free = None;
+        for (index, entry) in self.entries.iter_mut().enumerate().rev() {
+            let slot = Slot::new(index).expect("admission capacity checked");
+            *entry = AdmissionEntry::Free { next: free };
+            free = Some(slot);
+        }
+        let tree = Tree::new(&mut self.links);
         (
             AdmissionStore {
                 entries: &mut self.entries,
+                tree,
+                free,
                 next: Some(AdmissionId(NonZeroU64::MIN)),
             },
             ReadyIndex::new(&self.ready_revision),
@@ -129,8 +152,26 @@ impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
 }
 
 pub(super) struct AdmissionStore {
-    pub(super) entries: &'static mut [Option<Admission>],
+    pub(super) entries: &'static mut [AdmissionEntry],
+    pub(super) tree: Tree,
+    pub(super) free: Option<Slot>,
     next: Option<AdmissionId>,
+}
+
+impl AdmissionStore {
+    pub(super) fn get(&self, slot: Slot) -> &Admission {
+        match &self.entries[slot.index()] {
+            AdmissionEntry::Active(admission) => admission,
+            AdmissionEntry::Free { .. } => unreachable!("indexed admission slot is free"),
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, slot: Slot) -> &mut Admission {
+        match &mut self.entries[slot.index()] {
+            AdmissionEntry::Active(admission) => admission,
+            AdmissionEntry::Free { .. } => unreachable!("indexed admission slot is free"),
+        }
+    }
 }
 
 impl RoomState {
@@ -140,25 +181,36 @@ impl RoomState {
         processors: Processors,
         class: Class,
     ) -> Result<AdmissionId, Error> {
+        if unit.scope() != self.scope {
+            return Err(Error::Gone);
+        }
         if self.admitted(unit) {
             return Err(Error::Busy);
         }
         if let Class::Funded(id) = class {
-            if id.room != unit.scope() {
+            if id.room != self.scope {
                 return Err(Error::Gone);
             }
             self.check_funded_admission(id)?;
         }
-        // Ready preserves placement even before a target participates.
-        let slot = self
+
+        // Prepare the exact UnitId insertion before consuming a slot or ordinal.
+        let slot = self.admissions.free.ok_or(Error::Capacity)?;
+        let position = self
             .admissions
-            .entries
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
+            .tree
+            .prepare(|other| unit.index_key().cmp(&self.admissions.get(other).unit.index_key()))
+            .map_err(|_| Error::Busy)?;
         let admission = self.admissions.next.ok_or(Error::IdentityExhausted)?;
+        let next = match &self.admissions.entries[slot.index()] {
+            AdmissionEntry::Free { next } => *next,
+            AdmissionEntry::Active(_) => unreachable!("free chain points to an active admission"),
+        };
+
+        // From here onward the operation is deterministic under the Room Turn.
+        self.admissions.free = next;
         self.admissions.next = admission.0.checked_add(1).map(AdmissionId);
-        self.admissions.entries[slot] = Some(Admission {
+        self.admissions.entries[slot.index()] = AdmissionEntry::Active(Admission {
             unit,
             admission,
             processors,
@@ -166,6 +218,7 @@ impl RoomState {
             placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
             gate: Gate::Open,
         });
+        self.admissions.tree.insert(slot, position);
         if let Class::Funded(id) = class {
             self.fund_for_mut(id).expect("original Fund").admit();
         }
@@ -183,55 +236,52 @@ impl RoomState {
         Ok(())
     }
 
-    fn release_ready(&mut self, slot: usize) {
+    pub(super) fn release_ready(&mut self, slot: Slot) {
         self.unlink_ready(slot);
         self.release_admission(slot);
     }
 
     /// Remove an already settled admission and its exact Fund membership.
     /// The caller has removed any Ready link and settled the original use.
-    pub(super) fn release_admission(&mut self, slot: usize) {
-        let admission = self.admissions.entries[slot]
-            .take()
-            .expect("original admission");
-        if let Class::Funded(id) = admission.class() {
+    pub(super) fn release_admission(&mut self, slot: Slot) {
+        let class = self.admissions.get(slot).class();
+        self.admissions.tree.remove(slot);
+        let next = self.admissions.free;
+        self.admissions.entries[slot.index()] = AdmissionEntry::Free { next };
+        self.admissions.free = Some(slot);
+        if let Class::Funded(id) = class {
             self.fund_for_mut(id)
                 .expect("original Fund")
                 .release_admission();
         }
     }
 
-    pub(super) fn unit_slot(&self, unit: UnitId) -> Option<usize> {
-        self.admissions
-            .entries
-            .iter()
-            .position(|slot| slot.as_ref().is_some_and(|entry| entry.unit == unit))
-    }
-
-    fn ready_id(&self, slot: usize) -> Result<OccupancyId, Error> {
-        match self.admissions.entries[slot]
-            .as_ref()
-            .expect("original admission")
-            .placement
-        {
-            Placement::Ready(ready) => Ok(ready.id),
-            _ => Err(Error::Busy),
+    pub(super) fn unit_slot(&self, unit: UnitId) -> Option<Slot> {
+        if unit.scope() != self.scope {
+            return None;
         }
+        self.admissions.tree.find(|other| {
+            unit.index_key()
+                .cmp(&self.admissions.get(other).unit.index_key())
+        })
     }
 
     pub(super) fn admission_slot(
         &self,
         unit: UnitId,
         admission: AdmissionId,
-    ) -> Result<usize, Error> {
-        self.admissions
-            .entries
-            .iter()
-            .position(|slot| {
-                slot.as_ref()
-                    .is_some_and(|entry| entry.unit == unit && entry.admission == admission)
-            })
+    ) -> Result<Slot, Error> {
+        let slot = self.unit_slot(unit).ok_or(Error::Gone)?;
+        (self.admissions.get(slot).admission == admission)
+            .then_some(slot)
             .ok_or(Error::Gone)
+    }
+
+    fn ready_id(&self, slot: Slot) -> Result<OccupancyId, Error> {
+        match self.admissions.get(slot).placement {
+            Placement::Ready(ready) => Ok(ready.id),
+            _ => Err(Error::Busy),
+        }
     }
 
     /// An exact Ready proves the original machine has no active write to its
@@ -247,7 +297,7 @@ impl RoomState {
 
     /// A saved native frame can qualify Stop only while the exact next Ready
     /// still follows the dispatch which captured it.
-    pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<usize, Error> {
+    pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<Slot, Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
         if original.id.0.checked_add(1) != Some(self.ready_id(slot)?.0) {
             return Err(Error::Gone);
@@ -275,24 +325,22 @@ impl RoomState {
         let Some(slot) = self.unit_slot(unit) else {
             return Ok(());
         };
-        let entry = self.admissions.entries[slot]
-            .as_mut()
-            .expect("original admission");
-        match &mut entry.placement {
+        match self.admissions.get(slot).placement {
             Placement::Ready(ready) if stoppable || ready.id.0 == NonZeroU64::MIN => {
                 self.release_ready(slot);
                 Ok(())
             }
             Placement::Occupied { leave: None, .. } if stoppable => {
-                entry.gate = Gate::Shutting;
+                self.admissions.get_mut(slot).gate = Gate::Shutting;
                 Ok(())
             }
-            Placement::Occupied {
-                leave: Some(request @ LeaveRequest::Ready(_)),
-                ..
-            } if stoppable => {
+            Placement::Occupied { leave: Some(LeaveRequest::Ready(_)), .. } if stoppable => {
+                let admission = self.admissions.get_mut(slot);
+                let Placement::Occupied { leave: Some(request), .. } = &mut admission.placement else {
+                    unreachable!("original Ready leave");
+                };
                 *request = LeaveRequest::Release;
-                entry.gate = Gate::Shutting;
+                admission.gate = Gate::Shutting;
                 Ok(())
             }
             _ => Err(Error::Busy),
@@ -301,12 +349,7 @@ impl RoomState {
 
     pub(crate) fn admission(&self, unit: UnitId) -> Option<AdmissionId> {
         let slot = self.unit_slot(unit)?;
-        Some(
-            self.admissions.entries[slot]
-                .as_ref()
-                .expect("original admission")
-                .admission,
-        )
+        Some(self.admissions.get(slot).admission)
     }
 
     pub(crate) fn admitted(&self, unit: UnitId) -> bool {
