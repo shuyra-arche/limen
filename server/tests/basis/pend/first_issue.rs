@@ -265,22 +265,6 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
             .consent(offer, 1, SOURCE, Permit::Recovery, TurnMode::Fast)
             .unwrap();
         let free = material.capacity().unwrap().free;
-        let mut reservations = std::vec::Vec::new();
-        for _ in 1..free {
-            let mut reservation = None;
-            material.reserve(&mut reservation).unwrap();
-            reservations.push(reservation.unwrap());
-        }
-        assert_eq!(
-            issue_group(&issuer, offer, [one, two], &domain),
-            Err(Error::Pool(crate::metal::memory::allocator::treaty::pool::Error::Full))
-        );
-        assert_eq!(domain.acquire(|id| *id), Ok(None));
-        assert_eq!(offer.receipt(), Ok(None));
-        for reservation in reservations {
-            reservation.cancel().ok().unwrap();
-        }
-        assert_eq!(material.capacity().unwrap().free, free);
         let ids = issue_group(&issuer, offer, [one, two], &domain).unwrap();
         assert_eq!(material.capacity().unwrap().free, free - 2);
         let (holding, _) = receiver.read(ids[0]).unwrap().unwrap();

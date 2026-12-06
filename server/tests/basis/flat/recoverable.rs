@@ -22,12 +22,11 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let pending = slot
             .prepare_recoverable(home.directory(), object, pages, granule, false, content)
             .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
-        let funding = Box::leak(Box::new(
-            crate::metal::memory::allocator::fund_pend_pool(),
-        ));
+        let funding = crate::metal::memory::allocator::fund_pend_pool();
         let issuer = Box::leak(Box::new(RecoveryIssue::new()))
             .claim(funding.supply)
             .unwrap();
+        let free = funding.records.capacity().unwrap().free;
         let offer = pending.offer(&issuer).unwrap();
         let participants: [_; DELETE_POSITION] = core::array::from_fn(|_| {
             Box::leak(Box::new(RecoveryReceiver::new()))
@@ -228,6 +227,17 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             receiver.acknowledge(receipt).unwrap();
         }
         returned.retire(mode).unwrap();
+        let mut cursor = crate::basis::pend::RecordCursor::default();
+        let mut reclaimed = 0;
+        for _ in 0..64 {
+            match funding.supply.advance_detached_reclamation(&mut cursor, 64).unwrap() {
+                crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
+                crate::basis::pend::RetirementProgress::More => {}
+                crate::basis::pend::RetirementProgress::End => break,
+            }
+        }
+        assert_eq!(reclaimed, RECOVERY_ROLE_COUNT);
+        assert_eq!(funding.records.capacity().unwrap().free, free);
         let (later, _) = slot
             .create_private(pages, granule, owner, mode)
             .unwrap()
@@ -259,6 +269,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             later.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
             Err(Error::Scope)
         );
+        funding.finish();
     })
     .join()
     .unwrap();
@@ -286,12 +297,11 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             )
             .ok()
             .unwrap();
-        let funding = Box::leak(Box::new(
-            crate::metal::memory::allocator::fund_pend_pool(),
-        ));
+        let funding = crate::metal::memory::allocator::fund_pend_pool();
         let issuer = Box::leak(Box::new(RecoveryIssue::new()))
             .claim(funding.supply)
             .unwrap();
+        let free = funding.records.capacity().unwrap().free;
         let offer = construction.offer(&issuer).unwrap();
         let retirement = Box::leak(Box::new(FlatRetirement::new()));
         let delete = retirement.claim_recoverable().unwrap();
@@ -331,6 +341,8 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             core::ptr::from_mut(construction.into_storage().ok().unwrap()).addr(),
             address
         );
+        assert_eq!(funding.records.capacity().unwrap().free, free);
+        funding.finish();
     })
     .join()
     .unwrap();

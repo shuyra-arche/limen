@@ -19,7 +19,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
 type Records<P> = Stable<Pend<P>>;
 
@@ -170,7 +170,13 @@ pub(super) unsafe fn fund(
 ) -> Funding {
     assert_eq!(physical.length(), ByteLength::new(3 * PAGE));
     let start = physical.start().get();
-    let page = |index: u64| super::range(start + index * PAGE, start + (index + 1) * PAGE);
+    let page = |index: u64| {
+        PhysicalRange::new(
+            PhysicalAddress::new(start + index * PAGE),
+            PhysicalAddress::new(start + (index + 1) * PAGE),
+        )
+        .unwrap()
+    };
     let records = unsafe {
         group(
             allowance,

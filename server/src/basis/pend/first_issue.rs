@@ -75,7 +75,11 @@ impl<Source, Permit, const N: usize> FirstIssue<Source, Permit, N> {
     pub fn claim(
         &'static self,
         supply: &'static PendPool<Permit>,
-    ) -> Result<Issuer<Source, Permit, N>, Error> {
+    ) -> Result<Issuer<Source, Permit, N>, Error>
+    where
+        Source: 'static,
+        Permit: 'static,
+    {
         self.0.acquire(|state| {
             if state.owned {
                 return Err(Error::Installed);
@@ -484,9 +488,7 @@ struct ReceiverState<Source, Permit: 'static> {
 
 /// The actual recipient's prepaid stable receive and holding position.
 /// Different positions produce independently revocable sibling roots.
-pub struct FirstReceiver<Source: 'static, Permit: 'static>(
-    TurnLock<ReceiverState<Source, Permit>>,
-);
+pub struct FirstReceiver<Source: 'static, Permit: 'static>(TurnLock<ReceiverState<Source, Permit>>);
 
 impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
     for FirstReceiver<Source, Permit>

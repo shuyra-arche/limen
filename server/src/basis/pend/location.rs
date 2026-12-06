@@ -68,8 +68,11 @@ trait PoolLookup: Sync {
     fn identity_scope(&self) -> usize;
     fn permit_type(&self) -> TypeId;
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>);
-    fn detach_empty(&'static self, original: PendLocator, held: &mut TurnAccess<'_>)
-        -> Result<(), Error>;
+    fn detach_empty(
+        &'static self,
+        original: PendLocator,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error>;
     fn detach_holding(
         &'static self,
         original: PendLocator,

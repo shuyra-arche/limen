@@ -573,15 +573,18 @@ fn issue(
     first_issue::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
+    let funding = Box::leak(Box::new(
+        crate::metal::memory::allocator::fund_pend_pool(),
+    ));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
-        .claim()
+        .claim(funding.supply)
         .unwrap();
     let receiver = Box::leak(Box::new(ContentEvidenceReceiver::new()))
         .claim()
         .unwrap();
     let offer = issuer.offer(source, [permit]).unwrap();
     let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
-    let mut workspace = TurnWorkspace::<2>::new();
+    let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     issuer.plan(offer, &[consent], &mut plan).unwrap();
     let [receipt] = plan
@@ -633,8 +636,9 @@ fn resolve<R>(
     proof: &ContentEvidence,
     operation: impl for<'held> FnOnce(FlatTurn<'held>, ResolvedContentEvidence<'held>) -> R,
 ) -> Result<R, ContentError> {
-    let mut workspace = TurnWorkspace::<1>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ first_issue::RECEIPT_TURNS }>::new();
+    let mut pins = [const { None }; first_issue::RECEIPT_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     proof.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         let turn = FlatTurn::new(held);

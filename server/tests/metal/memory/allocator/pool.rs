@@ -96,7 +96,7 @@ fn supply() -> ([Option<Allocation>; 2], Allowance) {
 /// retains both upstream allocation receipts until explicitly settled.
 pub(crate) struct FundedPendPool<P: 'static> {
     pub supply: &'static crate::basis::pend::PendPool<P>,
-    records: &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
+    pub records: &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
     edges: &'static Pool<'static, crate::basis::pend::EdgeMaterial>,
     record_group: crate::metal::memory::allocator::treaty::pool::GroupId,
     edge_group: crate::metal::memory::allocator::treaty::pool::GroupId,
@@ -145,7 +145,7 @@ pub(crate) fn fund_pend_pool<P: Copy + Send + Sync + 'static>() -> FundedPendPoo
 }
 
 impl<P> FundedPendPool<P> {
-    fn finish(self) {
+    pub(crate) fn finish(self) {
         self.records.shut(self.record_group).unwrap();
         unsafe { self.records.begin_return(self.record_group, Fast) }.unwrap();
         self.records.finish_return(self.record_group, Fast).unwrap();
