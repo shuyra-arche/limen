@@ -87,8 +87,16 @@ pub(super) unsafe fn check(
         .unwrap();
     let queue = owner.id();
     let (authority_queue, _) = owner.issue(Rights::ALL, &ROOT, Fast).unwrap();
-    let (receiver, original, length, expected) =
-        unsafe { produce(payload, allocation, authority, scenario, queue, authority_queue) };
+    let (receiver, original, length, expected) = unsafe {
+        produce(
+            payload,
+            allocation,
+            authority,
+            scenario,
+            queue,
+            authority_queue,
+        )
+    };
     reject_delivery(queue, authority_queue);
 
     let mut returned = None;
@@ -350,8 +358,7 @@ unsafe fn finish_payload(
     capacity: [usize; 2],
 ) -> Returned {
     for _ in 0..12 {
-        if unsafe { payload.advance_retirement(returned, Fast) }.unwrap()
-            == CloseProgress::Retired
+        if unsafe { payload.advance_retirement(returned, Fast) }.unwrap() == CloseProgress::Retired
         {
             let count = usize::from(scenario == Scenario::Capabilities);
             assert_eq!(
