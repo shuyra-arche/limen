@@ -17,7 +17,7 @@ use crate::{
             MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero, RetirementProgress,
         },
-        pend::DirectSlot,
+        pend::{HoldingSlot, RootSupply},
     },
     metal::{
         memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -170,11 +170,17 @@ fn placement<const DELETE: bool>() {
 
     // Preparation retains the exact Cell, not a second physical holding.
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let physical_grant = Box::leak(Box::new(DirectSlot::new()));
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let physical_grant = Box::leak(Box::new(HoldingSlot::new()));
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
     let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     let (physical_holding, _) = object
-        .issue_access(physical_grant, byte, access_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(funding.supply, physical_grant),
+            byte,
+            access_request,
+            Fast,
+        )
         .unwrap();
     let preparation = Box::leak(Box::new(AccessPreparation::new()));
     let access = left
@@ -227,9 +233,11 @@ fn placement<const DELETE: bool>() {
     );
     assert_eq!(stale.observe(), Ok(None));
     physical_holding.release().unwrap();
-    physical_grant
-        .reclaim(physical_holding.pend_id(), Fast)
+    funding
+        .root(&object, physical_holding.pend_id())
+        .reclaim(Fast)
         .unwrap();
+    funding.finish();
 
     // The original root and directory may disappear before physical release.
     // An unaccepted preparation does not retain the original branch.
@@ -339,10 +347,11 @@ fn check_maintenance(
     let (successor, _) = flat_grant(flat, issuer, window, FlatRight::Maintain);
     let bytes = ByteOffset::new(0).range(ByteLength::new(8)).unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let ordinary_slot = Box::leak(Box::new(DirectSlot::new()));
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let ordinary_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (ordinary, _) = object
-        .issue_access(
-            ordinary_slot,
+        .issue_pooled_access(
+            RootSupply::new(funding.supply, ordinary_slot),
             bytes,
             AccessRequest::for_direct_bytes(consumer, Rights::WRITE),
             Fast,
@@ -365,9 +374,11 @@ fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     let zero: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
-    let slot: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
+    let slot = Box::leak(Box::new(HoldingSlot::new()));
     let request = zero.access_request(round);
-    let (grant, revoke) = object.issue_access(slot, bytes, request, Fast).unwrap();
+    let (grant, revoke) = object
+        .issue_pooled_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
+        .unwrap();
     let slice = |authority, after| MaintenanceSlice {
         held,
         round,
@@ -402,9 +413,9 @@ fn check_maintenance(
     );
     zero.acknowledge(access).unwrap();
     grant.release().unwrap();
-    slot.reclaim(grant.pend_id(), Fast).unwrap();
+    funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();
     ordinary.release().unwrap();
-    ordinary_slot.reclaim(ordinary.pend_id(), Fast).unwrap();
+    funding.root(object, ordinary.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Quiescent {
@@ -412,7 +423,9 @@ fn check_maintenance(
         })
     );
 
-    let (grant, revoke) = object.issue_access(slot, bytes, request, Fast).unwrap();
+    let (grant, revoke) = object
+        .issue_pooled_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
+        .unwrap();
     let cleared = flat
         .prepare_zero(slice(grant, Some(access)), zero, Fast)
         .unwrap();
@@ -420,14 +433,14 @@ fn check_maintenance(
         .unwrap();
     grant.release().unwrap();
     let sweep = revoke.revoke().unwrap();
-    assert!(slot.reclaim(grant.pend_id(), Fast).is_err());
+    assert!(funding.root(object, grant.pend_id()).reclaim(Fast).is_err());
     assert!((0..16).any(|_| unsafe { original.advance_revocation(&sweep, Fast) }.unwrap()));
     assert_eq!(
         zero.receipt(cleared),
         Ok(Some(MaintenanceOutcome::Completed))
     );
     zero.acknowledge(cleared).unwrap();
-    slot.reclaim(grant.pend_id(), Fast).unwrap();
+    funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Quiescent {
@@ -443,6 +456,7 @@ fn check_maintenance(
     ticket.acknowledge(receipt).unwrap();
     current.release().unwrap();
     successor.release().unwrap();
+    funding.finish();
 }
 
 #[test]

@@ -144,6 +144,43 @@ pub(crate) fn fund_pend_pool<P: Copy + Send + Sync + 'static>() -> FundedPendPoo
     }
 }
 
+impl<P: Copy + Send + Sync> FundedPendPool<P> {
+    /// Find the exact record in the original publisher's typed supply.
+    pub(crate) fn root<T: Send + 'static>(
+        &self,
+        object: &crate::basis::cage::Published<T>,
+        original: crate::basis::pend::PendId,
+    ) -> crate::basis::pend::PooledRecord<P> {
+        use crate::basis::pend::{RecordCursor, RecordDiscovery};
+        let mut cursor = RecordCursor::default();
+        for _ in 0..64 {
+            match object.discover_root(self.supply, &mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        panic!("original root in funded supply");
+    }
+
+    /// Find an independently stored derived record, never through a receiver.
+    pub(crate) fn child(
+        &self,
+        original: crate::basis::pend::PendId,
+    ) -> crate::basis::pend::PooledRecord<P> {
+        use crate::basis::pend::{RecordCursor, RecordDiscovery};
+        let mut cursor = RecordCursor::default();
+        for _ in 0..64 {
+            match self.supply.discover_child(&mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        panic!("original child in funded supply");
+    }
+}
+
 impl<P> FundedPendPool<P> {
     pub(crate) fn finish(self) {
         self.records.shut(self.record_group).unwrap();

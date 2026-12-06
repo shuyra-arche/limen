@@ -18,7 +18,7 @@ use crate::{
         },
         flat::{MaintenanceRequest, MaintenanceZero},
         pend::{
-            DirectSlot,
+            DirectSlot, HoldingSlot, RootSupply,
             initial::{Initial as InitialPend, InitialSpend},
         },
     },
@@ -238,9 +238,15 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     };
     let receiver = Box::leak(Box::new(MaintenanceZero::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-    let physical = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let physical = Box::leak(Box::new(HoldingSlot::new()));
     let (authority, _) = object
-        .issue_access(physical, bytes, receiver.access_request(maintenance), Fast)
+        .issue_pooled_access(
+            RootSupply::new(funding.supply, physical),
+            bytes,
+            receiver.access_request(maintenance),
+            Fast,
+        )
         .unwrap();
     let access = flat
         .prepare_zero(
@@ -259,7 +265,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     flat.cancel_zero(held, maintenance, access, receiver, Fast)
         .unwrap();
     authority.release().unwrap();
-    physical.reclaim(authority.pend_id(), Fast).unwrap();
+    funding.root(&object, authority.pend_id()).reclaim(Fast).unwrap();
+    funding.finish();
     let after = ContentBoundary {
         after: Some(access),
         ..before

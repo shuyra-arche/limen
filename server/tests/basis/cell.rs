@@ -5,10 +5,10 @@ use crate::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::direct::ByteRequest,
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, PendPool, PooledRecord, RootSupply},
     },
     metal::memory::allocator::{
-        cell_allowance, one_cell_page,
+        cell_allowance, fund_pend_pool, one_cell_page,
         treaty::{AllocationId, Allowance},
     },
 };
@@ -61,25 +61,37 @@ impl Fixture {
         }
     }
 
-    fn grant(&self) -> (&'static DirectSlot<CellPermit>, HoldingAccess<CellPermit>) {
-        let position: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
+    fn grant(
+        &self,
+        supply: &'static PendPool<CellPermit>,
+    ) -> (PooledRecord<CellPermit>, HoldingAccess<CellPermit>) {
+        let position = Box::leak(Box::new(HoldingSlot::new()));
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let (holding, _) = self
             .object
-            .issue_access(
-                position,
+            .issue_pooled_access(
+                RootSupply::new(supply, position),
                 range,
                 AccessRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
                 TurnMode::Fast,
             )
             .unwrap();
-        (position, holding)
+        let mut cursor = pend::RecordCursor::default();
+        loop {
+            match self.object.discover_root(supply, &mut cursor, 2).unwrap() {
+                pend::RecordDiscovery::Found(record) if record.pend_id() == holding.pend_id() => {
+                    return (record, holding);
+                }
+                pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {}
+                pend::RecordDiscovery::End => panic!("original Cell root"),
+            }
+        }
     }
 
-    fn finish(self, grants: &[(&'static DirectSlot<CellPermit>, HoldingAccess<CellPermit>)]) {
-        for &(position, grant) in grants {
+    fn finish(self, grants: &[(PooledRecord<CellPermit>, HoldingAccess<CellPermit>)]) {
+        for (record, grant) in grants {
             grant.release().unwrap();
-            position.reclaim(grant.pend_id(), TurnMode::Fast).unwrap();
+            record.reclaim(TurnMode::Fast).unwrap();
         }
         self.object.revoke(TurnMode::Fast).unwrap();
         assert!(
@@ -143,8 +155,9 @@ fn prepared_access_is_not_an_accepted_access() {
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
-        let a = fixture.grant();
-        let b = fixture.grant();
+        let funding = fund_pend_pool();
+        let a = fixture.grant(funding.supply);
+        let b = fixture.grant(funding.supply);
         let source = a.1;
         let other_source = b.1;
         let cell = fixture.id;
@@ -194,6 +207,7 @@ fn prepared_access_is_not_an_accepted_access() {
             Err(Error::Access)
         );
         fixture.finish(&[a, b]);
+        funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
     })
     .join()
@@ -208,7 +222,8 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let before = allowance.balance().unwrap();
         let slot = ordinary_slot();
         let fixture = Fixture::publish(slot, &allowance);
-        let old_grant = fixture.grant();
+        let funding = fund_pend_pool();
+        let old_grant = fixture.grant(funding.supply);
         let first = fixture.id;
         let physical = fixture.physical;
         let allocation = fixture.allocation;
@@ -226,7 +241,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 
         fixture.finish(&[old_grant]);
         let fixture = Fixture::publish(slot, &allowance);
-        let new_grant = fixture.grant();
+        let new_grant = fixture.grant(funding.supply);
         let next = fixture.id;
         assert_ne!(first, next);
         assert_ne!(allocation, fixture.allocation);
@@ -255,6 +270,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         );
         assert_eq!(record.check_consumer(&current, consumer), Ok(()));
         fixture.finish(&[new_grant]);
+        funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
     })
     .join()
@@ -270,7 +286,8 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
-        let grant = fixture.grant();
+        let funding = fund_pend_pool();
+        let grant = fixture.grant(funding.supply);
         let source = grant.1;
         let cell = fixture.id;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
@@ -310,6 +327,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         store.settle(next.id);
         assert!(store.is_empty());
         fixture.finish(&[grant]);
+        funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
     })
     .join()
@@ -406,11 +424,6 @@ fn original_disposition_return_cannot_be_replaced_by_a_vacant_receiver() {
 
 #[test]
 fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
-    use crate::{
-        basis::pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
-        metal::memory::allocator::fund_pend_pool,
-    };
-
     crate::metal::processor::executor::local::supply::<9>();
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
@@ -465,14 +478,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     let (child, _) =
         derive_pooled_access(parent, funding.supply, receiver, half, read, TurnMode::Fast).unwrap();
     assert!(matches!(
-        derive_pooled_access(
-            child,
-            funding.supply,
-            next,
-            full,
-            read,
-            TurnMode::Fast
-        ),
+        derive_pooled_access(child, funding.supply, next, full, read, TurnMode::Fast),
         Err(Error::Scope)
     ));
     let (grandchild, _) =
@@ -494,26 +500,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     assert_eq!(preparation.observe(), Ok(None));
 
     // Recover the root from its Origin and children from their actual supply.
-    let root_record = match fixture
-        .object
-        .discover_root(funding.supply, &mut RecordCursor::default(), 64)
-        .unwrap()
-    {
-        RecordDiscovery::Found(record) => record,
-        _ => panic!("original Cell root"),
-    };
-    assert_eq!(root_record.pend_id(), parent.pend_id());
-    let find_child = |original| {
-        let mut cursor = RecordCursor::default();
-        for _ in 0..64 {
-            match funding.supply.discover_child(&mut cursor, 64).unwrap() {
-                RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-                RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-                RecordDiscovery::End => break,
-            }
-        }
-        panic!("original Cell child")
-    };
+    let root_record = funding.root(&fixture.object, parent.pend_id());
     parent.release().unwrap();
     assert_eq!(
         root_record.reclaim(TurnMode::Fast),
@@ -521,13 +508,11 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     );
     revoke.revoke().unwrap();
     grandchild.release().unwrap();
-    find_child(grandchild.pend_id())
+    funding.child(grandchild.pend_id())
         .reclaim(TurnMode::Fast)
         .unwrap();
     child.release().unwrap();
-    find_child(child.pend_id())
-        .reclaim(TurnMode::Fast)
-        .unwrap();
+    funding.child(child.pend_id()).reclaim(TurnMode::Fast).unwrap();
     root_record.reclaim(TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
     fixture.finish(&[]);

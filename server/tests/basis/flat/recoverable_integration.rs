@@ -22,7 +22,7 @@ use crate::{
             HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
             MaintenanceResult, MaintenanceZero,
         },
-        pend::{self, DirectSlot},
+        pend::{self, HoldingSlot, RootSupply},
     },
     metal::{memory::allocator::treaty::AllocationId, processor::executor::local},
 };
@@ -184,10 +184,16 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             Ok(MaintenancePhase::Quiescent { after: None })
         );
         let direct = Box::leak(Box::new(ByteRequest::new()));
-        let physical_slot = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+        let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+        let physical_slot = Box::leak(Box::new(HoldingSlot::new()));
         let byte_request = AccessRequest::for_direct_bytes(direct, Rights::READ);
         assert!(matches!(
-            published.issue_access(physical_slot, bytes, byte_request, Fast),
+            published.issue_pooled_access(
+                RootSupply::new(physical_funding.supply, physical_slot),
+                bytes,
+                byte_request,
+                Fast
+            ),
             Err(CellError::Shut)
         ));
         assert_eq!(access.observe(), Ok(None));
@@ -222,7 +228,12 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let (select, _) = flat_grant(&ordinary, &issuer, window, FlatRight::Select);
         let zero = Box::leak(Box::new(MaintenanceZero::new()));
         let (maintenance_grant, _) = published
-            .issue_access(physical_slot, bytes, zero.access_request(round), Fast)
+            .issue_pooled_access(
+                RootSupply::new(physical_funding.supply, physical_slot),
+                bytes,
+                zero.access_request(round),
+                Fast,
+            )
             .unwrap();
         assert!(
             flat.select_shared(
@@ -237,9 +248,11 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             .is_err()
         );
         maintenance_grant.release().unwrap();
-        physical_slot
-            .reclaim(maintenance_grant.pend_id(), Fast)
+        physical_funding
+            .root(&published, maintenance_grant.pend_id())
+            .reclaim(Fast)
             .unwrap();
+        physical_funding.finish();
         assert_eq!(access.observe(), Ok(None));
         ordinary.begin_delete(ordinary_delete, Fast).unwrap();
         assert_eq!(
@@ -714,12 +727,18 @@ fn restore_and_preserve<const DELETE: bool>() {
     let info = flat.inspect(page).unwrap().unwrap();
     assert_eq!(info.physical, physical);
     assert_eq!(returning.reservation(), Ok(Some(info.cell)));
-    let grant = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+    let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let grant = Box::leak(Box::new(HoldingSlot::new()));
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     assert!(matches!(
-        published.issue_access(grant, bytes, access_request, Fast),
+        published.issue_pooled_access(
+            RootSupply::new(physical_funding.supply, grant),
+            bytes,
+            access_request,
+            Fast
+        ),
         Err(CellError::Shut)
     ));
     let boundary = ContentBoundary {
@@ -772,7 +791,12 @@ fn restore_and_preserve<const DELETE: bool>() {
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
     let access = Box::leak(Box::new(AccessPreparation::new()));
     let (physical_holding, _) = published
-        .issue_access(grant, bytes, access_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(physical_funding.supply, grant),
+            bytes,
+            access_request,
+            Fast,
+        )
         .unwrap();
     let mut wrong_publication = publication;
     wrong_publication.version = NonZeroU64::new(2).unwrap();
@@ -805,7 +829,11 @@ fn restore_and_preserve<const DELETE: bool>() {
     assert_eq!(access.observe(), Ok(Some(id)));
     access.cancel(id, Fast).unwrap();
     physical_holding.release().unwrap();
-    grant.reclaim(physical_holding.pend_id(), Fast).unwrap();
+    physical_funding
+        .root(&published, physical_holding.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    physical_funding.finish();
     // Original metadata may retire while the actual Resident still owns
     // its content and independently funded disposition.
     published.revoke(Fast).unwrap();

@@ -17,7 +17,7 @@ use crate::{
             self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
     },
     metal::{
         memory::allocator::treaty::{
@@ -250,16 +250,23 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-    let grant = Box::leak(Box::new(DirectSlot::<CellPermit>::new()));
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let grant = Box::leak(Box::new(HoldingSlot::new()));
     let (old, _) = object
-        .issue_access(grant, byte_range, request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(funding.supply, grant),
+            byte_range,
+            request,
+            Fast,
+        )
         .unwrap();
     // An unaccepted preparation is not a live authorization or a physical
     // disposition. It must nevertheless be cancelled before conversion.
     let pending: &'static AccessPreparation = Box::leak(Box::new(AccessPreparation::new()));
     let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
-    grant.reclaim(old.pend_id(), Fast).unwrap();
+    funding.root(&object, old.pend_id()).reclaim(Fast).unwrap();
+    funding.finish();
     object.revoke(Fast).unwrap();
     assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
     let returned = position.returned().unwrap().unwrap();

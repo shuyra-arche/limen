@@ -36,7 +36,10 @@ use crate::basis::{
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
     flat::{MaintenanceRequest, MaintenanceRequestId},
-    pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+    pend::{
+        BranchRevoker, DeliveryMode, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+        HoldingSlot, MAX_DEPTH, RootSupply,
+    },
 };
 
 const PAGE: u64 = 4096;
@@ -1087,11 +1090,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     assert_eq!(returning.reservation(), Ok(Some(published)));
     assert_eq!(returning.observe(), Ok(None));
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let grant_slot: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
+    let physical_funding = super::fund_pend_pool::<CellPermit>();
+    let grant_slot = Box::leak(Box::new(HoldingSlot::new()));
     let read_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
     let write_request = AccessRequest::for_direct_bytes(consumer, Rights::READ_WRITE);
     let (physical_grant, revoke_physical) = object
-        .issue_access(grant_slot, range, write_request, Fast)
+        .issue_pooled_access(
+            RootSupply::new(physical_funding.supply, grant_slot),
+            range,
+            write_request,
+            Fast,
+        )
         .unwrap();
     let first = Box::leak(Box::new(AccessPreparation::new()));
     let second = Box::leak(Box::new(AccessPreparation::new()));
@@ -1490,14 +1499,23 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(returning.observe(), Ok(None));
             let work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
             let other_work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
-            let zero_slot: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
-            let other_slot: &'static DirectSlot<CellPermit> =
-                Box::leak(Box::new(DirectSlot::new()));
+            let zero_slot = Box::leak(Box::new(HoldingSlot::new()));
+            let other_slot = Box::leak(Box::new(HoldingSlot::new()));
             let (zero_grant, _) = object
-                .issue_access(zero_slot, half, work.access_request(round), Fast)
+                .issue_pooled_access(
+                    RootSupply::new(physical_funding.supply, zero_slot),
+                    half,
+                    work.access_request(round),
+                    Fast,
+                )
                 .unwrap();
             let (other_grant, _) = object
-                .issue_access(other_slot, half, other_work.access_request(round), Fast)
+                .issue_pooled_access(
+                    RootSupply::new(physical_funding.supply, other_slot),
+                    half,
+                    other_work.access_request(round),
+                    Fast,
+                )
                 .unwrap();
             let zero = |round, after, range, authority| MaintenanceSlice {
                 held: next,
@@ -1532,7 +1550,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(flat::Error::Conflict)
             );
             other_grant.release().unwrap();
-            other_slot.reclaim(other_grant.pend_id(), Fast).unwrap();
+            physical_funding
+                .root(&object, other_grant.pend_id())
+                .reclaim(Fast)
+                .unwrap();
             assert_eq!(unsafe { work.clear(canceled) }, Err(flat::Error::Conflict));
             assert_eq!(
                 right.finish_zero(next, round, canceled, work, Fast),
@@ -1632,7 +1653,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             ticket.acknowledge(opened).unwrap();
             work.acknowledge(cleared).unwrap();
             zero_grant.release().unwrap();
-            zero_slot.reclaim(zero_grant.pend_id(), Fast).unwrap();
+            physical_funding
+                .root(&object, zero_grant.pend_id())
+                .reclaim(Fast)
+                .unwrap();
             assert_eq!(
                 right.inspect(PageOffset::new(0)).unwrap().unwrap().held,
                 next
@@ -1674,7 +1698,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(MaintenancePhase::Quiescent { after: None })
             );
             let (read_only_grant, _) = object
-                .issue_access(zero_slot, half, work.access_request(final_round), Fast)
+                .issue_pooled_access(
+                    RootSupply::new(physical_funding.supply, zero_slot),
+                    half,
+                    work.access_request(final_round),
+                    Fast,
+                )
                 .unwrap();
             assert_eq!(
                 right.prepare_zero(zero(final_round, None, half, read_only_grant), work, Fast),
@@ -1682,7 +1711,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             assert_eq!(work.observe(), Ok(None));
             read_only_grant.release().unwrap();
-            zero_slot.reclaim(read_only_grant.pend_id(), Fast).unwrap();
+            physical_funding
+                .root(&object, read_only_grant.pend_id())
+                .reclaim(Fast)
+                .unwrap();
             right
                 .open_maintained(next, final_round, None, final_ticket, successor, Fast)
                 .unwrap();
@@ -1711,7 +1743,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(MaintenancePhase::Quiescent { after: None })
             );
             let (revoked_grant, revoke_zero) = object
-                .issue_access(zero_slot, half, work.access_request(revoked_round), Fast)
+                .issue_pooled_access(
+                    RootSupply::new(physical_funding.supply, zero_slot),
+                    half,
+                    work.access_request(revoked_round),
+                    Fast,
+                )
                 .unwrap();
             let revoked = right
                 .prepare_zero(zero(revoked_round, None, half, revoked_grant), work, Fast)
@@ -1802,7 +1839,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .unwrap();
             work.acknowledge(revoked).unwrap();
             revoked_grant.release().unwrap();
-            zero_slot.reclaim(revoked_grant.pend_id(), Fast).unwrap();
+            physical_funding
+                .root(&object, revoked_grant.pend_id())
+                .reclaim(Fast)
+                .unwrap();
             revoked_ticket.acknowledge(released).unwrap();
             assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
         } else {
@@ -1950,7 +1990,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     // Root retention and actual material are independent. Pending preparations
     // remain discoverable after the original Root retires.
     assert!(returned.retire(Fast).is_err());
-    grant_slot.reclaim(physical_grant.pend_id(), Fast).unwrap();
+    physical_funding
+        .root(&object, physical_grant.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     returned.retire(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
@@ -2002,6 +2045,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     assert_eq!(allowance.balance(), Ok(before));
     other_closing.revoke().unwrap();
     other.release().unwrap();
+    physical_funding.finish();
 }
 
 #[test]
@@ -3228,28 +3272,29 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<13, false>)
+    std::thread::spawn(check_maintenance_copy::<17, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<12, false>)
+    std::thread::spawn(check_maintenance_copy::<16, false>)
         .join()
         .unwrap();
 }
 
-// This fixture supplies resident grants, not the optional shared edge pool.
-// Four Pend Turns, the Root and a distinct holding are the exact deep path.
+// Flat still supplies resident grants. The two Cell paths now each add
+// their actual independent Edge Pool and separately installed holding.
 const RESIDENT_HOLDING_TURNS: usize = MAX_DEPTH + 2;
+const COPY_DEEP_TURNS: usize = 5 + 2 * RESIDENT_HOLDING_TURNS + 2 * HOLDING_TURNS;
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<{ 5 + 4 * RESIDENT_HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<COPY_DEEP_TURNS, true>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ 4 + 4 * RESIDENT_HOLDING_TURNS }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ COPY_DEEP_TURNS - 1 }, true>)
         .join()
         .unwrap();
 }
@@ -3259,7 +3304,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
             AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, Error as CellError,
-            MaintenancePhase, Rights, derive_access,
+            MaintenancePhase, Rights, derive_pooled_access,
         },
         flat,
         flat::MaintenanceSlice,
@@ -3436,29 +3481,42 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     // Each physical path has its own actual root, branch records, and,
     // for the maximum case, an independently installed final holding.
     let deepen_physical = |object: &crate::basis::cage::Published<CellObject>, request| {
-        let root: &'static DirectSlot<CellPermit> = Box::leak(Box::new(DirectSlot::new()));
-        let (mut grant, revoker) = object.issue_access(root, range, request, Fast).unwrap();
+        let funding = super::fund_pend_pool::<CellPermit>();
+        let root = Box::leak(Box::new(HoldingSlot::new()));
+        let (mut grant, revoker) = object
+            .issue_pooled_access(RootSupply::new(funding.supply, root), range, request, Fast)
+            .unwrap();
         let mut path = Vec::new();
-        path.push((root, grant));
+        path.push((funding.root(object, grant.pend_id()), grant));
         if DEEP {
             for _ in 1..MAX_DEPTH {
-                let position: &'static DirectSlot<CellPermit> =
-                    Box::leak(Box::new(DirectSlot::new()));
-                grant = derive_access(grant, position, range, request, Fast)
+                let position = Box::leak(Box::new(HoldingSlot::new()));
+                grant = derive_pooled_access(grant, funding.supply, position, range, request, Fast)
                     .unwrap()
                     .0;
-                path.push((position, grant));
+                path.push((funding.child(grant.pend_id()), grant));
             }
-            grant = move_grant(grant);
+            let receiver = Box::leak(Box::new(HoldingSlot::new()));
+            let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = work.plan_with_pins(&mut pins);
+            grant.plan(&mut plan).unwrap();
+            receiver.plan(&mut plan);
+            grant = plan
+                .acquire(Fast, |held| {
+                    grant.deliver_to(held, receiver.prepare(held)?, DeliveryMode::Transfer)
+                })
+                .unwrap()
+                .unwrap();
             path.last_mut().unwrap().1 = grant;
         }
-        (grant, revoker, path)
+        (grant, revoker, path, funding)
     };
-    let (source_authority, _, source_path) = deepen_physical(
+    let (source_authority, _, source_path, source_funding) = deepen_physical(
         &source_object,
         copy.access_request(read_round, Rights::READ),
     );
-    let (target_authority, revoke_target, target_path) = deepen_physical(
+    let (target_authority, revoke_target, target_path, target_funding) = deepen_physical(
         &target_object,
         copy.access_request(write_round, Rights::WRITE),
     );
@@ -3498,13 +3556,9 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     );
     let mut history = None;
     // Two Flat slots, two Cell slots and the Copy receiver: five.
-    // Each shallow grant has its own Root and co-located DirectSlot.
-    // Each deep grant has four branch locks, a Root and a moved holding.
-    let required = if DEEP {
-        5 + 4 * RESIDENT_HOLDING_TURNS
-    } else {
-        5 + 4 * 2
-    };
+    // Two shallow resident Flat paths cost two Turns each; the two pooled
+    // Cell paths cost four each (holding, record, Origin and Edge Pool).
+    let required = if DEEP { COPY_DEEP_TURNS } else { 17 };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),
@@ -3709,6 +3763,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         returning,
         object,
         path,
+        funding,
         cell,
         allocation,
         physical,
@@ -3723,6 +3778,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             source_return,
             source_object,
             source_path,
+            source_funding,
             source_cell,
             source_allocation,
             source_physical,
@@ -3737,6 +3793,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             target_return,
             target_object,
             target_path,
+            target_funding,
             target_cell,
             target_allocation,
             target_physical,
@@ -3758,10 +3815,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         )
         .unwrap();
         assert_eq!(returning.observe(), Ok(Some(cell)));
-        for (slot, grant) in path.into_iter().rev() {
+        for (record, grant) in path.into_iter().rev() {
             grant.release().unwrap();
-            slot.reclaim(grant.pend_id(), Fast).unwrap();
+            record.reclaim(Fast).unwrap();
         }
+        funding.finish();
         object.revoke(Fast).unwrap();
         assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
         let returned = position.returned().unwrap().unwrap();
