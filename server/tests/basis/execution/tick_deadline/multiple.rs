@@ -233,10 +233,7 @@ pub(super) fn check<T>(
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     record.reclaim(Slow).unwrap();
     watch.release().unwrap();
-    super::super::wait_material::shut::reclaim_root(
-        subject_object.publication(),
-        watch.pend_id(),
-    );
+    super::super::wait_material::shut::reclaim_root(subject_object.publication(), watch.pend_id());
     execution::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();

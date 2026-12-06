@@ -728,7 +728,6 @@ impl<Permit: Copy + Send + Sync, Issuer: Send> RecordStorage<Permit, Issuer> {
 }
 
 impl<Permit: Copy> DirectSlot<Permit> {
-    #[cfg(test)]
     pub(crate) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,

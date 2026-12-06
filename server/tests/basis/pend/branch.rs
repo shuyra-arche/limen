@@ -219,10 +219,8 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     let (private_holding, private_revoker) = issue(private).unwrap();
     let available = observers.records.capacity().unwrap().free;
     assert!(matches!(
-        private_revoker.issue_shut_observer(
-            RootSupply::new(observers.supply, observer),
-            TurnMode::Slow
-        ),
+        private_revoker
+            .issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow),
         Err(Error::DistributionClosed)
     ));
     assert_eq!(observers.records.capacity().unwrap().free, available);
@@ -238,11 +236,10 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
         reserved.push(slot.unwrap());
     }
     assert!(matches!(
-        revoker.issue_shut_observer(
-            RootSupply::new(observers.supply, observer),
-            TurnMode::Slow,
-        ),
-        Err(Error::Pool(crate::metal::memory::allocator::treaty::pool::Error::Full))
+        revoker.issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow,),
+        Err(Error::Pool(
+            crate::metal::memory::allocator::treaty::pool::Error::Full
+        ))
     ));
     for slot in reserved {
         slot.cancel().ok().unwrap();

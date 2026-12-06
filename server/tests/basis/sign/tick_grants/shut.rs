@@ -5,8 +5,8 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         pend::{
-            self, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit,
-            Sweep, SweepProgress,
+            self, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
+            ShutPermit, Sweep, SweepProgress,
         },
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
