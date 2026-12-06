@@ -4,7 +4,7 @@ use super::super::{
     TurnMode, TurnPlan, TurnWorkspace,
 };
 use super::{AccessRequest, Audience, CellPermit};
-use crate::basis::pend::{HOLDING_TURNS, HoldingAccess};
+use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
 use limen_treaty::model::ByteRange;
 
 pub(in crate::basis::cell) struct Preparation {
@@ -40,11 +40,13 @@ impl AccessPreparation {
             return Err(Error::Access);
         }
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
-        let mut plan = discovery.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = discovery.plan_with_pins(&mut pins);
         source.plan(&mut plan)?;
         let cell = plan.acquire(mode, |held| source.resolve(held).map(|permit| permit.cell))??;
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_shared(&mut plan, cell, source)?;
         plan.acquire(mode, |held| {
             self.prepare_shared(held, cell, range, request, source)

@@ -448,6 +448,20 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     let (grandchild, _) = derive_access(child, next, half, read, TurnMode::Fast).unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
 
+    // Prepare through the complete pooled ancestry, not just derive it.
+    let preparation = Box::leak(Box::new(AccessPreparation::new()));
+    assert_eq!(
+        preparation.prepare(grandchild, full, read, TurnMode::Fast),
+        Err(Error::Scope)
+    );
+    assert_eq!(preparation.observe(), Ok(None));
+    let access = preparation
+        .prepare(grandchild, half, read, TurnMode::Fast)
+        .unwrap();
+    assert_eq!(preparation.observe(), Ok(Some(access)));
+    preparation.cancel(access, TurnMode::Fast).unwrap();
+    assert_eq!(preparation.observe(), Ok(None));
+
     // Retire in original dependency order, not in receiver order.
     parent.release().unwrap();
     assert_eq!(
