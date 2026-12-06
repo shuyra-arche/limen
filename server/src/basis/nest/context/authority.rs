@@ -3,8 +3,8 @@
 use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::{
-    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RecordCursor,
-    RecordDiscovery, RootSupply,
+    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+    PendPool, RecordCursor, RecordDiscovery, RootSupply,
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -306,11 +306,11 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<ContextObservation, Error> {
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+        let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
+        permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if !grant.rights.contains(ContextOperation::Inspect) {
@@ -331,11 +331,11 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+        let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
+        permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if !grant.rights.contains(ContextOperation::Shut) {

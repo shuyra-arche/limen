@@ -427,7 +427,7 @@ impl BranchRevoker {
         if self.target.is_shut()? {
             return Ok(Sweep(self.target));
         }
-        let mut work = TurnWorkspace::<{ CHAIN_TURNS + 1 }>::new();
+        let mut work = TurnWorkspace::<{ AUTHORITY_TURNS + 1 }>::new();
         let mut pins = [const { None }; MAX_DEPTH + 1];
         let mut plan = work.plan_with_pins(&mut pins);
         self.target.plan(&mut plan)?;

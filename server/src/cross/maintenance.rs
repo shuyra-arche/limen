@@ -16,7 +16,7 @@ use crate::{
 use super::{
     HoldingSource,
     cage::{CageSource, SourceError},
-    holding::CAGE_HOLDING_TURNS,
+    holding::CAGE_AUTHORITY_TURNS,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,11 +115,11 @@ pub fn share_maintenance_to_cage<'a>(
 ) -> Result<LocalHandle, Error> {
     let delivery = owner.delivery(receive)?;
     let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS + 1 }>::new();
+    let mut work = TurnWorkspace::<{ 1 + CAGE_AUTHORITY_TURNS + 1 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = work.plan_with_pins(&mut pins);
     issuer.plan_maintenance_delivery(flat, &mut plan);
-    source.plan(&mut plan)?;
+    source.plan_authority(&mut plan)?;
     delivery.plan(&mut plan);
     plan.acquire(mode, |held| {
         let source = source.holding(held)?;

@@ -1,7 +1,9 @@
 //! Publication of an Internal address domain before native installation.
 use super::*;
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
-use crate::basis::pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply};
+use crate::basis::pend::{
+    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
+};
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
 
@@ -277,11 +279,11 @@ impl Nest {
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_AUTHORITY_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        management.plan(&mut plan).map_err(Error::Pend)?;
+        management.plan_authority(&mut plan).map_err(Error::Pend)?;
         initial.plan(&mut plan);
         plan.acquire(mode, |held| {
             let nest = management
@@ -312,11 +314,11 @@ impl Nest {
         management: HoldingAccess<NestManagement>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 1 + HOLDING_AUTHORITY_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        management.plan(&mut plan).map_err(Error::Pend)?;
+        management.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let id = management.resolve(held).map_err(Error::Pend)?.0;
             held.access(&self.state)

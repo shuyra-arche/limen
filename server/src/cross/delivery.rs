@@ -15,7 +15,7 @@ use limen_treaty::model::NestRange;
 use super::{
     HoldingSource, ReserveIssuer,
     cage::{CageSource, SourceError},
-    holding::{Admission, CAGE_HOLDING_TURNS},
+    holding::{Admission, CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,11 +124,11 @@ impl ReserveDelivery {
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
-        let mut workspace = TurnWorkspace::<{ 2 + CAGE_HOLDING_TURNS + 1 }>::new();
-        let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+        let mut workspace = TurnWorkspace::<{ 2 + CAGE_AUTHORITY_TURNS + 1 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         issuer.plan_reserve_issuer(&mut plan)?;
-        self.source.plan(&mut plan)?;
+        self.source.plan_authority(&mut plan)?;
         self.destination.plan(&mut plan);
         plan.acquire(mode, |held| {
             let source = self.source.holding(held)?;

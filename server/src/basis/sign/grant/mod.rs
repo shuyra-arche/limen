@@ -198,20 +198,20 @@ impl<const N: usize> Tick<N> {
         }))
     }
 
-    /// The caller resolved `original` from `source` and checked this exact
-    /// Tick and the narrowed rights under the still-held Turn. It includes
-    /// the original position, full branch and receiver's publication locks.
+    /// Resolve the exact live parent, Tick and requested rights here, under
+    /// the joint Turn. Cross cannot provide a previously resolved Permit.
     /// A successful child owns its own discoverable lifetime entry.
     pub(crate) fn derive_held(
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<SignPermit>,
-        original: SignPermit,
         pool: &'static PendPool<SignPermit>,
         receiver: &'static HoldingSlot<SignPermit>,
         rights: SignRights,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), GrantError> {
+        let original = source.resolve(held)?;
         let state = held.access(&self.state).expect("Tick owner");
+        state.authorize(original, rights)?;
         if !state.grants()?.index.has_capacity() {
             return Err(TickError::Capacity.into());
         }

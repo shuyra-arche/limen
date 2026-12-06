@@ -1,6 +1,6 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
-use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, RegisteredUse, Registration};
+use super::{AUTHORITY_TURNS, BranchRevoker, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
@@ -30,7 +30,7 @@ impl BranchRevoker {
         supply: RootSupply<ShutPermit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ShutPermit>, BranchRevoker), Error> {
-        let mut workspace = TurnWorkspace::<{ CHAIN_TURNS + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ AUTHORITY_TURNS + 3 }>::new();
         let mut pins = [const { None }; super::MAX_DEPTH + 1];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.authority.plan_chain(&mut plan)?;

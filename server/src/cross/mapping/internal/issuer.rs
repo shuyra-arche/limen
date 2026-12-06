@@ -7,8 +7,8 @@ use crate::{
         flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{
-            BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
-            PendPool, RootSupply,
+            BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply,
         },
     },
     metal::{
@@ -131,11 +131,11 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
-        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 3 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
-        source.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan_authority(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_reserve_delivery(held, source)?;

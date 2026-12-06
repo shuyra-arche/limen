@@ -1,6 +1,10 @@
 //! Use a Tick grant from its installed position, including the current Unit's Cage.
 
-use super::{HoldingSource, cage::SourceError, holding::CAGE_HOLDING_TURNS};
+use super::{
+    HoldingSource,
+    cage::SourceError,
+    holding::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
+};
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
@@ -77,7 +81,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::RAISE),
             mode,
             |_| {},
-            |_, _, held| Ok(held.access(&self.state).expect("Tick").raise()?),
+            |_, held| Ok(held.access(&self.state).expect("Tick").raise()?),
         )
     }
 
@@ -92,7 +96,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::LOWER),
             mode,
             |_| {},
-            |_, _, held| Ok(held.access(&self.state).expect("Tick").lower()?),
+            |_, held| Ok(held.access(&self.state).expect("Tick").lower()?),
         )
     }
 
@@ -105,18 +109,18 @@ impl<const N: usize> Tick<N> {
         rights: SignRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), Error> {
-        self.with_grant(
-            source.into(),
-            Some(rights),
-            mode,
-            |plan| {
-                pool.plan_publication(plan);
-                receiver.plan(plan);
-            },
-            |holding, permit, held| {
-                Ok(self.derive_held(held, holding, permit, pool, receiver, rights)?)
-            },
-        )
+        let source = source.into().discover()?;
+        let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(&self.state).expect("Tick");
+        source.plan(&mut plan)?;
+        pool.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let holding = source.holding(held)?;
+            Ok(self.derive_held(held, holding, pool, receiver, rights)?)
+        })?
     }
 
     /// Install another holding of the same branch in a direct receiver.
@@ -151,7 +155,7 @@ impl<const N: usize> Tick<N> {
             None,
             mode,
             |plan| receiver.plan(plan),
-            |holding, _, held| {
+            |holding, held| {
                 let receiver = receiver.prepare(held)?;
                 Ok(holding.deliver_to(held, receiver, delivery)?)
             },
@@ -194,7 +198,7 @@ impl<const N: usize> Tick<N> {
             None,
             mode,
             |plan| destination.plan(plan),
-            |holding, _, held| Ok(destination.deliver(held, holding, delivery)?),
+            |holding, held| Ok(destination.deliver(held, holding, delivery)?),
         )
     }
 
@@ -207,19 +211,16 @@ impl<const N: usize> Tick<N> {
         required: Option<SignRights>,
         mode: TurnMode,
         plan_destination: impl FnOnce(&mut TurnPlan<'tick, '_>),
-        commit: impl FnOnce(
-            HoldingAccess<SignPermit>,
-            SignPermit,
-            &mut TurnAccess<'_>,
-        ) -> Result<R, Error>,
+        commit: impl FnOnce(HoldingAccess<SignPermit>, &mut TurnAccess<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let source = source.discover()?;
-        // The Tick, receiving position and typed record supply are distinct.
-        let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
+        // These operations join the Tick and an optional receiving position,
+        // but never allocate or return a child or use edge.
+        let mut workspace = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Tick");
-        source.plan(&mut plan)?;
+        source.plan_authority(&mut plan)?;
         plan_destination(&mut plan);
         plan.acquire(mode, |held| {
             let holding = source.holding(held)?;
@@ -227,7 +228,7 @@ impl<const N: usize> Tick<N> {
             held.access(&self.state)
                 .expect("Tick")
                 .authorize(permit, required.unwrap_or(permit.rights()))?;
-            commit(holding, permit, held)
+            commit(holding, held)
         })?
     }
 }
