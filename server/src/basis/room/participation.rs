@@ -1,7 +1,14 @@
 //! Participant identity, independent admission gate and exact reverse occupancy.
 
-use crate::metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId};
-use core::num::NonZeroU64;
+use core::{mem, num::NonZeroU64};
+
+use crate::{
+    metal::{
+        identity::treaty::Slot,
+        index::{Link, Tree},
+        processor::treaty::{DispatchError, DispatchSet, ProcessorId},
+    },
+};
 
 use super::{
     Class, Error, Gate, Occupancy, Participation, ParticipationId, Placement, Room, RoomState,
@@ -17,7 +24,7 @@ pub(super) struct Participant {
     pub(super) round: NonZeroU64,
     pub(super) processor: ProcessorId,
     pub(super) gate: Gate,
-    pub(super) occupied: Option<usize>,
+    pub(super) occupied: Option<Slot>,
     class: ParticipationClass,
 }
 
@@ -65,26 +72,46 @@ impl Participant {
     }
 }
 
-/// Stable storage for actual Room participants.
+pub(super) enum ParticipantEntry {
+    Free { next: Option<Slot> },
+    Active(Participant),
+}
+
+/// Stable, caller-supplied storage for participants and their ProcessorId index.
 pub struct Participants<const CAPACITY: usize> {
-    entries: [Option<Participant>; CAPACITY],
+    entries: [ParticipantEntry; CAPACITY],
+    links: [Link; CAPACITY],
+    next_round: Option<NonZeroU64>,
 }
 
 impl<const CAPACITY: usize> Participants<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { None }; CAPACITY],
+            entries: [const { ParticipantEntry::Free { next: None } }; CAPACITY],
+            links: [Link::EMPTY; CAPACITY],
+            next_round: Some(NonZeroU64::MIN),
         }
     }
 
     pub(crate) fn accepts(&self) -> bool {
-        CAPACITY != 0 && self.entries.iter().all(Option::is_none)
+        CAPACITY != 0
+            && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
+            && self.entries.iter().all(|entry| matches!(entry, ParticipantEntry::Free { .. }))
+            && self.links.iter().all(|link| *link == Link::EMPTY)
     }
 
     pub(super) fn establish(&'static mut self) -> ParticipantStore {
+        let mut free = None;
+        for (index, entry) in self.entries.iter_mut().enumerate().rev() {
+            let slot = Slot::new(index).expect("participant capacity checked");
+            *entry = ParticipantEntry::Free { next: free };
+            free = Some(slot);
+        }
         ParticipantStore {
             entries: &mut self.entries,
-            next: Some(NonZeroU64::MIN),
+            tree: Tree::new(&mut self.links),
+            free,
+            next_round: &mut self.next_round,
         }
     }
 }
@@ -96,25 +123,67 @@ impl<const CAPACITY: usize> Default for Participants<CAPACITY> {
 }
 
 pub(super) struct ParticipantStore {
-    pub(super) entries: &'static mut [Option<Participant>],
-    next: Option<NonZeroU64>,
+    pub(super) entries: &'static mut [ParticipantEntry],
+    pub(super) tree: Tree,
+    pub(super) free: Option<Slot>,
+    next_round: &'static mut Option<NonZeroU64>,
 }
 
 impl ParticipantStore {
-    pub(super) fn original(&self, id: ParticipationId) -> Result<&Participant, Error> {
-        self.entries
-            .get(id.slot)
-            .and_then(Option::as_ref)
-            .filter(|participant| participant.round == id.round)
-            .ok_or(Error::Gone)
+    pub(super) fn get(&self, slot: Slot) -> &Participant {
+        match &self.entries[slot.index()] {
+            ParticipantEntry::Active(participant) => participant,
+            ParticipantEntry::Free { .. } => unreachable!("indexed participant slot is free"),
+        }
     }
 
-    pub(super) fn original_mut(&mut self, id: ParticipationId) -> Result<&mut Participant, Error> {
-        self.entries
-            .get_mut(id.slot)
-            .and_then(Option::as_mut)
-            .filter(|participant| participant.round == id.round)
-            .ok_or(Error::Gone)
+    pub(super) fn get_mut(&mut self, slot: Slot) -> &mut Participant {
+        match &mut self.entries[slot.index()] {
+            ParticipantEntry::Active(participant) => participant,
+            ParticipantEntry::Free { .. } => unreachable!("indexed participant slot is free"),
+        }
+    }
+
+    pub(super) fn original(&self, id: ParticipationId) -> Result<&Participant, Error> {
+        match self.entries.get(id.slot.index()) {
+            Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
+                Ok(participant)
+            }
+            _ => Err(Error::Gone),
+        }
+    }
+
+    pub(super) fn original_mut(
+        &mut self,
+        id: ParticipationId,
+    ) -> Result<&mut Participant, Error> {
+        match self.entries.get_mut(id.slot.index()) {
+            Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
+                Ok(participant)
+            }
+            _ => Err(Error::Gone),
+        }
+    }
+
+    /// Remove only the exact round and return its slot to the prepaid free chain.
+    pub(super) fn remove(&mut self, id: ParticipationId) -> Participant {
+        let processor = self.original(id).expect("original participant").processor;
+        let member = self
+            .tree
+            .find(|slot| processor.get().cmp(&self.get(slot).processor.get()))
+            .expect("original participant index");
+        assert_eq!(member, id.slot);
+        self.tree.remove(member);
+        let next = self.free;
+        let entry = mem::replace(
+            &mut self.entries[member.index()],
+            ParticipantEntry::Free { next },
+        );
+        self.free = Some(member);
+        match entry {
+            ParticipantEntry::Active(participant) => participant,
+            ParticipantEntry::Free { .. } => unreachable!("removed participant was active"),
+        }
     }
 }
 
@@ -133,40 +202,55 @@ impl RoomState {
         &self,
         processor: ProcessorId,
     ) -> Result<ParticipationId, Error> {
-        if self.participation(processor).is_some() {
+        if self
+            .participants
+            .tree
+            .find(|slot| processor.get().cmp(&self.participants.get(slot).processor.get()))
+            .is_some()
+        {
             return Err(Error::Busy);
         }
-        let slot = self
-            .participants
-            .entries
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
-        let round = self.participants.next.ok_or(Error::IdentityExhausted)?;
+        let slot = self.participants.free.ok_or(Error::Capacity)?;
+        let round = (*self.participants.next_round).ok_or(Error::IdentityExhausted)?;
         Ok(ParticipationId { slot, round })
     }
 
     pub(super) fn install_participant(&mut self, id: ParticipationId, participant: Participant) {
-        debug_assert_eq!(self.participants.next, Some(id.round));
+        debug_assert_eq!(*self.participants.next_round, Some(id.round));
         debug_assert_eq!(participant.round, id.round);
-        debug_assert!(self.participants.entries[id.slot].is_none());
-        self.participants.entries[id.slot] = Some(participant);
-        self.participants.next = id.round.checked_add(1);
+        let slot = self.participants.free.expect("preflight participant slot");
+        assert_eq!(slot, id.slot);
+        let position = self
+            .participants
+            .tree
+            .prepare(|other| {
+                participant
+                    .processor
+                    .get()
+                    .cmp(&self.participants.get(other).processor.get())
+            })
+            .expect("preflight unique ProcessorId");
+        let next = match self.participants.entries[slot.index()] {
+            ParticipantEntry::Free { next } => next,
+            ParticipantEntry::Active(_) => unreachable!("free chain points to active participant"),
+        };
+
+        self.participants.free = next;
+        self.participants.entries[slot.index()] = ParticipantEntry::Active(participant);
+        self.participants.tree.insert(slot, position);
+        *self.participants.next_round = id.round.checked_add(1);
         self.notify_dispatchers();
     }
 
     pub(super) fn participation(&self, processor: ProcessorId) -> Option<ParticipationId> {
-        self.participants
-            .entries
-            .iter()
-            .enumerate()
-            .find_map(|(slot, entry)| {
-                let participant = entry.as_ref()?;
-                (participant.processor == processor).then_some(ParticipationId {
-                    slot,
-                    round: participant.round,
-                })
-            })
+        let slot = self
+            .participants
+            .tree
+            .find(|other| processor.get().cmp(&self.participants.get(other).processor.get()))?;
+        Some(ParticipationId {
+            slot,
+            round: self.participants.get(slot).round,
+        })
     }
 
     pub(super) fn available(
@@ -175,9 +259,7 @@ impl RoomState {
         class: Class,
     ) -> Result<ParticipationId, Error> {
         let participation = self.participation(processor).ok_or(Error::Unsupported)?;
-        let participant = self.participants.entries[participation.slot]
-            .as_ref()
-            .expect("participant");
+        let participant = self.participants.original(participation)?;
         if participant.gate != Gate::Open || participant.occupied.is_some() {
             return Err(Error::Busy);
         }
@@ -187,27 +269,25 @@ impl RoomState {
         Ok(participation)
     }
 
-    pub(super) fn begin_detach(&mut self, id: ParticipationId) -> Result<Option<Occupancy>, Error> {
+    pub(super) fn begin_detach(
+        &mut self,
+        id: ParticipationId,
+    ) -> Result<Option<Occupancy>, Error> {
         let participant = self.participants.original(id)?;
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
         let occupied = participant.occupied.map(|slot| {
-            let entry = self.admissions.entries[slot]
-                .as_ref()
-                .expect("participant's original admission");
+            let entry = self.admissions.get(slot);
             let Placement::Occupied { occupancy, .. } = entry.placement else {
                 unreachable!("participant's original occupancy")
             };
-            assert!(occupancy.participation == id);
+            assert_eq!(occupancy.participation, id);
             assert_eq!(occupancy.processor, participant.processor);
             occupancy
         });
         if participant.gate == Gate::Open {
-            self.participants.entries[id.slot]
-                .as_mut()
-                .expect("original participant")
-                .gate = Gate::Shutting;
+            self.participants.original_mut(id)?.gate = Gate::Shutting;
             self.notify_dispatchers();
         }
         Ok(occupied)
@@ -240,22 +320,9 @@ impl RoomState {
         debug_assert!(
             self.participants
                 .original(id)
-                .is_ok_and(|p| p.gate == Gate::Shutting && p.occupied.is_none())
+                .is_ok_and(|participant| participant.gate == Gate::Shutting && participant.occupied.is_none())
         );
-        self.participants.entries[id.slot] = None;
-    }
-}
-
-impl Room {
-    /// Close this ordinary attachment to new dispatches. An existing dispatch
-    /// still owes its original Leave. Its owner may use the returned occupancy
-    /// to request a qualified stop, or wait for a cooperative return.
-    /// Repeating the operation observes the remaining obligation.
-    pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
-        self.check_scope(participation.room)?;
-        self.state
-            .acquire(|state| state.begin_detach(participation.id))
-            .map_err(Error::Acquire)?
+        let _ = self.participants.remove(id);
     }
 }
 
