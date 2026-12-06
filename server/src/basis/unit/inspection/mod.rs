@@ -6,13 +6,11 @@ pub use observation::ObserverStorage;
 pub(crate) use observation::{Observation, ObservationLocator};
 use observation::Observers;
 
-use super::{Error, Pool, Record, Records, State, UnitId};
+use super::{Error, Pool, Record, Records, State, UnitId, UnitPermit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     metal::identity::treaty::Slot,
 };
-
-use super::UnitPermit;
 
 const INLINE_GRANTS: usize = 4;
 

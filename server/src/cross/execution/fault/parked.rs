@@ -258,7 +258,7 @@ impl<'a> Parked<'a> {
             .expect("restored fault made an actual departure");
         assert!(receipt.occupancy() == occupancy && !receipt.unused());
         self.slot
-            .complete_restore(self.wait, receipt.occupancy())
+            .complete_restore(self.wait, receipt)
             .expect("original resident dispatcher Turn");
         Ok(Some(occupancy))
     }

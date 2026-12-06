@@ -1,5 +1,6 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
-use super::{KernelBinding, super::{Error, Pool, State, UnitId}};
+use super::KernelBinding;
+use super::super::{Error, Pool, State, UnitId};
 use crate::{
     basis::{
         nest::{ContextPermit, FaultNotice, RecoveryAttempt},
@@ -8,7 +9,7 @@ use crate::{
         sign::{DeadlineId, SignId},
     },
     metal::{
-        processor::treaty::PageFaultReport,
+        processor::treaty::{LeaveReceipt, PageFaultReport},
         sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError},
     },
 };
@@ -121,7 +122,12 @@ impl FaultSlot {
         record.step = FaultStep::Armed(wait);
     }
 
-    pub(crate) fn redeliver(&self, held: &mut TurnAccess<'_>, original: FaultWait, next: FaultNotice) {
+    pub(crate) fn redeliver(
+        &self,
+        held: &mut TurnAccess<'_>,
+        original: FaultWait,
+        next: FaultNotice,
+    ) {
         let record = self.original(held, original.notice.occupancy.unit());
         assert!(matches!(record.step, FaultStep::Armed(wait) if wait == original));
         assert!(next.occupancy == original.notice.occupancy);
@@ -159,7 +165,13 @@ impl FaultSlot {
     }
 
     /// The caller has verified the exact actual native departure.
-    pub(crate) fn complete_restore(&self, wait: FaultWait, occupancy: Occupancy) -> Result<(), Error> {
+    pub(crate) fn complete_restore(
+        &self,
+        wait: FaultWait,
+        receipt: LeaveReceipt<Occupancy>,
+    ) -> Result<(), Error> {
+        let occupancy = receipt.occupancy();
+        assert!(!receipt.unused());
         self.0.acquire(|state| {
             let record = state
                 .as_mut()
