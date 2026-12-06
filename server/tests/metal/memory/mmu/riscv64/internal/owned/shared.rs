@@ -233,6 +233,7 @@ pub(super) fn check(
     permit: Grant,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) {
     use nest::{
         Placement,
@@ -245,7 +246,7 @@ pub(super) fn check(
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
     static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
-    static RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static mut STALE_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static mut REVOKED_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static mut CLOSED_CELL_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
@@ -277,7 +278,7 @@ pub(super) fn check(
     let interval = addr.range(bytes.length()).unwrap().into();
     let (reserve, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(&RESERVE, interval, Fast)
+        .issue_pooled_reserve(RootSupply::new(reserve_supply, &RESERVE), interval, Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(interval, reserve, Fast)
@@ -333,6 +334,9 @@ pub(super) fn check(
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     reserve.release().unwrap();
+    reserve_root(owner, reserve_supply, reserve.pend_id())
+        .reclaim(Fast)
+        .unwrap();
 
     let mapping = map(owner, Placement::Standalone);
     let view = mapping;

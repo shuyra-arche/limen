@@ -792,6 +792,7 @@ fn check_processor_context(
     bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
+    reserve_supply: &'static PendPool<NestReserve>,
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let pager = owner
@@ -811,7 +812,15 @@ fn check_processor_context(
         )
         .unwrap()
         .0;
-    shared::check(owner, primary, boot, bootstrap, supply, flat_supply);
+    shared::check(
+        owner,
+        primary,
+        boot,
+        bootstrap,
+        supply,
+        flat_supply,
+        reserve_supply,
+    );
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -1429,7 +1438,19 @@ pub fn check(boot: &mut Boot<'_>) {
         );
     });
     let pager = check_processor_context(
-        nest, &mut owner, &tree, boot, range, bootstrap, cell_pend, flat_pend,
+        nest,
+        &mut owner,
+        &tree,
+        boot,
+        range,
+        bootstrap,
+        cell_pend,
+        flat_pend,
+        pend_supply,
+    );
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
     );
     check_installation_close(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
