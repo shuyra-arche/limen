@@ -403,3 +403,67 @@ fn original_disposition_return_cannot_be_replaced_by_a_vacant_receiver() {
     })
     .unwrap();
 }
+
+#[test]
+fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
+    use crate::metal::memory::allocator::fund_pend_pool;
+
+    crate::metal::processor::executor::local::supply::<9>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let fixture = Fixture::publish(ordinary_slot(), &allowance);
+    let funding = fund_pend_pool::<CellPermit>();
+    let root = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
+    let receiver = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
+    let next = Box::leak(Box::new(DirectSlot::with_pool(funding.supply)));
+    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+    let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
+    let read = AccessRequest::for_direct_bytes(fixture.consumer, Rights::READ);
+    let write = AccessRequest::for_direct_bytes(fixture.consumer, Rights::WRITE);
+    let foreign = AccessRequest::for_direct_bytes(
+        Box::leak(Box::new(ByteRequest::new())),
+        Rights::READ,
+    );
+    let capacity = funding.records.capacity().unwrap().free;
+    assert!(capacity >= 3);
+    let (parent, revoke) = fixture
+        .object
+        .issue_access(root, full, read, TurnMode::Fast)
+        .unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
+
+    // Both rejected constraints preserve the actual pool and receiver.
+    assert!(matches!(
+        derive_access(parent, receiver, half, write, TurnMode::Fast),
+        Err(Error::Scope)
+    ));
+    assert!(matches!(
+        derive_access(parent, receiver, half, foreign, TurnMode::Fast),
+        Err(Error::Scope)
+    ));
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
+    let (child, _) = derive_access(parent, receiver, half, read, TurnMode::Fast).unwrap();
+    assert!(matches!(
+        derive_access(child, next, full, read, TurnMode::Fast),
+        Err(Error::Scope)
+    ));
+    let (grandchild, _) = derive_access(child, next, half, read, TurnMode::Fast).unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
+
+    // Retire in original dependency order, not in receiver order.
+    parent.release().unwrap();
+    assert_eq!(
+        root.reclaim(parent.pend_id(), TurnMode::Fast),
+        Err(pend::Error::References)
+    );
+    revoke.revoke().unwrap();
+    grandchild.release().unwrap();
+    next.reclaim(grandchild.pend_id(), TurnMode::Fast).unwrap();
+    child.release().unwrap();
+    receiver.reclaim(child.pend_id(), TurnMode::Fast).unwrap();
+    root.reclaim(parent.pend_id(), TurnMode::Fast).unwrap();
+    assert_eq!(funding.records.capacity().unwrap().free, capacity);
+    fixture.finish(&[]);
+    funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
+}

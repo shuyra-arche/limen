@@ -3,7 +3,7 @@ use super::super::{
     AccessRequest, Audience, ByteRange, CellId, CellRef, CellSlot, Error, TurnAccess, TurnMode,
     TurnWorkspace,
 };
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,14 +108,16 @@ pub fn derive_access(
     mode: TurnMode,
 ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
     let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
-    let mut plan = discovery.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = discovery.plan_with_pins(&mut pins);
     source.plan(&mut plan)?;
     let cell = plan.acquire(mode, |held| {
         source.resolve_distribution(held).map(|permit| permit.cell)
     })??;
 
     let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     source.plan(&mut plan)?;
     receiver.plan_publication(&mut plan);
     cell.slot().plan(&mut plan);
