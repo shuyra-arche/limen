@@ -6,8 +6,10 @@ use super::{
 };
 use crate::{
     basis::unit::UnitId,
-    identity::treaty::Slot,
-    processor::treaty::{DispatchSet, ProcessorId},
+    metal::{
+        identity::treaty::Slot,
+        processor::treaty::{DispatchSet, ProcessorId},
+    },
 };
 use core::{
     marker::PhantomData,
@@ -119,20 +121,16 @@ impl RoomState {
         }
     }
 
-    fn ready_mut(&mut self, slot: usize) -> &mut Ready {
-        let entry = self.admissions.entries[slot]
-            .as_mut()
-            .expect("indexed admission");
+    fn ready_mut(&mut self, slot: Slot) -> &mut Ready {
+        let entry = self.admissions.get_mut(slot);
         let Placement::Ready(ready) = &mut entry.placement else {
             unreachable!("indexed Ready placement");
         };
         ready
     }
 
-    pub(super) fn enqueue(&mut self, slot: usize) {
-        let admission = self.admissions.entries[slot]
-            .as_ref()
-            .expect("original admission");
+    pub(super) fn enqueue(&mut self, slot: Slot) {
+        let admission = self.admissions.get(slot);
         assert_eq!(admission.gate, Gate::Open);
         let class = admission.class();
         let ready = self.ready_mut(slot);
@@ -153,11 +151,8 @@ impl RoomState {
     }
 
     /// The caller consumes or replaces this Ready placement in the same Turn.
-    pub(super) fn unlink_ready(&mut self, slot: usize) {
-        let class = self.admissions.entries[slot]
-            .as_ref()
-            .expect("original admission")
-            .class();
+    pub(super) fn unlink_ready(&mut self, slot: Slot) {
+        let class = self.admissions.get(slot).class();
         let Ready { previous, next, .. } = *self.ready_mut(slot);
         if let Some(previous) = previous {
             let predecessor = self.ready_mut(previous);
@@ -194,9 +189,7 @@ impl RoomState {
         let participation = self.available(processor, class)?;
         let mut slot = self.ready_list(class).first;
         while let Some(index) = slot {
-            let entry = self.admissions.entries[index]
-                .as_ref()
-                .expect("indexed admission");
+            let entry = self.admissions.get(index);
             let Placement::Ready(ready) = entry.placement else {
                 unreachable!("indexed Ready placement");
             };
@@ -231,12 +224,11 @@ impl RoomState {
     /// material. The caller keeps this Room Turn until it commits or declines.
     pub(crate) fn check_candidate_ready(&self, candidate: DispatchCandidate) -> Result<(), Error> {
         let original = candidate.occupancy;
-        let entry = self
-            .admissions
-            .entries
-            .get(candidate.slot)
-            .and_then(Option::as_ref)
-            .ok_or(Error::Busy)?;
+        let Some(AdmissionEntry::Active(entry)) =
+            self.admissions.entries.get(candidate.slot.index())
+        else {
+            return Err(Error::Busy);
+        };
         if entry.unit == original.unit
             && entry.admission == original.admission
             && entry.gate == Gate::Open
