@@ -70,7 +70,10 @@ pub(super) fn drain<P: Copy + Send + Sync>(supply: &'static PendPool<P>) -> usiz
     let mut cursor = RecordCursor::default();
     let mut count = 0;
     for _ in 0..128 {
-        match supply.advance_detached_reclamation(&mut cursor, 64).unwrap() {
+        match supply
+            .advance_detached_reclamation(&mut cursor, 64)
+            .unwrap()
+        {
             RetirementProgress::Reclaimed(_) => count += 1,
             RetirementProgress::More => {}
             RetirementProgress::End => return count,
@@ -212,9 +215,8 @@ pub(super) unsafe fn fund(
     let recovery = unsafe {
         (&mut *(&raw mut RECOVERY_SUPPLY)).write(PendPool::new(records.pool, edges.pool))
     };
-    let evidence = unsafe {
-        (&mut *(&raw mut EVIDENCE_SUPPLY)).write(PendPool::new(proofs.pool, edges.pool))
-    };
+    let evidence =
+        unsafe { (&mut *(&raw mut EVIDENCE_SUPPLY)).write(PendPool::new(proofs.pool, edges.pool)) };
     Funding {
         recovery,
         evidence,

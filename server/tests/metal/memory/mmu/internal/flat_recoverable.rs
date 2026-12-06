@@ -50,6 +50,8 @@ use limen_treaty::model::{
 };
 
 use super::range;
+#[path = "issue_supply.rs"]
+mod issue_supply;
 #[cfg(target_arch = "riscv64")]
 #[path = "ram_pager.rs"]
 pub(crate) mod ram_pager;
@@ -59,8 +61,6 @@ mod recovery_fill;
 mod recovery_publish;
 #[path = "recovery_source.rs"]
 mod recovery_source;
-#[path = "issue_supply.rs"]
-mod issue_supply;
 #[path = "shared_recovery.rs"]
 mod shared_recovery;
 

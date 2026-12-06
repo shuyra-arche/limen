@@ -382,7 +382,15 @@ pub(super) unsafe fn check(
     #[cfg(not(target_arch = "riscv64"))]
     unsafe {
         flat_recoverable::check(
-            owner, nest, pager, allowance, physical, issue_material, mapped, address, &load,
+            owner,
+            nest,
+            pager,
+            allowance,
+            physical,
+            issue_material,
+            mapped,
+            address,
+            &load,
             &store,
         )
     };

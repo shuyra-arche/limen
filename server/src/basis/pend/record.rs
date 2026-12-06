@@ -474,6 +474,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
         &self.state
     }
