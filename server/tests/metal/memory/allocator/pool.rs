@@ -2332,8 +2332,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         Ok(RecordDiscovery::End)
     ));
     let mut children = RecordCursor::default();
-    let RecordDiscovery::Found(second_record) =
-        supply.discover_child(&mut children, 64).unwrap()
+    let RecordDiscovery::Found(second_record) = supply.discover_child(&mut children, 64).unwrap()
     else {
         panic!("the supply retains the original child");
     };
@@ -2362,10 +2361,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
                     revoked: false,
                 })
             );
-            assert_eq!(
-                first_record.reclaim(Fast),
-                Err(pend::Error::References)
-            );
+            assert_eq!(first_record.reclaim(Fast), Err(pend::Error::References));
         })
         .unwrap();
     assert_eq!(first_record.reclaim(Fast), Err(pend::Error::References));
@@ -2427,8 +2423,9 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
         assert_eq!(result.unwrap().unwrap().pend_id(), next.pend_id());
     });
     next.release().unwrap();
-    let RecordDiscovery::Found(record) =
-        published.discover_root(supply, &mut RecordCursor::default(), 64).unwrap()
+    let RecordDiscovery::Found(record) = published
+        .discover_root(supply, &mut RecordCursor::default(), 64)
+        .unwrap()
     else {
         panic!("the new root remains discoverable");
     };

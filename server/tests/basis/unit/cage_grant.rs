@@ -89,9 +89,11 @@ pub(super) fn check() {
         .unwrap();
     let space = owner.reference().unwrap();
     let supply = super::cage_material::supply();
-    let roots = ROOTS
-        .each_ref()
-        .map(|slot| owner.issue_bind(RootSupply::new(supply, slot), Fast).unwrap());
+    let roots = ROOTS.each_ref().map(|slot| {
+        owner
+            .issue_bind(RootSupply::new(supply, slot), Fast)
+            .unwrap()
+    });
     let grants = core::array::from_fn(|n| {
         space
             .derive_bind(roots[n].0, supply, &GRANTS[n], Fast)

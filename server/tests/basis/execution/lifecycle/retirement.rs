@@ -143,7 +143,10 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     let (edges, copy) = remaining.split(split).unwrap();
     let split = copy.start().advance(ByteLength::new(4 * PAGE)).unwrap();
     let (payload, remaining) = copy.split(split).unwrap();
-    let split = remaining.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
     let (queue, cage) = remaining.split(split).unwrap();
     unsafe {
         let edges = super::pend_material::prepare(boot, edges);
