@@ -6,7 +6,7 @@ use crate::{
         flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{
-            BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_PINS, HOLDING_TURNS,
+            BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
             HoldingAccess, HoldingSlot, PendPool, RootSupply,
         },
     },
@@ -156,7 +156,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
-        DerivationSupply::Pool(pool).plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check(held)?;

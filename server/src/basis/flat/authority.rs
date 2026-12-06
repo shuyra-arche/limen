@@ -3,7 +3,7 @@
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::{
     basis::pend::{
-        BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
         HoldingLocator, HoldingSlot, PendPool, RootSupply,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -126,19 +126,18 @@ impl FlatIssuer {
         range: PageRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        let supply = DerivationSupply::Pool(pool);
         let mut work = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         self.plan_maintenance_delivery(flat, &mut plan);
         source.plan(&mut plan)?;
-        supply.plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.check_maintenance_delivery(flat, held, source)?;
             permit.verify_range(flat.id, range, FlatRight::Maintain)?;
             let receiver = receiver.prepare(held)?;
-            Ok(supply.derive(source, held, receiver, FlatPermit { range, ..permit })?)
+            Ok(pool.derive(source, held, receiver, FlatPermit { range, ..permit })?)
         })?
     }
 

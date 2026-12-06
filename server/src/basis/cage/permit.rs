@@ -3,7 +3,7 @@
 use super::{CageRef, Error};
 use crate::{
     basis::pend::{
-        BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
         PendPool,
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
@@ -38,8 +38,7 @@ impl CageRef {
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan);
         source.plan(&mut plan)?;
-        let supply = DerivationSupply::Pool(pool);
-        supply.plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let grant = source.resolve(held)?;
@@ -48,7 +47,7 @@ impl CageRef {
             }
             self.locked(held)?.check_open()?;
             let receiver = receiver.prepare(held)?;
-            Ok(supply.derive(source, held, receiver, grant)?)
+            Ok(pool.derive(source, held, receiver, grant)?)
         })?
     }
 }

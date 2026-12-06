@@ -3,7 +3,7 @@
 use super::{Error, Pool, Records, UnitId};
 use crate::{
     basis::pend::{
-        self, BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_PINS, HOLDING_TURNS,
+        self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
         HoldingAccess, HoldingSlot, PendPool,
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -118,8 +118,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Unit owner");
         source.plan(&mut plan)?;
-        let supply = DerivationSupply::Pool(records);
-        supply.plan(&mut plan);
+        records.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let original = source.resolve(held)?;
@@ -131,7 +130,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
             let receiver = receiver.prepare(held)?;
-            let result = supply.derive(source, held, receiver, UnitPermit::new(unit, rights))?;
+            let result = records.derive(source, held, receiver, UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&self.state)
                     .expect("Unit owner")

@@ -4,7 +4,7 @@ use super::super::{
     TurnWorkspace,
 };
 use crate::basis::pend::{
-    BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
     PendPool,
 };
 
@@ -110,18 +110,17 @@ pub fn derive_access(
     mode: TurnMode,
 ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
     let cell = distributing_cell(source, mode)?;
-    let supply = DerivationSupply::Pool(pool);
     let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     source.plan(&mut plan)?;
-    supply.plan(&mut plan);
+    pool.plan_publication(&mut plan);
     receiver.plan(&mut plan);
     cell.slot().plan(&mut plan);
     plan.acquire(mode, |held| {
         let child = narrow_access(held, source, cell, range, request)?;
         let receiver = receiver.prepare(held)?;
-        Ok(supply.derive(source, held, receiver, child)?)
+        Ok(pool.derive(source, held, receiver, child)?)
     })?
 }
 

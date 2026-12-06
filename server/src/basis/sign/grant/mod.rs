@@ -7,7 +7,7 @@ use super::{
     tick::{Level, Observations, Source},
 };
 use crate::{
-    basis::pend::{self, BranchRevoker, DerivationSupply, HoldingAccess, HoldingSlot, PendPool},
+    basis::pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, PendPool},
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
 };
 
@@ -216,7 +216,7 @@ impl<const N: usize> Tick<N> {
             return Err(TickError::Capacity.into());
         }
         let receiver = receiver.prepare(held)?;
-        let (holding, revoker) = DerivationSupply::Pool(pool).derive(
+        let (holding, revoker) = pool.derive(
             source,
             held,
             receiver,

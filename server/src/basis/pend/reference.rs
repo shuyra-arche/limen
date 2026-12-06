@@ -1,7 +1,5 @@
 //! Exact holding observations and counted storage borrows.
 
-use core::sync::atomic::Ordering;
-
 use crate::metal::sync::treaty::TurnPlan;
 use crate::metal::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
@@ -125,10 +123,9 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
 /// One actual storage contribution to the exact published Pend. An installed
 /// holding owns one of these; a scoped observation can own another. Neither
 /// a locator nor a receipt contributes to this account.
-pub(super) enum PendRef {
-    Resident(PendLocator),
-    Pooled(crate::metal::memory::allocator::treaty::pool::ProjectedReference<'static, Node>),
-}
+pub(super) struct PendRef(
+    pub(super) crate::metal::memory::allocator::treaty::pool::ProjectedReference<'static, Node>,
+);
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
 pub struct StorageBorrow(PendRef);
@@ -139,59 +136,14 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
-// The current supplier owns the implicit base retention. Match the stable
-// pool's total reference limit, including that base, before moving the
-// account into the actual stable allocation.
-const REFERENCE_LIMIT: usize = crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT - 1;
-
 impl PendRef {
-    /// The original supplier has just published a fresh record under its
-    /// Turn. Establish its first storage contribution without a fallible
-    /// retain after publication.
-    pub(super) fn published_resident(original: PendLocator) -> Self {
-        let references = original
-            .resident_storage()
-            .expect("resident reference")
-            .references();
-        assert_eq!(references.fetch_add(1, Ordering::Relaxed), 0);
-        Self::Resident(original)
-    }
-
     pub(super) fn locator(&self) -> PendLocator {
-        match self {
-            Self::Resident(original) => *original,
-            Self::Pooled(original) => original.get().locator,
-        }
+        self.0.get().locator
     }
 
-    /// New contributions are admitted under the exact record Turn. Returning
-    /// an existing contribution requires no new capacity or other Turn.
+    /// New contributions are admitted under the exact Node Turn.
     pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
         original.retain(held)
-    }
-
-    pub(super) fn retain_resident(original: PendLocator) -> Result<Self, Error> {
-        let references = original
-            .resident_storage()
-            .expect("resident reference")
-            .references();
-        if references.load(Ordering::Relaxed) >= REFERENCE_LIMIT {
-            return Err(Error::References);
-        }
-        references.fetch_add(1, Ordering::Relaxed);
-        Ok(Self::Resident(original))
-    }
-}
-
-impl Drop for PendRef {
-    fn drop(&mut self) {
-        if let Self::Resident(original) = self {
-            original
-                .resident_storage()
-                .expect("resident reference")
-                .references()
-                .fetch_sub(1, Ordering::Release);
-        }
     }
 }
 
@@ -201,12 +153,6 @@ impl StorageBorrow {
     }
 
     pub fn observe(&self) -> Result<RecordObservation, Error> {
-        match &self.0 {
-            PendRef::Resident(original) => original
-                .resident_storage()
-                .expect("resident reference")
-                .observe_resident(original.sequence()),
-            PendRef::Pooled(original) => original.get().observe(),
-        }
+        self.0.0.get().observe()
     }
 }

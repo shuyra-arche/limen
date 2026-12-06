@@ -42,8 +42,6 @@ fn authority<A: 'static>(output: &mut impl Write, name: &str) {
     record::<A>(output, name, "Authority");
     record::<pend::Pend<A>>(output, name, "Pend");
     record::<Stable<pend::Pend<A>>>(output, name, "StablePend");
-    record::<pend::RecordSlot<A>>(output, name, "RecordSlot");
-    record::<pend::DirectSlot<A>>(output, name, "DirectSlot");
     record::<pend::HoldingSlot<A>>(output, name, "HoldingSlot");
     // Report the actual slot geometry, including metadata and alignment, for
     // the same 4 KiB material. An unsupported value must stay distinguishable
@@ -103,10 +101,9 @@ pub fn report() {
         "CustodyPosition" => nest::CustodyPosition,
         "NestClose" => nest::NestClose,
         "ContextClose" => nest::ContextClose,
-        "DirectSlot<NestManagement>" => pend::DirectSlot<nest::NestManagement>,
         "HoldingSlot<NestManagement>" => pend::HoldingSlot<nest::NestManagement>,
-        "DirectSlot<NestReserve>" => pend::DirectSlot<nest::NestReserve>,
-        "DirectSlot<ContextPermit>" => pend::DirectSlot<nest::ContextPermit>,
+        "HoldingSlot<NestReserve>" => pend::HoldingSlot<nest::NestReserve>,
+        "HoldingSlot<ContextPermit>" => pend::HoldingSlot<nest::ContextPermit>,
         "MappingRetirement" => nest::MappingRetirement,
         "ProjectionRetirement" => nest::ProjectionRetirement,
         "ProtectCompletion" => nest::ProtectCompletion,
@@ -154,7 +151,7 @@ pub fn report() {
         "ObjectSlot<CellObject>" => cage::ObjectSlot<cell::CellObject>,
         "CageStorage" => cage::CageStorage,
         "CellPermit" => cell::CellPermit,
-        "DirectSlot<CellPermit>" => pend::DirectSlot<cell::CellPermit>,
+        "HoldingSlot<CellPermit>" => pend::HoldingSlot<cell::CellPermit>,
         "HoldingAccess<CellPermit>" => pend::HoldingAccess<cell::CellPermit>,
         "AccessRequest" => cell::AccessRequest,
         "AccessStorage<0>" => cell::AccessStorage<0>,
@@ -180,7 +177,7 @@ pub fn report() {
         "FlatRetirement" => flat::FlatRetirement,
         "FlatReturn" => flat::FlatReturn,
         "FlatDelete" => flat::FlatDelete,
-        "DirectSlot<FlatPermit>" => pend::DirectSlot<flat::FlatPermit>,
+        "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,
         "PendId" => pend::PendId,
         "EdgeMaterial" => pend::EdgeMaterial,
         "HoldingLocator<CellPermit>" => pend::HoldingLocator<cell::CellPermit>,

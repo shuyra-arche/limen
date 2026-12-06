@@ -7,52 +7,13 @@ use crate::metal::{
 
 use super::{
     BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
-    PreparedPosition, RecordSlot, RootRef, Sweep,
+    PreparedPosition, RootRef, Sweep,
     branch::{self, Ancestry},
     holding::HeldPend,
     location::lookup_error,
     record::Pend,
     reference::PendRef,
 };
-
-/// The actual supply of a newly derived record, separate from its receive
-/// position. The shared Pool requires no per-record receiving receipt.
-pub enum DerivationSupply<Permit: 'static> {
-    Record(&'static RecordSlot<Permit>),
-    Pool(&'static PendPool<Permit>),
-}
-
-impl<Permit: Copy + Send + Sync> DerivationSupply<Permit> {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        match self {
-            Self::Record(record) => record.plan_publication(plan),
-            Self::Pool(pool) => pool.plan_publication(plan),
-        }
-    }
-
-    pub(in crate::basis) fn derive(
-        self,
-        source: HoldingAccess<Permit>,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        narrowed: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        match self {
-            Self::Record(record) => super::derive(source, held, record, receiver, narrowed),
-            Self::Pool(pool) => branch::derive_with(
-                source,
-                held,
-                receiver,
-                narrowed,
-                Some(pool.scope.edge_pool()),
-                |held, permit, ancestry| {
-                    pool.publish_record(held, &permit, ancestry)
-                        .map(|(_, reference)| reference)
-                },
-            ),
-        }
-    }
-}
 
 /// Independent supply and receive appointments for a root grant.
 /// Only the original domain issuer may publish through this appointment.
@@ -154,6 +115,18 @@ impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
 }
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
+    /// Derive into a separate receive position using this actual typed
+    /// record supply and the original tree's common edge supply.
+    pub(in crate::basis) fn derive(
+        &'static self,
+        source: HoldingAccess<Permit>,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        narrowed: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        branch::derive(source, held, receiver, narrowed, self)
+    }
+
     pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = self.records.plan(plan);
     }
@@ -216,7 +189,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             .map_err(|(_, error)| Error::Pool(error))?;
         Ok((
             locator.key(),
-            PendRef::Pooled(reference.project(|record| &record.node)),
+            PendRef(reference.project(|record| &record.node)),
         ))
     }
 
@@ -397,3 +370,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/pend/shared_supply.rs"]
+mod tests;

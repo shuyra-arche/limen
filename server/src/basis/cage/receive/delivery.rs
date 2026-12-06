@@ -1,6 +1,6 @@
 //! Install a grant or the complete founding group under the original Turn.
 
-use crate::basis::pend::{BranchRevoker, DerivationSupply, PendPool};
+use crate::basis::pend::{BranchRevoker, PendPool};
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -102,11 +102,11 @@ impl Delivery {
         self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Permit>,
-        storage: DerivationSupply<Permit>,
+        pool: &'static PendPool<Permit>,
         narrowed: Permit,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
         let destination = self.check(held)?;
-        let (_, revoker) = storage.derive(source, held, destination, narrowed)?;
+        let (_, revoker) = pool.derive(source, held, destination, narrowed)?;
         Ok((self.publish(held), revoker))
     }
 

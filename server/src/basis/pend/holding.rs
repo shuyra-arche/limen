@@ -20,7 +20,6 @@ use super::{
 pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 
 /// One original stable Node pin per branch on the complete authority path.
-/// Resident holding plans consume no entries from this same budget.
 pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
 
 /// Exactly one contribution to the original Pend's holding count. Moving it
@@ -568,3 +567,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.prepare_use_after(held, target, earlier)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/pend/holding.rs"]
+mod tests;

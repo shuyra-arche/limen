@@ -3,7 +3,7 @@
 use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::{
-    BranchRevoker, DerivationSupply, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
+    BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
     PendPool, RecordCursor, RecordDiscovery, RootSupply,
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
@@ -281,7 +281,7 @@ impl Nest {
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         source.plan(&mut plan).map_err(Error::Pend)?;
-        DerivationSupply::Pool(pool).plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let parent = source.resolve(held).map_err(Error::Pend)?;
@@ -295,7 +295,7 @@ impl Nest {
                 return Err(Error::Shut);
             }
             let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-            DerivationSupply::Pool(pool)
+            pool
                 .derive(source, held, receiver, ContextPermit { rights, ..parent })
                 .map_err(Error::Pend)
         })?

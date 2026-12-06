@@ -1,4 +1,4 @@
-//! Exact resident and pooled branch discovery without retained object addresses.
+//! Exact branch discovery through the original stable pool.
 
 use core::{
     any::{Any, TypeId},
@@ -16,7 +16,7 @@ use super::{
     Error,
     branch::{AncestryLocator, EdgeMaterial, NodeAccess},
     holding::PositionRef,
-    record::{Pend, ResidentStorage},
+    record::Pend,
     reference::PendRef,
 };
 
@@ -130,9 +130,8 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         original: PendLocator,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        let location = original.pooled_location().ok_or(Error::Receiver)?;
         let key = self
-            .position_key(location.coordinates, original.sequence())
+            .position_key(original.coordinates, original.sequence)
             .map_err(lookup_error)?;
         self.detach_managed_held::<()>(held, key, None)
             .map_err(lookup_error)
@@ -145,14 +144,9 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         position: PositionRef,
         generation: Generation,
     ) -> Result<(), Error> {
-        let location = original.pooled_location().ok_or(Error::Receiver)?;
-        self.detach_managed_position_held(held, location.coordinates, original.sequence(), |held| {
-            match position.reference(held, generation).ok()? {
-                PendRef::Pooled(reference) if reference.get().locator == original => {
-                    Some(reference)
-                }
-                _ => None,
-            }
+        self.detach_managed_position_held(held, original.coordinates, original.sequence, |held| {
+            let reference = &position.reference(held, generation).ok()?.0;
+            (reference.get().locator == original).then_some(reference)
         })
         .map_err(lookup_error)
     }
@@ -186,7 +180,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
                     .then_some((&record.node.state, &record.node.ancestry))
             })
             .ok_or(Error::Protection)?;
-        Ok(NodeAccess::pooled(ancestry, state))
+        Ok(NodeAccess::new(ancestry, state))
     }
 
     fn retain(
@@ -197,7 +191,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         let reference = self
             .retain_planned(held, |record| record.node.locator == original)
             .map_err(lookup_error)?;
-        Ok(PendRef::Pooled(reference.project(|record| &record.node)))
+        Ok(PendRef(reference.project(|record| &record.node)))
     }
 
     fn authority<'a>(
@@ -225,130 +219,47 @@ pub struct PendId {
     pub(super) sequence: NonZeroU64,
 }
 
-pub(super) fn resident_sequence(generation: Generation) -> NonZeroU64 {
-    generation.into()
-}
-
-// Resident generations occupy 32 bits; Pool publications occupy 62 bits.
-// The reserved high bit distinguishes the two actual supply kinds without
-// adding a discriminator word to every holding, edge and receipt.
-const RESIDENT: u64 = 1 << 63;
-
-#[derive(Clone, Copy)]
-struct PooledLocation {
-    scope: &'static PoolScope,
-    coordinates: (u32, u32),
-}
-
-#[derive(Clone, Copy)]
-union Source {
-    resident: &'static dyn ResidentStorage,
-    pooled: PooledLocation,
-}
-
-/// Weak discovery only. Both constructors retain genuine owner references;
-/// neither contains an object pointer into a reclaimable Pool group.
+/// A weak locator never retains or contains an object address in a
+/// reclaimable group. The real pool and publication identify its generation.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct PendLocator {
-    source: Source,
+    scope: &'static PoolScope,
+    coordinates: (u32, u32),
     sequence: NonZeroU64,
 }
 
 impl PendLocator {
-    pub(super) fn resident(storage: &'static dyn ResidentStorage, generation: Generation) -> Self {
-        Self {
-            source: Source { resident: storage },
-            sequence: NonZeroU64::new(resident_sequence(generation).get() | RESIDENT)
-                .expect("tagged resident generation"),
-        }
-    }
-
     pub(super) fn pooled(scope: &'static PoolScope, key: StableKey<'static>) -> Self {
         assert_eq!(key.scope(), scope.records.identity_scope());
-        let sequence = key.publication();
-        assert_eq!(sequence.get() & RESIDENT, 0);
         Self {
-            source: Source {
-                pooled: PooledLocation {
-                    scope,
-                    coordinates: key.coordinates(),
-                },
-            },
-            sequence,
-        }
-    }
-
-    pub(super) fn sequence(self) -> NonZeroU64 {
-        NonZeroU64::new(self.sequence.get() & !RESIDENT).expect("issued nonzero identity")
-    }
-
-    pub(super) fn resident_storage(self) -> Option<&'static dyn ResidentStorage> {
-        if self.sequence.get() & RESIDENT != 0 {
-            // SAFETY: only resident() sets this tag and initializes this member.
-            Some(unsafe { self.source.resident })
-        } else {
-            None
-        }
-    }
-
-    fn pooled_location(self) -> Option<PooledLocation> {
-        if self.sequence.get() & RESIDENT == 0 {
-            // SAFETY: only pooled() leaves the tag clear and initializes this member.
-            Some(unsafe { self.source.pooled })
-        } else {
-            None
+            scope,
+            coordinates: key.coordinates(),
+            sequence: key.publication(),
         }
     }
 
     pub(super) fn belongs_to(self, scope: &PoolScope) -> bool {
-        self.pooled_location()
-            .is_some_and(|location| ptr::eq(location.scope, scope))
+        ptr::eq(self.scope, scope)
     }
 
     pub(super) fn id(self) -> PendId {
-        let scope = if let Some(location) = self.pooled_location() {
-            location.scope.records.identity_scope()
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .identity_scope()
-        };
         PendId {
-            scope,
-            sequence: self.sequence(),
+            scope: self.scope.records.identity_scope(),
+            sequence: self.sequence,
         }
     }
 
     pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        if let Some(location) = self.pooled_location() {
-            location
-                .scope
-                .records
-                .plan(location.coordinates, self.sequence(), plan)?;
-            Ok(())
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .plan(self.sequence(), plan)
-        }
+        self.plan_ancestry(plan).map(|_| ())
     }
 
-    /// The pooled plan receives immutable ancestry from the same checked
-    /// directory lookup that establishes the actual Node's reserved pin.
+    /// The original directory lookup retains the exact Node's reserved pin
+    /// before exposing its immutable ancestry.
     pub(super) fn plan_ancestry(
         self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<AncestryLocator, Error> {
-        if let Some(location) = self.pooled_location() {
-            location
-                .scope
-                .records
-                .plan(location.coordinates, self.sequence(), plan)
-        } else {
-            let resident = self.resident_storage().expect("resident source");
-            resident.plan(self.sequence(), plan)?;
-            resident.ancestry(self.sequence(), Probe::Topology)
-        }
+        self.scope.records.plan(self.coordinates, self.sequence, plan)
     }
 
     /// A founding root has no parent. Its retirement joins its actual
@@ -357,9 +268,7 @@ impl PendLocator {
         self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        if let Some(location) = self.pooled_location() {
-            location.scope.records.plan_directory(plan);
-        }
+        self.scope.records.plan_directory(plan);
         match self.plan_ancestry(plan)? {
             AncestryLocator::Origin(origin) => origin.plan(plan),
             AncestryLocator::Private => {}
@@ -372,7 +281,6 @@ impl PendLocator {
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        let location = self.pooled_location().ok_or(Error::Protection)?;
         let node = self.get(held)?;
         if node.parent().is_some() {
             return Err(Error::Receiver);
@@ -384,7 +292,7 @@ impl PendLocator {
         if let Some(origin) = origin {
             origin.check_reclaim(held)?;
         }
-        location.scope.records.detach_empty(self, held)?;
+        self.scope.records.detach_empty(self, held)?;
         if let Some(origin) = origin {
             origin.release_root(held, self);
         }
@@ -397,27 +305,15 @@ impl PendLocator {
         position: PositionRef,
         generation: Generation,
     ) -> Result<(), Error> {
-        let location = self.pooled_location().ok_or(Error::Protection)?;
-        location
-            .scope
-            .records
-            .detach_holding(self, held, position, generation)
+        self.scope.records.detach_holding(self, held, position, generation)
     }
 
-    pub(super) fn edge_pool(self) -> Option<&'static Pool<'static, EdgeMaterial>> {
-        if let Some(location) = self.pooled_location() {
-            Some(location.scope.edge_pool())
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .edge_pool()
-        }
+    pub(super) fn edge_pool(self) -> &'static Pool<'static, EdgeMaterial> {
+        self.scope.edge_pool()
     }
 
     pub(super) fn plan_edges(self, plan: &mut TurnPlan<'_, '_>) {
-        if let Some(pool) = self.edge_pool() {
-            let _ = pool.plan(plan);
-        }
+        let _ = self.edge_pool().plan(plan);
     }
 
     pub(super) fn check_edge_supply(
@@ -425,20 +321,11 @@ impl PendLocator {
         held: &mut TurnAccess<'_>,
         count: usize,
     ) -> Result<(), Error> {
-        if let Some(pool) = self.edge_pool() {
-            pool.check_slots_held(held, count).map_err(Error::Pool)?;
-        }
-        Ok(())
+        self.edge_pool().check_slots_held(held, count).map_err(Error::Pool)
     }
 
     pub(super) fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<NodeAccess<'a>, Error> {
-        if let Some(location) = self.pooled_location() {
-            location.scope.records.branch(self, held)
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .branch(held, self.sequence())
-        }
+        self.scope.records.branch(self, held)
     }
 
     pub(super) fn inspect<R>(
@@ -457,15 +344,11 @@ impl PendLocator {
     }
 
     pub(super) fn ancestry(self, probe: Probe) -> Result<AncestryLocator, Error> {
-        if let Some(resident) = self.resident_storage() {
-            return resident.ancestry(self.sequence(), probe);
-        }
         self.inspect(|node| {
-            if let Probe::Grant { require_holding } = probe {
-                node.check_open()?;
-                if require_holding && node.holding_count() == 0 {
-                    return Err(Error::Exhausted);
-                }
+            let Probe::Grant { require_holding } = probe;
+            node.check_open()?;
+            if require_holding && node.holding_count() == 0 {
+                return Err(Error::Exhausted);
             }
             Ok(node.topology())
         })
@@ -477,35 +360,18 @@ impl PendLocator {
 
     pub(super) fn retain(self, held: &mut TurnAccess<'_>) -> Result<PendRef, Error> {
         self.get(held)?;
-        if let Some(location) = self.pooled_location() {
-            location.scope.records.retain(self, held)
-        } else {
-            PendRef::retain_resident(self)
-        }
+        self.scope.records.retain(self, held)
     }
 
     pub(super) fn has_permit<Permit: 'static>(self) -> bool {
-        let actual = if let Some(location) = self.pooled_location() {
-            location.scope.records.permit_type()
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .permit_type()
-        };
-        actual == TypeId::of::<Permit>()
+        self.scope.records.permit_type() == TypeId::of::<Permit>()
     }
 
     pub(super) fn authority<Permit: Copy + 'static>(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<Permit, Error> {
-        let authority = if let Some(location) = self.pooled_location() {
-            location.scope.records.authority(self, held)?
-        } else {
-            self.resident_storage()
-                .expect("resident source")
-                .authority(held, self.sequence())?
-        };
+        let authority = self.scope.records.authority(self, held)?;
         authority
             .downcast_ref::<Permit>()
             .copied()
@@ -522,6 +388,5 @@ impl PartialEq for PendLocator {
 impl Eq for PendLocator {}
 
 pub(super) enum Probe {
-    Topology,
     Grant { require_holding: bool },
 }

@@ -16,7 +16,6 @@ pub(super) use root::{DistributionGate, Root, RootRef};
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
-pub(super) use branch::derive;
 pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
 pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
 pub(crate) use branch::{
@@ -29,12 +28,12 @@ pub(crate) use holding::{DeliveryMode, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef};
 pub use holding::{HoldingAccess, HoldingSlot};
 pub use location::{PendId, PendPool};
-pub use record::{DirectSlot, Pend, RecordSlot};
+pub use record::Pend;
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 pub use supply::{
-    DerivationSupply, PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
+    PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply,
 };
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};

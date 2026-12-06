@@ -19,21 +19,17 @@ pub use revocation::SweepProgress;
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
 
-use crate::metal::{
-    memory::allocator::treaty::pool::Pool,
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::{
     Error,
-    location::{PendId, PendLocator},
+    location::{PendId, PendLocator, PendPool},
     record::Admission,
 };
 #[cfg(test)]
-use super::{holding::DeliveryMode, record::DirectSlot};
+use super::holding::DeliveryMode;
 use super::{
     holding::{HeldPend, HoldingAccess, PreparedPosition},
-    record::RecordStorage,
     reference::{PendRef, RecordObservation},
 };
 
@@ -194,49 +190,15 @@ impl State {
     }
 }
 
-/// Actual resident edge positions prepaid by a founding supplier. The
-/// compact Node never embeds these arrays, even when resident material is
-/// the chosen supply for a particular record.
-pub(super) struct ResidentEdges {
-    children: index::Slots<PendLocator, CHILDREN>,
-    uses: index::Slots<UseTarget, USES>,
-}
-
-impl ResidentEdges {
-    pub(super) const fn new() -> Self {
-        Self {
-            children: index::Slots::new(),
-            uses: index::Slots::new(),
-        }
-    }
-}
-
-/// The same Node protection covers its logical indices and the original
-/// edge material. The borrow is local to the acquired Turn.
+/// The exact stable Node Turn protects its logical indices.
 pub(super) struct NodeAccess<'a> {
     ancestry: &'a Ancestry,
     state: &'a mut State,
-    resident: Option<&'a mut ResidentEdges>,
 }
 
 impl<'a> NodeAccess<'a> {
-    /// A resident record is exclusively borrowed under its supplier Turn.
-    /// The contained Turn has not been exposed to another participant.
-    pub(super) fn resident(node: &'a mut Node, edges: Option<&'a mut ResidentEdges>) -> Self {
-        Self {
-            ancestry: &node.ancestry,
-            state: node.state.get_mut(),
-            resident: edges,
-        }
-    }
-
-    /// A pooled record's actual Node Turn was obtained through its pin.
-    pub(super) fn pooled(ancestry: &'a Ancestry, state: &'a mut State) -> Self {
-        Self {
-            ancestry,
-            state,
-            resident: None,
-        }
+    pub(super) fn new(ancestry: &'a Ancestry, state: &'a mut State) -> Self {
+        Self { ancestry, state }
     }
 
     pub(super) fn check_open(&self) -> Result<(), Error> {
@@ -299,17 +261,11 @@ impl<'a> NodeAccess<'a> {
     }
 
     fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.state.children.access(
-            self.resident
-                .as_deref_mut()
-                .map(|slots| &mut slots.children),
-        )
+        self.state.children.access()
     }
 
     fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.state
-            .uses
-            .access(self.resident.as_deref_mut().map(|slots| &mut slots.uses))
+        self.state.uses.access()
     }
 }
 
@@ -320,22 +276,13 @@ impl<P: Copy + Send> HoldingAccess<P> {
         origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
-        let original = if let Some(resident) = root.resident_storage() {
-            resident
-                .origin_held(held, root.sequence())
-                .expect("just published resident root")
-        } else {
-            let reference = self
-                .0
-                .slot
-                .reference(held, self.0.generation)
-                .expect("just installed holding");
-            assert!(reference.locator() == root);
-            let PendRef::Pooled(reference) = reference else {
-                unreachable!("original pooled holding")
-            };
-            reference.get().ancestry.origin()
-        };
+        let reference = self
+            .0
+            .slot
+            .reference(held, self.0.generation)
+            .expect("just installed holding");
+        assert!(reference.locator() == root);
+        let original = reference.0.get().ancestry.origin();
         assert!(original == Some(origin));
         root
     }
@@ -398,30 +345,12 @@ impl PendLocator {
     }
 }
 
-pub(in crate::basis) fn derive<Permit: Copy + Send + Sync, Placement: Send + 'static>(
-    source: HoldingAccess<Permit>,
-    held: &mut TurnAccess<'_>,
-    storage: &'static RecordStorage<Permit, Placement>,
-    receiver: PreparedPosition,
-    narrowed: Permit,
-) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-    derive_with(
-        source,
-        held,
-        receiver,
-        narrowed,
-        storage.edge_pool(),
-        |held, permit, ancestry| storage.publish_record(held, permit, ancestry),
-    )
-}
-
-pub(super) fn derive_with<Permit: Copy + Send + Sync>(
+pub(super) fn derive<Permit: Copy + Send + Sync>(
     source: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
     receiver: PreparedPosition,
     narrowed: Permit,
-    edges: Option<&'static Pool<'static, EdgeMaterial>>,
-    publish: impl FnOnce(&mut TurnAccess<'_>, Permit, Ancestry) -> Result<PendRef, Error>,
+    supply: &'static PendPool<Permit>,
 ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
     let (_, depth) = source.resolve_distribution_with_depth(held)?;
     let parent = source.0.pend;
@@ -430,12 +359,7 @@ pub(super) fn derive_with<Permit: Copy + Send + Sync>(
     }
     let pool = parent.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
-    let same_supply = match (pool, edges) {
-        (None, None) => true,
-        (Some(parent), Some(child)) => core::ptr::eq(parent, child),
-        _ => false,
-    };
-    if !same_supply {
+    if !core::ptr::eq(pool, supply.scope.edge_pool()) {
         return Err(Error::Protection);
     }
     let index = parent.get(held)?.children().prepare()?;
@@ -444,15 +368,14 @@ pub(super) fn derive_with<Permit: Copy + Send + Sync>(
         reference: PendRef::retain(parent, held)?,
         ordinal: index.ordinal,
     };
-    let reference = publish(held, narrowed, Ancestry::Derived(parent_edge))?;
+    let (_, reference) = supply.publish_record(held, &narrowed, Ancestry::Derived(parent_edge))?;
     let child = reference.locator();
     // The child record is published only after checking the actual edge
     // supply. Its typed record pool cannot consume an EdgeMaterial slot.
-    let material = pool.map(|pool| {
-        pool.occupy_value_held(held, EdgeMaterial::new(&index, child))
-            .ok()
-            .expect("checked child supply in the same Turn")
-    });
+    let material = pool
+        .occupy_value_held(held, EdgeMaterial::new(&index, child))
+        .ok()
+        .expect("checked child supply in the same Turn");
     let mut original = parent.get(held).expect("checked parent");
     original.children().insert(index, child, material);
     original.state.retained_children += 1;

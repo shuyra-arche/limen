@@ -18,28 +18,6 @@ pub(super) struct Edge<T> {
     pub(super) value: T,
 }
 
-/// Physical prepaid positions of a resident supplier. No independent ordinal
-/// or logical capacity ledger lives here.
-pub(super) struct Slots<T, const N: usize> {
-    edges: [Option<Edge<T>>; N],
-    states: [EdgeState; N],
-}
-
-impl<T: Copy + Eq, const N: usize> Slots<T, N> {
-    pub(super) const fn new() -> Self {
-        Self {
-            edges: [None; N],
-            states: [EdgeState::Registered; N],
-        }
-    }
-
-    fn position(&self, ordinal: u64, value: T) -> Option<usize> {
-        self.edges.iter().position(|slot| {
-            slot.is_some_and(|edge| edge.ordinal == ordinal && edge.value == value)
-        })
-    }
-}
-
 pub(super) struct Position {
     index: usize,
     pub(super) ordinal: u64,
@@ -106,9 +84,7 @@ impl EdgeMaterial {
     }
 }
 
-/// The common logical index owns issuance order and the number of live
-/// relations. Only an actual pooled relationship contributes a chain token.
-/// Resident physical positions are supplied separately by its record owner.
+/// The logical index owns issuance order and each actual pooled relation.
 pub(super) struct Index<T, const N: usize> {
     head: Option<Material>,
     count: u8,
@@ -130,8 +106,8 @@ impl<T: Relation, const N: usize> Index<T, N> {
         self.count == 0
     }
 
-    pub(super) fn access<'a>(&'a mut self, slots: Option<&'a mut Slots<T, N>>) -> Access<'a, T, N> {
-        Access { index: self, slots }
+    pub(super) fn access(&mut self) -> Access<'_, T, N> {
+        Access { index: self }
     }
 }
 
@@ -139,21 +115,15 @@ impl<T: Relation, const N: usize> Index<T, N> {
 /// the same Node Turn. It does not create another relation or retain a lock.
 pub(super) struct Access<'a, T, const N: usize> {
     index: &'a mut Index<T, N>,
-    slots: Option<&'a mut Slots<T, N>>,
 }
 
-pub(super) enum RemovedEdge {
-    Resident,
-    Supplied(Material),
-}
+pub(super) struct RemovedEdge(Material);
 
 impl RemovedEdge {
     /// Requires the original pool protection checked before unlinking.
     pub(super) fn release(self, held: &mut TurnAccess<'_>) {
-        if let Self::Supplied(material) = self {
-            assert!(material.get().next.is_none());
-            assert!(material.release_trivial_held(held).is_ok());
-        }
+        assert!(self.0.get().next.is_none());
+        assert!(self.0.release_trivial_held(held).is_ok());
     }
 }
 
@@ -169,16 +139,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
         if count >= N {
             return Err(super::Error::Capacity);
         }
-        let index = match &self.slots {
-            Some(slots) => slots
-                .edges
-                .iter()
-                .enumerate()
-                .filter_map(|(index, edge)| edge.is_none().then_some(index))
-                .nth(earlier)
-                .ok_or(super::Error::Capacity)?,
-            None => count,
-        };
+        let index = count;
         let distance = u64::try_from(earlier)
             .ok()
             .and_then(|count| count.checked_add(1))
@@ -195,30 +156,15 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
         &mut self,
         position: Position,
         value: T,
-        material: Option<Material>,
+        mut material: Material,
     ) -> u64 {
         assert!(usize::from(self.index.count) < N);
         assert_eq!(self.index.last.checked_add(1), Some(position.ordinal));
-        match self.slots.as_deref_mut() {
-            Some(slots) => {
-                assert!(material.is_none());
-                assert!(self.index.head.is_none());
-                assert!(slots.edges[position.index].is_none());
-                slots.states[position.index] = EdgeState::Registered;
-                slots.edges[position.index] = Some(Edge {
-                    ordinal: position.ordinal,
-                    value,
-                });
-            }
-            None => {
-                let mut material = material.expect("preflighted edge material");
-                assert_eq!(position.index, usize::from(self.index.count));
-                assert_eq!(material.get().edge.ordinal, position.ordinal);
-                assert!(material.get().edge.value == value.target());
-                material.get_mut().next = self.index.head.take();
-                self.index.head = Some(material);
-            }
-        }
+        assert_eq!(position.index, usize::from(self.index.count));
+        assert_eq!(material.get().edge.ordinal, position.ordinal);
+        assert!(material.get().edge.value == value.target());
+        material.get_mut().next = self.index.head.take();
+        self.index.head = Some(material);
         self.index.count += 1;
         self.index.last = position.ordinal;
         position.ordinal
@@ -229,9 +175,6 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
-        if let Some(slots) = &self.slots {
-            return slots.position(ordinal, value).map(|at| slots.states[at]);
-        }
         let mut next = self.index.head.as_ref();
         while let Some(material) = next {
             let edge = material.get();
@@ -244,77 +187,55 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
-        let state = if let Some(slots) = self.slots.as_deref_mut() {
-            let at = slots.position(ordinal, value).expect("original edge");
-            &mut slots.states[at]
-        } else {
-            let mut next = self.index.head.as_mut();
-            loop {
-                let edge = next.expect("original edge").get_mut();
-                if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
-                    break &mut edge.state;
-                }
-                next = edge.next.as_mut();
+        let mut next = self.index.head.as_mut();
+        let state = loop {
+            let edge = next.expect("original edge").get_mut();
+            if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
+                break &mut edge.state;
             }
+            next = edge.next.as_mut();
         };
         assert!(*state == EdgeState::Registered);
         *state = EdgeState::HandedOff;
     }
 
     pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> Option<RemovedEdge> {
-        let removed = if let Some(slots) = self.slots.as_deref_mut() {
-            let at = slots.position(ordinal, value)?;
-            slots.edges[at] = None;
-            RemovedEdge::Resident
-        } else {
-            let mut link = &mut self.index.head;
-            loop {
-                let edge = &link.as_ref()?.get().edge;
-                if edge.ordinal == ordinal && edge.value == value.target() {
-                    let mut removed = link.take().expect("original edge");
-                    *link = removed.get_mut().next.take();
-                    break RemovedEdge::Supplied(removed);
-                }
-                link = &mut link.as_mut().expect("original edge").get_mut().next;
+        let mut link = &mut self.index.head;
+        let removed = loop {
+            let edge = &link.as_ref()?.get().edge;
+            if edge.ordinal == ordinal && edge.value == value.target() {
+                let mut removed = link.take().expect("original edge");
+                *link = removed.get_mut().next.take();
+                break RemovedEdge(removed);
             }
+            link = &mut link.as_mut().expect("original edge").get_mut().next;
         };
         self.index.count -= 1;
         Some(removed)
     }
 
     /// Visit the next exact ordinal, with wraparound. The physical scan is
-    /// bounded by the original local quota for either actual supply.
+    /// bounded by the original local quota.
     pub(super) fn next(&self, cursor: &mut u64, state: EdgeState) -> Option<Edge<T>> {
-        let edge = if let Some(slots) = &self.slots {
-            slots
-                .edges
-                .iter()
-                .zip(&slots.states)
-                .filter(|(_, phase)| **phase == state)
-                .filter_map(|(edge, _)| edge.as_ref())
-                .min_by_key(|edge| (edge.ordinal <= *cursor, edge.ordinal))
-                .copied()?
-        } else {
-            let mut next = self.index.head.as_ref();
-            let mut best: Option<Edge<Target>> = None;
-            while let Some(material) = next {
-                let entry = material.get();
-                let edge = entry.edge;
-                if entry.state == state
-                    && best.is_none_or(|best| {
-                        (edge.ordinal <= *cursor, edge.ordinal)
-                            < (best.ordinal <= *cursor, best.ordinal)
-                    })
-                {
-                    best = Some(edge);
-                }
-                next = entry.next.as_ref();
+        let mut next = self.index.head.as_ref();
+        let mut best: Option<Edge<Target>> = None;
+        while let Some(material) = next {
+            let entry = material.get();
+            let edge = entry.edge;
+            if entry.state == state
+                && best.is_none_or(|best| {
+                    (edge.ordinal <= *cursor, edge.ordinal)
+                        < (best.ordinal <= *cursor, best.ordinal)
+                })
+            {
+                best = Some(edge);
             }
-            let edge = best?;
-            Edge {
-                ordinal: edge.ordinal,
-                value: T::from_target(edge.value).expect("original index kind"),
-            }
+            next = entry.next.as_ref();
+        }
+        let best = best?;
+        let edge = Edge {
+            ordinal: best.ordinal,
+            value: T::from_target(best.value).expect("original index kind"),
         };
         *cursor = edge.ordinal;
         Some(edge)

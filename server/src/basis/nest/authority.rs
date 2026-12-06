@@ -4,7 +4,7 @@ use limen_treaty::model::NestRange;
 
 use crate::{
     basis::pend::{
-        BranchRevoker, DerivationSupply, Discovery, HoldingAccess, HoldingSlot, PendPool,
+        BranchRevoker, Discovery, HoldingAccess, HoldingSlot, PendPool,
         PreparedUse, RecordCursor, RecordDiscovery, RootSupply, Sweep,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -49,7 +49,7 @@ impl NestReserve {
         }
         let narrowed = parent.narrow(window)?;
         let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-        DerivationSupply::Pool(pool)
+        pool
             .derive(source, held, receiver, narrowed)
             .map_err(Error::Pend)
     }

@@ -4,7 +4,7 @@ use super::{BranchRevoker, CHAIN_TURNS, Error, PendLocator, RegisteredUse, Regis
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{
-        DerivationSupply, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
+        HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -61,13 +61,12 @@ impl HoldingAccess<ShutPermit> {
         let mut pins = [const { None }; super::MAX_DEPTH];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan(&mut plan)?;
-        let supply = DerivationSupply::Pool(pool);
-        supply.plan(&mut plan);
+        pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
             let receiver = receiver.prepare(held)?;
-            supply.derive(self, held, receiver, permit)
+            pool.derive(self, held, receiver, permit)
         })?
     }
 

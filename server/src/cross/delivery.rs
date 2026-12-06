@@ -5,7 +5,7 @@ use crate::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
         nest::{self, NestReserve, SpanId},
         pend::{
-            self, BranchRevoker, DeliveryMode, DerivationSupply, HOLDING_PINS, HOLDING_TURNS,
+            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS,
             HoldingAccess, PendPool,
         },
     },
@@ -154,14 +154,13 @@ pub fn derive_reserve_to_cage(
     let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
-    let storage = DerivationSupply::Pool(pool);
     issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
-    storage.plan(&mut plan);
+    pool.plan_publication(&mut plan);
     plan.acquire(mode, |held| {
         let narrowed = issuer.check_reserve_derivation(held, source, window)?;
-        Ok(delivery.derive(held, source, storage, narrowed)?)
+        Ok(delivery.derive(held, source, pool, narrowed)?)
     })?
 }
 
