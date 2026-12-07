@@ -108,7 +108,7 @@ impl super::super::State {
         &mut self,
         context: ContextId,
     ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
-        let count = self.context_record(context)?.units;
+        let count = self.context_record(context)?.gate.published;
         let Some(members) = self.contexts.members.as_ref() else {
             return Ok((count, None));
         };
@@ -145,7 +145,7 @@ impl super::super::State {
         let Some(allowed) = audience.selected_units(id, qualification) else {
             return Ok(Audience::admitted(id, qualification));
         };
-        let count = self.context_record(id)?.units;
+        let count = self.context_record(id)?.gate.published;
         if count != 0 {
             let members = self.contexts.members.as_ref().ok_or(Error::Scope)?;
             if members.records.capacity() > AccessRequest::MAX_RESERVATIONS {
@@ -220,7 +220,8 @@ impl State {
             .recoverable_refs = count;
         self.context_record(binding.context())
             .expect("original Context")
-            .preparing_units += 1;
+            .gate
+            .prepare();
         Ok(PreparedExecution {
             binding,
             unit,
@@ -239,9 +240,7 @@ impl State {
         let context = self
             .context_record(binding.context())
             .expect("prepared Context");
-        assert_eq!(context.phase, Phase::Open);
-        context.preparing_units -= 1;
-        context.units += 1;
+        context.gate.publish();
         let position = position.map(|reservation| {
             self.contexts
                 .members
@@ -265,7 +264,8 @@ impl State {
         }
         self.context_record(binding.context())
             .expect("prepared Context")
-            .preparing_units -= 1;
+            .gate
+            .cancel();
         self.record_mut(binding.id())
             .expect("prepared Nest")
             .recoverable_refs -= 1;
@@ -291,7 +291,10 @@ impl State {
             (None, None) => {}
             _ => return Err(Error::State),
         }
-        self.context_record(id).expect("original Context").units -= 1;
+        self.context_record(id)
+            .expect("original Context")
+            .gate
+            .consume();
         self.record_mut(id.nest())
             .expect("checked Nest")
             .recoverable_refs = count;

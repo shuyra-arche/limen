@@ -37,15 +37,116 @@ impl CustodyPosition {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DeckLifecycle {
+    Living,
+    Closing,
+    Draining,
+}
+
+struct DeckGate {
+    lifecycle: DeckLifecycle,
+    // These are different responsibilities. A rollback only clears a
+    // preparation; Unit Ended clears the published Seat.
+    prepared: usize,
+    published: usize,
+}
+
+impl DeckGate {
+    const fn new() -> Self {
+        Self {
+            lifecycle: DeckLifecycle::Living,
+            prepared: 0,
+            published: 0,
+        }
+    }
+
+    fn phase(&self) -> Phase {
+        match self.lifecycle {
+            DeckLifecycle::Living => Phase::Open,
+            DeckLifecycle::Closing => Phase::Shutting,
+            DeckLifecycle::Draining => Phase::Draining,
+        }
+    }
+
+    fn close(&mut self) {
+        if self.lifecycle == DeckLifecycle::Living {
+            self.lifecycle = DeckLifecycle::Closing;
+        }
+    }
+
+    fn begin_drain(&mut self) -> Result<Phase, Error> {
+        match self.lifecycle {
+            DeckLifecycle::Living => Err(Error::State),
+            DeckLifecycle::Closing if self.prepared != 0 || self.published != 0 => {
+                Ok(Phase::Shutting)
+            }
+            DeckLifecycle::Closing | DeckLifecycle::Draining => {
+                debug_assert_eq!((self.prepared, self.published), (0, 0));
+                self.lifecycle = DeckLifecycle::Draining;
+                Ok(Phase::Draining)
+            }
+        }
+    }
+
+    fn check_draining(&self) -> Result<(), Error> {
+        match self.lifecycle {
+            DeckLifecycle::Living => Err(Error::State),
+            DeckLifecycle::Closing => Err(Error::Busy),
+            DeckLifecycle::Draining => Ok(()),
+        }
+    }
+
+    fn prepare(&mut self) {
+        assert_eq!(self.lifecycle, DeckLifecycle::Living, "new Seat admission");
+        self.prepared += 1;
+    }
+
+    fn publish(&mut self) {
+        assert_eq!(
+            self.lifecycle,
+            DeckLifecycle::Living,
+            "original Seat admission"
+        );
+        self.cancel();
+        self.published += 1;
+    }
+
+    fn cancel(&mut self) {
+        self.prepared = self
+            .prepared
+            .checked_sub(1)
+            .expect("original prepared Seat");
+    }
+
+    fn consume(&mut self) {
+        self.published = self
+            .published
+            .checked_sub(1)
+            .expect("original published Seat");
+    }
+}
+
 struct ContextRecord {
     custody: Option<Slot>,
-    phase: Phase,
+    gate: DeckGate,
     associations: usize,
     association_head: Option<Slot>,
-    units: usize,
-    preparing_units: usize,
     projections: usize,
     projection_head: Option<super::ProjectionId>,
+}
+
+impl ContextRecord {
+    fn check_edges_settled(&self) -> Result<(), Error> {
+        if self.projections != 0
+            || self.projection_head.is_some()
+            || self.associations != 0
+            || self.association_head.is_some()
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
 }
 
 pub struct ContextStorage<const N: usize> {
@@ -68,7 +169,7 @@ impl ContextRecord {
     fn observation(&self, id: ContextId) -> ContextObservation {
         ContextObservation {
             custody: self.custody.map(|slot| CustodyPosition::new(id, slot)),
-            phase: self.phase,
+            phase: self.gate.phase(),
         }
     }
 }
@@ -135,11 +236,9 @@ impl ContextIndex {
                     reservation,
                     ContextRecord {
                         custody,
-                        phase: Phase::Open,
+                        gate: DeckGate::new(),
                         associations: 0,
                         association_head: None,
-                        units: 0,
-                        preparing_units: 0,
                         projections: 0,
                         projection_head: None,
                     }
@@ -205,48 +304,29 @@ impl super::State {
         Ok(())
     }
     pub(crate) fn begin_context_retirement(&mut self, id: ContextId) -> Result<Phase, Error> {
-        let record = self.context_record(id)?;
-        if record.phase == Phase::Open {
-            return Err(Error::State);
-        }
-        if record.units != 0 || record.preparing_units != 0 {
-            return Ok(Phase::Shutting);
-        }
-        record.phase = Phase::Draining;
-        Ok(Phase::Draining)
+        self.context_record(id)?.gate.begin_drain()
     }
-    /// Called only by the actual owner after its native custody has returned.
-    /// The exact identity and all retained logical edges are checked together.
+
+    /// Only the actual owner, after native return, can settle this custody.
+    /// Consume the Deck and its exact custody together; a rejection leaves
+    /// both in place. The original links and Views must already be settled.
     pub(crate) fn finish_context_custody(
         &mut self,
         id: ContextId,
         slot: Slot,
     ) -> Result<(), Error> {
         self.check_custody(id, slot)?;
-        let record = self.context_record(id)?;
-        if record.phase == Phase::Open {
-            return Err(Error::State);
-        }
-        if record.units != 0
-            || record.preparing_units != 0
-            || record.projections != 0
-            || record.projection_head.is_some()
-            || record.associations != 0
-        {
-            return Err(Error::Busy);
-        }
-        record.custody = None;
-        Ok(())
+        self.settle_context(id, Some(slot))
     }
     pub(crate) fn context_has_units(&mut self, id: ContextId) -> Result<bool, Error> {
         Ok(self.context_unit_count(id)? != 0)
     }
 
     pub(crate) fn context_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
-        Ok(self.context_record(id)?.phase)
+        Ok(self.context_record(id)?.gate.phase())
     }
     pub(crate) fn context_unit_count(&mut self, id: ContextId) -> Result<usize, Error> {
-        Ok(self.context_record(id)?.units)
+        Ok(self.context_record(id)?.gate.published)
     }
     pub(crate) fn projection_count(&mut self, id: ContextId) -> Result<usize, Error> {
         Ok(self.context_record(id)?.projections)
@@ -289,31 +369,35 @@ impl super::State {
     }
     pub(crate) fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         self.close_context_associations(id)?;
-        let record = self.context_record(id)?;
-        if record.phase == Phase::Open {
-            record.phase = Phase::Shutting;
-        }
+        self.context_record(id)?.gate.close();
         Ok(())
     }
-    pub(crate) fn settle_context(&mut self, id: ContextId) -> Result<(), Error> {
-        let record = self.context_record(id)?;
-        if record.phase == Phase::Open {
-            return Err(Error::State);
+
+    fn settle_context(&mut self, id: ContextId, custody: Option<Slot>) -> Result<(), Error> {
+        if self.has_context_exclusions(id) {
+            return Err(Error::Busy);
         }
-        if record.custody.is_some()
-            || record.units != 0
-            || record.preparing_units != 0
-            || record.projections != 0
-            || record.projection_head.is_some()
-            || record.associations != 0
-        {
+        let record = self.context_record(id)?;
+        record.gate.check_draining()?;
+        record.check_edges_settled()?;
+        if record.custody != custody {
             return Err(Error::Busy);
         }
         self.contexts.index.settle(self.contexts.index.key(id));
         Ok(())
     }
+
     pub(crate) fn settle_rootless_context(&mut self, id: ContextId) -> Result<(), Error> {
-        self.settle_context(id)
+        let record = self.context_record(id)?;
+        if record.custody.is_some() {
+            return Err(Error::Busy);
+        }
+        // No provider may be awaited for a logical-only Deck, but its
+        // original Seats and other retained edges still have to settle.
+        if record.gate.begin_drain()? != Phase::Draining {
+            return Err(Error::Busy);
+        }
+        self.settle_context(id, None)
     }
     /// Inspect one logical position; actual owners independently finish native work.
     pub(crate) fn drain_rootless_context(&mut self, nest: NestId) -> Result<bool, Error> {
@@ -326,7 +410,7 @@ impl super::State {
         if let Some((key, _)) = index.records.published_at(cursor) {
             let id = ContextId::at(nest, Key::new((), key.slot(), key.generation()));
             self.close_context(id)?;
-            match self.settle_context(id) {
+            match self.settle_rootless_context(id) {
                 Ok(()) | Err(Error::Busy) => (),
                 Err(error) => return Err(error),
             }
@@ -369,7 +453,7 @@ impl Nest {
             if record.custody.is_some() {
                 return Err(Error::Scope);
             }
-            Ok(record.phase)
+            Ok(record.gate.phase())
         })?
     }
     pub fn shut_context(&self, id: ContextId) -> Result<(), Error> {
@@ -450,3 +534,7 @@ impl ContextRef {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/deck_gate.rs"]
+mod deck_gate_tests;

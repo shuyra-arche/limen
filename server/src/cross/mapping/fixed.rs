@@ -196,9 +196,6 @@ impl Custody<'_, '_> {
             self.payload.source.release(held);
             let state = held.access(logical.state()).expect("original Nest");
             state.finish_context_custody(context, self.position())?;
-            state
-                .settle_context(context)
-                .expect("preflighted original Context return");
             Ok(Progress::Retired)
         })?
     }

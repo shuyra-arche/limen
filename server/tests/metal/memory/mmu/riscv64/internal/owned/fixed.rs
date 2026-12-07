@@ -527,8 +527,26 @@ fn retire(
         fixed.custody.advance_projection(next, Fast),
         Ok(nest::ProjectionProgress::Pending)
     );
+    nest.shut_context_authorized(permit, Fast).unwrap();
+    assert_eq!(
+        fixed.custody.advance_context_retirement(Fast),
+        Ok(nest::Progress::Pending)
+    );
+    assert_eq!(
+        nest.observe_context(context).unwrap().phase,
+        nest::Phase::Shutting
+    );
     unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
+    // Room is no longer running this Unit, but Ended must consume the Seat.
+    assert_eq!(
+        fixed.custody.advance_context_retirement(Fast),
+        Ok(nest::Progress::Pending)
+    );
+    assert_eq!(
+        nest.observe_context(context).unwrap().phase,
+        nest::Phase::Shutting
+    );
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
@@ -536,7 +554,6 @@ fn retire(
         Ok(nest::ProjectionProgress::Removed)
     );
     fixed.custody.settle_exclusion(retained).unwrap();
-    nest.shut_context_authorized(permit, Fast).unwrap();
     assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
     management.release().unwrap();
     let (close_owner, metadata) = retirement_owner::detach(&fixed.object, &CLOSE);
@@ -907,6 +924,6 @@ pub(super) fn check(
         "PASS fixed-neighbor rw-narrowing-refused=1 read-expansion-refused=1 unit-stopped=1 original-read=1 exact-receipt=1\n",
     );
     limen_server::metal::platform::boot::treaty::write(
-        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 qualification-close=1 retained-stop=1 retained-exclusion=1 parent-close=1 direct-handoff=1 original-refund=1\n",
+        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 qualification-close=1 retained-stop=1 retained-exclusion=1 parent-close=1 direct-handoff=1 original-refund=1 seat-until-ended=1\n",
     );
 }
