@@ -30,6 +30,48 @@ pub enum CloseProgress {
 }
 
 impl<const N: usize> Queue<N> {
+    /// Inspect at most one original grant position per budget unit.
+    /// Last withdrawal and Shut commit together; Pend supplies irreversible
+    /// evidence, not a second copy of its external holding count.
+    pub fn collect_grants(&self, id: QueueId, budget: usize) -> Result<usize, Error> {
+        let limit = self.inspect(id, |state| Ok(budget.min(state.grants.capacity())))??;
+        let mut removed = 0;
+        for _ in 0..limit {
+            let candidate = self.0.acquire(|state| {
+                self.check(state, id)?;
+                Ok::<_, Error>(state.grants.candidate())
+            })??;
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            if candidate.retains()? {
+                continue;
+            }
+            removed += usize::from(self.0.acquire(|state| {
+                self.check(state, id)?;
+                let removed = state.grants.remove(candidate);
+                if removed && state.grants.is_empty() && state.open().is_ok() {
+                    state.close();
+                }
+                Ok::<_, Error>(removed)
+            })??);
+        }
+        Ok(removed)
+    }
+
+    /// A resident service owner can continue the original queue even when
+    /// no sender, receiver, or observation remains to request progress.
+    pub(crate) fn is_shutting(&self, id: QueueId) -> Result<bool, Error> {
+        self.inspect(id, |state| {
+            if state.closing() {
+                Ok(true)
+            } else {
+                state.open()?;
+                Ok(false)
+            }
+        })?
+    }
+
     /// Discover and settle one reservation whose original authority ended.
     /// The fair cursor advances on every probe, including an empty position.
     pub fn advance_producer(&self, id: QueueId, mode: TurnMode) -> Result<bool, Error> {

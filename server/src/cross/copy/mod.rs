@@ -1,8 +1,10 @@
 //! Joint delivery between the original FIFO and the exact receiving Cage.
 
+mod authority;
 mod producer;
 mod pull;
 mod recovery;
+pub use recovery::ServiceProgress;
 
 /// A FIFO whose outstanding Pull retains its exact Cage destination.
 pub use crate::basis::copy::Queue;

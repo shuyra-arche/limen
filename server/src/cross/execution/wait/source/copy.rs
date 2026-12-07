@@ -33,6 +33,7 @@ pub(super) trait NativeQueue: Sync {
     fn check(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) -> Result<(), Error>;
     fn retain(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize);
     fn release(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize);
+    fn service(&self, id: QueueId) -> Result<(), Error>;
 }
 
 impl<const N: usize> NativeQueue for Queue<N> {
@@ -63,6 +64,11 @@ impl<const N: usize> NativeQueue for Queue<N> {
 
     fn release(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         self.release_observation(held, id, owner);
+    }
+
+    fn service(&self, id: QueueId) -> Result<(), Error> {
+        self.collect_grants(id, 1)?;
+        Ok(())
     }
 }
 

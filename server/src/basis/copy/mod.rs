@@ -16,7 +16,7 @@ pub(in crate::basis) use payload::PayloadRef;
 pub use payload::PayloadSlot;
 pub(crate) use producer::Producer;
 pub(crate) use queue::CloseStep;
-pub use queue::{CloseProgress, Limits, Queue, QueueId, QueueOwner};
+pub use queue::{CloseProgress, Limits, Queue, QueueGrants, QueueId, QueueOwner};
 pub(crate) use receive::{Claim, PullState};
 pub use receive::{PullKey, PullOutcome, PullSlot, Receipt};
 

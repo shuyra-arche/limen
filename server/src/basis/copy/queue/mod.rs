@@ -1,8 +1,10 @@
 //! Queue admission, message transitions and logical capacity ownership.
 
+mod grants;
 mod index;
 mod retirement;
 
+pub use grants::QueueGrants;
 pub use retirement::CloseProgress;
 pub(crate) use retirement::CloseStep;
 
@@ -20,6 +22,7 @@ use super::{
     Bytes, Error, INLINE_BYTES, Message, MessageId, Permit, Producer, PullKey, ReservationId,
     Rights, message::MessageState, receive::Claim,
 };
+use grants::Grants;
 use index::Positions;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,6 +51,7 @@ enum Phase {
 
 #[derive(Clone, Copy)]
 enum Lifecycle {
+    Private(Limits),
     Open(Limits),
     Shutting,
 }
@@ -60,6 +64,7 @@ struct Observers {
 pub(super) struct State<const N: usize> {
     phase: Phase,
     positions: Positions<N>,
+    grants: Grants,
     bytes: usize,
     scan: usize,
     observers: Option<Observers>,
@@ -79,9 +84,18 @@ impl<const N: usize> Queue<N> {
     }
 
     pub const fn new() -> Self {
+        Self::with_index(Grants::inline())
+    }
+
+    pub const fn with_grants<const G: usize>(storage: &'static mut QueueGrants<G>) -> Self {
+        Self::with_index(Grants::supplied(storage))
+    }
+
+    const fn with_index(grants: Grants) -> Self {
         Self(TurnLock::new(State {
             phase: Phase::Vacant { previous: None },
             positions: Positions::new(),
+            grants,
             bytes: 0,
             scan: 0,
             observers: None,
@@ -106,9 +120,10 @@ impl<const N: usize> Queue<N> {
             if previous.is_none() {
                 state.positions.initialize();
             }
+            state.grants.initialize();
             state.phase = Phase::Occupied {
                 generation,
-                lifecycle: Lifecycle::Open(limits),
+                lifecycle: Lifecycle::Private(limits),
             };
             state.scan = 0;
             Ok(QueueOwner {
@@ -324,12 +339,58 @@ impl<const N: usize> State<N> {
         }
     }
 
+    /// The first installed root is part of publication, not a later opening
+    /// of an already externally reachable queue.
+    pub(super) fn check_publication(&self) -> Result<(), Error> {
+        match self.phase {
+            Phase::Occupied {
+                lifecycle: Lifecycle::Private(_),
+                ..
+            } => self.grants.check_capacity(),
+            Phase::Occupied {
+                lifecycle: Lifecycle::Shutting,
+                ..
+            } => Err(Error::Shutting),
+            _ => Err(Error::Conflict),
+        }
+    }
+
+    pub(super) fn publish_first(&mut self, holding: HoldingAccess<Permit>) {
+        let Phase::Occupied {
+            generation,
+            lifecycle: Lifecycle::Private(limits),
+        } = self.phase
+        else {
+            unreachable!("preflighted private queue");
+        };
+        assert!(self.grants.is_empty());
+        self.grants.track(holding);
+        self.phase = Phase::Occupied {
+            generation,
+            lifecycle: Lifecycle::Open(limits),
+        };
+    }
+
+    pub(super) fn check_grant_capacity(&self) -> Result<(), Error> {
+        self.open()?;
+        self.grants.check_capacity()
+    }
+
+    pub(super) fn track_grant(&mut self, holding: HoldingAccess<Permit>) {
+        assert!(self.open().is_ok());
+        self.grants.track(holding);
+    }
+
     pub(super) fn open(&self) -> Result<Limits, Error> {
         match self.phase {
             Phase::Occupied {
                 lifecycle: Lifecycle::Open(limits),
                 ..
             } => Ok(limits),
+            Phase::Occupied {
+                lifecycle: Lifecycle::Private(_),
+                ..
+            } => Err(Error::Scope),
             Phase::Occupied {
                 lifecycle: Lifecycle::Shutting,
                 ..
@@ -373,6 +434,9 @@ impl<const N: usize> State<N> {
             unreachable!("closing queue");
         };
         assert!(self.positions.is_empty() && self.bytes == 0 && !self.has_observations());
+        // Weak grants are only discovery of this original open queue.
+        // Explicit Delete may leave old Pend holdings; their original
+        // generation can no longer authorize an effect on this storage.
         self.phase = if Generation::next(Some(generation)).is_some() {
             Phase::Vacant {
                 previous: Some(generation),

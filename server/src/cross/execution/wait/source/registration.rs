@@ -264,8 +264,10 @@ impl Route<ShutObservation, RegisteredUse> {
 
 impl Route<ShutObservationLocator, Registration> {
     pub(in crate::cross::execution::wait) fn service(&self) -> Result<(), Error> {
-        if let Self::Tick { tick, .. } = self {
-            tick.service()?;
+        match self {
+            Self::Tick { tick, .. } => tick.service()?,
+            Self::Copy { queue, id, .. } => queue.service(*id)?,
+            _ => {}
         }
         Ok(())
     }

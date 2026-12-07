@@ -4,10 +4,13 @@
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
 use crate::{
     basis::{
-        cage::{self, Directory, ObjectSlot, Published},
-        pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
+        cage::{Directory, ObjectSlot, Published},
+        pend::{
+            BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+            HoldingSlot, PendPool, RootSupply,
+        },
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 pub struct PublishedQueue<const N: usize> {
@@ -21,21 +24,31 @@ impl<const N: usize> QueueOwner<N> {
         self,
         destination: Directory<'_>,
         slot: &'static ObjectSlot<Self>,
+        rights: Rights,
+        supply: RootSupply<Permit>,
         mode: TurnMode,
-    ) -> Result<PublishedQueue<N>, (Self, Error)> {
+    ) -> Result<(PublishedQueue<N>, HoldingAccess<Permit>, BranchRevoker), (Self, Error)> {
         let queue = self.queue;
         let id = self.id;
         let mut owner = Some(self);
-        let mut work = TurnWorkspace::<5>::new();
+        let mut work = TurnWorkspace::<7>::new();
         let mut plan = work.plan();
         queue.plan(&mut plan);
         slot.plan_publication(destination, &mut plan);
+        supply.plan(&mut plan);
         let result = plan.acquire(mode, |held| {
-            queue.locked(held, id)?.open()?;
-            let object = slot.publish_with(destination, held, |_| {
-                Ok::<_, cage::Error>(owner.take().expect("private queue"))
-            })?;
-            Ok(PublishedQueue { queue, id, object })
+            queue.locked(held, id)?.check_publication()?;
+            let (object, (holding, revoker)) =
+                slot.publish_group(destination, held, 1, |held, origin| {
+                    let first = supply.install(held, origin, Permit { queue: id, rights })?;
+                    Ok::<_, Error>((owner.take().expect("private queue"), first))
+                })?;
+            object.origin().attach_first(held, holding);
+            queue
+                .locked(held, id)
+                .expect("preflighted queue")
+                .publish_first(holding);
+            Ok((PublishedQueue { queue, id, object }, holding, revoker))
         });
         result
             .map_err(Error::from)
@@ -53,28 +66,41 @@ impl<const N: usize> PublishedQueue<N> {
         self.id
     }
 
+    /// Trusted management can found an independent root only while one
+    /// exact installed external grant still authorizes this queue. A weak
+    /// index entry or retained publisher alone cannot resurrect a queue.
     pub fn issue(
         &self,
+        witness: HoldingAccess<Permit>,
         rights: Rights,
         supply: RootSupply<Permit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let origin = self.object.origin();
-        let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
+        let mut work = TurnWorkspace::<{ 4 + HOLDING_AUTHORITY_TURNS }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.queue.plan(&mut plan);
         origin.plan(&mut plan);
         supply.plan(&mut plan);
+        witness.plan_authority(&mut plan)?;
         plan.acquire(mode, |held| {
-            self.queue.locked(held, self.id)?.open()?;
-            Ok(supply.issue(
+            origin.check_distribution(held)?;
+            witness.resolve(held)?.check_scope(self.id)?;
+            self.queue.locked(held, self.id)?.check_grant_capacity()?;
+            let (holding, revoker) = supply.issue(
                 held,
                 origin,
                 Permit {
                     queue: self.id,
                     rights,
                 },
-            )?)
+            )?;
+            self.queue
+                .locked(held, self.id)
+                .expect("preflighted queue")
+                .track_grant(holding);
+            Ok((holding, revoker))
         })?
     }
 }
@@ -102,15 +128,23 @@ impl Rights {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Permit {
     queue: QueueId,
     rights: Rights,
 }
 
 impl Permit {
+    fn check_scope(self, queue: QueueId) -> Result<(), Error> {
+        if self.queue != queue {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
-        if self.queue != queue || !self.rights.contains(right) {
+        self.check_scope(queue)?;
+        if !self.rights.contains(right) {
             return Err(Error::Scope);
         }
         Ok(())
@@ -118,6 +152,46 @@ impl Permit {
 }
 
 impl<const N: usize> Queue<N> {
+    /// Validate the actual live holder and the resource's admission together.
+    /// Share and Transfer preserve the already indexed branch identity.
+    pub(crate) fn check_distribution(
+        &self,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Permit>,
+    ) -> Result<(), Error> {
+        let original = source.resolve(held)?;
+        self.locked(held, original.queue)?.open()?;
+        Ok(())
+    }
+
+    /// A new child is published only with its own prepaid discovery position.
+    pub(crate) fn derive_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Permit>,
+        pool: &'static PendPool<Permit>,
+        receiver: &'static HoldingSlot<Permit>,
+        rights: Rights,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let original = source.resolve(held)?;
+        original.check(original.queue, rights)?;
+        self.locked(held, original.queue)?.check_grant_capacity()?;
+        let destination = receiver.prepare(held)?;
+        let (holding, revoker) = pool.derive(
+            source,
+            held,
+            destination,
+            Permit {
+                queue: original.queue,
+                rights,
+            },
+        )?;
+        self.locked(held, original.queue)
+            .expect("preflighted queue")
+            .track_grant(holding);
+        Ok((holding, revoker))
+    }
+
     pub(super) fn with_right<R>(
         &self,
         id: QueueId,
