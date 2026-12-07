@@ -81,6 +81,20 @@ impl SubjectSelection {
 }
 
 impl Audience {
+    pub(in crate::basis::cell) fn requester(
+        &self,
+        context: crate::basis::nest::identity::DeckId,
+    ) -> Option<crate::basis::nest::identity::PierId> {
+        match self {
+            Audience::Context(audience) if audience.context == context => match audience.sources {
+                SourceSelection::Association(id) => Some(id.source),
+                SourceSelection::Slot(source) => Some(source),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn selected(
         context: DeckId,
         qualification: QualificationId,

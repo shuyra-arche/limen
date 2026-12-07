@@ -1,7 +1,5 @@
 //! Exact ordinary, table and maintenance Cell access records.
-use super::super::{ByteRange, CellId, Error, Key, Rights, Use, UseReceiver, fmt, pend, ptr};
-use super::CellPermit;
-use crate::basis::pend::HoldingAccess;
+use super::super::{ByteRange, CellId, Error, Key, Rights, Use, pend};
 
 /// Identifies one registered use in an exact Cell instance, not a permit
 /// or the identity of the owner that consumes the use.
@@ -30,34 +28,12 @@ pub(in crate::basis::cell) enum UsePhase {
     Adopted,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::basis::cell) enum UseState {
-    Issued {
-        receiver: &'static UseReceiver,
-        source: HoldingAccess<CellPermit>,
-    },
-    Adopted(UseConsumer),
-}
-
 #[derive(Debug)]
-pub(in crate::basis::cell) struct UseRecord<S = UseState> {
+pub(in crate::basis::cell) struct UseRecord<S> {
     pub(in crate::basis::cell) id: UseId,
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
     pub(in crate::basis::cell) state: S,
-}
-
-impl fmt::Debug for UseState {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Issued { receiver, source } => formatter
-                .debug_tuple("Issued")
-                .field(&ptr::from_ref(receiver))
-                .field(&source.pend_id())
-                .finish(),
-            Self::Adopted(consumer) => formatter.debug_tuple("Adopted").field(&consumer).finish(),
-        }
-    }
 }
 
 impl<S> UseRecord<S> {
@@ -80,69 +56,6 @@ impl<S> UseRecord<S> {
 
     pub(in crate::basis::cell) fn check(&self, access: &Use) -> Result<(), Error> {
         if access.id != self.id {
-            return Err(Error::Scope);
-        }
-        Ok(())
-    }
-}
-
-impl UseRecord {
-    pub(super) fn narrow(&mut self) -> Result<(), Error> {
-        if !matches!(self.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
-            return Err(Error::Access);
-        }
-        self.rights = Rights::READ;
-        Ok(())
-    }
-
-    pub(in crate::basis::cell) fn check_consumer(
-        &self,
-        access: &Use,
-        consumer: UseConsumer,
-    ) -> Result<(), Error> {
-        self.check(access)?;
-        match self.state {
-            UseState::Adopted(original) if original == consumer => Ok(()),
-            UseState::Adopted(_) => Err(Error::Scope),
-            _ => Err(Error::Access),
-        }
-    }
-
-    pub(in crate::basis::cell) fn accept_ordinary(
-        &mut self,
-        access: &Use,
-        receiver: &UseReceiver,
-        source: HoldingAccess<CellPermit>,
-        range: ByteRange,
-        rights: Rights,
-        consumer: UseConsumer,
-    ) -> Result<(), Error> {
-        self.check_prepared_ordinary(access, receiver, source, range, rights)?;
-        self.state = UseState::Adopted(consumer);
-        Ok(())
-    }
-
-    pub(in crate::basis::cell) fn check_prepared_ordinary(
-        &self,
-        access: &Use,
-        receiver: &UseReceiver,
-        source: HoldingAccess<CellPermit>,
-        range: ByteRange,
-        rights: Rights,
-    ) -> Result<(), Error> {
-        self.check(access)?;
-        let UseState::Issued {
-            receiver: original_receiver,
-            source: original_source,
-        } = self.state
-        else {
-            return Err(Error::Access);
-        };
-        if !ptr::eq(receiver, original_receiver)
-            || source != original_source
-            || self.range != range
-            || self.rights != rights
-        {
             return Err(Error::Scope);
         }
         Ok(())

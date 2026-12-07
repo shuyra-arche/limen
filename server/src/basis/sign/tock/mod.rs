@@ -1,0 +1,280 @@
+//! A wait set owns the decision, outstanding members and exact retirement.
+
+use core::num::NonZeroU64;
+
+mod decision;
+mod index;
+mod timing;
+
+use super::SignId;
+use decision::Cancellation;
+pub(crate) use decision::Decision;
+pub use decision::{WaitOutcome, WaitResult};
+pub(crate) use timing::ObservationDeadline;
+use timing::Timing;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WaitSetId(pub(crate) usize);
+
+/// A single decision in its resident wait set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TockId {
+    owner: WaitSetId,
+    slot: usize,
+    pub(in crate::basis::sign) generation: NonZeroU64,
+}
+
+impl TockId {
+    pub(crate) fn slot(self) -> usize {
+        self.slot
+    }
+
+    pub(crate) fn owner(self) -> WaitSetId {
+        self.owner
+    }
+}
+
+pub(crate) const DEADLINE_MEMBER: u8 = 32;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct Member {
+    pub(crate) wait: TockId,
+    pub(crate) index: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WaitError {
+    Capacity,
+    IdentityExhausted,
+    Gone,
+    State,
+}
+
+#[derive(Clone, Copy)]
+struct Wait<Target> {
+    target: Target,
+    timing: Timing,
+    remaining: u64,
+}
+
+#[derive(Clone, Copy)]
+enum Slot<Target> {
+    Vacant { next: Option<usize> },
+    Armed(Wait<Target>),
+    Resolved(Wait<Target>, Decision),
+    Retired,
+}
+
+pub(in crate::basis::sign) struct Record<Target> {
+    pub(in crate::basis::sign) generation: NonZeroU64,
+    slot: Slot<Target>,
+}
+
+pub(crate) struct Tocks<Target, const CAPACITY: usize> {
+    owner: Option<WaitSetId>,
+    pub(in crate::basis::sign) records: [Record<Target>; CAPACITY],
+    unused: usize,
+    free: Option<usize>,
+    plain_cursor: usize,
+    clock_cursor: usize,
+    armed: usize,
+    resolved: usize,
+    // All finite waits remain reachable from their original service cursor.
+    clock: Option<(SignId, usize)>,
+}
+
+impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            owner: None,
+            records: [const {
+                Record {
+                    generation: NonZeroU64::MIN,
+                    slot: Slot::Vacant { next: None },
+                }
+            }; CAPACITY],
+            unused: 0,
+            free: None,
+            plain_cursor: 0,
+            clock_cursor: 0,
+            armed: 0,
+            resolved: 0,
+            clock: None,
+        }
+    }
+
+    pub(crate) fn arm(&mut self, owner: WaitSetId, target: Target) -> Result<TockId, WaitError> {
+        let slot = self.allocate(owner)?;
+        self.records[slot].slot = Slot::Armed(Wait {
+            target,
+            timing: Timing::Untimed,
+            remaining: 0,
+        });
+        self.armed += 1;
+        Ok(self.id(slot))
+    }
+
+    pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8) {
+        let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
+            unreachable!("new Tock");
+        };
+        assert!(count > 0 && count <= DEADLINE_MEMBER);
+        assert_eq!(original.remaining & ((1_u64 << DEADLINE_MEMBER) - 1), 0);
+        original.remaining |= (1_u64 << count) - 1;
+        self.records[id.slot].slot = Slot::Armed(original);
+    }
+
+    pub(crate) fn includes(&self, member: Member, target: Target) -> Result<bool, WaitError> {
+        if member.index > DEADLINE_MEMBER {
+            return Err(WaitError::Gone);
+        }
+        let original = match self.original(member.wait, target)? {
+            Slot::Armed(original) | Slot::Resolved(original, _) => original,
+            _ => unreachable!("original Tock"),
+        };
+        Ok(original.remaining & (1 << member.index) != 0)
+    }
+
+    pub(crate) fn release_member(&mut self, member: Member, target: Target) {
+        // Only the exact deadline cleanup operation can return its bit.
+        assert!(member.index < DEADLINE_MEMBER);
+        assert_eq!(self.includes(member, target), Ok(true));
+        let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
+            unreachable!("member retires only after selection");
+        };
+        original.remaining &= !(1 << member.index);
+        self.records[member.wait.slot].slot = Slot::Resolved(original, result);
+    }
+
+    pub(crate) fn decision(
+        &self,
+        id: TockId,
+        target: Target,
+    ) -> Result<Option<(WaitResult, bool)>, WaitError> {
+        match self.original(id, target)? {
+            Slot::Armed(_) => Ok(None),
+            Slot::Resolved(original, decision) => {
+                Ok(Some((decision.result(), original.remaining == 0)))
+            }
+            _ => unreachable!("original Tock"),
+        }
+    }
+
+    pub(crate) fn select_member(
+        &mut self,
+        member: Member,
+        target: Target,
+        outcome: WaitOutcome,
+    ) -> Result<(), WaitError> {
+        let decision = Decision::from_source(member.index, outcome)?;
+        if !self.includes(member, target)? {
+            return Err(WaitError::Gone);
+        }
+        if let Slot::Armed(original) = self.records[member.wait.slot].slot {
+            self.resolve(member.wait.slot, original, decision);
+        }
+        Ok(())
+    }
+
+    fn original(&self, id: TockId, target: Target) -> Result<Slot<Target>, WaitError> {
+        let record = self.records.get(id.slot).ok_or(WaitError::Gone)?;
+        if Some(id.owner()) != self.owner || id.generation != record.generation {
+            return Err(WaitError::Gone);
+        }
+        match record.slot {
+            Slot::Armed(original) | Slot::Resolved(original, _) if target == original.target => {
+                Ok(record.slot)
+            }
+            _ => Err(WaitError::Gone),
+        }
+    }
+
+    /// Validate the original live registration before committing its Unit's End.
+    pub(crate) fn check_wait(&self, id: TockId, target: Target) -> Result<(), WaitError> {
+        self.original(id, target).map(|_| ())
+    }
+
+    /// Roll back a private arm before the enclosing joint transition publishes.
+    pub(crate) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), WaitError> {
+        if !matches!(
+            self.original(id, target)?,
+            Slot::Armed(Wait {
+                timing: Timing::Untimed,
+                remaining: 0,
+                ..
+            })
+        ) {
+            return Err(WaitError::State);
+        }
+        self.armed -= 1;
+        // Preparation already consumed this identity; rollback cannot
+        // allow a delayed candidate to resolve a later wait.
+        self.recycle(id.slot);
+        Ok(())
+    }
+
+    fn resolve(&mut self, slot: usize, observation: Wait<Target>, decision: Decision) {
+        self.records[slot].slot = Slot::Resolved(observation, decision);
+        self.armed -= 1;
+        self.resolved += 1;
+    }
+
+    /// The caller holds the exact Unit or admission cancellation evidence.
+    pub(crate) fn cancel(&mut self, id: TockId, target: Target) -> Result<WaitOutcome, WaitError> {
+        match self.original(id, target)? {
+            Slot::Armed(observation) => {
+                self.resolve(
+                    id.slot,
+                    observation,
+                    Decision::Cancelled(Cancellation::Target),
+                );
+                Ok(WaitOutcome::Cancelled)
+            }
+            Slot::Resolved(_, decision) => Ok(decision.result().outcome),
+            _ => unreachable!("original live Tock"),
+        }
+    }
+
+    pub(crate) fn needs_service(&self) -> bool {
+        self.resolved != 0
+    }
+
+    pub(crate) fn has_waits(&self) -> bool {
+        self.armed != 0 || self.resolved != 0
+    }
+
+    fn clear_owner(&mut self) {
+        if !self.has_waits() {
+            self.owner = None;
+        }
+    }
+
+    /// Finish only after the original target can receive the exact winner.
+    pub(crate) fn retire(&mut self, id: TockId, target: Target) -> Result<(), WaitError> {
+        let Slot::Resolved(observation, _) = self.original(id, target)? else {
+            return Err(WaitError::State);
+        };
+        if observation.remaining != 0 {
+            return Err(WaitError::State);
+        }
+        match observation.timing {
+            Timing::Untimed => {}
+            Timing::Registered(_) => return Err(WaitError::State),
+            Timing::Cleared(original) => {
+                let (clock, waits) = self.clock.as_mut().expect("original finite wait");
+                assert_eq!(*clock, original);
+                *waits -= 1;
+                if *waits == 0 {
+                    self.clock = None;
+                }
+            }
+        }
+        self.resolved -= 1;
+        self.recycle(id.slot);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/sign/tock.rs"]
+mod tests;

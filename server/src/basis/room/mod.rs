@@ -4,11 +4,12 @@ mod admission;
 mod fund;
 mod identity;
 mod occupancy;
-mod park;
 mod participation;
-mod ready;
 
 pub use admission::Admissions;
+pub(crate) use admission::ready::DispatchCandidate;
+pub use admission::ready::IdleObservation;
+use admission::ready::ReadyIndex;
 use admission::{AdmissionStore, LeaveRequest, Placement};
 pub(crate) use admission::{LeaveDestination, Processors};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
@@ -18,9 +19,6 @@ pub(crate) use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};
 use participation::ParticipantStore;
 pub use participation::Participants;
-pub(crate) use ready::DispatchCandidate;
-pub use ready::IdleObservation;
-use ready::ReadyIndex;
 
 use super::unit::Scope as UnitScope;
 use crate::metal::{

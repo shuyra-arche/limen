@@ -8,6 +8,7 @@ mod identity;
 mod inspection;
 mod lifecycle;
 mod locator;
+mod pool;
 mod record;
 mod supervision;
 
@@ -24,10 +25,11 @@ pub(crate) use inspection::{Observation, ObservationLocator};
 use lifecycle::State;
 pub use lifecycle::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle};
 pub(crate) use locator::UnitLocator;
-pub(crate) use record::Records;
+pub(crate) use pool::Records;
 #[cfg(test)]
-pub(crate) use record::room_units;
-pub use record::{Pool, Record, UnitCustody};
+pub(crate) use pool::room_units;
+pub use pool::{Pool, UnitCustody};
+pub use record::Record;
 pub use supervision::{MemberPage, MemberStorage, Origin};
 
 /// The placement policy supplied for this Unit pool.
