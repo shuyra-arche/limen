@@ -9,12 +9,13 @@ pub use parked::Parked;
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
+        flat::BoundSource,
         nest::FaultNotice,
         nest::{ContextId, ContextPermit, RecoveryAttempt, recovery::fault::FaultTarget},
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::fault::{FaultContinuation, FaultSlot, FaultStep, FaultWait},
+        unit::fault::{FaultSlot, FaultStep, FaultWait},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -53,7 +54,7 @@ impl Current {
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.room.state).expect("Room");
-        plan.insert(&slot.0).expect("continuation");
+        slot.plan(&mut plan).expect("continuation");
         native.plan(&mut plan)?;
         plan.acquire(TurnMode::Slow, |held| {
             held.access(&self.room.state)
@@ -63,29 +64,23 @@ impl Current {
             let binding = held
                 .access(&self.units.state)
                 .expect("Unit")
-                .live_binding_mut(self.unit)?;
+                .live_binding(self.unit)?;
             if binding.memory.context() != Some(native.context())
                 || binding.memory.native().map(|origin| origin.original.id)
                     != Some(native.original.id)
-                || binding.fault.is_some()
+                || binding.fault().is_some()
             {
                 return Err(Error::State);
             }
-            if held.access(&slot.0).expect("continuation").is_some() {
-                return Err(Error::Capacity);
-            }
-            held.access(&self.units.state)
-                .expect("Unit")
-                .live_binding_mut(self.unit)?
-                .fault = Some(slot);
-            *held.access(&slot.0).expect("continuation") = Some(FaultContinuation {
-                unit: self.unit,
+            self.units.bind_fault(
+                held,
+                self.unit,
+                slot,
                 span,
                 permit,
                 deadline,
-                sign: sign.identity(),
-                step: FaultStep::Bound,
-            });
+                sign.identity(),
+            )?;
             Ok(())
         })?
     }
@@ -120,7 +115,7 @@ impl<'a> Stopped<'a> {
             Ok::<_, Error>((
                 binding.memory.reference().ok_or(Error::State)?.context(),
                 binding.memory.native().ok_or(Error::State)?,
-                binding.fault.ok_or(Error::State)?,
+                binding.fault().ok_or(Error::State)?,
             ))
         })??;
         Ok(Self {
@@ -239,24 +234,19 @@ impl<'a> Stopped<'a> {
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.room.state).expect("Room");
         plan.insert(&sign.deadlines).expect("Sign");
-        plan.insert(&self.slot.0).expect("fault");
+        self.slot.plan(&mut plan).expect("fault");
         plan.acquire(TurnMode::Slow, |held| {
             let (binding, _) = held
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if !binding.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
+            if !binding.fault().is_some_and(|f| core::ptr::eq(f, self.slot))
                 || binding.memory.native().map(|native| native.original.id)
                     != Some(self.native.original.id)
             {
                 return Err(Error::Gone);
             }
-            let state = held
-                .access(&self.slot.0)
-                .expect("fault")
-                .as_ref()
-                .copied()
-                .ok_or(Error::Gone)?;
+            let state = self.slot.observe(held, self.occupancy.unit())?;
             if state.sign != sign.identity()
                 || sign.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline
             {
@@ -283,15 +273,14 @@ impl<'a> Stopped<'a> {
                 return Err(e.into());
             }
             room.vacate(receipt).expect("original fault receipt");
-            held.access(&self.slot.0)
-                .expect("fault")
-                .as_mut()
-                .expect("original Unit")
-                .step = FaultStep::Armed(FaultWait {
-                notice,
-                registration,
-                report: self.report,
-            });
+            self.slot.arm(
+                held,
+                FaultWait {
+                    notice,
+                    registration,
+                    report: self.report,
+                },
+            );
             local.settle(receipt);
             Ok(())
         })?
@@ -300,15 +289,11 @@ impl<'a> Stopped<'a> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
             return Err(Error::Gone);
         }
-        self.slot.0.acquire(|s| {
-            let state = s
-                .filter(|s| s.unit == self.occupancy.unit())
-                .ok_or(Error::Gone)?;
-            match state.step.notice() {
-                Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
-                n => Ok(n.map(|n| n.attempt)),
-            }
-        })?
+        let state = self.slot.snapshot(self.occupancy.unit())?;
+        match state.step.notice() {
+            Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
+            n => Ok(n.map(|n| n.attempt)),
+        }
     }
     fn deliver<const N: usize>(
         &self,
@@ -316,30 +301,26 @@ impl<'a> Stopped<'a> {
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        let continuation = self.slot.0.acquire(|s| {
-            s.filter(|r| r.unit == self.occupancy.unit())
-                .ok_or(Error::Gone)
-        })??;
+        let continuation = self.slot.snapshot(self.occupancy.unit())?;
         if target.terms.span != continuation.span {
             return Err(Error::Gone);
         }
         let request = target
             .nest()
             .prepare_request(target.terms, continuation.permit)?;
-        let mut space = TurnWorkspace::<{ 10 + pend::HOLDING_TURNS + 2 * pend::MAX_DEPTH }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<
+            { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
-        plan.insert(&self.slot.0).expect("original fault");
+        self.slot.plan(&mut plan).expect("original fault");
         request.plan(&mut plan)?;
         target.plan(&mut plan)?;
         self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
-            let slot = held
-                .access(&self.slot.0)
-                .expect("original fault")
-                .filter(|s| s.unit == self.occupancy.unit())
-                .ok_or(Error::Gone)?;
+            let slot = self.slot.observe(held, self.occupancy.unit())?;
             if let Some(n) = slot.step.notice() {
                 return if n.occupancy == self.occupancy {
                     Ok(n.attempt)
@@ -354,7 +335,7 @@ impl<'a> Stopped<'a> {
             if binding.memory.context() != Some(self.context)
                 || binding.memory.native().map(|native| native.original.id)
                     != Some(self.native.original.id)
-                || !binding.fault.is_some_and(|p| core::ptr::eq(p, self.slot))
+                || !binding.fault().is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);
             }
@@ -378,11 +359,7 @@ impl<'a> Stopped<'a> {
                 deadline: slot.deadline,
             };
             target.publish(held, notice);
-            held.access(&self.slot.0)
-                .expect("original fault")
-                .as_mut()
-                .expect("prepaid slot")
-                .step = FaultStep::Submitted(notice);
+            self.slot.submitted(held, notice);
             Ok(attempt)
         })?
     }
@@ -397,11 +374,11 @@ pub(super) fn settle_ending(
         let Some(b) = u.binding(unit)? else {
             return Ok::<_, Error>(None);
         };
-        let Some(slot) = b.fault else {
+        let Some(slot) = b.fault() else {
             return Ok(None);
         };
         let memory = b.memory.reference().ok_or(Error::State)?.binding();
-        u.ending_binding_mut(unit)?;
+        u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
     let Some((slot, memory)) = source else {
@@ -416,22 +393,8 @@ pub(super) fn settle_ending(
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     plan.insert(&units.state).expect("original Unit");
-    plan.insert(&slot.0).expect("original fault");
+    slot.plan(&mut plan).expect("original fault");
     plan.acquire(TurnMode::Slow, |held| {
-        let b = held
-            .access(&units.state)
-            .expect("Unit")
-            .ending_binding_mut(unit)?;
-        if b.fault.is_none() {
-            return Ok(());
-        }
-        if !b.fault.is_some_and(|p| core::ptr::eq(slot, p)) {
-            return Err(Error::Gone);
-        }
-        b.fault = None;
-        let state = held.access(&slot.0).expect("continuation");
-        assert!(state.is_some_and(|r| r.unit == unit));
-        *state = None;
-        Ok(())
+        units.retire_fault(held, unit, slot).map_err(Error::from)
     })?
 }

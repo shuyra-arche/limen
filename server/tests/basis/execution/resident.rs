@@ -44,3 +44,38 @@ impl Resident {
         })
     }
 }
+
+/// Original Cage and prepaid Unit return position supplied by a native test.
+pub struct UnitHome {
+    cage: limen_server::basis::cage::CageStorage,
+    object: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody>,
+}
+
+impl UnitHome {
+    pub const fn new() -> Self {
+        Self {
+            cage: limen_server::basis::cage::CageStorage::new(),
+            object: limen_server::basis::cage::ObjectSlot::new(),
+        }
+    }
+
+    pub fn publish(
+        &'static self,
+        pool: &UnitPool,
+        unit: limen_server::basis::unit::UnitId,
+    ) -> (
+        limen_server::basis::cage::CageOwner,
+        limen_server::basis::unit::PublishedUnit,
+    ) {
+        let home = self.cage.create().unwrap();
+        let object = pool
+            .publish_in(
+                unit,
+                home.directory(),
+                &self.object,
+                limen_server::metal::sync::treaty::TurnMode::Slow,
+            )
+            .unwrap();
+        (home, object)
+    }
+}

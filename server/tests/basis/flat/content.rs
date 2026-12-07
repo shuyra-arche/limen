@@ -7,14 +7,19 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{AccessStorage, CellOrigin, CellSlot, MaintenanceMode, MaintenancePhase},
+        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cell::{
+            AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, MaintenanceMode,
+            MaintenancePhase,
+        },
         flat::MaintenanceSlice,
         flat::{
-            FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
+            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
+            HoldingStorage, RetirementProgress,
         },
         flat::{MaintenanceRequest, MaintenanceZero},
         pend::{
-            DirectSlot,
+            HoldingSlot, RootSupply,
             initial::{Initial as InitialPend, InitialSpend},
         },
     },
@@ -144,19 +149,25 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let construction = Box::leak(Box::new(CellOrigin::new()));
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
     let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
-    let cell = construction
-        .publish(slot, spending, storage, Fast)
+    let private = slot.create_private(spending, storage, Fast).ok().unwrap();
+    let cell = private.id();
+    closing.unwrap().revoke().unwrap();
+    spending.release().unwrap();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let position = Box::leak(Box::new(ObjectSlot::<CellObject>::new()));
+    let returning = Box::leak(Box::new(CellReturn::new()));
+    let object = private
+        .publish_in(home.directory(), position, returning, Fast)
         .ok()
         .unwrap();
 
     let holdings = Box::leak(Box::new(HoldingStorage::<1>::new()));
     let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
-    let (flat, issuer, _) = slot
-        .publish(
+    let (flat, issuer, delete, flat_home, flat_position, flat_object) = slot
+        .publish_test_owner::<4>(
             PageCount::new(1),
             PageSize::new(PAGE).unwrap(),
             retirement,
@@ -164,41 +175,43 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         )
         .unwrap();
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
-    let (hold, _) = issuer
-        .issue(
-            &flat,
-            Box::leak(Box::new(DirectSlot::new())),
-            window,
-            FlatRight::Hold,
-            Fast,
-        )
-        .unwrap();
+    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let grant = |right| {
+        let receiver = Box::leak(Box::new(HoldingSlot::new()));
+        issuer
+            .issue(
+                &flat,
+                RootSupply::new(flat_funding.supply, receiver),
+                window,
+                right,
+                Fast,
+            )
+            .unwrap()
+            .0
+    };
+    let hold = grant(FlatRight::Hold);
     let request = Box::leak(Box::new(HoldingRequest::new()));
     let at = PageOffset::new(0);
     let hold_request = request
         .prepare(
-            HoldingOperation::Hold {
+            HoldingOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
-                construction,
+                publication: object.publication_id(),
                 cell,
             },
             Fast,
         )
         .unwrap();
     let held = flat
-        .hold(at, construction, cell, hold, hold_request, Fast)
+        .hold_shared(at, &object, cell, hold, hold_request, Fast)
         .unwrap();
-    let control = || {
-        let receiver = Box::leak(Box::new(DirectSlot::new()));
-        issuer
-            .issue(&flat, receiver, window, FlatRight::Maintain, Fast)
-            .unwrap()
-            .0
-    };
-    let current = control();
-    let successor = control();
+    hold_request
+        .acknowledge(hold_request.receipt().unwrap().unwrap())
+        .unwrap();
+    let current = grant(FlatRight::Maintain);
+    let successor = grant(FlatRight::Maintain);
     let request = Box::leak(Box::new(MaintenanceRequest::new()));
     let ticket = flat
         .prepare_maintenance(
@@ -227,6 +240,17 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         after: None,
     };
     let receiver = Box::leak(Box::new(MaintenanceZero::new()));
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let physical = Box::leak(Box::new(HoldingSlot::new()));
+    let (authority, _) = object
+        .issue_access(
+            RootSupply::new(funding.supply, physical),
+            bytes,
+            receiver.access_request(maintenance),
+            Fast,
+        )
+        .unwrap();
     let access = flat
         .prepare_zero(
             MaintenanceSlice {
@@ -234,8 +258,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
                 round: maintenance,
                 after: None,
                 control: current,
-                authority: construction,
-                range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap(),
+                authority,
+                range: bytes,
             },
             receiver,
             Fast,
@@ -243,6 +267,12 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .unwrap();
     flat.cancel_zero(held, maintenance, access, receiver, Fast)
         .unwrap();
+    authority.release().unwrap();
+    funding
+        .root(&object, authority.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    funding.finish();
     let after = ContentBoundary {
         after: Some(access),
         ..before
@@ -251,13 +281,74 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
         Ok(MaintenancePhase::Quiescent { after: after.after })
     );
+    // ContentIndex below deliberately tests retained historical identities.
+    // Settle the generating Ordinary instance without keeping live authority.
+    receiver.acknowledge(access).unwrap();
+    let release = grant(FlatRight::Release);
+    flat.release_maintained(
+        held,
+        maintenance,
+        after.after,
+        ticket,
+        current,
+        release,
+        returning,
+        Fast,
+    )
+    .unwrap();
+    let crate::basis::flat::MaintenanceRequestState::Done(released) = ticket.observe().unwrap()
+    else {
+        panic!("original maintenance result");
+    };
+    ticket.acknowledge(released).unwrap();
+    for grant in [hold, current, successor, release] {
+        grant.release().unwrap();
+        flat_funding
+            .root(&flat_object, grant.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
+    flat_funding.finish();
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    flat_object.revoke(Fast).unwrap();
+    assert_eq!(flat_object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = flat_position.returned().unwrap().unwrap();
+    let _ = returned.take().unwrap();
+    returned.retire(Fast).unwrap();
+    flat_home.begin_close().unwrap();
+    assert!((0..16).any(|_| flat_home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+
+    object.revoke(Fast).unwrap();
+    assert_eq!(object.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = position.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), returning));
+    returned.retire(Fast).unwrap();
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    let mut material = None;
+    unsafe { returning.retire(cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    receipt.finish(Fast).unwrap();
+    receipt.acknowledge().unwrap();
     (before, after)
 }
 
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<6>();
+        crate::metal::processor::executor::local::supply::<12>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
@@ -553,26 +644,39 @@ fn issue(
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
 ) -> (
     ContentEvidence,
-    first_issue::Revoker<FlatId, ContentEvidencePermit>,
+    consent::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
+    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
-        .claim()
+        .claim(funding.supply)
         .unwrap();
     let receiver = Box::leak(Box::new(ContentEvidenceReceiver::new()))
         .claim()
         .unwrap();
     let offer = issuer.offer(source, [permit]).unwrap();
     let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
-    let mut workspace = TurnWorkspace::<2>::new();
+    let owner = Box::leak(Box::new(crate::basis::pend::Root::new()));
+    let gate = Box::leak(Box::new(crate::basis::pend::DistributionGate::new()));
+    let generation = crate::metal::identity::treaty::Generation::FIRST;
+    gate.open(generation);
+    let mut workspace = TurnWorkspace::<4>::new();
     let mut plan = workspace.plan();
+    owner.plan(&mut plan);
     issuer.plan(offer, &[consent], &mut plan).unwrap();
     let [receipt] = plan
         .acquire(Fast, |held| {
             issuer
                 .preflight(held, offer, source, [permit], [consent])
-                .unwrap()
-                .publish(commit)
+                .unwrap();
+            let origin = owner.publish(held, gate, generation).unwrap();
+            origin.fixture_found(held, 1, |held, group| {
+                issuer
+                    .preflight(held, offer, source, [permit], [consent])
+                    .unwrap()
+                    .publish_founding(group, |held, id, _| commit(held, id))
+                    .0
+            })
         })
         .unwrap();
     receiver.read(receipt).unwrap().unwrap()
@@ -594,7 +698,7 @@ fn publish_prepared(
 ) -> (
     ContentDecisionId,
     ContentEvidence,
-    first_issue::Revoker<FlatId, ContentEvidencePermit>,
+    consent::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let mut id = None;
     let (proof, revoke) = issue(spec, |held, issue| {
@@ -615,8 +719,9 @@ fn resolve<R>(
     proof: &ContentEvidence,
     operation: impl for<'held> FnOnce(FlatTurn<'held>, ResolvedContentEvidence<'held>) -> R,
 ) -> Result<R, ContentError> {
-    let mut workspace = TurnWorkspace::<1>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ consent::RECEIPT_TURNS }>::new();
+    let mut pins = [const { None }; consent::RECEIPT_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     proof.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         let turn = FlatTurn::new(held);

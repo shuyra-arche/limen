@@ -5,7 +5,10 @@ use super::super::{
     recovery::RecoveryExtent,
 };
 use super::super::{MappingId, Placement};
-use crate::basis::pend::MAX_DEPTH;
+use crate::basis::{
+    nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+    pend::{CHAIN_TURNS, HOLDING_PINS},
+};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
 impl Nest {
@@ -25,7 +28,12 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ 6 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
+            .with_recovery_ready::<{ PROJECTION_TURNS + 1 + CHAIN_TURNS }, _>(
+                attempt,
+                mode,
+                |_| (),
+                |_| (),
+            )?
             .is_some())
     }
 
@@ -38,7 +46,7 @@ impl Nest {
         join: impl FnOnce(&mut crate::metal::sync::treaty::TurnPlan<'object, '_>),
         commit: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
-        let r = self.state.acquire(|s| s.request(attempt).copied())??;
+        let r = self.state.acquire(|s| s.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             projection: id,
@@ -58,8 +66,9 @@ impl Nest {
             Err(e) => return Err(e),
         };
         let qualification = admission.qualification();
-        let mut space = TurnWorkspace::<{ N }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<N>::new();
+        let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         join(&mut plan);
@@ -74,7 +83,7 @@ impl Nest {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.request(attempt)?;
-            if current.decision != r.decision || current.grant != Some(grant) {
+            if current.decision != r.decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(r.terms)?;
@@ -92,9 +101,9 @@ impl Nest {
                 .map_err(Error::Flat)?;
             binding.require_context(held, id.context())?;
             let ready = admission.with_view(binding, held, qualification, |view, _| {
-                Ok(view.projection.revision() == revision
-                    && view.projection.phase() == ProjectionPhase::Active
-                    && view.projection.rights().covers(r.terms.access))
+                Ok(view.projection().revision() == revision
+                    && view.projection().phase() == ProjectionPhase::Active
+                    && view.projection().rights().covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))
         })?;

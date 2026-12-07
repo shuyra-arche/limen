@@ -1,7 +1,11 @@
 //! Slot storage and the original rights to prepare, destroy, and release it.
 mod reference;
 
-pub use reference::{Detached, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableOwner};
+pub use reference::{
+    Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
+    StableLocator, StableOwner,
+};
+pub(crate) use reference::{ManagedCursor, ManagedDiscovery, StablePhase};
 
 use core::{
     cell::UnsafeCell,
@@ -19,11 +23,36 @@ pub(super) enum State {
     Free(Option<usize>),
     Reserved,
     Occupied,
+    Published(Publication),
     Reclaiming,
     Destroyed(Completion),
 }
 
 const DESTROYED: usize = 1 << (usize::BITS - 1);
+const PUBLISHED: usize = DESTROYED >> 1;
+
+/// Non-reusing lookup identity within one actual Pool, including across groups.
+/// The two high bits of the slot word distinguish published and destroyed slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Publication(usize);
+
+impl Publication {
+    pub(super) const FIRST: Self = Self(1);
+
+    fn check(&self, count: usize) -> Result<(), Error> {
+        if count > PUBLISHED - self.0 {
+            return Err(SourceError::IdentityExhausted.into());
+        }
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<Self, Error> {
+        self.check(1)?;
+        let issued = *self;
+        self.0 += 1;
+        Ok(issued)
+    }
+}
 
 /// A completion number issued once by the original Pool.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,11 +74,15 @@ impl Completion {
     }
 }
 
-/// The Pool Turn protects state transitions and the free chain. The unique
-/// destroyer publishes completion with Release outside the Pool Turn.
+/// The Pool Turn protects the free chain, lookup publication and reuse.
+/// A unique stable owner can withdraw lookup, and a unique destroyer can
+/// publish completion, with Release outside the Pool Turn.
 pub(super) struct SlotState(AtomicUsize);
 
 impl SlotState {
+    // A free link is an index plus four, disjoint from either high-bit tag.
+    pub(super) const MAX_SLOTS: usize = PUBLISHED - 4;
+
     pub(super) fn new(state: State) -> Self {
         Self(AtomicUsize::new(Self::encode(state)))
     }
@@ -59,10 +92,10 @@ impl SlotState {
             State::Free(None) => 0,
             State::Reserved => 1,
             State::Occupied => 2,
+            State::Published(publication) => PUBLISHED | publication.0,
             State::Reclaiming => 3,
             State::Destroyed(completion) => DESTROYED | completion.0,
-            // The validated array fits in isize and each slot holds an atomic
-            // word, so adding the phase offset leaves the top bit clear.
+            // Geometry bounds the index so adding four cannot enter either tag.
             State::Free(Some(next)) => next + 4,
         }
     }
@@ -76,12 +109,25 @@ impl SlotState {
             completed if completed & DESTROYED != 0 => {
                 State::Destroyed(Completion(completed & !DESTROYED))
             }
+            published if published & PUBLISHED != 0 => {
+                State::Published(Publication(published & !PUBLISHED))
+            }
             next => State::Free(Some(next - 4)),
         }
     }
 
     pub(super) fn set(&self, state: State) {
         self.0.store(Self::encode(state), Ordering::Relaxed);
+    }
+
+    fn withdraw_lookup(&self) {
+        match self.get() {
+            State::Published(_) => self
+                .0
+                .store(Self::encode(State::Occupied), Ordering::Release),
+            State::Occupied => {}
+            _ => unreachable!("original stable owner"),
+        }
     }
 
     pub(super) fn complete_destruction(&self, completion: Completion) {
@@ -260,12 +306,16 @@ impl<'pool, 'storage, T> Prepared<'pool, 'storage, T> {
         if receiver.is_some() {
             return Err((self, Error::Receiver));
         }
+        *receiver = Some(self.occupy());
+        Ok(())
+    }
+
+    fn occupy(self) -> Occupied<'pool, 'storage, T> {
         let claim = self.0;
         let state = claim.state();
         assert_eq!(state.get(), State::Reserved);
         state.set(State::Occupied);
-        *receiver = Some(Occupied(claim));
-        Ok(())
+        Occupied(claim)
     }
 
     pub fn destroy(self) -> Result<Reservation<'pool, 'storage, T>, (Self, Error)> {
@@ -278,6 +328,55 @@ impl<'pool, 'storage, T> Prepared<'pool, 'storage, T> {
         }
         unsafe { self.0.value().drop_in_place() };
         Ok(Reservation(self.0))
+    }
+}
+
+impl<'storage, T> Pool<'storage, T> {
+    /// Acquire a value for a caller's already protected linear collection.
+    /// The caller must install the returned token before leaving this Turn.
+    pub(crate) fn occupy_value_held<'pool>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        value: T,
+    ) -> Result<Occupied<'pool, 'storage, T>, (T, Error)> {
+        let Some(directory) = held.access(&self.state) else {
+            return Err((value, SourceError::Protection.into()));
+        };
+        let mut reservation = None;
+        if let Err(error) = self.reserve_to(directory, &mut reservation) {
+            return Err((value, error));
+        }
+        Ok(reservation
+            .expect("original reservation")
+            .initialize(value)
+            .occupy())
+    }
+
+    /// Initialize and publish a value in one joint Turn. No preparation escapes
+    /// this operation; the final occupied owner is installed before returning.
+    /// Missing protection, an occupied receiver, or exhausted supply returns
+    /// the original value without changing either owner's state.
+    pub fn occupy_held<'pool, R>(
+        &'pool self,
+        held: &mut TurnAccess<'_>,
+        receiver: &TurnLock<R>,
+        select: impl FnOnce(&mut R) -> &mut Option<Occupied<'pool, 'storage, T>>,
+        value: T,
+    ) -> Result<(), (T, Error)> {
+        let Some((directory, receiver)) = held.access_pair(&self.state, receiver) else {
+            return Err((value, SourceError::Protection.into()));
+        };
+        let position = select(receiver);
+        if position.is_some() {
+            return Err((value, Error::Receiver));
+        }
+        let mut reservation = None;
+        if let Err(error) = self.reserve_to(directory, &mut reservation) {
+            return Err((value, error));
+        }
+        let prepared = reservation.expect("original reservation").initialize(value);
+        *position = Some(prepared.occupy());
+        Ok(())
     }
 }
 
@@ -296,6 +395,21 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, T> {
 
     pub(crate) fn pool(&self) -> &'pool Pool<'storage, T> {
         self.0.pool
+    }
+
+    /// Move the unique ordinary value out and return its slot in the same
+    /// Pool Turn. No destructor runs here. The receiving owner must retain
+    /// any outstanding domain responsibilities in the returned value.
+    pub(crate) fn take_held(self, held: &mut TurnAccess<'_>) -> Result<T, (Self, Error)> {
+        let Some(directory) = held.access(&self.0.pool.state) else {
+            return Err((self, SourceError::Protection.into()));
+        };
+        if let Err(error) = directory.release(self.0.position, State::Occupied) {
+            return Err((self, error));
+        }
+        // The same Pool Turn excludes reuse or group retirement until the
+        // uniquely owned initialized value has moved out of the original slot.
+        Ok(unsafe { self.0.value().read() })
     }
 
     /// Return a value that has no Rust destructor in the original Pool Turn.

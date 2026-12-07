@@ -1,12 +1,12 @@
 //! One owner for unpublished Unit, Cage and Context material. Immediate and
 //! recoverable construction use the same publication and return rules.
 
-use super::{CreateReceipt, Error, UnitPool};
+use super::{Error, UnitPool};
 use crate::{
     basis::{
-        cage::{self, PreparedCage},
+        cage::{self, CageOwner, PreparedCage},
         nest::{ContextRef, PreparedExecution},
-        unit::{ExecutionMemory, Origin, UnitReservation},
+        unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
     cross::{execution::KernelBinding, mapping::internal::Binding},
     metal::sync::treaty::TurnAccess,
@@ -84,7 +84,7 @@ impl Materials {
         mut binding: KernelBinding,
         memory: Option<Binding>,
         origin: Origin,
-    ) -> CreateReceipt {
+    ) -> (UnitId, Option<CageOwner>) {
         if let Some(prepared) = self.memory {
             let native = memory.expect("original Context");
             let reference = held
@@ -98,7 +98,7 @@ impl Materials {
             .expect("Unit owner")
             .commit_reserved(self.unit, binding, origin);
         let fresh_cage = self.cage.and_then(|cage| cage.publish(held));
-        CreateReceipt { unit, fresh_cage }
+        (unit, fresh_cage)
     }
 
     pub(super) fn cancel(

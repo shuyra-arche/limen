@@ -6,7 +6,7 @@ use crate::basis::{
         ContextId, ContextOperation, ContextPermit, ContextPublication, ContextRights, Error, Nest,
         NestId, NestLocator, NestManagement, Phase,
     },
-    pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess},
+    pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::cross::mapping::{context::RootObservation, effect::EffectStorage, internal};
 use crate::metal::{
@@ -33,7 +33,7 @@ pub unsafe fn attach<F: Format>(
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    attach_original::<F, { 4 + HOLDING_TURNS }>(
+    attach_original::<F, { 5 + HOLDING_TURNS }, HOLDING_PINS>(
         nest,
         root,
         initial,
@@ -42,7 +42,7 @@ where
         |plan| management.plan(plan).map_err(Error::Pend),
         |held| {
             management
-                .resolve(held)
+                .resolve_distribution(held)
                 .map(|grant| grant.id())
                 .map_err(Error::Pend)
         },
@@ -66,13 +66,13 @@ where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
     let binding = owner.binding();
-    attach_original::<F, 4>(
+    attach_original::<F, 6, 0>(
         binding.owner(),
         root,
         initial,
         rights,
         mode,
-        |_| Ok(()),
+        |plan| binding.owner().plan_origin(plan),
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
             owner.check(state)?;
@@ -86,7 +86,7 @@ where
 
 /// Both actual authorities finish their checks before this one publication.
 /// The callbacks cannot run after any receiver or native material changes.
-fn attach_original<F: Format, const TURNS: usize>(
+fn attach_original<F: Format, const TURNS: usize, const PINS: usize>(
     nest: &'static Nest,
     root: Root<CellPage, F>,
     initial: ContextPublication,
@@ -119,7 +119,8 @@ where
     }
     let mut original = Some(root);
     let mut workspace = TurnWorkspace::<TURNS>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&nest.state).expect("original Nest");
     plan_authority(&mut plan)
         .map_err(|error| (original.take().expect("unconsumed root"), error))?;
@@ -134,7 +135,7 @@ where
             // This value is the sole payload in this owner, not a first-Context
             // privilege in the Nest directory. Exact ContextId distinguishes it.
             let local = Slot::new(0).expect("one caller-owned custody position");
-            let (permit, revoker) = initial.publish(held, ContextPermit { id, rights })?;
+            let (permit, revoker) = initial.publish(nest, held, ContextPermit { id, rights })?;
             let material = Material {
                 native: native::Custody::new(original.take().expect("unconsumed root").into()),
                 effects: EffectStorage::new(),

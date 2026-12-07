@@ -7,7 +7,7 @@ use super::super::{
 use crate::{
     basis::{
         cell,
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -129,7 +129,7 @@ impl super::super::State {
         range: NestRange,
         target: cell::CellRegion,
         projection: Projection,
-        span: Option<crate::basis::pend::Registration>,
+        span: Option<crate::basis::pend::RegisteredUse>,
     ) {
         self.address.mappings.publish(
             position,
@@ -517,7 +517,8 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut ws = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("Nest");
         receipt.plan(&mut plan);
         management.plan(&mut plan).map_err(Error::Pend)?;

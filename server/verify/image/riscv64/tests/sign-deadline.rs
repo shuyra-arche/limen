@@ -14,7 +14,9 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // The maximum finite Wait joins 32 Tick owners, Unit, Room, Tock
+    // and Sign. Keep the existing stack budget; supply the actual 36 nodes.
+    major: (32 * 1024, 36),
     test: |boot| {
         native::check(boot, None, guest::finish)
     },

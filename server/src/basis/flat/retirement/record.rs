@@ -1,14 +1,13 @@
 //! The independently retained DELETE admission and terminal result.
 
 use super::super::{
-    DirectSlot, Error, Flat, FlatId, FlatPermit, FlatRight, FlatSlot, HoldingAccess,
-    RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit, RecoveryReceiver,
-    RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    Error, Flat, FlatId, FlatSlot, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
     content::DELETE_POSITION,
 };
 use super::FlatReturn;
-use crate::basis::{cell::CellReturn, pend::first_issue};
-use limen_treaty::model::{PageCount, PageRange, PageSize};
+use crate::basis::{cage::consent, cell::CellReturn};
+use limen_treaty::model::{PageCount, PageSize};
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding {
@@ -43,15 +42,15 @@ pub(super) enum Record {
     Vacant,
     Held {
         binding: Binding,
-        holding: DeleteHolding,
+        authority: DeleteAuthority,
     },
     Shutting(Binding),
     Retired(DeleteReceipt),
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum DeleteHolding {
-    Ordinary(HoldingAccess<FlatPermit>),
+pub(super) enum DeleteAuthority {
+    Private,
     Recoverable(RecoveryHolding),
 }
 
@@ -68,7 +67,6 @@ impl Record {
 /// A prepaid independent DELETE position for a trusted Flat constructor.
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
 pub struct FlatRetirement {
-    root: DirectSlot<FlatPermit>,
     recoverable: RecoveryReceiver,
     pub(super) record: TurnLock<Record>,
     pub(super) returning: CellReturn,
@@ -77,7 +75,6 @@ pub struct FlatRetirement {
 impl FlatRetirement {
     pub const fn new() -> Self {
         Self {
-            root: DirectSlot::new(),
             recoverable: RecoveryReceiver::new(),
             record: TurnLock::new(Record::Vacant),
             returning: CellReturn::new(),
@@ -85,7 +82,6 @@ impl FlatRetirement {
     }
 
     pub(in crate::basis::flat) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        self.root.plan(plan);
         plan.insert(&self.record)
             .expect("original Flat retirement position");
     }
@@ -101,7 +97,6 @@ impl FlatRetirement {
         ) {
             return Err(Error::Conflict);
         }
-        self.root.check_publication(held)?;
         Ok(())
     }
 
@@ -109,22 +104,12 @@ impl FlatRetirement {
         &'static self,
         held: &mut TurnAccess<'_>,
         flat: &Flat,
-        range: PageRange,
     ) -> FlatDelete {
-        let permit = FlatPermit {
-            flat: flat.id,
-            range,
-            right: FlatRight::Delete,
-        };
-        let (holding, _) = self
-            .root
-            .publish(held, permit)
-            .expect("preflighted Flat DELETE root");
         *held
             .access(&self.record)
             .expect("original Flat retirement position") = Record::Held {
             binding: Binding::new(flat),
-            holding: DeleteHolding::Ordinary(holding),
+            authority: DeleteAuthority::Private,
         };
         FlatDelete {
             owner: self,
@@ -143,12 +128,16 @@ impl FlatRetirement {
             .expect("original Flat retirement position");
     }
 
+    pub(in crate::basis::flat) fn receives_delete(&self, delete: &RecoveryConsent) -> bool {
+        self.recoverable.matches_consent(delete)
+    }
+
     pub(in crate::basis::flat) fn preflight_recovery(
         &'static self,
         held: &mut TurnAccess<'_>,
         delete: &RecoveryConsent,
     ) -> Result<(), Error> {
-        if !self.recoverable.matches_consent(delete) {
+        if !self.receives_delete(delete) {
             return Err(Error::Scope);
         }
         if !matches!(
@@ -166,7 +155,7 @@ impl FlatRetirement {
         held: &mut TurnAccess<'_>,
         flat: &Flat,
         delete: RecoveryConsent,
-    ) -> FlatDelete {
+    ) -> super::FlatDelete {
         let holding = self
             .recoverable
             .installed(held, delete)
@@ -175,7 +164,7 @@ impl FlatRetirement {
             .access(&self.record)
             .expect("original Flat retirement position") = Record::Held {
             binding: Binding::new(flat),
-            holding: DeleteHolding::Recoverable(holding),
+            authority: DeleteAuthority::Recoverable(holding),
         };
         FlatDelete {
             owner: self,
@@ -208,7 +197,7 @@ impl FlatRetirement {
 
 /// The real resident DELETE recipient's consent-only side. The publication
 /// installs its operative holding into the retirement owner itself.
-pub struct RecoveryDeleteReceiver(first_issue::Receiver<FlatId, RecoveryPermit>);
+pub struct RecoveryDeleteReceiver(consent::Receiver<FlatId, RecoveryPermit>);
 
 impl RecoveryDeleteReceiver {
     pub fn consent(
@@ -292,7 +281,7 @@ impl FlatDelete {
         }
         match *self.record(held)? {
             Record::Held {
-                holding: DeleteHolding::Recoverable(_),
+                authority: DeleteAuthority::Recoverable(_),
                 ..
             }
             | Record::Shutting(_) => Ok(()),

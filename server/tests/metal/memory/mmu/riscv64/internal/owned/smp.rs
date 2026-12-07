@@ -19,18 +19,15 @@ use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         cage::{
-            self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
+            self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
         nest::{NestReserve, ProjectionId, ProjectionRetirement},
-        pend::DirectSlot,
+        pend::{HoldingSlot, PendPool, RootSupply},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
-    cross::{
-        ReserveIssuer,
-        delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
-    },
+    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -48,16 +45,19 @@ use limen_treaty::model::InternalRange;
 
 use super::mapping::flat_recoverable::ram_pager::waits;
 use super::{
-    PendPool,
+    Custody, RecordPool,
+    mapping::reserve_authority,
     pool_material::{PAGE, group_extent_at, install_at},
 };
 
 type CagePool = Pool<'static, Segment>;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-// Reserved Project may join four Nest/Cell Turns, a five-Turn Context holding
-// and four Turns on the independently revocable reservation ancestry.
-static MINOR_LOCAL: LocalStorage<17> = LocalStorage::new(Supply::new());
+// Shared fault Wake/Resume previously funded 17 original participants
+// and two physical grant locks. The original Recovery source now joins
+// two independent pooled Nodes and their common Edge Pool, in addition
+// to the original receiver and Origin locks. Retain the existing stack.
+static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -83,8 +83,8 @@ static SUPPLIED: TurnLock<Option<Result<(), cage::Error>>> = TurnLock::new(None)
 static SOURCE: CageStorage = CageStorage::new();
 static TARGET: CageStorage = CageStorage::new();
 static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
-static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
-static PATH: [DirectSlot<NestReserve>; 3] = [const { DirectSlot::new() }; 3];
+static ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
+static PATH: [HoldingSlot<NestReserve>; 3] = [const { HoldingSlot::new() }; 3];
 static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
 static PREPARED: TurnLock<Option<[ReserveDelivery; 2]>> = TurnLock::new(None);
 
@@ -111,17 +111,20 @@ pub(super) fn distinct_nest(
     root: FrozenRoot,
     firmware: core::ops::Range<usize>,
     test: super::distinct::Peer,
+    reserve_supply: &'static PendPool<NestReserve>,
+    management_supply: &'static PendPool<super::nest::NestManagement>,
+    context_supply: &'static PendPool<super::nest::ContextPermit>,
     inspect: impl FnOnce(),
 ) {
     // Build and exercise the logical directory on the major before handing the
     // installed profile to the peer's bounded dispatcher stack.
-    let domain = super::distinct::check_empty_domain();
+    let domain = super::distinct::check_empty_domain(management_supply, context_supply);
     issue(Work::DistinctStart(root, firmware, domain));
     await_flag(&DONE, "peer published its Nest");
     issue(Work::DistinctMap(test));
     await_flag(&DONE, "peer Nest owns a Mapping at the common address");
     inspect();
-    issue(Work::DistinctClose);
+    issue(Work::DistinctClose(reserve_supply));
     await_flag(&DONE, "peer Nest returned its Mapping and original root");
 }
 
@@ -454,7 +457,7 @@ enum Work {
     Fixed(super::fixed::Input),
     DistinctStart(FrozenRoot, core::ops::Range<usize>, super::distinct::Domain),
     DistinctMap(super::distinct::Peer),
-    DistinctClose,
+    DistinctClose(&'static PendPool<NestReserve>),
     Projection,
     FaultWork(super::fault_delivery::Step),
     Wait(waits::Step),
@@ -473,7 +476,7 @@ enum Work {
     ClosedQualification(&'static Nest, ContextId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
-    HoldPendPool(&'static PendPool),
+    HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ProjectionRetirement, ProjectionId),
     Close(CageOwner),
     Supply(&'static CageOwner, &'static CagePool),
@@ -483,7 +486,7 @@ enum Work {
 #[derive(Clone, Copy)]
 struct UnitWork {
     context: ContextId,
-    source: CageRef,
+    source: CageLocator,
     handle: LocalHandle,
     target: &'static CageOwner,
     receive: LocalReceive,
@@ -657,7 +660,7 @@ fn dispatch(_: &'static ()) -> ! {
                 super::distinct::start(root, firmware, domain)
             }
             Work::DistinctMap(test) => super::distinct::map_peer(test),
-            Work::DistinctClose => super::distinct::close(),
+            Work::DistinctClose(supply) => super::distinct::close(supply),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
             Work::HoldProjectionRetirement(receipt, id) => {
@@ -731,7 +734,7 @@ fn hold_pool<T>(pool: &Pool<'_, T>) {
     .unwrap();
 }
 
-pub(super) fn with_pend_pool_held(pool: &'static PendPool, witness: impl FnOnce()) {
+pub(super) fn with_pend_pool_held(pool: &'static RecordPool, witness: impl FnOnce()) {
     issue(Work::HoldPendPool(pool));
     await_flag(&STARTED, "peer holds original Pend Pool");
     witness();
@@ -770,18 +773,22 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 }
 
 pub(super) fn check_unit_commit(
-    issuer: &ReserveIssuer<'_, '_, '_>,
+    owner: &Custody<'_, '_>,
     window: InternalRange,
     context: ContextId,
+    supply: &'static PendPool<NestReserve>,
 ) {
+    let issuer = &owner.reserve_issuer();
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
-    let (root, _) = issuer.issue_reserve(&ROOT, window.into(), Fast).unwrap();
+    let (root, _) = issuer
+        .issue_reserve(RootSupply::new(supply, &ROOT), window.into(), Fast)
+        .unwrap();
     let mut holding = root;
     let mut chain = [root; PATH.len()];
     for (slot, child) in PATH.iter().zip(&mut chain) {
         (holding, _) = issuer
-            .derive_reserve(holding, slot, window.into(), Fast)
+            .derive_reserve(holding, supply, slot, window.into(), Fast)
             .unwrap();
         *child = holding;
     }
@@ -862,12 +869,16 @@ pub(super) fn check_unit_commit(
             })
             .unwrap();
     }
-    for (slot, holding) in PATH.iter().zip(chain).rev() {
+    for holding in chain.into_iter().rev() {
         holding.release().unwrap();
-        slot.reclaim(holding.branch_id(), Fast).unwrap();
+        reserve_authority::child(supply, holding.pend_id())
+            .reclaim(Fast)
+            .unwrap();
     }
     root.release().unwrap();
-    ROOT.reclaim(root.branch_id(), Fast).unwrap();
+    reserve_authority::root(owner, supply, root.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     source.begin_close().unwrap();
     target.begin_close().unwrap();
     retire(&SOURCE, 8);
@@ -910,7 +921,7 @@ pub(super) fn check_pool(boot: &Boot<'_>) {
     await_flag(&STARTED, "peer holds original Pool");
     assert_eq!(
         cage.supply(pool, Fast),
-        Err(cage::Error::Turn(TurnAcquireError::Busy))
+        Err(cage::Error::Acquire(TurnAcquireError::Busy))
     );
     let mut receipts = [None; 4];
     for entry in &mut receipts {
@@ -950,7 +961,7 @@ pub(super) fn check_pool(boot: &Boot<'_>) {
     await_flag(&STARTED, "peer blocks return of supplied segment");
     assert_eq!(
         close.advance_close(Fast),
-        Err(cage::Error::Turn(TurnAcquireError::Busy))
+        Err(cage::Error::Acquire(TurnAcquireError::Busy))
     );
     assert_eq!(exact.counts(), Ok((0, 0)));
     PROCEED.store(true, Release);

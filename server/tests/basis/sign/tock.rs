@@ -1,5 +1,5 @@
 use super::{Member, ObservationDeadline, SignId, Tocks, WaitError, WaitOutcome, WaitSetId};
-use crate::basis::sign::Deadlines;
+use crate::basis::sign::{DeadlineFailure, Deadlines};
 use core::num::NonZeroU64;
 
 #[test]
@@ -7,7 +7,7 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
     let mut decisions = Tocks::<_, 2>::new();
     let owner = WaitSetId(1);
     let wait = decisions.arm(owner, 5).unwrap();
-    decisions.bind_members(wait, 5, 2, false);
+    decisions.bind_members(wait, 5, 2);
     let first = Member { wait, index: 0 };
     let second = Member { wait, index: 1 };
     decisions
@@ -33,15 +33,50 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
 }
 
 #[test]
-fn unpublished_decision_preserves_final_generation() {
+fn private_rollback_consumes_even_the_final_generation() {
     let mut decisions = Tocks::<_, 1>::new();
-    decisions.records[0].generation = NonZeroU64::MAX;
-    let wait = decisions.arm(WaitSetId(1), 1).unwrap();
-    decisions.unarm(wait, 1).unwrap();
-    assert_eq!(decisions.arm(WaitSetId(1), 1), Ok(wait));
-    decisions.cancel(wait, 1).unwrap();
-    decisions.retire(wait, 1).unwrap();
-    assert_eq!(decisions.arm(WaitSetId(1), 1), Err(WaitError::Capacity));
+    decisions.records[0].generation = NonZeroU64::new(u64::MAX - 1).unwrap();
+    let first = decisions.arm(WaitSetId(1), 1).unwrap();
+    decisions.unarm(first, 1).unwrap();
+    let last = decisions.arm(WaitSetId(1), 1).unwrap();
+    assert_ne!(last, first);
+    assert_eq!(last.generation, NonZeroU64::MAX);
+    assert_eq!(decisions.cancel(first, 1), Err(WaitError::Gone));
+    decisions.unarm(last, 1).unwrap();
+    assert_eq!(
+        decisions.arm(WaitSetId(1), 1),
+        Err(WaitError::IdentityExhausted)
+    );
+}
+
+#[test]
+fn source_selection_cannot_forge_a_deadline_or_a_source_index() {
+    let mut decisions = Tocks::<_, 1>::new();
+    let wait = decisions.arm(WaitSetId(1), 5).unwrap();
+    decisions.bind_members(wait, 5, 1);
+    let source = Member { wait, index: 0 };
+    let deadline = Member { wait, index: 32 };
+    assert_eq!(decisions.includes(deadline, 5), Ok(false));
+    assert_eq!(
+        decisions.select_member(source, 5, WaitOutcome::TimedOut),
+        Err(WaitError::State)
+    );
+    assert_eq!(
+        decisions.select_member(deadline, 5, WaitOutcome::Event),
+        Err(WaitError::State)
+    );
+    assert_eq!(
+        decisions.includes(Member { wait, index: 255 }, 5),
+        Err(WaitError::Gone)
+    );
+    assert_eq!(decisions.decision(wait, 5), Ok(None));
+    decisions
+        .select_member(source, 5, WaitOutcome::Cancelled)
+        .unwrap();
+    assert_eq!(
+        decisions.decision(wait, 5).unwrap().unwrap().0.source,
+        Some(0)
+    );
 }
 
 #[test]
@@ -99,6 +134,8 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
         Err(WaitError::Gone)
     );
     decisions.bind_deadline(wait, 6, deadline).unwrap();
+    let deadline_member = Member { wait, index: 32 };
+    assert_eq!(decisions.includes(deadline_member, 6), Ok(true));
     assert_eq!(
         decisions.bind_deadline(wait, 6, deadline),
         Err(WaitError::State)
@@ -157,6 +194,7 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
     );
     deadlines.withdraw(deadline.registration, wait).unwrap();
     decisions.clear_deadline(wait, 6, deadline).unwrap();
+    assert_eq!(decisions.includes(deadline_member, 6), Ok(false));
     assert_eq!(
         decisions.expire(wait, 6, deadline, 45),
         Err(WaitError::Gone)
@@ -187,7 +225,7 @@ fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
         };
         decisions.bind_deadline(wait, 8, deadline).unwrap();
         let member = Member { wait, index: 0 };
-        decisions.bind_members(wait, 8, 1, false);
+        decisions.bind_members(wait, 8, 1);
         decisions.select_member(member, 8, outcome).unwrap();
         assert_eq!(
             decisions.decision(wait, 8).unwrap().unwrap().0.outcome,
@@ -222,18 +260,18 @@ fn a_clock_services_pure_deadlines_alongside_one_wait_set_at_a_time() {
     let late = deadlines.arm_observation(2, 30, second).unwrap();
     assert_eq!(deadlines.observation(early, 1), Ok(Some(first)));
     assert_eq!(deadlines.observation(late, 2), Ok(Some(second)));
-    assert!(deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Ok(()));
     assert!(!deadlines.accepts_owner(WaitSetId(2)));
     assert!(deadlines.arm_observation(3, 20, other).is_err());
     let pure_early = deadlines.arm(5, 5).unwrap();
-    assert!(!deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Err(DeadlineFailure::Capacity));
 
     assert_eq!(deadlines.discover_due(10, 2), 2);
     assert_eq!(deadlines.due(), Some((pure_early, 5, 5)));
     deadlines.retire_due(pure_early, 5).unwrap();
     assert_eq!(deadlines.due(), Some((early, 1, 10)));
     deadlines.withdraw(early, 1).unwrap();
-    assert!(deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Ok(()));
     assert!(!deadlines.accepts_owner(WaitSetId(2)));
     deadlines.withdraw(late, 2).unwrap();
     deadlines.finish_observation(first);

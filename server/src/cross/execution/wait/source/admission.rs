@@ -74,9 +74,9 @@ fn prepare_grant<'a, Permit: Copy>(
     earlier: impl Iterator<Item = &'a PreparedUse>,
     destination: &mut Option<PreparedUse>,
 ) -> Result<(), pend::Error> {
-    let branch = holding.branch_id();
+    let branch = holding.pend_id();
     let count = earlier
-        .filter(|use_record| use_record.branch_id() == branch)
+        .filter(|use_record| use_record.pend_id() == branch)
         .count();
     *destination = Some(holding.prepare_use_after(held, target, count)?);
     Ok(())
@@ -185,7 +185,7 @@ impl Pending {
         &self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        self.source().plan(plan);
+        self.source().plan(plan)?;
         match self {
             Self::Listen(_, authority) => authority.plan(plan)?,
             Self::Copy { authority, .. } => authority.plan(plan)?,
@@ -228,8 +228,7 @@ impl Pending {
             Self::Flat(_) | Self::Cell(_) => Granted::Trusted,
             Self::Listen(tick, authority) => {
                 let holding = authority.holding(held)?;
-                let permit = holding.resolve(held)?;
-                tick.listen(held, permit)?;
+                tick.listen(held, holding)?;
                 Granted::Listen(holding)
             }
             Self::Copy {

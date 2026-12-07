@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        pend::Registration,
+        pend::{HoldingAccess, Registration},
         sign::{LocalTable, Member, RegistrationId, SignPermit, SignRights, Tick, WaitOutcome},
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -22,51 +22,52 @@ impl<const N: usize> TickSource for Tick<N> {}
 pub(super) trait NativeTick: Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn check_trusted(&self, held: &mut TurnAccess<'_>) -> Result<(), Error>;
-    fn listen(&self, held: &mut TurnAccess<'_>, permit: SignPermit) -> Result<(), Error>;
+    fn listen(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<(), Error>;
     fn condition(&self, held: &mut TurnAccess<'_>) -> Result<Option<WaitOutcome>, Error>;
     fn reserve(&self, held: &mut TurnAccess<'_>, member: Member) -> Result<RegistrationId, Error>;
     fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable;
     fn locate(&self, local: RegistrationId, member: Member) -> Result<Option<Registration>, Error>;
-    fn service(&self) -> Result<(), Error>;
+    fn service(&self, local: RegistrationId, member: Member) -> Result<(), Error>;
 }
 
 impl<const N: usize> NativeTick for Tick<N> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.state).expect("Tick source");
+        Tick::plan(self, plan);
     }
 
     fn check_trusted(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        Ok(held.access(&self.state).expect("Tick").check_trusted()?)
+        Ok(self.check_trusted_held(held)?)
     }
 
-    fn listen(&self, held: &mut TurnAccess<'_>, permit: SignPermit) -> Result<(), Error> {
-        Ok(held
-            .access(&self.state)
-            .expect("Tick")
-            .authorize(permit, SignRights::LISTEN)?)
+    fn listen(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<(), Error> {
+        Ok(self.authorize_held(held, holding, Some(SignRights::LISTEN))?)
     }
 
     fn condition(&self, held: &mut TurnAccess<'_>) -> Result<Option<WaitOutcome>, Error> {
-        Ok(held.access(&self.state).expect("Tick").immediate()?)
+        Ok(self.condition_held(held)?)
     }
 
     fn reserve(&self, held: &mut TurnAccess<'_>, member: Member) -> Result<RegistrationId, Error> {
-        let state = held.access(&self.state).expect("Tick");
-        let owner = state.identity().source_id();
-        Ok(state.links.reserve(owner, member)?)
+        Ok(self.reserve_observation(held, member)?)
     }
 
     fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
-        &mut held.access(&self.state).expect("Tick").links
+        self.observation_table(held)
     }
 
     fn locate(&self, local: RegistrationId, member: Member) -> Result<Option<Registration>, Error> {
-        Ok(self
-            .state
-            .acquire(|state| state.links.linked_grant(local, member))??)
+        Ok(self.locate_observation(local, member)??)
     }
 
-    fn service(&self) -> Result<(), Error> {
-        Ok(self.service_grants(1)?)
+    fn service(&self, local: RegistrationId, member: Member) -> Result<(), Error> {
+        Ok(self.service_grants(local, member, 1)?)
     }
 }

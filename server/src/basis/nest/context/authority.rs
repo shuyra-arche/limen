@@ -1,9 +1,20 @@
 //! The first management holding and its narrower, revocable descendants.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+pub(in crate::basis) struct FoundingSeal(());
+
 use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::basis::pend::Derivation;
+use crate::basis::pend::{
+    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
+    HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
+};
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 /// One operation on an exact Context. The grant does not prove that an
 /// installed native consumer can perform the operation.
@@ -122,31 +133,74 @@ impl Default for ContextClose {
     }
 }
 
-/// The two prepaid receivers for a Context's first holding and shutdown duty.
+/// Shared record supply, independent first holding and original shutdown duty.
 pub struct ContextPublication {
-    receiver: &'static DirectSlot<ContextPermit>,
+    supply: RootSupply<ContextPermit>,
     close: &'static ContextClose,
 }
 
 impl ContextPublication {
-    pub const fn new(
-        receiver: &'static DirectSlot<ContextPermit>,
-        close: &'static ContextClose,
-    ) -> Self {
-        Self { receiver, close }
+    pub const fn new(supply: RootSupply<ContextPermit>, close: &'static ContextClose) -> Self {
+        Self { supply, close }
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.receiver.plan_publication(plan);
+        self.supply.plan(plan);
         plan.insert(&self.close.0)
             .expect("original Context close position");
     }
 
     pub(crate) fn publish(
-        &self,
+        self,
+        nest: &Nest,
         held: &mut TurnAccess<'_>,
         permit: ContextPermit,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        self.check_close(held)?;
+        let origin = nest.origin_held(held, permit.id.nest())?;
+        let close = self.close;
+        self.supply
+            .issue(held, origin, permit, IssueSeal(()), |held, _| {
+                *held
+                    .access(&close.0)
+                    .expect("original Context close position") = Some(permit.id);
+            })
+            .map_err(Error::Pend)
+    }
+
+    pub(crate) fn publish_first(
+        self,
+        nest: &'static Nest,
+        destination: super::super::NestDestination<'_>,
+        held: &mut TurnAccess<'_>,
+        permit: ContextPermit,
+    ) -> Result<
+        (
+            crate::basis::cage::Published<super::super::NestOwner>,
+            HoldingAccess<ContextPermit>,
+            BranchRevoker,
+        ),
+        Error,
+    > {
+        self.check_close(held)?;
+        let close = self.close;
+        destination.publish_first(
+            nest,
+            held,
+            permit.id.nest(),
+            None,
+            self.supply,
+            permit,
+            FoundingSeal(()),
+            |held| {
+                *held
+                    .access(&close.0)
+                    .expect("original Context close position") = Some(permit.id);
+            },
+        )
+    }
+
+    fn check_close(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if held
             .access(&self.close.0)
             .expect("original Context close position")
@@ -154,11 +208,7 @@ impl ContextPublication {
         {
             return Err(Error::Busy);
         }
-        let grant = self.receiver.publish(held, permit).map_err(Error::Pend)?;
-        *held
-            .access(&self.close.0)
-            .expect("original Context close position") = Some(permit.id);
-        Ok(grant)
+        Ok(())
     }
 }
 
@@ -211,21 +261,41 @@ impl ContextPermit {
 }
 
 impl Nest {
+    /// Recover records from the original publishing Origin while its logical
+    /// Nest still exists. This grants no distribution or Context authority.
+    pub fn discover_context_root(
+        &self,
+        id: super::NestId,
+        supply: &'static PendPool<ContextPermit>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<ContextPermit>, Error> {
+        let origin = self
+            .state
+            .acquire(|state| state.record(id).map(|record| record.origin))??;
+        supply
+            .discover_root(origin, cursor, budget)
+            .map_err(Error::Pend)
+    }
+
     /// Derive a restricted grant for the exact managed Context, including
     /// a fixed path whose actual control is retained by its provider.
     pub fn derive_context(
         &self,
         nest: super::NestId,
         source: HoldingAccess<ContextPermit>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        pool: &'static PendPool<ContextPermit>,
+        receiver: &'static HoldingSlot<ContextPermit>,
         rights: ContextRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         source.plan(&mut plan).map_err(Error::Pend)?;
-        receiver.plan_publication(&mut plan);
+        pool.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let parent = source.resolve(held).map_err(Error::Pend)?;
             if parent.id.nest() != nest || !parent.rights.covers(rights) {
@@ -237,9 +307,14 @@ impl Nest {
             {
                 return Err(Error::Shut);
             }
-            receiver
-                .derive(held, source, ContextPermit { rights, ..parent })
-                .map_err(Error::Pend)
+            let proof = Derivation::new(
+                held,
+                source,
+                ContextPermit { rights, ..parent },
+                DeriveSeal(()),
+                |_, _| {},
+            );
+            proof.commit(pool, receiver).map_err(Error::Pend)
         })?
     }
 
@@ -249,10 +324,11 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<ContextObservation, Error> {
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
+        permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if !grant.rights.contains(ContextOperation::Inspect) {
@@ -273,10 +349,11 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
+        permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if !grant.rights.contains(ContextOperation::Shut) {

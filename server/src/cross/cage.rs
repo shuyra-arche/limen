@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
+        cage::{self, CageBindingRef, CageLocator, CageOwner, Cancel, LocalHandle, LocalReceive},
         pend::{self, HoldingAccess},
         unit,
     },
@@ -11,6 +11,18 @@ use crate::{
 
 use super::execution::{Current, UnitPool};
 use crate::basis::{cage::CageBinding, unit::UnitId};
+
+#[cfg(limen_target)]
+impl crate::entry::boot::RootCageSeed {
+    /// Establish the trusted image's root in its prepaid namespace. Failed
+    /// admission returns the same unspent seed for use after recovery.
+    pub fn publish(
+        self,
+        storage: &'static cage::CageStorage,
+    ) -> Result<CageOwner, (Self, cage::Error)> {
+        storage.create().map_err(|error| (self, error))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
@@ -55,12 +67,12 @@ enum Origin<'current> {
     Owner(&'current CageOwner),
     Bound {
         current: &'current Current,
-        reference: CageRef,
+        reference: CageLocator,
     },
 }
 
 impl<'owner> CageSource<'owner> {
-    pub(super) fn from_current(current: &'owner Current, reference: CageRef) -> Self {
+    pub(super) fn from_current(current: &'owner Current, reference: CageLocator) -> Self {
         Self(Origin::Bound { current, reference })
     }
 
@@ -70,7 +82,7 @@ impl<'owner> CageSource<'owner> {
 }
 
 impl CageSource<'_> {
-    fn reference(self) -> CageRef {
+    fn reference(self) -> CageLocator {
         match self.0 {
             Origin::Owner(owner) => owner.reference(),
             Origin::Bound { reference, .. } => reference,
@@ -139,9 +151,10 @@ impl CageSource<'_> {
     pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), SourceError> {
         let release = self.reference().prepare_release(handle)?;
         let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
-        release.plan(&mut plan);
+        release.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let origin = self.origin(held)?;
             Ok(release.settle(held, origin)?)
@@ -213,7 +226,7 @@ struct BoundUnit {
 /// Exact original identity discovered under the issuing Unit's Current.
 /// A later worker must still prove that this Unit and binding are live.
 pub(crate) struct CapturedCageSource {
-    reference: CageRef,
+    reference: CageLocator,
     handle: LocalHandle,
     unit: Option<BoundUnit>,
 }

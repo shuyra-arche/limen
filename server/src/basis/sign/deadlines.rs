@@ -1,12 +1,13 @@
 //! Clock registrations, ordered scheduled deadlines and retained due work.
 
-use core::num::NonZeroU64;
+use core::{num::NonZeroU64, ptr};
 
 use super::{TockId, WaitSetId};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeadlineId {
+    owner: usize,
     slot: usize,
     generation: NonZeroU64,
 }
@@ -14,6 +15,7 @@ pub struct DeadlineId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Capacity,
+    IdentityExhausted,
     Gone,
     NotDue,
     AlreadyDue,
@@ -90,8 +92,16 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.owner.is_some()
     }
 
-    pub(crate) fn has_capacity(&self) -> bool {
-        self.free.is_some() || self.unused < CAPACITY
+    /// A nonempty supply with no free, unused, or live slots is exhausted.
+    /// Scheduled and Due own all live registrations; no table scan is needed.
+    pub(crate) fn check_capacity(&self) -> Result<(), Failure> {
+        if self.free.is_some() || self.unused < CAPACITY {
+            Ok(())
+        } else if CAPACITY != 0 && self.scheduled == 0 && self.first_due.is_none() {
+            Err(Failure::IdentityExhausted)
+        } else {
+            Err(Failure::Capacity)
+        }
     }
 
     pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<DeadlineId, Failure> {
@@ -131,6 +141,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         deadline: u64,
         observation: Option<TockId>,
     ) -> Result<DeadlineId, Failure> {
+        self.check_capacity()?;
         let slot = match self.free {
             Some(slot) => slot,
             None if self.unused < CAPACITY => {
@@ -138,7 +149,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
                 self.unused += 1;
                 slot
             }
-            None => return Err(Failure::Capacity),
+            None => unreachable!("preflighted deadline capacity"),
         };
         let Slot::Vacant { generation, next } = self.slots[slot] else {
             unreachable!("original free deadline slot");
@@ -157,7 +168,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.heap[position] = slot;
         self.scheduled += 1;
         self.sift_up(position);
-        Ok(DeadlineId { slot, generation })
+        Ok(DeadlineId {
+            owner: ptr::from_ref(self).addr(),
+            slot,
+            generation,
+        })
     }
 
     pub(crate) fn observation(
@@ -192,6 +207,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         };
         Some((
             DeadlineId {
+                owner: ptr::from_ref(self).addr(),
                 slot,
                 generation: *generation,
             },
@@ -261,6 +277,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     fn original(&self, id: DeadlineId, target: Target) -> Result<Position, Failure> {
+        if id.owner != ptr::from_ref(self).addr() {
+            return Err(Failure::Gone);
+        }
         match self.slots.get(id.slot) {
             Some(Slot::Armed { generation, entry })
                 if *generation == id.generation && entry.target == target =>

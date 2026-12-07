@@ -4,24 +4,19 @@ use core::{num::NonZeroU64, ptr};
 
 use super::{Creation, Error, Request, materials::Materials};
 use crate::{
-    basis::{cage::CageOwner, unit::UnitId},
+    basis::{
+        cage::{CageId, CageOwner, CageTarget, Published},
+        unit::{UnitCustody, UnitId, first_issue::UnitPublication},
+    },
     metal::sync::treaty::TurnLock,
 };
 
-/// Result of the original publication, retained independently of the child's
-/// subsequent execution, End or reap. Only a Fresh request returns a Cage owner.
+/// Historical identities from one completed creation. The supplying request
+/// slot separately receives the sole Fresh Cage owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CreateReceipt {
     pub unit: UnitId,
-    pub fresh_cage: Option<CageOwner>,
-}
-
-impl CreateReceipt {
-    pub(super) fn repeat(&self) -> Self {
-        Self {
-            unit: self.unit,
-            fresh_cage: self.fresh_cage.as_ref().map(CageOwner::duplicate),
-        }
-    }
+    pub fresh_cage: Option<CageId>,
 }
 
 pub(super) enum Stage {
@@ -36,6 +31,8 @@ pub(super) enum Stage {
 pub(super) struct Record {
     pub generation: Option<NonZeroU64>,
     pub accepted: Option<Accepted>,
+    fresh_owner: Option<(NonZeroU64, CageOwner)>,
+    object: Option<(NonZeroU64, UnitPublication)>,
 }
 
 /// An accepted request keeps its original inputs through publication or
@@ -47,6 +44,29 @@ pub(super) struct Accepted {
 }
 
 impl Record {
+    /// Commit the history and the supplier's one-time handoff under the same Turn.
+    pub(super) fn publish(
+        &mut self,
+        unit: UnitId,
+        owner: Option<CageOwner>,
+        object: Option<UnitPublication>,
+    ) -> CreateReceipt {
+        let receipt = CreateReceipt {
+            unit,
+            fresh_cage: owner.as_ref().map(|owner| owner.reference().id()),
+        };
+        if let Some(owner) = owner {
+            debug_assert!(self.fresh_owner.is_none());
+            self.fresh_owner = Some((self.generation.expect("accepted request"), owner));
+        }
+        if let Some(object) = object {
+            debug_assert!(self.object.is_none());
+            self.object = Some((self.generation.expect("accepted request"), object));
+        }
+        self.accepted.as_mut().expect("accepted request").stage = Stage::Published(receipt);
+        receipt
+    }
+
     #[inline(never)]
     pub(super) fn accept(&mut self, request: &Request) {
         assert!(self.accepted.is_none());
@@ -68,7 +88,68 @@ impl CreateSlot {
         Self(TurnLock::new(Record {
             generation: Some(NonZeroU64::MIN),
             accepted: None,
+            fresh_owner: None,
+            object: None,
         }))
+    }
+
+    /// Take the original management qualification once. The request key
+    /// identifies its generation, and the supplier presents the receiving
+    /// slot. Acknowledging the history does not discard this handoff.
+    pub fn take_fresh_cage(&self, key: CreateKey) -> Result<Option<CageOwner>, Error> {
+        self.take(key, |record| &mut record.fresh_owner, |_| true)
+    }
+
+    /// Collect the original request's ordinary publication management.
+    pub fn take_unit_object(
+        &self,
+        key: CreateKey,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        self.take_publication(key, None)
+    }
+
+    /// A separately appointed STOP supervisor presents its original private Cage.
+    pub fn take_supervised_unit_object(
+        &self,
+        key: CreateKey,
+        owner: &CageOwner,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        self.take_publication(key, Some(owner))
+    }
+
+    fn take_publication(
+        &self,
+        key: CreateKey,
+        manager: Option<&CageOwner>,
+    ) -> Result<Option<Published<UnitCustody>>, Error> {
+        Ok(self
+            .take(
+                key,
+                |record| &mut record.object,
+                |publication| publication.collectible(manager),
+            )?
+            .map(|publication| publication.object))
+    }
+
+    fn take<T>(
+        &self,
+        key: CreateKey,
+        position: impl FnOnce(&mut Record) -> &mut Option<(NonZeroU64, T)>,
+        authorized: impl FnOnce(&T) -> bool,
+    ) -> Result<Option<T>, Error> {
+        if !ptr::eq(self, key.slot) {
+            return Err(Error::Gone);
+        }
+        Ok(self.0.acquire(|record| {
+            let handoff = position(record);
+            if handoff.as_ref().is_some_and(|(generation, value)| {
+                *generation == key.generation && authorized(value)
+            }) {
+                handoff.take().map(|(_, value)| value)
+            } else {
+                None
+            }
+        })?)
     }
 
     /// Name the current request round, including any retained result.
@@ -125,7 +206,7 @@ impl CreateKey {
             };
             Ok(match &accepted.stage {
                 Stage::Prepared { .. } => CreateStatus::InProgress,
-                Stage::Published(receipt) => CreateStatus::Published(receipt.repeat()),
+                Stage::Published(receipt) => CreateStatus::Published(*receipt),
                 Stage::Cancelled => CreateStatus::Cancelled,
             })
         })?
@@ -174,6 +255,12 @@ impl CreateKey {
     ) -> Result<Option<Creation>, Error> {
         self.check(record)?;
         let Some(accepted) = &record.accepted else {
+            if matches!(request.cage, Some(CageTarget::Fresh(_))) && record.fresh_owner.is_some() {
+                return Err(Error::Capacity);
+            }
+            if request.issues.is_some() && record.object.is_some() {
+                return Err(Error::Capacity);
+            }
             return Ok(None);
         };
         if !accepted.request.matches(request) {
@@ -181,7 +268,7 @@ impl CreateKey {
         }
         let outcome = match &accepted.stage {
             Stage::Prepared { .. } => Ok(Creation::InProgress),
-            Stage::Published(receipt) => Ok(Creation::Published(receipt.repeat())),
+            Stage::Published(receipt) => Ok(Creation::Published(*receipt)),
             Stage::Cancelled => Err(Error::Gone),
         };
         outcome.map(Some)

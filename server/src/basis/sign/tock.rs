@@ -43,12 +43,58 @@ pub struct WaitResult {
     pub source: Option<u8>,
 }
 
-impl From<WaitOutcome> for WaitResult {
-    fn from(outcome: WaitOutcome) -> Self {
-        Self {
-            outcome,
-            source: None,
+/// The source position is not a deadline member or an arbitrary byte.
+#[derive(Clone, Copy)]
+pub(crate) struct SourceIndex(u8);
+
+impl SourceIndex {
+    fn new(index: u8) -> Result<Self, WaitError> {
+        if index < DEADLINE_MEMBER {
+            Ok(Self(index))
+        } else {
+            Err(WaitError::State)
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Cancellation {
+    Source(SourceIndex),
+    Target,
+}
+
+/// The one stored decision. The outward result is a projection, not a
+/// separately mutable outcome/source pair.
+#[derive(Clone, Copy)]
+pub(crate) enum Decision {
+    Event { source: SourceIndex },
+    SourceShut { source: SourceIndex },
+    TimedOut,
+    Cancelled(Cancellation),
+}
+
+impl Decision {
+    pub(crate) fn from_source(index: u8, outcome: WaitOutcome) -> Result<Self, WaitError> {
+        let source = SourceIndex::new(index)?;
+        match outcome {
+            WaitOutcome::Event => Ok(Self::Event { source }),
+            WaitOutcome::SourceShut => Ok(Self::SourceShut { source }),
+            WaitOutcome::Cancelled => Ok(Self::Cancelled(Cancellation::Source(source))),
+            WaitOutcome::TimedOut => Err(WaitError::State),
+        }
+    }
+
+    pub(crate) fn result(self) -> WaitResult {
+        let (outcome, source) = match self {
+            Self::Event { source } => (WaitOutcome::Event, Some(source.0)),
+            Self::SourceShut { source } => (WaitOutcome::SourceShut, Some(source.0)),
+            Self::TimedOut => (WaitOutcome::TimedOut, None),
+            Self::Cancelled(Cancellation::Source(source)) => {
+                (WaitOutcome::Cancelled, Some(source.0))
+            }
+            Self::Cancelled(Cancellation::Target) => (WaitOutcome::Cancelled, None),
+        };
+        WaitResult { outcome, source }
     }
 }
 
@@ -63,6 +109,7 @@ pub(crate) struct Member {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WaitError {
     Capacity,
+    IdentityExhausted,
     Gone,
     State,
 }
@@ -96,7 +143,7 @@ struct Wait<Target> {
 enum Slot<Target> {
     Vacant { next: Option<usize> },
     Armed(Wait<Target>),
-    Resolved(Wait<Target>, WaitResult),
+    Resolved(Wait<Target>, Decision),
     Retired,
 }
 
@@ -163,6 +210,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
                 self.unused += 1;
                 slot
             }
+            None if CAPACITY != 0 && !self.has_waits() => {
+                return Err(WaitError::IdentityExhausted);
+            }
             None => return Err(WaitError::Capacity),
         };
         self.owner = Some(owner);
@@ -180,19 +230,20 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(self.id(slot))
     }
 
-    pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8, timed: bool) {
+    pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8) {
         let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
             unreachable!("new Tock");
         };
-        assert!(count > 0 && count <= DEADLINE_MEMBER && original.remaining == 0);
-        original.remaining = (1_u64 << count) - 1;
-        if timed {
-            original.remaining |= 1 << DEADLINE_MEMBER;
-        }
+        assert!(count > 0 && count <= DEADLINE_MEMBER);
+        assert_eq!(original.remaining & ((1_u64 << DEADLINE_MEMBER) - 1), 0);
+        original.remaining |= (1_u64 << count) - 1;
         self.records[id.slot].slot = Slot::Armed(original);
     }
 
     pub(crate) fn includes(&self, member: Member, target: Target) -> Result<bool, WaitError> {
+        if member.index > DEADLINE_MEMBER {
+            return Err(WaitError::Gone);
+        }
         let original = match self.original(member.wait, target)? {
             Slot::Armed(original) | Slot::Resolved(original, _) => original,
             _ => unreachable!("original Tock"),
@@ -201,6 +252,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn release_member(&mut self, member: Member, target: Target) {
+        // Only the exact deadline cleanup operation can return its bit.
+        assert!(member.index < DEADLINE_MEMBER);
         assert_eq!(self.includes(member, target), Ok(true));
         let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
             unreachable!("member retires only after selection");
@@ -216,7 +269,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     ) -> Result<Option<(WaitResult, bool)>, WaitError> {
         match self.original(id, target)? {
             Slot::Armed(_) => Ok(None),
-            Slot::Resolved(original, result) => Ok(Some((result, original.remaining == 0))),
+            Slot::Resolved(original, decision) => {
+                Ok(Some((decision.result(), original.remaining == 0)))
+            }
             _ => unreachable!("original Tock"),
         }
     }
@@ -227,18 +282,12 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
         outcome: WaitOutcome,
     ) -> Result<(), WaitError> {
+        let decision = Decision::from_source(member.index, outcome)?;
         if !self.includes(member, target)? {
             return Err(WaitError::Gone);
         }
         if let Slot::Armed(original) = self.records[member.wait.slot].slot {
-            self.resolve(
-                member.wait.slot,
-                original,
-                WaitResult {
-                    outcome,
-                    source: Some(member.index),
-                },
-            );
+            self.resolve(member.wait.slot, original, decision);
         }
         Ok(())
     }
@@ -307,14 +356,21 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let (_, registrations) = self.clock.get_or_insert((deadline.sign, 0));
         *registrations += 1;
         observation.timing = Timing::Registered(deadline);
+        assert_eq!(observation.remaining & (1_u64 << DEADLINE_MEMBER), 0);
+        observation.remaining |= 1_u64 << DEADLINE_MEMBER;
         self.records[id.slot].slot = Slot::Armed(observation);
         Ok(())
     }
 
     pub(crate) fn use_target(&self, wait: TockId) -> crate::basis::pend::UseTarget {
-        crate::basis::pend::UseTarget::source_observation(
-            ptr::from_ref(&self.records[wait.slot]).addr(),
+        assert_eq!(self.owner, Some(wait.owner));
+        let record = &self.records[wait.slot];
+        assert_eq!(record.generation, wait.generation);
+        assert!(matches!(record.slot, Slot::Armed(_) | Slot::Resolved(..)));
+        crate::basis::pend::UseTarget::new::<TockId>(
+            ptr::from_ref(self).addr(),
             NonZeroU64::MIN,
+            wait.slot,
             wait.generation,
         )
     }
@@ -366,10 +422,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         }
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                self.resolve(id.slot, observation, WaitOutcome::TimedOut.into());
+                self.resolve(id.slot, observation, Decision::TimedOut);
                 Ok(WaitOutcome::TimedOut)
             }
-            Slot::Resolved(_, outcome) => Ok(outcome.outcome),
+            Slot::Resolved(_, decision) => Ok(decision.result().outcome),
             _ => unreachable!("original live Tock"),
         }
     }
@@ -389,6 +445,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::Gone);
         }
         observation.timing = Timing::Cleared(deadline.sign);
+        assert_ne!(observation.remaining & (1_u64 << DEADLINE_MEMBER), 0);
+        observation.remaining &= !(1_u64 << DEADLINE_MEMBER);
         self.records[id.slot].slot = Slot::Resolved(observation, outcome);
         Ok(())
     }
@@ -399,21 +457,21 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             self.original(id, target)?,
             Slot::Armed(Wait {
                 timing: Timing::Untimed,
+                remaining: 0,
                 ..
             })
         ) {
             return Err(WaitError::State);
         }
         self.armed -= 1;
-        self.records[id.slot].slot = Slot::Vacant {
-            next: self.free.replace(id.slot),
-        };
-        self.clear_owner();
+        // Preparation already consumed this identity; rollback cannot
+        // allow a delayed candidate to resolve a later wait.
+        self.recycle(id.slot);
         Ok(())
     }
 
-    fn resolve(&mut self, slot: usize, observation: Wait<Target>, outcome: WaitResult) {
-        self.records[slot].slot = Slot::Resolved(observation, outcome);
+    fn resolve(&mut self, slot: usize, observation: Wait<Target>, decision: Decision) {
+        self.records[slot].slot = Slot::Resolved(observation, decision);
         self.armed -= 1;
         self.resolved += 1;
     }
@@ -422,10 +480,14 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) fn cancel(&mut self, id: TockId, target: Target) -> Result<WaitOutcome, WaitError> {
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                self.resolve(id.slot, observation, WaitOutcome::Cancelled.into());
+                self.resolve(
+                    id.slot,
+                    observation,
+                    Decision::Cancelled(Cancellation::Target),
+                );
                 Ok(WaitOutcome::Cancelled)
             }
-            Slot::Resolved(_, outcome) => Ok(outcome.outcome),
+            Slot::Resolved(_, decision) => Ok(decision.result().outcome),
             _ => unreachable!("original live Tock"),
         }
     }

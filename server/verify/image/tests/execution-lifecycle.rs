@@ -21,7 +21,9 @@ guest::entry! {
     prepare: prepare,
     // Copy publishes the queue, payload, spending roles, Cell, Flat and
     // retirement owners under one Turn alongside the original producer.
-    major: (32 * 1024, 10),
+    // The Queue grant adds its independent Holding, Node, Origin and Edge
+    // supply to the joint Turn (two more participants than the resident root).
+    major: (32 * 1024, 13),
     test: |boot| {
         native::check(boot, guest::finish)
     },

@@ -6,7 +6,7 @@ use super::{
 use crate::basis::{
     cell::{AccessId, CellReturn},
     flat::holding::reference::HoldingPlan,
-    pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
 
@@ -76,7 +76,8 @@ impl Flat {
     ) -> Result<MaintenanceRequestId, Error> {
         let original = self.prepare_holding(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         original.plan(&mut plan);
         current.plan(&mut plan)?;
         successor.plan(&mut plan)?;
@@ -93,7 +94,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -128,7 +129,8 @@ impl Flat {
         let successor = control::maintenance_successor(ticket)?;
         let original = self.prepare_holding(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         original.plan(&mut plan);
         current.plan(&mut plan)?;
         successor.plan(&mut plan)?;
@@ -148,7 +150,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -183,7 +185,7 @@ impl Flat {
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -223,7 +225,7 @@ impl Flat {
         receiver: &'static CellReturn,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 4 + 2 * HOLDING_TURNS }, _>(
+        self.with_holding_plan::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -237,7 +239,8 @@ impl Flat {
                 let state = self.locked(held)?;
                 state.check_ordinary()?;
                 self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                receiver.check_empty(held)?;
+                let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                receiver.check_disposition(held, cell.id(), prepaid)?;
                 self.finish_controlled_exit(
                     held,
                     expected,
@@ -250,7 +253,7 @@ impl Flat {
                 )?;
                 let state = self.locked(held)?;
                 let disposition = state.remove(expected);
-                receiver.receive(held, disposition);
+                receiver.receive_disposition(held, disposition);
                 Ok(())
             },
         )

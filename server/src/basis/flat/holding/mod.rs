@@ -10,10 +10,12 @@ use super::{
     maintenance::MaintenanceBinding,
 };
 use crate::basis::{
+    cage::Published,
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellOrigin, CellRef, CellReturn,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit, CellRef,
+        CellReturn, PrivateCell,
     },
-    pend::{HOLDING_TURNS, HoldingAccess},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
 use crate::metal::identity::treaty::{Generation, Key};
@@ -150,32 +152,36 @@ impl Flat {
         })?
     }
 
-    /// Receive the original construction's disposition under a live HOLD
-    /// covering the full target interval. Replays read the original result.
-    pub fn hold(
+    /// Move a private Cell into a real Holding, without installing a byte
+    /// grant or acquiring another owner. Failure retains the original input;
+    /// replay uses the historical receipt and does not need the consumed Cell.
+    pub fn hold_private(
         &self,
         at: PageOffset,
-        source: &'static CellOrigin,
+        source: &mut Option<PrivateCell>,
         id: CellId,
         hold: HoldingAccess<FlatPermit>,
         ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = HoldingOperation::Hold {
+        let input = HoldingOperation::HoldPrivate {
             target: self.id,
             at,
             hold: hold.reference(),
-            construction: source,
             cell: id,
         };
         let result = holding_request(ticket, input, || {
-            let cell = source.disposition(id)?;
+            let private = source.as_ref().ok_or(Error::Gone)?;
+            if private.id() != id {
+                return Err(Error::Scope);
+            }
+            let cell = private.reference();
             let range = self.range(at, cell)?;
-            // Flat, original construction, Cell, request, and the full Holding path.
-            let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
+            // Flat, physical Cell, request and the original HOLD path.
+            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             plan.insert(&self.slot.state).expect("target Flat");
-            source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -187,7 +193,62 @@ impl Flat {
                     .verify_range(self.id, range, FlatRight::Hold)?;
                 let turn = super::FlatTurn::new(held);
                 let position = self.locked(held)?.prepare(turn, range)?;
-                let disposition = source.take_disposition(held, cell)?;
+                cell.check_open(held)?;
+                let disposition = source
+                    .take()
+                    .expect("preflighted private Cell")
+                    .into_disposition();
+                let state = self.locked(held).expect("validated target Flat");
+                let result = HoldingResult::Held(state.publish(turn, position, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Held(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Place the unique disposition from the original shared Cell object.
+    /// The original Root and prepaid exit do not move to the target Flat.
+    pub fn hold_shared(
+        &self,
+        at: PageOffset,
+        source: &Published<CellObject>,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = HoldingOperation::HoldShared {
+            target: self.id,
+            at,
+            hold: hold.reference(),
+            publication: source.publication_id(),
+            cell: id,
+        };
+        let result = holding_request(ticket, input, || {
+            let (cell, returning) = source.discover_disposition(id, mode)?;
+            let range = self.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            plan.insert(&self.slot.state).expect("target Flat");
+            source.plan_disposition(&mut plan);
+            cell.slot().plan(&mut plan);
+            returning.plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let turn = super::FlatTurn::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
+                let disposition = source.place(held, cell, returning)?;
                 let state = self.locked(held).expect("validated target Flat");
                 let result = HoldingResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);
@@ -230,7 +291,8 @@ impl Flat {
             let cell = original_plan.reference();
             let range = target.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
-            let mut plan = workspace.plan();
+            let mut pins = [const { None }; 2 * HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
             original_plan.plan(&mut plan);
             plan.insert(&target.slot.state).expect("target Flat");
             transfer.plan(&mut plan)?;
@@ -264,21 +326,36 @@ impl Flat {
         Ok(held)
     }
 
-    /// Match logical scope and exact HeldAt before preparing a byte access
-    /// at the original Cell receiver. A later transfer cannot redirect it.
-    pub fn select_access(
+    /// Select a physical range of the exact logical Holding using the
+    /// independently installed Cell permit. Neither grant substitutes for
+    /// the other, and a later Transfer cannot redirect the preparation.
+    pub fn select_shared(
         &self,
         expected: HeldAt,
         select: HoldingAccess<FlatPermit>,
-        authority: &'static CellOrigin,
+        physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: impl Into<AccessRequest>,
+        request: AccessRequest,
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        let request = request.into();
-        let original_plan = self.prepare_holding(expected)?;
-        let cell = original_plan.reference();
+        let original = self.prepare_holding(expected)?;
+        let cell = original.reference();
+        let pages = self.selected_pages(expected, range)?;
+        let mut workspace = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        receiver.plan_shared(&mut plan, cell, physical)?;
+        select.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            original.cell(held)?;
+            self.check_selection(held, expected, pages, select)?;
+            Ok(receiver.prepare_shared(held, cell, range, request, physical)?)
+        })?
+    }
+
+    fn selected_pages(&self, expected: HeldAt, range: ByteRange) -> Result<PageRange, Error> {
         let logical_page = |offset: u64| {
             expected
                 .start
@@ -289,26 +366,24 @@ impl Flat {
         };
         let first = logical_page(range.start().get() / self.granule.get())?;
         let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
-        let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
-        // Flat, Cell, physical grant, access receiver, and the complete Holding path.
-        let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        original_plan.plan(&mut plan);
-        select.plan(&mut plan)?;
-        authority.plan_access_preparation(&mut plan, cell, receiver);
-        plan.acquire(mode, |held| {
-            original_plan.cell(held)?;
-            let state = self.locked(held)?;
-            state.check_ordinary()?;
-            let original = state.original(expected)?;
-            if !original.range.covers(pages) {
-                return Err(Error::Scope);
-            }
-            select
-                .resolve(held)?
-                .verify(expected, pages, FlatRight::Select)?;
-            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
-        })?
+        PageRange::new(first, end).ok_or(Error::Scope)
+    }
+
+    fn check_selection(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        pages: PageRange,
+        select: HoldingAccess<FlatPermit>,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        if !state.original(expected)?.range.covers(pages) {
+            return Err(Error::Scope);
+        }
+        select
+            .resolve(held)?
+            .verify(expected, pages, FlatRight::Select)
     }
 
     /// Permanently shut the physical admission and move the exact Cell to
@@ -331,7 +406,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         holding_request(ticket, input, || {
-            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
+            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,
                 |plan| {
@@ -346,14 +421,15 @@ impl Flat {
                     }
                     self.locked(held)?.check_ordinary()?;
                     self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                    receiver.check_empty(held)?;
+                    let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                    receiver.check_disposition(held, cell.id(), prepaid)?;
                     cell.check_open(held)?;
                     let state = self.locked(held).expect("validated source Flat");
                     let original = state.remove(expected);
                     original
                         .shut_disposition(held)
                         .expect("preflighted open Cell");
-                    receiver.receive(held, original);
+                    receiver.receive_disposition(held, original);
                     let result = HoldingResult::Released {
                         held: expected,
                         cell: cell.id(),
@@ -374,10 +450,10 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
+        self.with_holding_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
     }
 
-    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, R>(
+    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, const PINS: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
@@ -386,7 +462,8 @@ impl Flat {
     ) -> Result<R, Error> {
         let original = self.prepare_holding(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         original.plan(&mut plan);
         extend(&mut plan)?;
         plan.acquire(mode, |held| {

@@ -38,6 +38,9 @@ mod reception;
 mod setup;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 use setup::{Prepared, check_comparison, clear_inherited, counter, execution};
 
@@ -56,6 +59,7 @@ struct Parked {
 }
 
 pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn() -> !) -> ! {
+    wait_material::prepare(&boot);
     setup::run(boot, firmware_timer, schedule, complete)
 }
 
@@ -237,10 +241,19 @@ fn schedule(
             }
             result => result.unwrap(),
         },
+        |timer| match tick_deadline::wide::service(execution, sign, timer) {
+            Err(DeadlineError::Timer(Failure::Busy))
+                if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>
+            {
+                DeadlineProgress::Recheck
+            }
+            result => result.unwrap(),
+        },
     );
     if direct {
         native_stop::check(execution, &mut timer);
     }
+    wait_material::finish();
     complete()
 }
 

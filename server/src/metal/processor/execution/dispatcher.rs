@@ -130,6 +130,13 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
         Ok((processor, local))
     }
 
+    /// Observe the extent of the current resident dispatcher stack. This
+    /// does not confer ownership or authorize access to another processor.
+    pub fn resident_stack_range(&self) -> Result<Range<usize>, DispatchError> {
+        let (_, local) = self.resident_dispatcher()?;
+        Ok(local.record.stack.range())
+    }
+
     pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
         Ok(current(self.records)

@@ -326,6 +326,28 @@ modify production startup code or produce a patched ELF. Unlike ordinary
 guests, this test asserts external terminal evidence because its expected
 outcome prevents in-guest completion.
 
+### Execution stack evidence
+
+The execution-lifecycle guest observes the original Major after its one-way
+handoff and the actual local Dispatcher after its creation, control, delivery,
+wait and retirement workload. Both use their existing stack extents; no
+capacity is raised for the measurement. The watermarks are observed touch
+limits (including the original live-frame guard), not static worst-case
+bounds or measurements of separate Unit and trap stacks.
+
+### Zero-native Nest
+
+The `zero-native` Test is an independent single-processor guest because its
+original allocator window and eight-node supply are distinct from the ordinary
+five-node Boot contract. It publishes and retires zero- and one-Context logical
+Nests using actual typed record and edge pools, verifies original refunds, and
+reports per-instance storage, shared pool pages, shared fixture storage and the
+allocator backing extent separately. Its stack watermark reports observed
+stack touches, not a bound on unexecuted paths or untouched reserved frames.
+
+Select `--test zero-native` in the native guest command for a focused run.
+Ordinary Boot no longer selects this scenario through an environment variable.
+
 ## Native benchmarks
 
 Benchmark bodies live in the owning domain under `server/benches/`. Final

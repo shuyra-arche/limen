@@ -168,6 +168,17 @@ impl Reservation {
 }
 
 impl Periods {
+    /// The first accepted window retains the actual Fund identity throughout
+    /// the lifetime of this material, including exhaustion.
+    pub(super) fn identity(&self) -> FundId {
+        self.records[0]
+            .period
+            .as_ref()
+            .expect("original first Period")
+            .key
+            .fund
+    }
+
     pub(super) fn key(&self) -> Result<PeriodKey, Error> {
         Ok(self.current()?.key)
     }

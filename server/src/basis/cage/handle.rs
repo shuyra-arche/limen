@@ -1,11 +1,14 @@
 //! Handle positions and settlement of exact installed holdings.
 
+use core::any::TypeId;
+
 use crate::basis::pend::{
-    self, ErasedHoldingRef, HoldingAccess, HoldingPosition, PositionAccess, PositionRef,
+    self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
+    PositionSeal,
 };
 
 use super::{
-    CageBindingRef, CageId, CageRef, CageStorage, Error, Generation, Phase, State, TurnAccess,
+    CageBindingRef, CageId, CageLocator, CageStorage, Error, Generation, State, TurnAccess,
     TurnPlan,
 };
 
@@ -16,19 +19,77 @@ pub struct LocalHandle {
     pub(super) generation: Generation,
 }
 
-impl PositionAccess for CageStorage {
+impl HoldingOwner for CageStorage {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.state);
     }
 
-    fn position<'a>(
+    fn accepts_permit(&self, _permit: TypeId) -> bool {
+        true
+    }
+
+    fn check_distribution(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<(), pend::Error> {
+        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
+        if epoch.is_none() || state.lifecycle.live() != epoch {
+            return Err(pend::Error::Receiver);
+        }
+        match state.lifecycle.check_open() {
+            Ok(()) => Ok(()),
+            Err(Error::Shutting) => Err(pend::Error::DistributionClosed),
+            Err(_) => Err(pend::Error::Receiver),
+        }
+    }
+
+    fn inspect<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        _seal: PositionSeal,
+    ) -> Result<&'a HoldingPosition, pend::Error> {
+        Ok(self.protected_position(held, epoch, index)?)
+    }
+
+    fn withdraw(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+        _seal: PositionSeal,
+    ) -> Result<HeldPend, pend::Error> {
+        self.protected_position(held, epoch, index)?
+            .withdraw(generation)
+    }
+
+    fn accept(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+        generation: Generation,
+        holding: HeldPend,
+        _seal: PositionSeal,
+    ) {
+        self.protected_position(held, epoch, index)
+            .expect("protected receive position")
+            .accept(generation, holding)
+    }
+}
+
+impl CageStorage {
+    fn protected_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
     ) -> Result<&'a mut HoldingPosition, pend::Error> {
         let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
-        if state.generation != epoch || !matches!(state.phase, Phase::Open | Phase::Shutting) {
+        if epoch.is_none() || state.lifecycle.live() != epoch {
             return Err(pend::Error::Receiver);
         }
         state
@@ -40,8 +101,9 @@ impl PositionAccess for CageStorage {
 
 impl State {
     pub(super) fn handle_positions(&mut self) -> impl Iterator<Item = &mut HoldingPosition> {
-        self.resident.handles.iter_mut().chain(
-            self.supplied
+        self.positions.resident.handles.iter_mut().chain(
+            self.positions
+                .supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.handles.iter_mut()),
         )
@@ -60,7 +122,7 @@ impl State {
 
     pub(super) fn holding(
         &mut self,
-        cage: CageRef,
+        cage: CageLocator,
         id: LocalHandle,
     ) -> Result<ErasedHoldingRef, Error> {
         self.handle(id)?
@@ -69,7 +131,7 @@ impl State {
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(super) fn position(self, index: usize) -> PositionRef {
         PositionRef::new(self.storage, Some(self.generation), index)
     }
@@ -106,15 +168,16 @@ impl CageRef {
 }
 
 pub(crate) struct HandleRelease {
-    pub(super) reference: CageRef,
+    pub(super) reference: CageLocator,
     pub(super) handle: LocalHandle,
     pub(super) holding: ErasedHoldingRef,
 }
 
 impl HandleRelease {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.reference.plan(plan);
-        self.holding.plan_release(plan);
+        self.holding.plan_release(plan)?;
+        Ok(())
     }
 
     pub(crate) fn settle(

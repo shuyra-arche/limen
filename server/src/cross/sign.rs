@@ -1,10 +1,16 @@
 //! Use a Tick grant from its installed position, including the current Unit's Cage.
 
-use super::{HoldingSource, cage::SourceError, holding::CAGE_HOLDING_TURNS};
+use super::{
+    HoldingSource,
+    cage::SourceError,
+    holding::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
+};
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
-        pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HoldingAccess},
+        pend::{
+            self, BranchRevoker, DeliveryMode, HOLDING_PINS, HoldingAccess, HoldingSlot, PendPool,
+        },
         sign::{GrantError, SignPermit, SignRights, Tick, TickError},
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
@@ -57,6 +63,7 @@ impl From<GrantError> for Error {
         match error {
             GrantError::Tick(error) => error.into(),
             GrantError::Pend(error) => error.into(),
+            GrantError::Cage(error) => error.into(),
             GrantError::Rights => Self::Rights,
         }
     }
@@ -74,7 +81,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::RAISE),
             mode,
             |_| {},
-            |_, _, held| Ok(held.access(&self.state).expect("Tick").raise()?),
+            |holding, held| Ok(self.raise_held(held, holding)?),
         )
     }
 
@@ -89,7 +96,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::LOWER),
             mode,
             |_| {},
-            |_, _, held| Ok(held.access(&self.state).expect("Tick").lower()?),
+            |holding, held| Ok(self.lower_held(held, holding)?),
         )
     }
 
@@ -97,24 +104,30 @@ impl<const N: usize> Tick<N> {
     pub fn derive_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        pool: &'static PendPool<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         rights: SignRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), Error> {
-        self.with_grant(
-            source.into(),
-            Some(rights),
-            mode,
-            |plan| receiver.plan_publication(plan),
-            |holding, permit, held| Ok(self.derive_held(held, holding, permit, receiver, rights)?),
-        )
+        let source = source.into().discover()?;
+        let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        self.plan(&mut plan);
+        source.plan(&mut plan)?;
+        pool.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let holding = source.holding(held)?;
+            Ok(self.derive_held(held, holding, pool, receiver, rights)?)
+        })?
     }
 
     /// Install another holding of the same branch in a direct receiver.
     pub fn share_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
         self.deliver_direct(source.into(), receiver, DeliveryMode::Share, mode)
@@ -124,7 +137,7 @@ impl<const N: usize> Tick<N> {
     pub fn transfer_permit<'a>(
         &self,
         source: impl Into<HoldingSource<'a, SignPermit>>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
         self.deliver_direct(source.into(), receiver, DeliveryMode::Transfer, mode)
@@ -133,7 +146,7 @@ impl<const N: usize> Tick<N> {
     fn deliver_direct(
         &self,
         source: HoldingSource<'_, SignPermit>,
-        receiver: &'static DirectSlot<SignPermit>,
+        receiver: &'static HoldingSlot<SignPermit>,
         delivery: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<SignPermit>, Error> {
@@ -142,7 +155,7 @@ impl<const N: usize> Tick<N> {
             None,
             mode,
             |plan| receiver.plan(plan),
-            |holding, _, held| Ok(holding.deliver(held, receiver, delivery)?),
+            |holding, held| Ok(holding.deliver(held, receiver, delivery)?),
         )
     }
 
@@ -182,7 +195,7 @@ impl<const N: usize> Tick<N> {
             None,
             mode,
             |plan| destination.plan(plan),
-            |holding, _, held| Ok(destination.deliver(held, holding, delivery)?),
+            |holding, held| Ok(destination.deliver(held, holding, delivery)?),
         )
     }
 
@@ -195,26 +208,21 @@ impl<const N: usize> Tick<N> {
         required: Option<SignRights>,
         mode: TurnMode,
         plan_destination: impl FnOnce(&mut TurnPlan<'tick, '_>),
-        commit: impl FnOnce(
-            HoldingAccess<SignPermit>,
-            SignPermit,
-            &mut TurnAccess<'_>,
-        ) -> Result<R, Error>,
+        commit: impl FnOnce(HoldingAccess<SignPermit>, &mut TurnAccess<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let source = source.discover()?;
-        // A pooled child can add both a record and its original pool.
-        let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("Tick");
-        source.plan(&mut plan)?;
+        // These operations join the Tick and an optional receiving position,
+        // but never allocate or return a child or use edge.
+        let mut workspace = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        self.plan(&mut plan);
+        source.plan_authority(&mut plan)?;
         plan_destination(&mut plan);
         plan.acquire(mode, |held| {
             let holding = source.holding(held)?;
-            let permit = holding.resolve(held)?;
-            held.access(&self.state)
-                .expect("Tick")
-                .authorize(permit, required.unwrap_or(permit.rights()))?;
-            commit(holding, permit, held)
+            self.authorize_held(held, holding, required)?;
+            commit(holding, held)
         })?
     }
 }

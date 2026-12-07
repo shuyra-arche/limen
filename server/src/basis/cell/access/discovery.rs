@@ -2,8 +2,8 @@
 
 use super::super::maintenance::MaintenanceId;
 use super::super::{
-    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin,
-    CellSlot, Error, State, TurnMode,
+    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellId, CellSlot, Error,
+    State, TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -43,17 +43,6 @@ pub struct AccessCursor {
     cell: CellId,
     slot: &'static CellSlot,
     gate: Gate,
-}
-
-impl CellOrigin {
-    /// Discover the original accepted and prepared uses without reopening
-    /// physical admission or relying on the first holding remaining live.
-    pub fn closed_accesses(&self, id: CellId) -> Result<AccessCursor, Error> {
-        let slot = self
-            .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
-        AccessCursor::new(id, slot)
-    }
 }
 
 impl AccessCursor {

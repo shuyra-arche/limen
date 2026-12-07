@@ -1,6 +1,19 @@
 //! Exact live projection admission and complete bounded Context discovery.
-use super::*;
-use crate::basis::nest::MappingObservation;
+use super::{ProjectionId, ProjectionPhase, ProjectionProgress, View};
+use crate::{
+    basis::{
+        cell::{self, AcceptedAccess, AccessId, Rights},
+        flat::BoundSource,
+        nest::{
+            ContextId, ContextPermit, ContextRef, Error, MappingId, MappingObservation, Nest,
+            NestLocator, Phase, Placement, ProtectOutcome, Qualification, State,
+        },
+        pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use core::ptr;
+use limen_treaty::model::PhysicalRange;
 
 /// The trusted address owner selects both endpoints. The receiving Context
 /// must still join the original Context branch and Cell in the publication.
@@ -76,7 +89,13 @@ impl Nest {
     }
 }
 
-pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * MAX_DEPTH;
+// A view joins its Nest, qualification, physical Cell, and any original
+// recovery source. Stable views retain three grant chains; a protection
+// wave may retain a fourth. The recovery source owns two founding pins.
+pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + BoundSource::TURNS + 3 * CHAIN_TURNS;
+pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
+pub(crate) const PROJECTION_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
+pub(crate) const PROJECTION_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
 
 impl NestLocator {
     pub(crate) fn require_context(
@@ -93,19 +112,20 @@ impl NestLocator {
     // Order each native step claim and each positive completion against the
     // original Cell and the whole continuous grant. A step claimed before a
     // close stays covered by the retained access until native withdrawal.
-    pub(crate) fn finish_protect(
+    pub(crate) fn finish_protect<F: FnOnce()>(
         self,
         id: ProjectionId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
+        check: impl FnOnce(&View<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
         let completion = self.state().acquire(|state| {
             Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
         })??;
         let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         admission.plan(&mut plan)?;
@@ -120,7 +140,25 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             self.require_context(held, id.context())?;
-            let progress = admission.with_view(self, held, qualification, operation)?;
+            let (progress, retired) =
+                admission.with_view(self, held, qualification, |view, cell| {
+                    if view.projection.phase() != ProjectionPhase::Protecting {
+                        return Ok((ProjectionProgress::Pending, None));
+                    }
+                    let (physical, rights, finish_native) = check(&view)?;
+                    let retired = view
+                        .projection
+                        .apply_protection(cell, id, physical, rights)?;
+                    finish_native();
+                    Ok((ProjectionProgress::Active, retired))
+                })?;
+            if let Some(original) = retired {
+                assert_eq!(progress, ProjectionProgress::Active);
+                original
+                    .registration()
+                    .unregister(held)
+                    .expect("original replaced physical registration");
+            }
             if progress == ProjectionProgress::Active
                 && let Some((ticket, receiver)) = completion
             {
@@ -139,7 +177,8 @@ impl NestLocator {
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         original.plan(&mut plan)?;
@@ -170,14 +209,12 @@ impl NestLocator {
                     )
                 });
                 let grants = if phase == ProjectionPhase::Removing {
-                    [None, None]
+                    [None; 4]
                 } else {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    super::Placement::Reserved(span)
-                        if state.address.spans.is_recoverable(span)? =>
-                    {
+                    Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
                         Some(self.slot)
                     }
                     _ => None,
@@ -213,7 +250,7 @@ impl NestLocator {
 pub(crate) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
-    grants: [Option<Registration>; 2],
+    grants: [Option<Registration>; 4],
     recovery: Option<&'static Nest>,
     revision: u64,
     access: AccessId,
@@ -456,7 +493,12 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
         for view in self.projections.iter().flatten() {
-            view.plan(plan)?;
+            // A nonactive snapshot cannot admit a new subject. Do not
+            // budget its pending protection paths as stable views, but leave
+            // the rejection to the protected logical check below.
+            if view.phase == ProjectionPhase::Active {
+                view.plan(plan)?;
+            }
         }
         Ok(())
     }
@@ -520,7 +562,7 @@ impl<const N: usize> ContextViews<N> {
             let state = held.access(binding.state()).expect("original Nest");
             for audience in audiences {
                 let required =
-                    state.source_audience(binding.context(), self.qualification, Some(audience))?;
+                    state.source_audience(binding.context(), self.qualification, audience)?;
                 if !audience.covers(required) {
                     return Err(Error::Scope);
                 }
@@ -578,6 +620,18 @@ impl<const N: usize> ContextViews<N> {
         }
         for view in self.projections.iter().flatten() {
             binding.nest.require_context(held, binding.context())?;
+            if view.phase != ProjectionPhase::Active {
+                // No physical path for this snapshot was planned. Under
+                // the original Nest, distinguish a stable refusal from a
+                // revision which requires rediscovery before admission.
+                let state = held.access(binding.state()).expect("original Nest");
+                let current = state.original_view(view.id)?.projection.phase();
+                return Err(if current == ProjectionPhase::Active {
+                    Error::Busy
+                } else {
+                    Error::Shut
+                });
+            }
             view.with_view(binding.nest, held, self.qualification, |record, _| {
                 if record.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);

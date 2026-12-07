@@ -9,7 +9,7 @@ fn terminal_decision_retains_original_material_until_finish() {
     assert_eq!(state.begin_end(end), Ok(()));
     assert_eq!(state.begin_end(end), Ok(()));
     assert_eq!(state.begin_end(End::Cancelled), Err(Error::NotLive));
-    assert!(matches!(state, State::Ending { end: accepted, binding: 17 } if accepted == end));
+    assert!(matches!(state, State::Ending { end: accepted, execution: 17 } if accepted == end));
     assert_eq!(state.lifecycle(), Ok(Lifecycle::Ending));
     assert_eq!(state.finish_end(), Ok(Some(17)));
     assert_eq!(state.lifecycle(), Ok(Lifecycle::Ended(end)));

@@ -4,10 +4,11 @@ use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError};
 
 pub use super::super::pool::{
     Capacity, DestructionReceipt, Detached, Error, Geometry, GroupId, GroupReceipt, GroupSlot,
-    Growth, Occupied, Pool, Prepared, REFERENCE_LIMIT, Reclamation, Reference, ReleaseCursor,
-    ReleaseProgress, Reservation, Retirement, Stable, StableOwner, Supply, VALUE_ALIGNMENT,
-    VALUE_BYTES,
+    Growth, Occupied, Pool, Prepared, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference,
+    ReleaseCursor, ReleaseProgress, Reservation, Retirement, Stable, StableKey, StableLocator,
+    StableOwner, Supply, VALUE_ALIGNMENT, VALUE_BYTES,
 };
+pub(crate) use super::super::pool::{ManagedCursor, ManagedDiscovery, StablePhase};
 use super::Error as SourceError;
 
 impl<'storage, T> Pool<'storage, T> {
@@ -23,6 +24,15 @@ impl<'storage, T> Pool<'storage, T> {
     /// Include this Pool in the complete plan for a shared handoff.
     pub fn plan<'pool>(&'pool self, plan: &mut TurnPlan<'pool, '_>) -> Result<(), TurnPlanError> {
         plan.insert(&self.state)
+    }
+
+    /// Preflight the total new slot demand of this operation under the
+    /// original Pool Turn. This is not a reservation; the caller must count
+    /// every allocation from this Pool and retain the same Turn until commit.
+    pub fn check_slots_held(&self, held: &mut TurnAccess<'_>, count: usize) -> Result<(), Error> {
+        held.access(&self.state)
+            .ok_or(SourceError::Protection)?
+            .check_slots(count)
     }
 
     /// The caller supplies the original, exclusively borrowed preparation

@@ -1,10 +1,15 @@
 //! Prepaid delivery and exact route ownership for synchronous fault notices.
 
 use super::{RecoveryAddress, RecoveryAttempt};
-use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::basis::{
+    cage::{self, Directory, ObjectSlot, Published},
+    pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
+};
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
 use limen_treaty::model::InternalAddress;
+
+pub(in crate::basis) struct IssueSeal(());
 
 pub(in crate::basis::nest) mod route;
 use route::RouteUse;
@@ -76,7 +81,7 @@ impl<const M: usize, const R: usize> Storage<M, R> {
     pub const fn new() -> Self {
         Self {
             messages: [None; M],
-            routes: [None; R],
+            routes: [const { None }; R],
         }
     }
 }
@@ -86,16 +91,35 @@ impl<const M: usize, const R: usize> Default for Storage<M, R> {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum QueuePhase {
+    Private,
+    Open,
+    Shut,
+}
+
 struct State {
-    open: bool,
+    phase: QueuePhase,
     next_message: u64,
     next_claim: u64,
     messages: &'static mut [Option<Message>],
     routes: &'static mut [Option<RouteUse>],
 }
 pub struct Queue(TurnLock<State>);
+/// Unique original shared-publication custody.
 pub struct Owner {
     queue: &'static Queue,
+}
+
+/// Prepaid closure and settlement responsibility, independent of the
+/// original shared authorization or any submitting/receiving holding.
+pub struct Close {
+    queue: &'static Queue,
+}
+
+pub struct PublishedQueue {
+    queue: &'static Queue,
+    object: Published<Owner>,
 }
 
 impl Queue {
@@ -106,15 +130,15 @@ impl Queue {
             return Err(Error::Capacity);
         }
         Ok(Self(TurnLock::new(State {
-            open: true,
+            phase: QueuePhase::Private,
             next_message: 0,
             next_claim: 0,
             messages: &mut storage.messages,
             routes: &mut storage.routes,
         })))
     }
-    pub fn split(&'static mut self) -> (&'static Self, Owner) {
-        (&*self, Owner { queue: &*self })
+    pub fn split(&'static mut self) -> (&'static Self, Owner, Close) {
+        (&*self, Owner { queue: &*self }, Close { queue: &*self })
     }
     pub(super) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), super::Error> {
         plan.insert(&self.0)
@@ -126,7 +150,7 @@ impl Queue {
     }
     fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if !state.open {
+        if state.phase != QueuePhase::Open {
             return Err(Error::Shut);
         }
         if state.next_message == u64::MAX {
@@ -163,7 +187,8 @@ impl Queue {
         mode: TurnMode,
     ) -> Result<Option<(Claim, FaultNotice)>, Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.0).expect("original fault queue");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -171,7 +196,7 @@ impl Queue {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.0).expect("original fault queue");
-            if !state.open {
+            if state.phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
             let Some(head) = state
@@ -231,37 +256,103 @@ impl Queue {
     }
 }
 impl Owner {
+    pub fn publish_in(
+        self,
+        directory: Directory<'_>,
+        slot: &'static ObjectSlot<Self>,
+        mode: TurnMode,
+    ) -> Result<PublishedQueue, (Self, Error)> {
+        let queue = self.queue;
+        let mut original = Some(self);
+        let mut work = TurnWorkspace::<5>::new();
+        let mut plan = work.plan();
+        plan.insert(&queue.0).expect("original fault queue");
+        slot.plan_publication(directory, &mut plan);
+        plan.acquire(mode, |held| {
+            match held.access(&queue.0).expect("original fault queue").phase {
+                QueuePhase::Private => {}
+                QueuePhase::Open => return Err(Error::Busy),
+                QueuePhase::Shut => return Err(Error::Shut),
+            }
+            let object = slot.publish_with(directory, held, |_| {
+                Ok::<_, cage::Error>(original.take().expect("private queue owner"))
+            })?;
+            held.access(&queue.0).expect("original fault queue").phase = QueuePhase::Open;
+            Ok(PublishedQueue { queue, object })
+        })
+        .map_err(Error::from)
+        .and_then(core::convert::identity)
+        .map_err(|error| (original.expect("unpublished queue"), error))
+    }
+
+    /// Final custody settlement requires the independent closure owner to
+    /// have drained the actual queue. No new authorization is necessary.
+    pub fn settle(self) -> Result<(), (Self, Error)> {
+        let result = self.queue.0.acquire(|state| {
+            if state.phase != QueuePhase::Shut
+                || state.messages.iter().any(Option::is_some)
+                || state.routes.iter().any(Option::is_some)
+            {
+                Err(Error::Busy)
+            } else {
+                Ok(())
+            }
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (self, error))
+    }
+}
+
+impl PublishedQueue {
+    pub fn publication(&self) -> &Published<Owner> {
+        &self.object
+    }
+
     pub fn issue_push(
         &self,
-        receiver: &'static DirectSlot<Push>,
+        supply: RootSupply<Push>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Push>, BranchRevoker), Error> {
-        self.issue(receiver, Push { queue: self.queue }, mode)
+        self.issue(supply, Push { queue: self.queue }, mode)
     }
+
     pub fn issue_pull(
         &self,
-        receiver: &'static DirectSlot<Pull>,
+        supply: RootSupply<Pull>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Pull>, BranchRevoker), Error> {
-        self.issue(receiver, Pull { queue: self.queue }, mode)
+        self.issue(supply, Pull { queue: self.queue }, mode)
     }
-    fn issue<P: Copy + Send + 'static>(
+
+    fn issue<P: Copy + Send + Sync + 'static>(
         &self,
-        receiver: &'static DirectSlot<P>,
+        supply: RootSupply<P>,
         permit: P,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        let mut work = TurnWorkspace::<3>::new();
+    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>
+    where
+        IssueSeal: crate::basis::qualification::Issue<P>,
+    {
+        let origin = self.object.origin();
+        let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         plan.insert(&self.queue.0).expect("original queue");
-        receiver.plan_publication(&mut plan);
+        origin.plan(&mut plan);
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !held.access(&self.queue.0).expect("original queue").open {
+            if held.access(&self.queue.0).expect("original queue").phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
-            receiver.publish(held, permit).map_err(Error::Pend)
+            supply
+                .issue(held, origin, permit, IssueSeal(()), |_, _| {})
+                .map_err(Error::Pend)
         })?
     }
+}
+
+impl Close {
     /// An independent owner can rediscover an abandoned claim exactly.
     pub fn claim_at(&self, at: usize) -> Result<Option<Claim>, Error> {
         self.queue.0.acquire(|s| {
@@ -272,12 +363,12 @@ impl Owner {
         })?
     }
     pub fn shut(&self) -> Result<(), Error> {
-        self.queue.0.acquire(|s| s.open = false)?;
+        self.queue.0.acquire(|s| s.phase = QueuePhase::Shut)?;
         Ok(())
     }
     pub fn drain_at(&self, at: usize) -> Result<Option<FaultNotice>, Error> {
         self.queue.0.acquire(|s| {
-            if s.open {
+            if s.phase != QueuePhase::Shut {
                 return Err(Error::Busy);
             }
             Ok(s.messages
@@ -288,3 +379,7 @@ impl Owner {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/basis/nest/delivery_publication.rs"]
+mod tests;

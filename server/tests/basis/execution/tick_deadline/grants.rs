@@ -7,19 +7,25 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::{
+    self,
     basis::{
-        pend::{self, DirectSlot, HoldingAccess},
-        sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
+        cage::{CageStorage, ObjectProgress, ObjectSlot},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
+        sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication, WaitOutcome},
         unit::End,
     },
     cross::execution::{self, Current, DeadlineProgress, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
+#[path = "../../sign/tick_grants/publication.rs"]
+mod publication;
+static HOME: CageStorage = CageStorage::new();
+static SLOT: ObjectSlot<TickOwner<1>> = ObjectSlot::new();
 static SET: super::SingleWait = WaitSet::new();
 static mut GRANTS: TickGrants<1> = TickGrants::new();
 static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
-static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<SignPermit> = HoldingSlot::new();
 static DEADLINE: AtomicU64 = AtomicU64::new(0);
 static INPUT: TurnLock<Option<(HoldingAccess<SignPermit>, Case)>> = TurnLock::new(None);
 
@@ -69,13 +75,28 @@ pub(super) fn check<T>(
     mut service: impl FnMut(&mut T, &super::SingleWait) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
 ) {
-    unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
+    let records = super::super::wait_material::sign::supply();
+    let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let (clock, _) = super::super::tick_sources();
     let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
 
+    let home = HOME.create().unwrap();
     for case in [Case::Withdraw, Case::Revoked, Case::Due] {
-        let (id, source, role) = tick().create_tick(SignRights::LISTEN, &ROOT, Slow).unwrap();
+        let TickPublication {
+            object,
+            id,
+            holding: source,
+            revoker: role,
+        } = supply
+            .create_tick(
+                home.directory(),
+                &SLOT,
+                SignRights::LISTEN,
+                RootSupply::new(records, &ROOT),
+                Slow,
+            )
+            .unwrap();
         INPUT
             .acquire(|input| *input = Some((source, case)))
             .unwrap();
@@ -91,14 +112,25 @@ pub(super) fn check<T>(
         if case == Case::Due {
             assert_eq!(service(timer, &SET), DeadlineProgress::Armed);
         }
-        if case != Case::Withdraw {
-            role.revoke().unwrap();
+        match case {
+            Case::Withdraw => {}
+            Case::Due => {
+                role.revoke().unwrap();
+            }
+            Case::Revoked => {
+                object.revoke(Slow).unwrap();
+                // The original Cage discovers the finite LISTEN use. Its
+                // comparator and Tock still own the accepted registration.
+                assert!(matches!(
+                    object.advance(Slow).unwrap(),
+                    ObjectProgress::AwaitUse(_)
+                ));
+                assert!(SLOT.returned().unwrap().is_none());
+            }
         }
+        let record = publication::root(&object, records, role.pend_id());
         source.release().unwrap();
-        assert_eq!(
-            ROOT.reclaim(role.branch_id(), Slow),
-            Err(pend::Error::References)
-        );
+        assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
         // Plain service cannot take over the finite clock's registration.
         assert_eq!(
             execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN)
@@ -125,9 +157,11 @@ pub(super) fn check<T>(
             }
             assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
         }
-        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+        record.reclaim(Slow).unwrap();
         tick().collect_grants(id, 1).unwrap();
-        tick().retire_tick(id).unwrap();
+        let returned = publication::detach(&object, &SLOT);
+        returned.take().unwrap().retire().unwrap();
+        returned.retire(Slow).unwrap();
         if case == Case::Withdraw {
             assert_eq!(enter(), None);
             assert_ne!(execution::submit(units, room, unit).unwrap(), admission);

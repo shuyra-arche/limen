@@ -22,12 +22,9 @@ impl UnitId {
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }
-}
 
-/// Creation identities are historical values. Neither role grants authority
-/// over the child or retains its creator's record.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Origin {
-    pub creator: Option<UnitId>,
-    pub supervisor: Option<UnitId>,
+    /// Stable ordering key inside the Unit's already-validated scope.
+    pub(crate) fn index_key(self) -> (usize, NonZeroU64) {
+        (self.slot.index(), self.generation)
+    }
 }

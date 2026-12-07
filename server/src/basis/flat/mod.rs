@@ -4,7 +4,7 @@ use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
     cell::{self, Cell},
-    pend::{self, DirectSlot, HoldingAccess, HoldingLocator},
+    pend::{self, HoldingAccess, HoldingLocator},
 };
 use crate::metal::{
     identity::treaty::Generation,
@@ -13,6 +13,7 @@ use crate::metal::{
 
 mod authority;
 mod construction;
+pub use construction::{FlatObject, FlatObjectSlot};
 mod content;
 mod conversion;
 mod holding;
@@ -21,6 +22,7 @@ pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
+pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 pub(crate) use content::BoundSource;
 use content::RecoveryContract;
@@ -30,10 +32,11 @@ pub use content::{
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
     ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor,
     ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
-    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
-    RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
-    RecoveryRole,
+    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,
+    RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
+pub(super) use content::{EvidenceIssueSeal, FoundingSeal};
 pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
@@ -55,7 +58,7 @@ pub use maintenance::{
 };
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
-    RetirementMaintenance,
+    RetirementMaintenance, RetirementProgress,
 };
 
 mod identity;
@@ -65,6 +68,7 @@ pub use identity::FlatId;
 pub enum Error {
     Acquire(TurnAcquireError),
     Cell(cell::Error),
+    Cage(super::cage::Error),
     Content(ContentError),
     Pend(pend::Error),
     Source(crate::metal::memory::allocator::treaty::Error),
@@ -74,6 +78,12 @@ pub enum Error {
     Scope,
     Gone,
     Shut,
+}
+
+impl From<super::cage::Error> for Error {
+    fn from(error: super::cage::Error) -> Self {
+        Self::Cage(error)
+    }
 }
 
 impl From<TurnAcquireError> for Error {

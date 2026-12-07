@@ -4,26 +4,15 @@ use limen_server::{
     basis::{
         cell::{AccessStorage, CellSlot, MaintenanceMode, MaintenancePhase},
         flat::{
-            ConversionSource, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, MaintenanceReceipt,
-            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
+            ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt, MaintenanceRequest,
+            MaintenanceRequestState, MaintenanceResult,
         },
-        pend::{DirectSlot, HoldingAccess},
+        pend::HoldingAccess,
     },
     metal::sync::treaty::TurnMode::Fast,
 };
-use limen_treaty::model::PageRange;
 
 pub(super) type Control = HoldingAccess<FlatPermit>;
-pub(super) fn grant(
-    flat: &Flat,
-    issuer: &FlatIssuer,
-    window: PageRange,
-    role: FlatRight,
-    slot: &'static DirectSlot<FlatPermit>,
-) -> Control {
-    issuer.issue(flat, slot, window, role, Fast).unwrap().0
-}
-
 pub(super) fn begin_maintenance(
     flat: &Flat,
     held: HeldAt,

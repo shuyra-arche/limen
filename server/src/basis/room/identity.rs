@@ -2,6 +2,8 @@
 
 use core::num::NonZeroU64;
 
+use crate::metal::identity::treaty::Slot;
+
 use crate::{
     basis::unit::{Scope as UnitScope, UnitId},
     metal::processor::treaty::ProcessorId,
@@ -12,7 +14,7 @@ pub struct AdmissionId(pub(super) NonZeroU64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ParticipationId {
-    pub(super) slot: usize,
+    pub(super) slot: Slot,
     pub(super) round: NonZeroU64,
 }
 

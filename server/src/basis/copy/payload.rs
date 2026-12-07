@@ -2,14 +2,17 @@
 
 use core::ptr;
 
+/// The Payload retains the two exact private branch retirement duties.
+pub(in crate::basis) struct PrivateSeal(());
+
 use crate::{
     basis::{
-        cell::{CellOrigin, CellPermit, CellSlot, InitializedCell},
+        cell::{CellPermit, CellSlot, InitializedCell},
         flat::{
             FlatPermit, FlatRetirement, FlatSlot, Phase,
             snapshot::{Placement, Snapshot},
         },
-        pend::{self, BranchId, RecordSlot, initial::Handle},
+        pend::{self, PendLocator, PendPool, initial::Handle},
     },
     metal::{
         memory::allocator::treaty::{MappedStorage, Retired},
@@ -20,8 +23,7 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 
 use super::super::pend::{HOLDING_TURNS, HoldingAccess};
 use super::{
-    Bytes, Error, MessageId, Permit, Queue, ReservationId, Rights,
-    queue::{Entry, Message},
+    Bytes, Error, Message, MessageId, Permit, Queue, ReservationId, Rights, message::MessageState,
 };
 
 /// A trusted, prepaid position that can outlive the Copy queue. The Flat,
@@ -29,8 +31,8 @@ use super::{
 pub struct PayloadSlot {
     state: TurnLock<State>,
     placement: Placement,
-    select: RecordSlot<FlatPermit>,
-    read: RecordSlot<CellPermit>,
+    select: &'static PendPool<FlatPermit>,
+    read: &'static PendPool<CellPermit>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,27 +59,27 @@ enum State {
 
 #[derive(Clone, Copy)]
 struct PublishedGrants {
-    select: Option<BranchId>,
-    read: Option<BranchId>,
+    select: Option<PendLocator>,
+    read: Option<PendLocator>,
 }
 
 impl PayloadSlot {
     pub const fn new(
         flat: &'static FlatSlot,
         cell: &'static CellSlot,
-        origin: &'static CellOrigin,
         retirement: &'static FlatRetirement,
+        select: &'static PendPool<FlatPermit>,
+        read: &'static PendPool<CellPermit>,
     ) -> Self {
         Self {
             state: TurnLock::new(State::Vacant),
             placement: Placement {
                 flat,
                 cell,
-                origin,
                 retirement,
             },
-            select: RecordSlot::resident(()),
-            read: RecordSlot::resident(()),
+            select,
+            read,
         }
     }
 
@@ -144,18 +146,17 @@ impl PayloadSlot {
             }
             Phase::Retired => {
                 let receipt = snapshot.delete.receipt()?.ok_or(Error::Conflict)?;
-                let mut work = TurnWorkspace::<5>::new();
+                let mut work = TurnWorkspace::<4>::new();
                 let mut plan = work.plan();
                 original.plan(&mut plan);
-                snapshot.plan_read(&mut plan);
+                snapshot.cell.slot().plan(&mut plan);
                 snapshot.delete.plan_acknowledgement(&mut plan);
                 plan.acquire(mode, |held| {
                     if !matches!(*held.access(&self.state).expect("original Payload slot"), State::Retiring(found, _) if found == original) {
                         return Err(Error::Gone);
                     }
                     snapshot.delete.check_acknowledgement(held, receipt)?;
-                    snapshot.origin.check_retired(held, snapshot.cell.slot(), snapshot.cell.id())?;
-                    snapshot.origin.finish_retired(held);
+                    snapshot.cell.check_retired(held)?;
                     snapshot.delete.finish_acknowledgement(held);
                     *held.access(&self.state).expect("original Payload slot") = State::Vacant;
                     Ok::<_, Error>(())
@@ -168,7 +169,7 @@ impl PayloadSlot {
     }
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
+impl<const N: usize> Queue<N> {
     /// Fill an exclusive real allocation outside the joint Turn. The
     /// original message, Flat/Cell snapshot and retirement obligation then
     /// become visible together, even when the producer immediately exits.
@@ -187,9 +188,10 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let mut pending = Some(snapshot);
         let result = (|| {
             let key = reservation.0;
-            let mut work = TurnWorkspace::<{ 8 + HOLDING_TURNS }>::new();
-            let mut plan = work.plan();
-            plan.insert(&self.0).expect("original Copy queue");
+            let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_TURNS];
+            let mut plan = work.plan_with_pins(&mut pins);
+            self.plan(&mut plan);
             plan.insert(&target.state).expect("original Payload slot");
             producer.plan(&mut plan)?;
             target.placement.plan(&mut plan, source)?;
@@ -197,19 +199,12 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 producer.resolve(held)?.check(key.scope(), Rights::PUSH)?;
                 let state = self.locked(held, key.scope())?;
                 state.open()?;
-                let position = state.position(key)?;
-                if position.bytes != input.len()
-                    || !matches!(position.entry, Entry::Reserved(found) if found == producer)
-                {
-                    return Err(Error::Conflict);
-                }
+                state.check_reserved(key, super::Producer::trusted(producer), input.len())?;
                 let message = MessageId(key);
                 let reference = target.install(held, source, message, &mut pending, input.len())?;
                 self.locked(held, key.scope())
                     .expect("protected queue")
-                    .position(key)
-                    .expect("preflighted slot")
-                    .entry = Entry::Published(Message::Payload(reference));
+                    .publish_reserved(key, Message::Payload(reference));
                 Ok(message)
             })?
         })();
@@ -233,8 +228,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             if state.front(original.scope()) != Some(original) {
                 return Err(Error::Busy);
             }
-            match state.position(original)?.entry {
-                Entry::Published(Message::Inline(bytes)) => Ok(bytes),
+            match *state.entry(original)? {
+                MessageState::Published(Message::Inline(bytes)) => Ok(bytes),
                 _ => Err(Error::Conflict),
             }
         });
@@ -247,9 +242,10 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 .map_err(|(material, error)| (material, error.into()))?,
         );
         let result = (|| {
-            let mut work = TurnWorkspace::<{ 8 + HOLDING_TURNS }>::new();
-            let mut plan = work.plan();
-            plan.insert(&self.0).expect("original Copy queue");
+            let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_TURNS];
+            let mut plan = work.plan_with_pins(&mut pins);
+            self.plan(&mut plan);
             plan.insert(&target.state).expect("original Payload slot");
             consumer.plan(&mut plan)?;
             target.placement.plan(&mut plan, source)?;
@@ -258,13 +254,13 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 let state = self.locked(held, original.scope())?;
                 state.open()?;
                 if state.front(original.scope()) != Some(original)
-                    || !matches!(state.position(original)?.entry, Entry::Published(Message::Inline(found)) if found == bytes)
+                    || !matches!(*state.entry(original)?, MessageState::Published(Message::Inline(found)) if found == bytes)
                 {
                     return Err(Error::Conflict);
                 }
                 let payload = target.install(held, source, message, &mut pending, bytes.as_slice().len())?;
                 self.locked(held, original.scope()).expect("protected queue")
-                    .position(original).expect("preflighted head").entry = Entry::Published(Message::Payload(payload));
+                    .promote(original, Message::Payload(payload));
                 Ok(())
             })?
         })();
@@ -282,20 +278,17 @@ impl PayloadRef {
             .expect("original Payload slot");
     }
 
-    fn plan_grants(self, plan: &mut TurnPlan<'_, '_>) {
-        self.plan(plan);
-        self.slot.select.plan(plan);
-        self.slot.read.plan(plan);
-    }
-
     pub(crate) fn plan_delivery(
         self,
         plan: &mut TurnPlan<'_, '_>,
         bytes: bool,
     ) -> Result<(), Error> {
-        self.plan_grants(plan);
+        self.plan(plan);
         if bytes {
             self.discover()?.plan_read(plan);
+        } else {
+            self.slot.select.plan_publication(plan);
+            self.slot.read.plan_publication(plan);
         }
         Ok(())
     }
@@ -338,36 +331,66 @@ impl PayloadRef {
     }
 
     /// Install both preflighted roots and retain their exact branches for retirement.
-    pub(crate) fn deliver(
+    pub(in crate::basis) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
-        positions: [pend::Installation; 2],
+        positions: [pend::PreparedPosition; 2],
+        _seal: impl crate::basis::qualification::PayloadReceive,
     ) -> Result<(), Error> {
+        let grants = self.issue_delivery_grants(held, positions)?;
+        self.finish_delivery(held, grants);
+        Ok(())
+    }
+
+    // Only the two actual authorizations are carried into root issuance.
+    // The completed Payload state is constructed after that issuance returns,
+    // not in the same large Debug frame.
+    #[inline(never)]
+    fn issue_delivery_grants(
+        self,
+        held: &mut TurnAccess<'_>,
+        positions: [pend::PreparedPosition; 2],
+    ) -> Result<PublishedGrants, Error> {
         let [select, read] = positions;
-        let snapshot = self.queued(held)?;
-        self.slot.select.resident_root_generation(held)?;
-        self.slot.read.resident_root_generation(held)?;
-        let (_, select) = self
+        let (logical, physical) = match held
+            .access(&self.slot.state)
+            .expect("original Payload slot")
+        {
+            State::Queued(found, snapshot) if *found == self => {
+                (snapshot.logical, snapshot.physical)
+            }
+            _ => return Err(Error::Gone),
+        };
+        select.check::<FlatPermit>(held)?;
+        read.check::<CellPermit>(held)?;
+        self.slot.select.check_publications(held, 1)?;
+        self.slot.read.check_publications(held, 1)?;
+        let select = self
             .slot
             .select
-            .issue_root(held, select, snapshot.logical)
-            .expect("prepaid Flat grant");
-        let (_, read) = self
+            .issue_private_root(held, select, logical, PrivateSeal(()))
+            .expect("preflighted Flat grant supply");
+        let read = self
             .slot
             .read
-            .issue_root(held, read, snapshot.physical)
-            .expect("prepaid Cell grant");
-        *held
+            .issue_private_root(held, read, physical, PrivateSeal(()))
+            .expect("preflighted Cell grant supply");
+        Ok(PublishedGrants {
+            select: Some(select),
+            read: Some(read),
+        })
+    }
+
+    #[inline(never)]
+    fn finish_delivery(self, held: &mut TurnAccess<'_>, grants: PublishedGrants) {
+        let state = held
             .access(&self.slot.state)
-            .expect("original Payload slot") = State::Delivered(
-            self,
-            snapshot,
-            PublishedGrants {
-                select: Some(select.branch_id()),
-                read: Some(read.branch_id()),
-            },
-        );
-        Ok(())
+            .expect("original Payload slot");
+        let State::Queued(found, snapshot) = *state else {
+            unreachable!("preflighted Payload");
+        };
+        assert!(found == self);
+        *state = State::Delivered(self, snapshot, grants);
     }
 
     pub(crate) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -422,40 +445,59 @@ impl PayloadRef {
         }
     }
 
+    // Settle one exact grant before the original physical retirement.
+    // Actual Record return belongs to its typed Pool and may run later.
+    #[inline(never)]
     fn advance_grants(self, mode: TurnMode) -> Result<Option<Snapshot>, Error> {
+        let original = self.slot.state.acquire(|state| match *state {
+            State::Delivered(found, _, grants) if found == self => {
+                Ok(grants.select.or(grants.read))
+            }
+            State::Retiring(found, _) if found == self => Ok(None),
+            _ => Err(Error::Gone),
+        })??;
         let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
-        self.plan_grants(&mut plan);
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan(&mut plan);
+        let pending = match original {
+            Some(branch) => match branch.plan_root_retirement(&mut plan) {
+                Ok(()) => true,
+                // The exact old private root can already have been returned
+                // by its independent supplier, never by a new publication.
+                Err(pend::Error::Receiver) => false,
+                Err(error) => return Err(error.into()),
+            },
+            None => false,
+        };
         plan.acquire(mode, |held| {
             let state = *held
                 .access(&self.slot.state)
                 .expect("original Payload slot");
             match state {
                 State::Delivered(found, snapshot, mut grants) if found == self => {
-                    if let Some(branch) = grants.select {
-                        match self.slot.select.reclaim_resident_root(held, branch) {
-                            Ok(()) => grants.select = None,
+                    if grants.select.or(grants.read) != original {
+                        return Ok(None);
+                    }
+                    let branch = original.ok_or(Error::Conflict)?;
+                    if pending {
+                        match branch.detach_empty_root(held) {
+                            Ok(()) => {}
                             Err(pend::Error::References | pend::Error::Installed) => {
                                 return Ok(None);
                             }
                             Err(error) => return Err(error.into()),
                         }
-                        *held
-                            .access(&self.slot.state)
-                            .expect("original Payload slot") =
-                            State::Delivered(self, snapshot, grants);
-                    } else if let Some(branch) = grants.read {
-                        match self.slot.read.reclaim_resident_root(held, branch) {
-                            Ok(()) => {
-                                *held
-                                    .access(&self.slot.state)
-                                    .expect("original Payload slot") =
-                                    State::Retiring(self, snapshot);
-                            }
-                            Err(pend::Error::References | pend::Error::Installed) => {}
-                            Err(error) => return Err(error.into()),
-                        }
                     }
+                    let next = if grants.select.is_some() {
+                        grants.select = None;
+                        State::Delivered(self, snapshot, grants)
+                    } else {
+                        State::Retiring(self, snapshot)
+                    };
+                    *held
+                        .access(&self.slot.state)
+                        .expect("original Payload slot") = next;
                     Ok(None)
                 }
                 State::Retiring(found, snapshot) if found == self => Ok(Some(snapshot)),

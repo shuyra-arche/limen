@@ -1,22 +1,26 @@
 //! FIFO head and reservation capacity under the original queue Turn.
 
-use core::{num::NonZeroUsize, ptr};
+use core::ptr;
 
 use crate::{
-    basis::sign::{Registrations, SourceId, WaitOutcome},
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    basis::{
+        pend::{HoldingAccess, Registration},
+        sign::{
+            LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome,
+        },
+    },
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
 };
 
 use super::{
-    Error, Queue, QueueId,
-    queue::{Entry, Observers, State},
+    Error, MessageId, Permit, Queue, QueueId, Rights, message::MessageState, queue::State,
 };
 
 /// Prepaid source registrations for one resident queue at a time. Its capacity is
 /// supplied independently of message slots and remains resident through
 /// source close, revocation and the waiting continuations' actual departure.
 pub struct CopyWaits<const CAPACITY: usize> {
-    pub(crate) links: TurnLock<Registrations<CAPACITY>>,
+    links: TurnLock<Registrations<CAPACITY>>,
 }
 
 impl<const W: usize> CopyWaits<W> {
@@ -26,7 +30,7 @@ impl<const W: usize> CopyWaits<W> {
         }
     }
 
-    pub(crate) fn identity(&self, queue: QueueId) -> SourceId {
+    fn identity(&self, queue: QueueId) -> SourceId {
         SourceId {
             address: queue.position,
             generation: queue.generation.into(),
@@ -36,6 +40,34 @@ impl<const W: usize> CopyWaits<W> {
     pub(crate) fn owner(&self) -> usize {
         ptr::from_ref(self).addr()
     }
+
+    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+        plan.insert(&self.links).expect("Copy observation owner");
+    }
+
+    pub(crate) fn reserve(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        member: Member,
+    ) -> Result<RegistrationId, WaitError> {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .reserve(self.identity(id), member)
+    }
+
+    pub(crate) fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
+        held.access(&self.links).expect("Copy observation owner")
+    }
+
+    pub(crate) fn locate(
+        &self,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
+        self.links
+            .acquire(|table| table.linked_grant(local, member))
+    }
 }
 
 impl<const W: usize> Default for CopyWaits<W> {
@@ -44,11 +76,7 @@ impl<const W: usize> Default for CopyWaits<W> {
     }
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
-    pub(crate) fn plan_observation<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.0).expect("original Copy source");
-    }
-
+impl<const N: usize> Queue<N> {
     /// Observe only the current FIFO head. A queued successor, unpublished
     /// reservation or an existing Claim does not satisfy a new Pull.
     pub(crate) fn observation(
@@ -64,10 +92,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let Some(head) = state.front(id) else {
             return Ok(None);
         };
-        Ok(
-            matches!(state.position(head)?.entry, Entry::Published(_))
-                .then_some(WaitOutcome::Event),
-        )
+        Ok(matches!(state.entry(head)?, MessageState::Published(_)).then_some(WaitOutcome::Event))
     }
 
     pub(crate) fn push_observation(
@@ -101,15 +126,9 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         held: &'a mut TurnAccess<'_>,
         id: QueueId,
         owner: usize,
-    ) -> Result<&'a mut State<N, D>, Error> {
+    ) -> Result<&'a mut State<N>, Error> {
         let state = self.locked(held, id)?;
-        if state
-            .observers
-            .as_ref()
-            .is_some_and(|observers| observers.owner != owner)
-        {
-            return Err(Error::Busy);
-        }
+        state.check_observer(owner)?;
         Ok(state)
     }
 
@@ -117,30 +136,46 @@ impl<const N: usize, D: Copy> Queue<N, D> {
     /// this queue generation. All readiness remains in the actual FIFO.
     pub(crate) fn retain_observation(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         let state = self.locked(held, id).expect("preflighted Copy queue");
-        match &mut state.observers {
-            Some(observers) => {
-                assert_eq!(observers.owner, owner);
-                observers.retained = observers
-                    .retained
-                    .checked_add(1)
-                    .expect("bounded observer positions");
-            }
-            vacant @ None => {
-                *vacant = Some(Observers {
-                    owner,
-                    retained: NonZeroUsize::MIN,
-                });
-            }
-        }
+        state.retain_observer(owner);
     }
 
     pub(crate) fn release_observation(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         let state = self.locked(held, id).expect("retained Copy queue");
-        let observers = state.observers.as_mut().expect("original observations");
-        assert_eq!(observers.owner, owner);
-        match NonZeroUsize::new(observers.retained.get() - 1) {
-            Some(retained) => observers.retained = retained,
-            None => state.observers = None,
-        }
+        state.release_observer(owner);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueObservation {
+    Empty,
+    Waiting,
+    Ready { message: MessageId, length: usize },
+    Claimed,
+    Shutting,
+}
+
+impl<const N: usize> Queue<N> {
+    pub fn peek(
+        &self,
+        id: QueueId,
+        permit: HoldingAccess<Permit>,
+        mode: TurnMode,
+    ) -> Result<QueueObservation, Error> {
+        self.with_right(id, permit, Rights::PEEK, mode, |state| {
+            if state.closing() {
+                return Ok(QueueObservation::Shutting);
+            }
+            let Some(key) = state.front(id) else {
+                return Ok(QueueObservation::Empty);
+            };
+            Ok(match *state.entry(key)? {
+                MessageState::Reserved(_) => QueueObservation::Waiting,
+                MessageState::Published(message) => QueueObservation::Ready {
+                    message: MessageId(key),
+                    length: message.length(),
+                },
+                MessageState::Claimed(..) => QueueObservation::Claimed,
+            })
+        })
     }
 }

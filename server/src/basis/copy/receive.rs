@@ -1,17 +1,14 @@
 use core::ptr;
 
 use crate::{
-    basis::pend::HoldingAccess,
+    basis::{cage::CopyDelivery, pend::HoldingAccess},
     metal::{
         identity::treaty::{Generation, Key},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
 };
 
-use super::{
-    CloseProgress, Error, MessageId, Permit, Queue, QueueId,
-    queue::{Entry, Message},
-};
+use super::{Error, Message, MessageId, Permit, Queue, QueueId, message::MessageState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Receipt {
@@ -26,8 +23,9 @@ pub enum PullOutcome {
 }
 
 #[derive(Clone, Copy)]
-enum Status {
+enum State {
     Vacant,
+    Retired,
     Pending(MessageId),
     Finished {
         original: MessageId,
@@ -37,7 +35,7 @@ enum Status {
 
 struct PullRecord {
     generation: Option<Generation>,
-    status: Status,
+    state: State,
 }
 
 /// One prepaid original Pull, independent of both the FIFO and the Cage result.
@@ -58,17 +56,17 @@ impl PartialEq for PullKey {
 impl Eq for PullKey {}
 
 #[derive(Clone, Copy)]
-pub(crate) struct Claim<D> {
+pub(crate) struct Claim {
     pub(crate) request: PullKey,
     pub(crate) authority: HoldingAccess<Permit>,
-    pub(crate) destination: D,
+    pub(crate) destination: CopyDelivery,
 }
 
 impl PullSlot {
     pub const fn new() -> Self {
         Self(TurnLock::new(PullRecord {
             generation: None,
-            status: Status::Vacant,
+            state: State::Vacant,
         }))
     }
 
@@ -77,10 +75,13 @@ impl PullSlot {
     }
     pub(crate) fn prepare(&'static self, held: &mut TurnAccess<'_>) -> Result<PullKey, Error> {
         let record = held.access(&self.0).expect("original Pull receiver");
-        if !matches!(record.status, Status::Vacant) {
+        if matches!(record.state, State::Retired) {
+            return Err(Error::IdentityExhausted);
+        }
+        if !matches!(record.state, State::Vacant) {
             return Err(Error::Conflict);
         }
-        let generation = Generation::next(record.generation).ok_or(Error::Exhausted)?;
+        let generation = Generation::next(record.generation).ok_or(Error::IdentityExhausted)?;
         Ok(PullKey {
             slot: self,
             generation,
@@ -89,8 +90,8 @@ impl PullSlot {
 
     /// Recover the accepted request when the claimant lost its return value.
     pub fn current(&'static self) -> Result<Option<PullKey>, Error> {
-        Ok(self.0.acquire(|record| match record.status {
-            Status::Vacant => None,
+        Ok(self.0.acquire(|record| match record.state {
+            State::Vacant | State::Retired => None,
             _ => Some(PullKey {
                 slot: self,
                 generation: record.generation.expect("original Pull"),
@@ -115,50 +116,60 @@ impl PullKey {
         message: MessageId,
     ) -> Result<Option<PullOutcome>, Error> {
         match self.check(held.access(&self.slot.0).expect("original Pull"))? {
-            Status::Finished { original, result } if original == message => Ok(Some(result)),
-            Status::Finished { .. } => Err(Error::Conflict),
-            _ => Ok(None),
+            State::Finished { original, result } if original == message => Ok(Some(result)),
+            State::Pending(original) if original == message => Ok(None),
+            _ => Err(Error::Conflict),
         }
     }
-    fn check(self, state: &PullRecord) -> Result<Status, Error> {
-        if state.generation != Some(self.generation) || matches!(state.status, Status::Vacant) {
+    fn check(self, state: &PullRecord) -> Result<State, Error> {
+        if state.generation != Some(self.generation)
+            || matches!(state.state, State::Vacant | State::Retired)
+        {
             return Err(Error::Gone);
         }
-        Ok(state.status)
+        Ok(state.state)
     }
 
     pub fn recall(self) -> Result<Option<PullOutcome>, Error> {
         self.slot.0.acquire(|record| {
             Ok(match self.check(record)? {
-                Status::Pending(_) => None,
-                Status::Finished { result, .. } => Some(result),
-                Status::Vacant => unreachable!("checked Pull"),
+                State::Pending(_) => None,
+                State::Finished { result, .. } => Some(result),
+                State::Vacant | State::Retired => unreachable!("checked Pull"),
             })
         })?
     }
 
     pub fn forget(self) -> Result<(), Error> {
         self.slot.0.acquire(|record| {
-            if !matches!(self.check(record)?, Status::Finished { .. }) {
+            if !matches!(self.check(record)?, State::Finished { .. }) {
                 return Err(Error::Busy);
             }
-            record.status = Status::Vacant;
+            record.state = if self.generation.exhausted() {
+                State::Retired
+            } else {
+                State::Vacant
+            };
             Ok(())
         })?
     }
 
     fn finish(self, held: &mut TurnAccess<'_>, original: MessageId, result: PullOutcome) {
-        held.access(&self.slot.0).expect("original Pull").status =
-            Status::Finished { original, result };
+        let record = held.access(&self.slot.0).expect("original Pull");
+        assert!(
+            record.generation == Some(self.generation)
+                && matches!(record.state, State::Pending(message) if message == original)
+        );
+        record.state = State::Finished { original, result };
     }
 }
 
-pub(crate) enum PullState<D> {
+pub(crate) enum PullState {
     Finished(PullOutcome),
-    Claimed(MessageId, Message, Claim<D>),
+    Claimed(MessageId, Message, Claim),
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
+impl<const N: usize> Queue<N> {
     pub(crate) fn published_head(
         &self,
         held: &mut TurnAccess<'_>,
@@ -167,8 +178,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let state = self.locked(held, id)?;
         state.open()?;
         let key = state.front(id).ok_or(Error::Busy)?;
-        match state.position(key)?.entry {
-            Entry::Published(payload) => Ok((MessageId(key), payload)),
+        match *state.entry(key)? {
+            MessageState::Published(payload) => Ok((MessageId(key), payload)),
             _ => Err(Error::Busy),
         }
     }
@@ -177,52 +188,49 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         &self,
         held: &mut TurnAccess<'_>,
         original: MessageId,
-        payload: Message,
-        claim: Claim<D>,
+        claim: Claim,
     ) {
         self.locked(held, original.0.scope())
             .expect("preflighted queue")
-            .position(original.0)
-            .expect("preflighted head")
-            .entry = Entry::Claimed(payload, claim);
+            .claim(original.0, claim);
         let record = held
             .access(&claim.request.slot.0)
             .expect("preflighted Pull");
+        assert!(
+            matches!(record.state, State::Vacant)
+                && Generation::next(record.generation) == Some(claim.request.generation)
+        );
         record.generation = Some(claim.request.generation);
-        record.status = Status::Pending(original);
+        record.state = State::Pending(original);
     }
 
-    pub(crate) fn discover_claim(&self, request: PullKey) -> Result<PullState<D>, Error> {
+    pub(crate) fn discover_claim(&self, request: PullKey) -> Result<PullState, Error> {
         let message = match request.slot.0.acquire(|record| request.check(record))?? {
-            Status::Finished { original, result } if self.owns(original.0.scope()) => {
+            State::Finished { original, result } if self.owns(original.0.scope()) => {
                 return Ok(PullState::Finished(result));
             }
-            Status::Finished { .. } => return Err(Error::Gone),
-            Status::Pending(original) => original,
-            Status::Vacant => unreachable!("checked Pull"),
+            State::Finished { .. } => return Err(Error::Gone),
+            State::Pending(original) => original,
+            State::Vacant | State::Retired => unreachable!("checked Pull"),
         };
         let id = message.0.scope();
         if !self.owns(id) {
             return Err(Error::Gone);
         }
-        let claim = self.0.acquire(|state| {
-            self.check(state, id)?;
-            Self::claim_at(state, message.0, request)
-        })?;
+        let claim = self.inspect(id, |state| Self::claim_at(state, message.0, request))?;
         match claim {
             Ok((payload, claim)) => Ok(PullState::Claimed(message, payload, claim)),
             Err(error) => request.recall()?.map(PullState::Finished).ok_or(error),
         }
     }
 
-    pub(crate) fn front_claim(&self, id: QueueId) -> Result<Option<(MessageId, Claim<D>)>, Error> {
-        self.0.acquire(|state| {
-            self.check(state, id)?;
+    pub(crate) fn front_claim(&self, id: QueueId) -> Result<Option<(MessageId, Claim)>, Error> {
+        self.inspect(id, |state| {
             let Some(head) = state.front(id) else {
                 return Ok(None);
             };
-            Ok(match state.position(head)?.entry {
-                Entry::Claimed(_, claim) => Some((MessageId(head), claim)),
+            Ok(match *state.entry(head)? {
+                MessageState::Claimed(_, claim) => Some((MessageId(head), claim)),
                 _ => None,
             })
         })?
@@ -233,7 +241,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         held: &mut TurnAccess<'_>,
         message: MessageId,
         request: PullKey,
-    ) -> Result<(Message, Claim<D>), Error> {
+    ) -> Result<(Message, Claim), Error> {
         let state = self.locked(held, message.queue())?;
         state.open()?;
         Self::claim_at(state, message.0, request)
@@ -244,11 +252,10 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         held: &mut TurnAccess<'_>,
         message: MessageId,
         request: PullKey,
-    ) -> Result<Option<(bool, Message, Claim<D>)>, Error> {
+    ) -> Result<(bool, Message, Claim), Error> {
         let state = self.locked(held, message.queue())?;
-        Ok(Self::claim_at(state, message.0, request)
-            .ok()
-            .map(|(payload, claim)| (state.closing(), payload, claim)))
+        let (payload, claim) = Self::claim_at(state, message.0, request)?;
+        Ok((state.closing(), payload, claim))
     }
 
     pub(crate) fn settle_claim(
@@ -260,25 +267,26 @@ impl<const N: usize, D: Copy> Queue<N, D> {
     ) {
         let state = self.locked(held, message.queue()).expect("validated queue");
         match result {
-            PullOutcome::Delivered(_) => state.remove(message.0),
+            PullOutcome::Delivered(receipt) => {
+                assert_eq!(receipt.message, message);
+                state.deliver_claim(message.0, request, receipt.length);
+            }
             PullOutcome::Cancelled => {
-                let position = state.position(message.0).expect("original claim");
-                let Entry::Claimed(payload, claim) = position.entry else {
-                    unreachable!("preflighted claim");
-                };
-                assert!(request == claim.request);
-                position.entry = Entry::Published(payload);
+                state.restore_claim(message.0, request);
             }
         }
         request.finish(held, message, result);
     }
 
     fn claim_at(
-        state: &mut super::queue::State<N, D>,
+        state: &super::queue::State<N>,
         message: Key<QueueId>,
         request: PullKey,
-    ) -> Result<(Message, Claim<D>), Error> {
-        let Entry::Claimed(payload, claim) = state.position(message)?.entry else {
+    ) -> Result<(Message, Claim), Error> {
+        if state.front(message.scope()) != Some(message) {
+            return Err(Error::Conflict);
+        }
+        let MessageState::Claimed(payload, claim) = *state.entry(message)? else {
             return Err(Error::Conflict);
         };
         if claim.request != request {
@@ -286,88 +294,4 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         }
         Ok((payload, claim))
     }
-
-    /// Abandon the exact accepted Pull. A retry uses a new Pull key and
-    /// observes the original FIFO head when the queue still admits delivery.
-    pub fn recover(&self, request: PullKey, mode: TurnMode) -> Result<PullOutcome, Error> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        plan.insert(&self.0).expect("original Copy queue");
-        plan.insert(&request.slot.0).expect("original Pull");
-        plan.acquire(mode, |held| {
-            let message =
-                match request.check(held.access(&request.slot.0).expect("original Pull"))? {
-                    Status::Finished { original, result } if self.owns(original.0.scope()) => {
-                        return Ok(result);
-                    }
-                    Status::Finished { .. } => return Err(Error::Gone),
-                    Status::Pending(original) => original,
-                    Status::Vacant => unreachable!("checked Pull"),
-                };
-            let state = self.locked(held, message.0.scope())?;
-            Self::claim_at(state, message.0, request)?;
-            // Closing preserves this FIFO head until its original custody is settled.
-            self.settle_claim(held, message, request, PullOutcome::Cancelled);
-            Ok(PullOutcome::Cancelled)
-        })?
-    }
-
-    /// Settle one FIFO position or retire the original already closed queue.
-    pub fn advance_close(&self, id: QueueId, mode: TurnMode) -> Result<CloseProgress, Error> {
-        let step = self.0.acquire(|state| {
-            self.check(state, id)?;
-            if !state.closing() {
-                return Err(Error::Scope);
-            }
-            let Some(key) = state.front(id) else {
-                if state.has_observations() {
-                    return Ok(CloseStep::Pending);
-                }
-                state.retire();
-                return Ok(CloseStep::Complete);
-            };
-            match state.position(key)?.entry {
-                Entry::Claimed(_, claim) => Ok(CloseStep::Claim(claim.request)),
-                Entry::Published(Message::Payload(payload)) => {
-                    Ok(CloseStep::Payload(MessageId(key), payload))
-                }
-                _ => {
-                    state.remove(key);
-                    Ok(CloseStep::Pending)
-                }
-            }
-        })??;
-        match step {
-            CloseStep::Complete => Ok(CloseProgress::Retired),
-            CloseStep::Pending => Ok(CloseProgress::Pending),
-            CloseStep::Claim(request) => match self.recover(request, mode) {
-                Ok(_) | Err(Error::Gone) => Ok(CloseProgress::Pending),
-                Err(error) => Err(error),
-            },
-            CloseStep::Payload(message, payload) => {
-                let mut work = TurnWorkspace::<2>::new();
-                let mut plan = work.plan();
-                plan.insert(&self.0).expect("original Copy queue");
-                payload.plan(&mut plan);
-                plan.acquire(mode, |held| {
-                    let state = self.locked(held, id)?;
-                    if state.front(id) != Some(message.0)
-                        || !matches!(state.position(message.0)?.entry, Entry::Published(Message::Payload(found)) if found == payload)
-                    {
-                        return Ok(CloseProgress::Pending);
-                    }
-                    payload.retire(held)?;
-                    self.locked(held, id)?.remove(message.0);
-                    Ok(CloseProgress::Pending)
-                })?
-            }
-        }
-    }
-}
-
-enum CloseStep {
-    Complete,
-    Pending,
-    Claim(PullKey),
-    Payload(MessageId, super::PayloadRef),
 }

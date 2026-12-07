@@ -1,23 +1,25 @@
 //! Tick notifications, source observations and waits on an admitted local clock.
 
 mod deadlines;
-mod grant;
 mod registration;
 pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
 mod tick;
+pub(super) use tick::{DeriveSeal, FoundingSeal};
 mod tock;
-pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
-pub use tick::{Tick, TickError, TickId};
-pub(crate) use tock::DEADLINE_MEMBER;
+pub use tick::{
+    GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickId, TickOwner,
+    TickPublication, TickSupply,
+};
 pub(crate) use tock::Member;
 pub(crate) use tock::ObservationDeadline;
 pub(crate) use tock::Tocks;
 pub(crate) use tock::WaitError;
+pub(crate) use tock::{DEADLINE_MEMBER, Decision};
 pub(crate) use tock::{TockId, WaitSetId};
 pub use tock::{WaitOutcome, WaitResult};
 
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-pub(crate) use deadlines::{DeadlineId, Deadlines};
+pub(crate) use deadlines::{DeadlineId, Deadlines, Failure as DeadlineFailure};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SignId(usize);

@@ -1,11 +1,16 @@
-use core::{marker::PhantomData, ptr};
+use core::{any::Any, marker::PhantomData, ptr};
 
 use crate::metal::sync::turn::{
-    TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnPlanError, TurnWorkspace,
-    acquire, member,
+    QueueAddress, TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPin, TurnPlan,
+    TurnPlanError, TurnWorkspace, acquire,
 };
 
 impl<T> TurnLock<T> {
+    /// Recover an exclusively owned value with no outstanding Turn participants.
+    pub(crate) fn into_inner(self) -> T {
+        self.value.into_inner()
+    }
+
     pub fn get_mut(&mut self) -> &mut T {
         self.value.get_mut()
     }
@@ -15,10 +20,32 @@ impl<T> TurnLock<T> {
         &self,
         operation: impl for<'held> FnOnce(&'held mut T) -> R,
     ) -> Result<R, TurnAcquireError> {
-        acquire(&[Some(&self.queue)], TurnMode::Fast, || {
-            // The queue is exclusively held until the scoped callback ends.
-            operation(unsafe { &mut *self.value.get() })
-        })
+        acquire(
+            &[Some(QueueAddress::borrowed(&self.queue))],
+            TurnMode::Fast,
+            true,
+            || {
+                // The queue is exclusively held until the scoped callback ends.
+                operation(unsafe { &mut *self.value.get() })
+            },
+        )
+    }
+
+    /// Borrow an uncontended lock without joining its queue. A failed attempt
+    /// returns Busy and restores the original local synchronization state.
+    pub(in crate::metal) fn attempt<R>(
+        &self,
+        operation: impl for<'held> FnOnce(&'held mut T) -> R,
+    ) -> Result<R, TurnAcquireError> {
+        acquire(
+            &[Some(QueueAddress::borrowed(&self.queue))],
+            TurnMode::Fast,
+            false,
+            || {
+                // The same exclusive Turn protection applies on success.
+                operation(unsafe { &mut *self.value.get() })
+            },
+        )
     }
 }
 
@@ -30,8 +57,21 @@ impl<'object, const N: usize, const ROWS: usize> TurnWorkspace<'object, N, ROWS>
     }
 
     pub fn plan(&mut self) -> TurnPlan<'object, '_> {
+        self.plan_with_pins(&mut [])
+    }
+
+    /// Explicit, caller-funded retention for dynamic lock members. A new
+    /// plan starts empty even if an earlier plan was abandoned.
+    pub fn plan_with_pins<'work>(
+        &'work mut self,
+        pins: &'work mut [Option<TurnPin<'object>>],
+    ) -> TurnPlan<'object, 'work> {
+        // Only the inserted prefix is reachable. A forgotten plan's raw
+        // addresses cannot be read by a new plan with length zero.
+        pins.fill_with(|| None);
         TurnPlan {
             queues: self.queues.as_flattened_mut(),
+            pins,
             length: 0,
             overflowed: false,
         }
@@ -47,9 +87,14 @@ impl<const N: usize, const ROWS: usize> Default for TurnWorkspace<'_, N, ROWS> {
 impl<'object> TurnPlan<'object, '_> {
     /// A physical lock that is already present retains its original position.
     pub fn insert<T>(&mut self, lock: &'object TurnLock<T>) -> Result<(), TurnPlanError> {
+        self.insert_address(QueueAddress::borrowed(&lock.queue))
+    }
+
+    fn insert_address(&mut self, address: QueueAddress<'object>) -> Result<(), TurnPlanError> {
         if self.queues[..self.length]
             .iter()
-            .any(|queue| ptr::eq(member(*queue), &lock.queue))
+            .flatten()
+            .any(|queue| queue.pointer == address.pointer)
         {
             return Ok(());
         }
@@ -57,8 +102,38 @@ impl<'object> TurnPlan<'object, '_> {
             self.overflowed = true;
             return Err(TurnPlanError::Capacity);
         };
-        *slot = Some(&lock.queue);
+        *slot = Some(address);
         self.length += 1;
+        Ok(())
+    }
+
+    pub(in crate::metal) fn contains_pin<T>(
+        &self,
+        view: &(dyn Any + Sync),
+        lock: &TurnLock<T>,
+    ) -> bool {
+        self.pins.iter().flatten().any(|original| {
+            ptr::eq(original.queue.pointer.as_ptr(), &lock.queue)
+                && ptr::eq(original.view.as_ptr(), view)
+        })
+    }
+
+    /// Move an existing stable reference into the plan. Identical queue
+    /// and view pairs need only one pin; different views of an already
+    /// included queue still retain their own original count.
+    pub fn insert_pinned(&mut self, pin: TurnPin<'object>) -> Result<(), TurnPlanError> {
+        if self.pins.iter().flatten().any(|original| {
+            original.queue.pointer == pin.queue.pointer
+                && ptr::eq(original.view.as_ptr(), pin.view.as_ptr())
+        }) {
+            return Ok(());
+        }
+        let Some(index) = self.pins.iter().position(Option::is_none) else {
+            self.overflowed = true;
+            return Err(TurnPlanError::Capacity);
+        };
+        self.insert_address(pin.queue)?;
+        self.pins[index] = Some(pin);
         Ok(())
     }
 
@@ -80,11 +155,18 @@ impl<'object> TurnPlan<'object, '_> {
         }
         let queues = &mut self.queues[..self.length];
         if mode == TurnMode::Slow {
-            queues.sort_unstable_by_key(|queue| ptr::from_ref(member(*queue)).addr());
+            queues.sort_unstable_by_key(|queue| {
+                queue
+                    .expect("initialized plan member")
+                    .pointer
+                    .as_ptr()
+                    .addr()
+            });
         }
-        acquire(queues, mode, || {
+        acquire(queues, mode, true, || {
             operation(&mut TurnAccess {
                 queues,
+                pins: &*self.pins,
                 local: PhantomData,
             })
         })
@@ -92,10 +174,29 @@ impl<'object> TurnPlan<'object, '_> {
 }
 
 impl TurnAccess<'_> {
+    /// Storage uses this only to recover a typed reference from a plan
+    /// funded by that same original owner. Raw material never establishes
+    /// a new lifetime without the owner's retained contribution.
+    pub(in crate::metal) fn retained_source<R>(
+        &self,
+        owner: core::ptr::NonNull<()>,
+        mut select: impl FnMut(core::ptr::NonNull<()>) -> Option<R>,
+    ) -> Option<R> {
+        self.pins.iter().flatten().find_map(|pin| {
+            let (original, material) = pin.source?;
+            if owner == original {
+                select(material)
+            } else {
+                None
+            }
+        })
+    }
+
     fn contains<T>(&self, lock: &TurnLock<T>) -> bool {
         self.queues
             .iter()
-            .any(|queue| ptr::eq(member(*queue), &lock.queue))
+            .flatten()
+            .any(|queue| ptr::eq(queue.pointer.as_ptr(), &lock.queue))
     }
 
     pub fn access<'borrow, T>(
@@ -109,6 +210,28 @@ impl TurnAccess<'_> {
         } else {
             None
         }
+    }
+
+    /// Find the original retained view, select its actual lock and an
+    /// immutable field, and borrow both only for this joint commit. A view
+    /// cannot select a different lock from the one it contributed.
+    pub fn access_pinned<'borrow, T, U: ?Sized>(
+        &'borrow mut self,
+        select: impl for<'a> Fn(&'a dyn Any) -> Option<(&'a TurnLock<T>, &'a U)>,
+    ) -> Option<(&'borrow mut T, &'borrow U)> {
+        for pin in self.pins.iter().flatten() {
+            // The plan owns this count for the whole acquired Turn.
+            let view: &dyn Any = unsafe { pin.view.as_ref() };
+            let Some((lock, value)) = select(view) else {
+                continue;
+            };
+            if ptr::eq(pin.queue.pointer.as_ptr(), &lock.queue) && self.contains(lock) {
+                // The exact queue is held, and the exclusive TurnAccess
+                // borrow prevents another live borrow of its state.
+                return Some((unsafe { &mut *lock.value.get() }, value));
+            }
+        }
+        None
     }
 
     /// Borrow two distinct, already held locks together for one commit.

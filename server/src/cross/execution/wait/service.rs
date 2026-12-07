@@ -4,10 +4,10 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        nest::projection::PROJECTION_TURNS,
-        pend::{self, MAX_DEPTH},
+        nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+        pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
-        sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
+        sign::{Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
@@ -22,7 +22,7 @@ use super::super::{
     DeadlineError, DeadlineProgress, Stop, check_dispatchers, control::authorize, stop::prior_stop,
 };
 use super::{
-    Error, Link, UnitPool, WaitSet,
+    Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
     park::deliver_result,
 };
@@ -127,13 +127,6 @@ pub(in crate::cross::execution) fn settle_wait_deadlines<
                 tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("original comparison");
-                tocks.release_member(
-                    Member {
-                        wait,
-                        index: DEADLINE_MEMBER,
-                    },
-                    original,
-                );
                 Ok(())
             },
         )
@@ -160,13 +153,14 @@ fn progress<const C: usize, const M: usize, const D: usize>(
 ) -> Result<WaitProgress, Error> {
     room.check_scope(units.scope)?;
     let mut settled = 0;
+    let mut deferred = false;
     for _ in 0..budget.min(C.saturating_mul(M.max(1))) {
         let candidate = set.state.acquire(|state| {
             state.check_scope(units.scope)?;
             let Some((wait, original)) = state.tocks.active(sign.map(Sign::identity)) else {
                 return Ok(None);
             };
-            let roster = &mut state.routes[wait.slot()];
+            let roster = &mut state.rosters[wait.slot()];
             let index = roster.cursor;
             roster.cursor = (index + 1) % roster.len;
             let member = Member {
@@ -177,7 +171,12 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                 .tocks
                 .includes(member, original)
                 .expect("original Tock")
-                .then(|| roster.links[index].expect("original source route"));
+                .then(|| {
+                    roster.links[index]
+                        .as_ref()
+                        .expect("original source route")
+                        .locator()
+                });
             let decided = state
                 .tocks
                 .decision(wait, original)
@@ -198,25 +197,40 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                     || room
                         .state
                         .acquire(|room| room.observation_departed(original, member.wait))?;
-                service_source(set, member, original, link, decided, retire)?
+                match service_source(set, member, original, link, decided, retire) {
+                    Ok(selected) => selected,
+                    // Busy consumes this attempt, but cannot pin either cursor.
+                    Err(Error::Busy) => {
+                        deferred = true;
+                        false
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             None => false,
         };
         if decided || selected {
-            settled += usize::from(settle(units, room, set, sign, member.wait, original)?);
+            match settle(units, room, set, sign, member.wait, original) {
+                Ok(done) => settled += usize::from(done),
+                Err(Error::Busy) => deferred = true,
+                Err(error) => return Err(error),
+            }
         }
     }
     let recheck = set.state.acquire(|state| {
         state.tocks.needs_service() || (sign.is_none() && state.tocks.clock().is_some())
     })?;
-    Ok(WaitProgress { settled, recheck })
+    Ok(WaitProgress {
+        settled,
+        recheck: recheck || deferred,
+    })
 }
 
 fn service_source<const C: usize, const M: usize>(
     set: &WaitSet<C, M>,
     member: Member,
     original: Occupancy,
-    link: Link,
+    link: LinkLocator,
     decided: bool,
     retire: bool,
 ) -> Result<bool, Error> {
@@ -225,17 +239,22 @@ fn service_source<const C: usize, const M: usize>(
             .acquire(|state| state.tocks.includes(member, original) == Ok(true))
     };
     if !decided {
-        link.service()?;
+        match link.service(member) {
+            Ok(()) => {}
+            Err(Error::Gone) if !still_linked()? => return Ok(false),
+            Err(error) => return Err(error),
+        }
     }
     let grant = match link.locate(member) {
         Ok(grant) => grant,
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + MAX_DEPTH }>::new();
-    let mut plan = workspace.plan();
+    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + CHAIN_TURNS }>::new();
+    let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
-    link.plan(&mut plan);
+    link.plan(&mut plan)?;
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
@@ -255,12 +274,20 @@ fn service_source<const C: usize, const M: usize>(
         }
     }
     plan.acquire(TurnMode::Slow, |held| {
-        let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
-        if tocks.includes(member, original) != Ok(true) {
+        let state = held.access(&set.state).expect("Tock owner");
+        if state.tocks.includes(member, original) != Ok(true) {
             return Ok(false);
         }
-        let decided = tocks.decision(member.wait, original)?.is_some();
-        link.check(held, member, grant)?;
+        let route = &state.rosters[member.wait.slot()].links[usize::from(member.index)];
+        if !route
+            .as_ref()
+            .is_some_and(|route| route.locator().same(&link))
+        {
+            return Err(Error::Gone);
+        }
+        let decided = state.tocks.decision(member.wait, original)?.is_some();
+        let tock_use = state.tocks.use_target(member.wait);
+        link.check(held, member, grant, tock_use)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
@@ -279,11 +306,15 @@ fn service_source<const C: usize, const M: usize>(
         if !retire {
             return Ok(true);
         }
-        link.retire(held, member, grant);
         let state = held.access(&set.state).expect("Tock owner");
-        state.tocks.release_member(member, original);
-        let route = &mut state.routes[member.wait.slot()].links[usize::from(member.index)];
-        assert!(route.take().is_some_and(|route| route.same(&link)));
+        let route = state.rosters[member.wait.slot()].links[usize::from(member.index)]
+            .take()
+            .expect("validated original source route");
+        route.retire(held, member, grant);
+        held.access(&set.state)
+            .expect("Tock owner")
+            .tocks
+            .release_member(member, original);
         Ok(true)
     })?
 }
@@ -321,13 +352,6 @@ fn settle<const C: usize, const M: usize, const D: usize>(
                     .tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("resolved Tock");
-                state.tocks.release_member(
-                    Member {
-                        wait,
-                        index: DEADLINE_MEMBER,
-                    },
-                    original,
-                );
             }
         }
         let state = held.access(&set.state).expect("Tock owner");
@@ -339,7 +363,7 @@ fn settle<const C: usize, const M: usize, const D: usize>(
         }
         let state = held.access(&set.state).expect("Tock owner");
         state.tocks.retire(wait, original).expect("settled Tock");
-        state.routes[wait.slot()].len = 0;
+        state.rosters[wait.slot()].len = 0;
         if !state.tocks.has_waits() {
             state.scope = None;
         }
@@ -391,7 +415,8 @@ pub fn stop_wait_with_permit<'a, const C: usize, const M: usize>(
     room.check_scope(units.scope)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+    let mut plan = work.plan_with_pins(&mut pins);
     set.plan::<0>(&mut plan, units, room, None);
     source.plan(&mut plan)?;
     plan.acquire(mode, |held| {

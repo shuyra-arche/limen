@@ -153,7 +153,8 @@ fn occupy_fixed<R>(
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
     let mut workspace = TurnWorkspace::<{ 4 + super::creation::UNIT_PROJECTION_TURNS }>::new();
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; super::creation::UNIT_PROJECTION_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
     binding.plan(&mut plan)?;
@@ -218,10 +219,10 @@ unsafe fn enter_with_stop(
         return Err(Error::Unsupported);
     }
     let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {
-        let Some(unit) = room.candidate(id)? else {
+        let Some(candidate) = room.nominate(id)? else {
             return Ok(None);
         };
-        let (binding, context) = units.live(unit)?;
+        let (binding, context) = units.live(candidate.unit())?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
         if binding.stoppable
             || binding.span.is_some()
@@ -233,7 +234,7 @@ unsafe fn enter_with_stop(
             return Err(Error::Unsupported);
         }
         Ok(Some((
-            room.occupy_recoverable(id, unit)?,
+            room.occupy_candidate(candidate, true)?,
             context,
             binding.entry,
             segment.is_some(),

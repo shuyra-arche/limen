@@ -1,50 +1,33 @@
 //! Logical Unit identity and lifecycle, with native resident material at its owner.
 
-mod end;
-mod identity;
-mod lifecycle;
-
-pub use end::{End, ExecutionCause, ExecutionFault, FaultReason};
-pub use identity::{Origin, UnitId};
-pub use lifecycle::Lifecycle;
-
-pub(crate) use identity::Scope;
-use lifecycle::State;
-
-mod binding;
+mod authority;
 mod execution;
-pub mod fault;
 pub mod first_issue;
+mod identity;
 mod inspection;
-mod members;
-mod observation;
-mod permit;
+mod lifecycle;
+mod locator;
 mod record;
-mod stack;
+mod supervision;
 
-pub(crate) use binding::ExecutionMemory;
-pub use binding::KernelBinding;
-pub use execution::{KernelPool, UnitRecord};
-pub(crate) use execution::{UnitReservation, Units};
-pub use inspection::InspectionStorage;
-pub use members::{MemberPage, MemberStorage};
-pub(crate) use observation::Observation;
-pub use observation::ObserverStorage;
-pub use permit::{PermitError, UnitPermit, UnitRights};
+pub(super) use authority::{DeriveSeal, IssueSeal};
+pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
+pub(crate) use execution::{
+    ExecutionMemory, FundedWaitOutcome, FundedWaitReply, UnitReservation, Units,
+};
+pub use execution::{KernelBinding, KernelPool, Stacks, UnitRecord, fault};
+pub(crate) use identity::Scope;
+pub use identity::UnitId;
+pub use inspection::{InspectionStorage, ObserverStorage};
+pub(crate) use inspection::{Observation, ObservationLocator};
+use lifecycle::State;
+pub use lifecycle::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle};
+pub(crate) use locator::UnitLocator;
 pub(crate) use record::Records;
 #[cfg(test)]
 pub(crate) use record::room_units;
-pub use record::{Pool, Record};
-pub use stack::Stacks;
-
-use super::room::FundId;
-
-/// The dispatch class appointed when publishing the original Unit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Queue {
-    Ordinary,
-    Funded(FundId),
-}
+pub use record::{Pool, Record, UnitCustody};
+pub use supervision::{MemberPage, MemberStorage, Origin};
 
 /// The placement policy supplied for this Unit pool.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -69,6 +52,7 @@ pub enum Error {
     PageSize,
     WaitResult,
     Inspected,
+    Custody,
     Inspection(crate::basis::pend::Error),
 }
 

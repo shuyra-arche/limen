@@ -11,7 +11,7 @@ pub(super) use admission::Pending;
 pub use copy::{QueueRegistrations, QueueSource};
 use flat::FlatReceipt;
 use nest::NestCondition;
-pub(super) use registration::{Link, Prepared};
+pub(super) use registration::{Link, LinkLocator, Prepared};
 pub use tick::TickSource;
 
 use crate::{
@@ -145,7 +145,7 @@ impl Source {
         }
     }
 
-    pub(super) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(super) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self {
             Self::Tick(tick) => {
                 tick.plan(plan);
@@ -157,11 +157,16 @@ impl Source {
             Self::Unit { units, .. } => {
                 plan.insert(&units.state).expect("observed Unit pool");
             }
-            Self::Pend(branch) => branch.plan(plan),
+            Self::Pend(branch) => match branch.plan(plan) {
+                Ok(()) => {}
+                Err(pend::Error::Receiver) => return Err(Error::Gone),
+                Err(error) => return Err(error.into()),
+            },
             Self::Nest(source) => source.plan(plan),
             Self::Flat(receipt) => receipt.plan(plan),
             Self::Cell(observation) => observation.plan(plan),
         }
+        Ok(())
     }
 
     pub(super) fn probe(

@@ -3,11 +3,17 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::super::{
-    Contract, Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State,
-    TurnAccess, TurnLock, TurnMode, TurnWorkspace,
+    Contract, Error, Flat, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
+    TurnLock, TurnMode, TurnWorkspace,
 };
 use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
-use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
+use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
+use crate::basis::{
+    cage::{Directory, DirectoryAppointment, ObjectSlot},
+    pend::RootRef,
+};
+
+pub(in crate::basis) struct FoundingSeal(());
 
 pub const RECOVERY_ROLE_COUNT: usize = 10;
 pub(in crate::basis::flat) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
@@ -66,15 +72,28 @@ impl RecoveryPermit {
     }
 }
 
-pub type RecoveryIssue = first_issue::FirstIssue<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryIssuer = first_issue::Issuer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryOffer = first_issue::Offer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryReceiver = first_issue::FirstReceiver<FlatId, RecoveryPermit>;
-pub type RecoveryConsent = first_issue::Consent<FlatId, RecoveryPermit>;
-pub type RecoveryHolding = first_issue::Holding<FlatId, RecoveryPermit>;
-pub type RecoveryReference = first_issue::Reference<FlatId, RecoveryPermit>;
+pub type RecoveryIssue = consent::OfferSlot<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryIssuer = consent::Issuer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryOffer = consent::Offer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryReceiver = consent::ConsentSlot<FlatId, RecoveryPermit>;
+pub type RecoveryConsent = consent::Consent<FlatId, RecoveryPermit>;
+pub type RecoveryHolding = consent::Holding<FlatId, RecoveryPermit>;
+pub type RecoveryReference = consent::Reference<FlatId, RecoveryPermit>;
+
+/// Unique private disposition returned when this sharing cycle ends.
+pub struct RecoverableObject {
+    flat: Flat,
+    delete: super::super::FlatDelete,
+}
+
+impl RecoverableObject {
+    pub fn into_parts(self) -> (Flat, super::super::FlatDelete) {
+        (self.flat, self.delete)
+    }
+}
 
 pub(in crate::basis::flat) struct RecoveryContract {
+    pub(in crate::basis::flat) origin: RootRef,
     pub(in crate::basis::flat) issue: IssueId,
     pub(in crate::basis::flat) content: ContentIndex,
     pub(in crate::basis::flat) retirement: &'static FlatRetirement,
@@ -85,21 +104,34 @@ pub(in crate::basis::flat) struct RecoveryContract {
 /// here on any failed group admission. An ordinary constructor may win the
 /// still-unpublished slot, in which case this offer can never name later
 /// generations automatically.
-pub struct RecoverableConstruction {
+pub struct RecoverableConstruction<const CAPACITY: usize> {
+    home: DirectoryAppointment,
+    object: &'static ObjectSlot<RecoverableObject>,
     flat: Flat,
     extent: PageRange,
     allow_discard: bool,
-    content: TurnLock<Option<ContentIndex>>,
+    content: TurnLock<ConstructionState<CAPACITY>>,
+}
+
+enum ConstructionState<const CAPACITY: usize> {
+    Private {
+        storage: &'static mut ContentStorage<CAPACITY>,
+        offer: Option<RecoveryOffer>,
+    },
+    Published(IssueId),
 }
 
 impl FlatSlot {
     pub fn prepare_recoverable<const CAPACITY: usize>(
         &'static self,
+        home: Directory<'_>,
+        object: &'static ObjectSlot<RecoverableObject>,
         pages: PageCount,
         granule: PageSize,
         allow_discard: bool,
         storage: &'static mut ContentStorage<CAPACITY>,
-    ) -> Result<RecoverableConstruction, (Error, &'static mut ContentStorage<CAPACITY>)> {
+    ) -> Result<RecoverableConstruction<CAPACITY>, (Error, &'static mut ContentStorage<CAPACITY>)>
+    {
         // Candidate admission checks the exact Cell length and alignment against this
         // Flat's content unit. Each mapping consumer separately admits its native leaf.
         if CAPACITY == 0 || u32::try_from(CAPACITY - 1).is_err() {
@@ -114,8 +146,9 @@ impl FlatSlot {
             Ok(Err(error)) => return Err((error, storage)),
             Err(error) => return Err((error.into(), storage)),
         };
-        let content = ContentIndex::new(id, storage).expect("preflighted new content storage");
         Ok(RecoverableConstruction {
+            home: home.appoint(),
+            object,
             flat: Flat {
                 id,
                 pages,
@@ -124,12 +157,28 @@ impl FlatSlot {
             },
             extent,
             allow_discard,
-            content: TurnLock::new(Some(content)),
+            content: TurnLock::new(ConstructionState::Private {
+                storage,
+                offer: None,
+            }),
         })
     }
 }
 
-impl RecoverableConstruction {
+impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
+    /// Withdraw the private material. Previously returned offers and consents stay
+    /// in their owners' positions, but cannot publish this or another construction.
+    /// After commit the constructor retains only its original delivery history.
+    pub fn into_storage(mut self) -> Result<&'static mut ContentStorage<CAPACITY>, Self> {
+        if matches!(self.content.get_mut(), ConstructionState::Published(_)) {
+            return Err(self);
+        }
+        match self.content.into_inner() {
+            ConstructionState::Private { storage, .. } => Ok(storage),
+            ConstructionState::Published(_) => unreachable!("exclusively checked private supply"),
+        }
+    }
+
     pub fn id(&self) -> FlatId {
         self.flat.id
     }
@@ -151,12 +200,49 @@ impl RecoverableConstruction {
     }
 
     pub fn offer(&self, issuer: &RecoveryIssuer) -> Result<RecoveryOffer, Error> {
-        Ok(issuer.offer(self.flat.id, self.terms())?)
+        let previous = self.content.acquire(|state| match state {
+            ConstructionState::Private { offer, .. } => Ok(*offer),
+            ConstructionState::Published(_) => Err(Error::Conflict),
+        })??;
+        let mut work = TurnWorkspace::<3>::new();
+        let mut plan = work.plan();
+        plan.insert(&self.content).expect("private construction");
+        issuer.plan_offer(&mut plan)?;
+        if let Some(original) = previous {
+            original.plan_record(&mut plan)?;
+        }
+        plan.acquire(TurnMode::Fast, |held| {
+            let ConstructionState::Private { offer: current, .. } =
+                held.access(&self.content).expect("private construction")
+            else {
+                return Err(Error::Conflict);
+            };
+            if current.map(|o| o.id()) != previous.map(|o| o.id()) {
+                return Err(Error::Conflict);
+            }
+            if let Some(original) = previous
+                && original.pending(held)?
+            {
+                issuer.check_owner(original)?;
+                return Ok(original);
+            }
+            let offer = issuer.begin_offer_locked(held, self.flat.id, self.terms())?;
+            let ConstructionState::Private { offer: current, .. } =
+                held.access(&self.content).expect("private construction")
+            else {
+                unreachable!("protected private construction")
+            };
+            *current = Some(offer);
+            Ok(offer)
+        })?
     }
 
     /// Jointly publish the empty original instance, its actual first roots,
     /// decision storage, issuer receipt and resident DELETE work. The
-    /// advancing executor must supply every real lock in this plan.
+    /// advancing executor must supply every real lock in this plan. Exact
+    /// retries read the original receipt group until the issuer acknowledges
+    /// it. The independent retirement owner recovers the Flat and DELETE
+    /// qualification from its own position.
     pub fn publish(
         &self,
         issuer: &RecoveryIssuer,
@@ -164,63 +250,114 @@ impl RecoverableConstruction {
         accepted: [RecoveryConsent; RECOVERY_ROLE_COUNT],
         retirement: &'static FlatRetirement,
         mode: TurnMode,
-    ) -> Result<(Flat, FlatDelete, [ReceiveId; RECOVERY_ROLE_COUNT]), Error> {
-        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 4 }>::new();
+    ) -> Result<[ReceiveId; RECOVERY_ROLE_COUNT], Error> {
+        let mut history = TurnWorkspace::<2>::new();
+        let mut plan = history.plan();
+        plan.insert(&self.content).expect("constructor history");
+        issuer.plan_history(offer, &mut plan)?;
+        if let Some(receipts) = plan.acquire(mode, |held| {
+            self.replay(held, issuer, offer, &accepted, retirement)
+        })?? {
+            return Ok(receipts);
+        }
+        let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 9 }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.flat.slot.state)
             .expect("original Flat slot");
         plan.insert(&self.content)
             .expect("prepared content storage");
+        let home = self.home.directory();
+        self.object.plan_publication(home, &mut plan);
         retirement.plan_recovery(&mut plan);
         issuer.plan(offer, &accepted, &mut plan)?;
         plan.acquire(mode, |held| {
+            if let Some(receipts) = self.replay(held, issuer, offer, &accepted, retirement)? {
+                return Ok(receipts);
+            }
             let flat_slot = self.flat.slot;
             let state = held.access(&flat_slot.state).expect("original Flat slot");
             if flat_slot.next_identity(state)? != self.flat.id {
                 return Err(Error::Gone);
             }
-            if held
-                .access(&self.content)
-                .expect("prepared content storage")
-                .is_none()
-            {
-                return Err(Error::Conflict);
-            }
             retirement.preflight_recovery(held, &accepted[DELETE_POSITION])?;
-            let prepared = issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
-            let mut delete = None;
-            let receipts = prepared.publish(|held, issue| {
-                let content = held
-                    .access(&self.content)
-                    .expect("original content storage")
-                    .take()
-                    .expect("preflighted content storage");
-                let state = held.access(&flat_slot.state).expect("original Flat slot");
-                flat_slot.install(
-                    state,
-                    self.flat.id,
-                    Contract::Recoverable(RecoveryContract {
-                        issue,
-                        content,
-                        retirement,
-                        span: None,
-                    }),
-                );
-                delete =
-                    Some(retirement.publish_recovery(held, &self.flat, accepted[DELETE_POSITION]));
-            });
-            let flat = Flat {
-                id: self.flat.id,
-                pages: self.flat.pages,
-                granule: self.flat.granule,
-                slot: flat_slot,
-            };
-            Ok((
-                flat,
-                delete.expect("published original DELETE work"),
-                receipts,
-            ))
+            let issue = offer.id();
+            let (_, receipts) = self.object.publish_group(
+                home,
+                held,
+                RECOVERY_ROLE_COUNT,
+                |held, _| {
+                    // Preflight the complete consent group before any publication.
+                    issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
+                    Ok::<_, Error>(())
+                },
+                |held, group, origin, ()| {
+                    let prepared = issuer
+                        .preflight(held, offer, self.flat.id, self.terms(), accepted)
+                        .expect("preflighted consent under the same Turn");
+                    let (receipts, object) = prepared.publish_founding(group, |held, _, _| {
+                        let delete = retirement.publish_recovery(
+                            held,
+                            &self.flat,
+                            accepted[DELETE_POSITION],
+                        );
+                        let flat = Flat {
+                            id: self.flat.id,
+                            slot: self.flat.slot,
+                            pages: self.flat.pages,
+                            granule: self.flat.granule,
+                        };
+                        RecoverableObject { flat, delete }
+                    });
+                    let storage = held
+                        .access(&self.content)
+                        .expect("original content storage");
+                    let ConstructionState::Private { storage, .. } =
+                        core::mem::replace(storage, ConstructionState::Published(issue))
+                    else {
+                        unreachable!("preflighted private content storage")
+                    };
+                    let content = ContentIndex::new(self.flat.id, storage)
+                        .expect("private preflighted content storage");
+                    let state = held.access(&flat_slot.state).expect("original Flat slot");
+                    flat_slot.install(
+                        state,
+                        self.flat.id,
+                        Contract::Recoverable(RecoveryContract {
+                            origin,
+                            issue,
+                            content,
+                            retirement,
+                            span: None,
+                        }),
+                    );
+                    (object, receipts)
+                },
+                FoundingSeal(()),
+            )?;
+            Ok(receipts)
         })?
+    }
+
+    fn replay(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issuer: &RecoveryIssuer,
+        offer: RecoveryOffer,
+        accepted: &[RecoveryConsent; RECOVERY_ROLE_COUNT],
+        retirement: &FlatRetirement,
+    ) -> Result<Option<[ReceiveId; RECOVERY_ROLE_COUNT]>, Error> {
+        let state = held.access(&self.content).expect("protected constructor");
+        let original = match state {
+            ConstructionState::Private {
+                offer: original, ..
+            } if original.map(|o| o.id()) == Some(offer.id()) => return Ok(None),
+            ConstructionState::Private { .. } => return Err(Error::Scope),
+            ConstructionState::Published(original) => original,
+        };
+        if *original != offer.id() || !retirement.receives_delete(&accepted[DELETE_POSITION]) {
+            return Err(Error::Scope);
+        }
+        Ok(Some(issuer.replay(held, offer, accepted)?))
     }
 }
 
@@ -391,8 +528,9 @@ impl Flat {
         range: PageRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat slot");
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {

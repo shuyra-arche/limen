@@ -4,7 +4,7 @@ use crate::{
     basis::{
         pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
-        sign::{Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
+        sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -81,6 +81,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         candidates,
         len,
         workspace,
+        pins,
     } = preparation.storage();
     for source in sources {
         let (earlier, vacant) = candidates.split_at_mut(*len);
@@ -99,7 +100,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             return Err(Error::State);
         }
     }
-    let mut plan = workspace.plan();
+    let mut plan = workspace.plan_with_pins(pins.as_flattened_mut());
     set.plan(
         &mut plan,
         current.units,
@@ -135,19 +136,16 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             }
         }
         if let Some((index, outcome)) = shut.or(event) {
-            return Ok(Err(WaitResult {
-                outcome,
-                source: Some(index as u8),
-            }));
+            return Ok(Err(Decision::from_source(index as u8, outcome)?.result()));
         }
         if let Some((sign, count)) = finite {
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
-                return Ok(Err(WaitOutcome::TimedOut.into()));
+                return Ok(Err(Decision::TimedOut.result()));
             }
             check_index(held, set, sign)?;
-            if !held.access(&sign.deadlines).expect("Sign").has_capacity() {
-                return Err(Error::Capacity);
-            }
+            held.access(&sign.deadlines)
+                .expect("Sign")
+                .check_capacity()?;
         }
         let wait = arm_wait(
             held,
@@ -157,7 +155,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             &mut candidates[..*len],
             finite,
         )?;
-        Ok(Ok((wait, continuation)))
+        Ok::<_, Error>(Ok((wait, continuation)))
     })??;
     drop(preparation);
 
@@ -182,7 +180,7 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
     let state = held.access(&set.state).expect("Tock owner");
     let wait = state.tocks.arm(set.identity(), original)?;
     let tock_use = state.tocks.use_target(wait);
-    let roster = &mut state.routes[wait.slot()];
+    let roster = &mut state.rosters[wait.slot()];
     assert_eq!(roster.len, 0);
     roster.cursor = 0;
 
@@ -220,10 +218,10 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
             .expect("original clock");
     }
     let state = held.access(&set.state).expect("Tock owner");
-    state.routes[wait.slot()].len = candidates.len();
+    state.rosters[wait.slot()].len = candidates.len();
     state
         .tocks
-        .bind_members(wait, original, candidates.len() as u8, finite.is_some());
+        .bind_members(wait, original, candidates.len() as u8);
     state.scope = Some(original.unit().scope());
     Ok(wait)
 }
@@ -251,6 +249,12 @@ fn reserve_members(
             &mut candidate.grant,
         )?;
     }
+    crate::basis::pend::PreparedUse::check_group(
+        held,
+        candidates
+            .iter()
+            .filter_map(|candidate| candidate.grant.as_ref()),
+    )?;
     Ok(())
 }
 
@@ -275,7 +279,7 @@ fn publish_members<const C: usize, const M: usize>(
                 },
                 candidate.grant.take(),
             );
-        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] = Some(link);
+        held.access(&set.state).expect("Tock owner").rosters[wait.slot()].links[index] = Some(link);
     }
 }
 
@@ -296,6 +300,8 @@ fn rollback_members<const C: usize, const M: usize>(
                 },
             );
         }
+        // The private registration has not published an edge.
+        candidate.grant = None;
     }
     let state = held.access(&set.state).expect("Tock owner");
     state.tocks.unarm(wait, original).expect("private Tock");

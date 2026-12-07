@@ -28,8 +28,13 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
+#[path = "../../../benches/metal/machine/stack.rs"]
+mod stack;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "wait_material.rs"]
+mod wait_material;
+use wait_material::copy as copy_material;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
@@ -44,7 +49,10 @@ struct Parked {
     leave: Occupancy,
 }
 
+pub(crate) use wait_material::prepare_uefi;
+
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
+    wait_material::prepare(&boot);
     setup::run(boot, schedule, complete)
 }
 
@@ -72,6 +80,10 @@ fn schedule(
         complete,
     }: setup::Prepared,
 ) -> ! {
+    // The same native dispatcher capacity as before; no larger stack or
+    // altered timeout. This measures the actual complete deadline scenario.
+    let watermark =
+        unsafe { stack::Watermark::paint(execution.dispatchers.resident_stack_range().unwrap()) };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
     reception::install();
     handoff::attach(&execution.room, &execution.dispatchers)
@@ -90,10 +102,62 @@ fn schedule(
     let mut timer = LocalTimer::bind(comparator, &mut receiver)
         .unwrap_or_else(|(_, _, error)| panic!("original timer route: {error:?}"));
     assert!(core::ptr::eq(timer.clock(), counter.clock()));
+    let clock = counter.clock();
+    check_pure(execution, sign, clock, &mut timer, late);
+
+    tick_deadline::check(
+        execution,
+        clock,
+        (wait_late, LATE_END),
+        &mut timer,
+        |timer, set| tick_deadline::service(execution, set, sign, timer).unwrap(),
+        |timer| {
+            let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
+            reception::receive(timer, until)
+        },
+        |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
+        |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
+        |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
+        |timer| tick_deadline::wide::service(execution, sign, timer).unwrap(),
+    );
+    native_stop::check(execution, clock, &mut timer);
+    wait_material::finish();
+    assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
+    drop(timer);
+    assert_eq!(receiver.state(), Reception::Empty);
+
+    let mut frame = receiver
+        .release()
+        .unwrap_or_else(|_| panic!("timer receiver remains live"));
+    for _ in 0..4096 {
+        match unsafe { frame.retire_ppi(ppi) } {
+            Ok(()) => {
+                unsafe { distributor.write_u32(0, control).unwrap() };
+                watermark.report("sign-deadline-dispatcher");
+                write(
+                    "PASS arm-sign-deadline armed=2 advanced=1 ppi=2 eoi=2 resumed=2 leaves=4 retired=1\n",
+                );
+                complete()
+            }
+            Err((returned, _)) => ppi = returned,
+        }
+    }
+    panic!("original timer PPI still in use");
+}
+
+/// This phase owns only its pure deadline candidates. Return its temporary
+/// stack frames before the mixed-source and native stop scenarios.
+#[inline(never)]
+fn check_pure(
+    execution: &'static Resident,
+    sign: &Sign<'_, 2, Occupancy>,
+    clock: &limen_server::metal::chrono::treaty::Clock,
+    timer: &mut LocalTimer<'_, '_, 'static>,
+    late: Parked,
+) {
     // The actual prepared PPI remains the original input when priority
     // masks its delivery. Do not program the comparator on that refusal.
-    let target = counter
-        .clock()
+    let target = clock
         .sample()
         .unwrap()
         .after(Duration::from_secs(2))
@@ -105,35 +169,26 @@ fn schedule(
     );
     assert!(timer.confirmed_deadline().unwrap().is_none());
     unsafe { asm!("msr ICC_PMR_EL1, {}", "isb", in(reg) 0x80u64, options(nostack)) };
-    assert_eq!(
-        service(execution, sign, &mut timer),
-        DeadlineProgress::Armed
-    );
+    assert_eq!(service(execution, sign, timer), DeadlineProgress::Armed);
     let later = comparison();
     assert!(timer.confirmed_deadline().unwrap().is_some());
 
     let early = park(execution, wait_early);
-    assert_eq!(
-        service(execution, sign, &mut timer),
-        DeadlineProgress::Armed
-    );
+    assert_eq!(service(execution, sign, timer), DeadlineProgress::Armed);
     let earlier = comparison();
     assert!(earlier < later);
     assert!(timer.confirmed_deadline().unwrap().is_some());
-    wait_for_ppi(&timer);
+    wait_for_ppi(timer);
     assert_eq!(
-        service(execution, sign, &mut timer),
+        service(execution, sign, timer),
         DeadlineProgress::AwaitInterrupt
     );
     assert_eq!(timer.pending(), Ok(true));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(early.leave)));
-    reception::receive(&mut timer, later);
+    reception::receive(timer, later);
     assert!(timer.confirmed_deadline().unwrap().is_none());
     assert!(timer.pending_effect().unwrap().is_none());
-    assert_eq!(
-        service(execution, sign, &mut timer),
-        DeadlineProgress::Recheck
-    );
+    assert_eq!(service(execution, sign, timer), DeadlineProgress::Recheck);
     assert_eq!(
         handoff::enter(
             &execution.units,
@@ -153,10 +208,7 @@ fn schedule(
 
     // The same resident owner reopens its exact completed PPI while
     // arming the later wait. No destruction or re-admission is required.
-    assert_eq!(
-        service(execution, sign, &mut timer),
-        DeadlineProgress::Armed
-    );
+    assert_eq!(service(execution, sign, timer), DeadlineProgress::Armed);
     assert_eq!(comparison(), later);
     finish(execution, early, EARLY_END);
     assert_eq!(
@@ -169,14 +221,14 @@ fn schedule(
         Ok(None)
     );
 
-    wait_for_ppi(&timer);
+    wait_for_ppi(timer);
     assert_eq!(
-        service(execution, sign, &mut timer),
+        service(execution, sign, timer),
         DeadlineProgress::AwaitInterrupt
     );
     assert_eq!(timer.pending(), Ok(true));
-    reception::receive(&mut timer, later + counter.clock().frequency().get());
-    assert_eq!(service(execution, sign, &mut timer), DeadlineProgress::Idle);
+    reception::receive(timer, later + clock.frequency().get());
+    assert_eq!(service(execution, sign, timer), DeadlineProgress::Idle);
     assert!(timer.confirmed_deadline().unwrap().is_none());
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     finish(execution, late, LATE_END);
@@ -189,43 +241,6 @@ fn schedule(
         ),
         Ok(None)
     );
-
-    let clock = counter.clock();
-    tick_deadline::check(
-        execution,
-        clock,
-        (wait_late, LATE_END),
-        &mut timer,
-        |timer, set| tick_deadline::service(execution, set, sign, timer).unwrap(),
-        |timer| {
-            let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
-            reception::receive(timer, until)
-        },
-        |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
-        |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
-        |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
-    );
-    native_stop::check(execution, clock, &mut timer);
-    assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
-    drop(timer);
-    assert_eq!(receiver.state(), Reception::Empty);
-
-    let mut frame = receiver
-        .release()
-        .unwrap_or_else(|_| panic!("timer receiver remains live"));
-    for _ in 0..4096 {
-        match unsafe { frame.retire_ppi(ppi) } {
-            Ok(()) => {
-                unsafe { distributor.write_u32(0, control).unwrap() };
-                write(
-                    "PASS arm-sign-deadline armed=2 advanced=1 ppi=2 eoi=2 resumed=2 leaves=4 retired=1\n",
-                );
-                complete()
-            }
-            Err((returned, _)) => ppi = returned,
-        }
-    }
-    panic!("original timer PPI still in use");
 }
 
 fn wait_for_ppi(timer: &LocalTimer<'_, '_, '_>) {

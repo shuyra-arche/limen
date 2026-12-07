@@ -2,14 +2,14 @@
 
 use core::ops::Range;
 
-use super::{UNIT_PROJECTION_TURNS, materials::Materials};
+use super::{UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
-        cage::{CageOwner, CageRef, CageTarget},
+        cage::{CageLocator, CageOwner, CageTarget},
         nest::{ContextId, ContextPermit},
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
-        unit::{ExecutionMemory, KernelProfile, Origin, Queue, UnitId},
+        unit::{KernelProfile, Origin, UnitId},
     },
     cross::{
         execution::{Current, Entry, Error, KernelBinding, UnitPool, with_unit_room},
@@ -187,7 +187,7 @@ pub unsafe fn create_migratable(units: &UnitPool, entry: Entry) -> Result<UnitId
 pub unsafe fn create_in_cage(
     units: &UnitPool,
     entry: Entry,
-    space: CageRef,
+    space: CageLocator,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), Some(space), None)
@@ -307,7 +307,7 @@ pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
     nest: &Custody<'_, '_>,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(
@@ -332,7 +332,7 @@ pub unsafe fn create_in_cpu_context(
     entry: Entry,
     slot: &ContextSlot,
     context: ContextId,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(
@@ -357,7 +357,7 @@ pub unsafe fn create_with_context_permit(
     entry: Entry,
     native: Binding,
     permit: HoldingAccess<ContextPermit>,
-    cage: Option<CageRef>,
+    cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let binding = ordinary_binding(entry, Some(processor));
@@ -379,24 +379,14 @@ fn create_unit(
     units: &UnitPool,
     entry: Entry,
     affinity: Option<ProcessorId>,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
 }
 
 pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
-    KernelBinding {
-        fault: None,
-        entry,
-        stoppable: false,
-        affinity,
-        queue: Queue::Ordinary,
-        memory: ExecutionMemory::Direct,
-        cage: None,
-        span: None,
-        extension: None,
-    }
+    KernelBinding::new(entry, affinity)
 }
 
 pub(in crate::cross::execution) fn publish_unit(
@@ -409,7 +399,7 @@ pub(in crate::cross::execution) fn publish_unit(
 pub(in crate::cross::execution) fn publish_unit_with_space(
     units: &UnitPool,
     binding: KernelBinding,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     match memory {
@@ -429,7 +419,7 @@ pub(in crate::cross::execution) fn publish_unit_with_space(
 fn publish_unit_in_context(
     units: &UnitPool,
     binding: KernelBinding,
-    space: Option<CageRef>,
+    space: Option<CageLocator>,
     memory: Binding,
 ) -> Result<UnitId, Error> {
     let mut workspace = TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new();
@@ -460,7 +450,8 @@ fn publish_context<'a, const N: usize>(
         return Err(Error::Unsupported);
     }
     let views = memory.logical.unit_views(memory.qualification())?;
-    let mut plan = workspace.plan();
+    let mut pins = [const { None }; UNIT_PROJECTION_PINS + HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
     views.plan(&mut plan)?;
     plan.insert(&units.state).expect("Unit owner");
     if let Some((room, _)) = creator {
@@ -531,6 +522,5 @@ fn commit_binding(
             return Err(error);
         }
     };
-    let receipt = materials.publish(held, units, binding, memory, origin);
-    Ok((receipt.unit, receipt.fresh_cage))
+    Ok(materials.publish(held, units, binding, memory, origin))
 }

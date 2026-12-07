@@ -5,7 +5,7 @@ use crate::{
         nest::{
             ContextPermit, ContextRef, CustodyPosition, Error, MappingObservation, Placement,
             ProjectRequest, ProjectionId, Qualification, State,
-            projection::{Projection, RequesterAudience},
+            projection::{Installation, Projection, RequesterAudience},
         },
         pend::{HoldingAccess, Registration},
     },
@@ -44,7 +44,7 @@ pub(crate) fn publish_map<'turn, Native>(
     recoverable: bool,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ProjectionId, &mut Projection, &mut TurnAccess<'turn>),
+    transfer: impl FnOnce(Native, ProjectionId, &mut TurnAccess<'turn>) -> Installation,
 ) -> Result<ProjectionId, Error> {
     qualification.check_open(held)?;
     if let Some(permit) = permit
@@ -73,7 +73,7 @@ pub(crate) fn publish_map<'turn, Native>(
     }
     let audience = audience(state, binding, qualification, input, requester)?;
     let native = check(held)?;
-    let (mut projection, span_registration) = Projection::adopt(
+    let (projection, span_registration) = Projection::adopt(
         input,
         id,
         audience,
@@ -83,8 +83,8 @@ pub(crate) fn publish_map<'turn, Native>(
         custody,
         effect,
         held,
+        |held| transfer(native, id, held),
     )?;
-    transfer(native, id, &mut projection, held);
     held.access(binding.state())
         .expect("original Nest")
         .publish_mapping(
@@ -114,7 +114,7 @@ pub(crate) fn publish_project<'turn, Native>(
     effect: Option<Slot>,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ProjectionId, &mut Projection, &mut TurnAccess<'turn>),
+    transfer: impl FnOnce(Native, ProjectionId, &mut TurnAccess<'turn>) -> Installation,
 ) -> Result<ProjectionId, Error> {
     if request.context != binding.context() || custody.context() != binding.context() {
         return Err(Error::Scope);
@@ -152,7 +152,7 @@ pub(crate) fn publish_project<'turn, Native>(
         }
     }
     let native = check(held)?;
-    let (mut projection, span_registration) = Projection::adopt(
+    let (projection, span_registration) = Projection::adopt(
         input,
         id,
         audience,
@@ -162,8 +162,8 @@ pub(crate) fn publish_project<'turn, Native>(
         custody,
         effect,
         held,
+        |held| transfer(native, id, held),
     )?;
-    transfer(native, id, &mut projection, held);
     held.access(binding.state())
         .expect("original Nest")
         .link_projection(id, projection, span_registration);

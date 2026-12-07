@@ -8,9 +8,9 @@ use crate::basis::{
         AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId,
         NestManagement, Placement, ProjectRequest, ProjectionId, ProjectionPhase,
         ProjectionProgress, Qualification, RequesterSlotId, State,
-        projection::{ProjectPosition, RequesterAudience},
+        projection::{Installation, ProjectPosition, RequesterAudience},
     },
-    pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+    pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::metal::{
     memory::mmu::external::table::LeafAccess,
@@ -126,7 +126,7 @@ impl Custody {
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let native = match input.rights() {
             Rights::READ => LeafAccess::Read,
             Rights::READ_WRITE => LeafAccess::ReadWrite,
@@ -174,12 +174,13 @@ impl Custody {
                     )
                     .map_err(Error::Table)?;
                 let native_range = prepared.range();
-                let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS + MAX_DEPTH }>::new();
-                let mut plan = workspace.plan();
+                let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
+                let mut pins = [const { None }; 3 * HOLDING_PINS];
+                let mut plan = workspace.plan_with_pins(&mut pins);
                 plan.insert(binding.state()).expect("original Nest");
                 qualification.plan(&mut plan)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan(&mut plan);
+                input.plan_access(&mut plan).map_err(Error::Cell)?;
                 prepared.plan(&mut plan);
                 if let Some(span) = span {
                     span.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -197,7 +198,7 @@ impl Custody {
                         effect_slot(),
                         held,
                         |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, projection, held| {
+                        |checked, id, held| {
                             // The original idle tree excludes every native walker.
                             let leaf = unsafe { checked.publish(held) };
                             work.borrow().publish(
@@ -211,7 +212,7 @@ impl Custody {
                                     leaf: Some(leaf),
                                 },
                             );
-                            projection.activate();
+                            Installation::Complete
                         },
                     )
                 })?
@@ -260,10 +261,10 @@ impl Custody {
         let qualification = position.retained(id)?.qualification;
         if custody.bound().is_some() {
             let active = binding.with_projection_gates(id, qualification, mode, |view, _| {
-                if view.projection.effect_slot() != effect_slot() {
+                if view.projection().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(view.projection.phase() == ProjectionPhase::Active)
+                Ok(view.projection().phase() == ProjectionPhase::Active)
             })?;
             return Ok(if active {
                 ProjectionProgress::Active
@@ -273,10 +274,10 @@ impl Custody {
         }
         let tree = custody.idle().ok_or(Error::Scope)?;
         let phase = binding.with_projection_gates(id, qualification, mode, |view, _| {
-            if view.projection.effect_slot() != effect_slot() {
+            if view.projection().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }
-            Ok(view.projection.phase())
+            Ok(view.projection().phase())
         })?;
         match phase {
             ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
@@ -344,7 +345,7 @@ impl Custody {
         if context.nest() != binding.id() || reservation.source() != source.id() {
             return Err(Error::Scope);
         }
-        let input = receiver.discover(access).map_err(Error::Cell)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let physical = input.physical();
         let rights = input.rights();
         let native = match rights {
@@ -377,13 +378,14 @@ impl Custody {
                 let range = NestAddress::new(native_range.start().get())
                     .range(native_range.length())
                     .expect("checked device interval");
-                let mut space = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS }>::new();
-                let mut plan = space.plan();
+                let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
+                let mut pins = [const { None }; 3 * HOLDING_PINS];
+                let mut plan = space.plan_with_pins(&mut pins);
                 plan.insert(binding.state()).expect("original Nest");
                 source.qualification().plan(&mut plan)?;
                 management.plan(&mut plan).map_err(Error::Pend)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan(&mut plan);
+                input.plan_access(&mut plan).map_err(Error::Cell)?;
                 prepared.plan(&mut plan);
                 plan.acquire(mode, |held| {
                     source.qualification().check_open(held)?;
@@ -408,7 +410,7 @@ impl Custody {
                         false,
                         held,
                         |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, projection, held| {
+                        |checked, id, held| {
                             let leaf = unsafe { checked.publish(held) };
                             work.borrow().publish(
                                 effect.take().expect("original leaf preparation"),
@@ -421,7 +423,7 @@ impl Custody {
                                     leaf: Some(leaf),
                                 },
                             );
-                            projection.activate();
+                            Installation::Complete
                         },
                     )
                 })?

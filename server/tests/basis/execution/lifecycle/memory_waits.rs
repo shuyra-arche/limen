@@ -4,32 +4,39 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
+        cage::{
+            self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+        },
         cell::{
-            AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
-            MaintenanceObservation, MaintenancePhase,
+            AccessId, AccessStorage, CellId, CellObject, CellPermit, CellReturn, CellSlot,
+            Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
         },
         flat::{
-            self, Flat, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation,
-            HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, MaintenanceOutcome,
-            MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
-            MaintenanceSlice, MaintenanceZero,
+            self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt,
+            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
+            MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+            MaintenanceResult, MaintenanceSlice, MaintenanceZero,
         },
-        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::End,
     },
     cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
-        memory::allocator::treaty::{AllocationConstruction, Allowance},
+        memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize, PhysicalRange};
 
-#[path = "../../ordinary_ram.rs"]
-mod ordinary_ram;
+#[path = "../../ordinary_ram/allocation.rs"]
+mod allocation;
+#[path = "../../ordinary_ram/authority.rs"]
+mod cell_authority;
+#[path = "../../flat/native_authority.rs"]
+mod flat_authority;
 
 use super::{dispatch, finish, memory::mapped};
 
@@ -37,13 +44,15 @@ static SET: WaitSet<1, 2> = WaitSet::new();
 static INPUT: TurnLock<Option<(Interest, Result<WaitResult, Error>)>> = TurnLock::new(None);
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static ORIGIN: CellOrigin = CellOrigin::new();
+static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static RETURN: CellReturn = CellReturn::new();
-static DELETE: FlatRetirement = FlatRetirement::new();
+static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static CLOSED: CageStorage = CageStorage::new();
+static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static ZERO: MaintenanceZero = MaintenanceZero::new();
-static GRANTS: [DirectSlot<FlatPermit>; 4] = [const { DirectSlot::new() }; 4];
+static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
@@ -164,8 +173,78 @@ fn synchronize(
     panic!("the original Cell did not synchronize");
 }
 
+// Keep the complete original Cell publication and rollback frame separate
+// from the dispatcher and maintenance scenarios on the funded runtime stack.
 #[inline(never)]
-pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical: PhysicalRange) {
+fn publish_cell(
+    cell: &'static CellSlot,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+) -> (Published<CellObject>, CellId, AllocationId) {
+    let (material, spending, spending_revoker) =
+        unsafe { allocation::allocate(allowance, physical, mapped, &SPENDING, &CONSTRUCTION) };
+    let allocation = material.id();
+    let private = cell
+        .create_private(spending, material, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let id = private.id();
+    spending_revoker.revoke().unwrap();
+    spending.release().unwrap();
+
+    let closed = CLOSED.create().unwrap();
+    closed.begin_close().unwrap();
+    let (private, error) = private
+        .publish_in(closed.directory(), &CELL_OBJECT, &RETURN, Fast)
+        .err()
+        .unwrap();
+    assert_eq!(error, CellError::Cage(cage::Error::Shutting));
+    assert_eq!(RETURN.reservation(), Ok(None));
+    assert_eq!(private.id(), id);
+    let shared = private
+        .publish_in(home.directory(), &CELL_OBJECT, &RETURN, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert!(CELL_OBJECT.returned().unwrap().is_none());
+    assert_eq!(RETURN.reservation(), Ok(Some(id)));
+    assert_eq!(RETURN.observe(), Ok(None));
+    let first = shared.publication_id();
+    shared.revoke(Fast).unwrap();
+    assert_eq!(shared.advance(Fast).unwrap(), ObjectProgress::Detached);
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let object = returned.take().unwrap();
+    assert_eq!(object.id(), id);
+    let private = object.into_private(Fast).ok().unwrap();
+    assert_eq!(RETURN.reservation(), Ok(None));
+    assert_eq!(private.id(), id);
+    returned.retire(Fast).unwrap();
+    let shared = private
+        .publish_in(home.directory(), &CELL_OBJECT, &RETURN, Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert!(first != shared.publication_id());
+    assert_eq!(RETURN.reservation(), Ok(Some(id)));
+    (shared, id, allocation)
+}
+
+struct Fixture {
+    flat: Flat,
+    flat_object: Published<FlatObject>,
+    object: Published<CellObject>,
+    cell: CellId,
+    allocation: AllocationId,
+    grants: [HoldingAccess<FlatPermit>; 4],
+}
+
+// Keep slot construction and grant publication off the resident wait frames.
+#[inline(never)]
+fn publish_fixture(
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+    supply: &'static PendPool<FlatPermit>,
+) -> Fixture {
     let (slot, cell) = unsafe {
         (
             (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
@@ -173,22 +252,18 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
                 .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
-    let (cell, allocation) = unsafe {
-        ordinary_ram::publish_data(
-            allowance,
-            physical,
-            mapped,
-            cell,
-            &SPENDING,
-            &CONSTRUCTION,
-            &ORIGIN,
-        )
-    };
+    let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
     let range = at.range(pages).unwrap();
-    let (flat, issuer, delete) = slot
-        .publish(pages, PageSize::new(4096).unwrap(), &DELETE, Fast)
+    let (flat, issuer, flat_object) = slot
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            pages,
+            PageSize::new(4096).unwrap(),
+            Fast,
+        )
         .unwrap();
     let rights = [
         FlatRight::Hold,
@@ -196,38 +271,125 @@ pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical:
         FlatRight::Maintain,
         FlatRight::Release,
     ];
-    let [hold, current, successor, release] = core::array::from_fn(|index| {
+    let grants = core::array::from_fn(|index| {
         issuer
-            .issue(&flat, &GRANTS[index], range, rights[index], Fast)
+            .issue(
+                &flat,
+                RootSupply::new(supply, &GRANTS[index]),
+                range,
+                rights[index],
+                Fast,
+            )
             .unwrap()
             .0
     });
-    let held = check_holding(runtime, &flat, at, cell, hold);
-    check_maintenance(runtime, &flat, held, current, successor);
-    release_holding(&flat, held, release);
+    Fixture {
+        flat,
+        flat_object,
+        object,
+        cell,
+        allocation,
+        grants,
+    }
+}
+
+#[inline(never)]
+fn return_cell(fixture: &Fixture, held: HeldAt, physical: PhysicalRange) {
+    let custody = retire_publication(&fixture.object, fixture.cell);
+    let returning = custody.placed_return().unwrap();
+    release_holding(&fixture.flat, held, fixture.grants[3], returning);
+    assert_eq!(returning.reservation(), Ok(None));
+    assert_eq!(returning.observe(), Ok(Some(fixture.cell)));
     let mut retired = None;
-    unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
-    ORIGIN.forget_retired(cell, Fast).unwrap();
+    unsafe { returning.retire(fixture.cell, &mut retired, Fast) }.unwrap();
     let mut returned = None;
     unsafe { retired.unwrap().begin_return(&mut returned) }
         .ok()
         .unwrap();
     let returned = returned.unwrap();
     let original = returned.finish(Fast).unwrap();
-    assert_eq!(original.allocation, allocation);
+    assert_eq!(original.allocation, fixture.allocation);
     assert_eq!(original.physical, physical);
     returned.acknowledge().unwrap();
-    for grant in [hold, current, successor, release] {
-        grant.release().unwrap();
+}
+
+#[inline(never)]
+fn close_flat(fixture: &Fixture, home: &CageOwner, supply: &'static PendPool<FlatPermit>) {
+    home.begin_close().unwrap();
+    for _ in 0..32 {
+        if home.advance_close(Fast).unwrap() == CloseProgress::Retired {
+            break;
+        }
     }
-    flat.begin_delete(delete, Fast).unwrap();
-    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    let returned = OBJECT.returned().unwrap().unwrap();
+    let (original, delete) = returned.take().unwrap().into_parts();
+    assert_eq!(original.id(), fixture.flat.id());
+    for grant in fixture.grants {
+        grant.release().unwrap();
+        flat_authority::root(supply, &fixture.flat_object, grant.pend_id())
+            .reclaim(Fast)
+            .unwrap();
+    }
+    returned.retire(Fast).unwrap();
+    original.begin_delete(delete, Fast).unwrap();
+    assert_eq!(
+        fixture.flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
+}
+
+#[inline(never)]
+pub(super) fn check(
+    runtime: &'static Resident,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    home: &CageOwner,
+    supply: &'static PendPool<CellPermit>,
+    flat_supply: &'static PendPool<FlatPermit>,
+) {
+    let before = allowance.balance().unwrap();
+    let fixture = publish_fixture(allowance, physical, home, flat_supply);
+    let [hold, current, successor, _] = fixture.grants;
+    let held = check_holding(
+        runtime,
+        &fixture.flat,
+        PageOffset::new(0),
+        &fixture.object,
+        fixture.cell,
+        hold,
+    );
+    check_maintenance(
+        runtime,
+        &fixture.flat,
+        &fixture.object,
+        held,
+        current,
+        successor,
+        supply,
+    );
+    return_cell(&fixture, held, physical);
+    assert_eq!(allowance.balance(), Ok(before));
+    close_flat(&fixture, home, flat_supply);
     write(
         "PASS sign-flat-cell receipt=1 cancellation=1 reuse=1 quiescence=2 after=1 loser=1 refund=1\n",
     );
+}
+
+// The shared object can detach independently of the actual Flat holding.
+#[inline(never)]
+fn retire_publication(object: &Published<CellObject>, cell: CellId) -> CellObject {
+    object.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let returned = CELL_OBJECT.returned().unwrap().unwrap();
+    let custody = returned.take().unwrap();
+    assert_eq!(custody.id(), cell);
+    assert!(core::ptr::eq(custody.placed_return().unwrap(), &RETURN));
+    assert_eq!(RETURN.reservation(), Ok(Some(cell)));
+    returned.retire(Fast).unwrap();
+    custody
 }
 
 #[inline(never)]
@@ -235,14 +397,15 @@ fn check_holding(
     runtime: &Resident,
     flat: &Flat,
     at: PageOffset,
+    object: &Published<CellObject>,
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> HeldAt {
-    let operation = HoldingOperation::Hold {
+    let operation = HoldingOperation::HoldShared {
         target: flat.id(),
         at,
         hold: hold.reference(),
-        construction: &ORIGIN,
+        publication: object.publication_id(),
         cell,
     };
     let ticket = HOLDING.prepare(operation, Fast).unwrap();
@@ -252,7 +415,9 @@ fn check_holding(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    let held = flat.hold(at, &ORIGIN, cell, hold, ticket, Fast).unwrap();
+    let held = flat
+        .hold_shared(at, object, cell, hold, ticket, Fast)
+        .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, HoldingResult::Held(held));
     assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
@@ -285,9 +450,11 @@ fn check_holding(
 fn check_maintenance(
     runtime: &Resident,
     flat: &Flat,
+    object: &Published<CellObject>,
     held: HeldAt,
     current: HoldingAccess<FlatPermit>,
     successor: HoldingAccess<FlatPermit>,
+    supply: &'static PendPool<CellPermit>,
 ) {
     let ticket = flat
         .prepare_maintenance(
@@ -318,6 +485,15 @@ fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
 
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
+    let (physical, revoker) = object
+        .issue_access(
+            RootSupply::new(supply, &PHYSICAL_GRANT),
+            bytes,
+            ZERO.access_request(round),
+            Fast,
+        )
+        .unwrap();
     let access = flat
         .prepare_zero(
             MaintenanceSlice {
@@ -325,8 +501,8 @@ fn check_maintenance(
                 round,
                 after: None,
                 control: current,
-                authority: &ORIGIN,
-                range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap(),
+                authority: physical,
+                range: bytes,
             },
             &ZERO,
             Fast,
@@ -356,6 +532,11 @@ fn check_maintenance(
         Ok(Some(MaintenanceOutcome::Cancelled))
     );
     ZERO.acknowledge(access).unwrap();
+    revoker.revoke().unwrap();
+    physical.release().unwrap();
+    cell_authority::root(supply, object, physical.pend_id())
+        .reclaim(Fast)
+        .unwrap();
     synchronize(flat, held, round, Some(access));
     selected(runtime);
     depart(runtime, original);
@@ -386,18 +567,24 @@ fn check_maintenance(
     );
 }
 
-fn release_holding(flat: &Flat, held: HeldAt, release: HoldingAccess<FlatPermit>) {
+fn release_holding(
+    flat: &Flat,
+    held: HeldAt,
+    release: HoldingAccess<FlatPermit>,
+    returning: &'static CellReturn,
+) {
     let ticket = HOLDING
         .prepare(
             HoldingOperation::Release {
                 source: held,
                 release: release.reference(),
-                receiver: &RETURN,
+                receiver: returning,
             },
             Fast,
         )
         .unwrap();
-    flat.release(held, &RETURN, release, ticket, Fast).unwrap();
+    flat.release(held, returning, release, ticket, Fast)
+        .unwrap();
     ticket
         .acknowledge(ticket.receipt().unwrap().unwrap())
         .unwrap();

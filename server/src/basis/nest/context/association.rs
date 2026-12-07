@@ -4,7 +4,7 @@ use super::{ContextId, Error};
 use crate::{
     basis::{
         nest::{AssociationId, State},
-        pend::Registration,
+        pend::{RegisteredUse, Registration},
     },
     metal::identity::treaty::Slot,
 };
@@ -16,18 +16,29 @@ pub(crate) enum Stage {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Association {
+pub(crate) struct Association<Grant = Registration> {
     pub(crate) id: AssociationId,
     pub(crate) stage: Stage,
-    pub(crate) grant: Option<Registration>,
+    pub(crate) grant: Option<Grant>,
     previous: Option<Slot>,
     next: Option<Slot>,
 }
 
-#[derive(Clone, Copy)]
+impl Association<RegisteredUse> {
+    fn locator(&self) -> Association {
+        Association {
+            id: self.id,
+            stage: self.stage,
+            grant: self.grant.as_ref().map(RegisteredUse::locator),
+            previous: self.previous,
+            next: self.next,
+        }
+    }
+}
+
 enum Entry {
     Vacant(Option<Slot>),
-    Retained(Association),
+    Retained(Association<RegisteredUse>),
 }
 
 /// Space for the actual maximum simultaneous source relationships of a Nest.
@@ -35,7 +46,7 @@ pub struct AssociationStorage<const N: usize>([Entry; N]);
 
 impl<const N: usize> AssociationStorage<N> {
     pub const fn new() -> Self {
-        Self([Entry::Vacant(None); N])
+        Self([const { Entry::Vacant(None) }; N])
     }
 }
 
@@ -65,14 +76,14 @@ impl Associations {
         })
     }
 
-    fn original(&self, slot: Slot) -> &Association {
+    fn original(&self, slot: Slot) -> &Association<RegisteredUse> {
         let Entry::Retained(original) = &self.records[slot.index()] else {
             unreachable!("linked original association");
         };
         original
     }
 
-    fn original_mut(&mut self, slot: Slot) -> &mut Association {
+    fn original_mut(&mut self, slot: Slot) -> &mut Association<RegisteredUse> {
         let Entry::Retained(original) = &mut self.records[slot.index()] else {
             unreachable!("linked original association");
         };
@@ -88,20 +99,20 @@ impl State {
     pub(crate) fn context_associations(
         &mut self,
         id: ContextId,
-    ) -> Result<impl Iterator<Item = (Slot, &Association)>, Error> {
+    ) -> Result<impl Iterator<Item = (Slot, Association)>, Error> {
         let mut cursor = self.context_record(id)?.association_head;
         let associations = &self.contexts.associations;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
             let original = associations.original(slot);
             cursor = original.next;
-            Some((slot, original))
+            Some((slot, original.locator()))
         }))
     }
 
     pub(crate) fn association(&mut self, id: AssociationId) -> Result<Association, Error> {
         self.context_associations(id.context())?
-            .find_map(|(_, original)| (original.id == id).then_some(*original))
+            .find_map(|(_, original)| (original.id == id).then_some(original))
             .ok_or(Error::Gone)
     }
 
@@ -113,7 +124,7 @@ impl State {
         &mut self,
         slot: Slot,
         id: AssociationId,
-        grant: Option<Registration>,
+        grant: Option<RegisteredUse>,
     ) {
         assert_eq!(self.contexts.associations.vacant, Some(slot));
         let context = self.context_record(id.context()).expect("original Context");
@@ -156,7 +167,7 @@ impl State {
     }
 
     pub(crate) fn detach_association(&mut self, slot: Slot, id: AssociationId) {
-        let original = *self.contexts.associations.original(slot);
+        let original = self.contexts.associations.original(slot).locator();
         assert_eq!(original.id, id);
         let context = self.context_record(id.context()).expect("original Context");
         context.associations -= 1;

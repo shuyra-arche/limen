@@ -10,7 +10,7 @@ use super::{
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, maintenance::control,
 };
 use crate::basis::cell::{AccessId, CellSlot, MaintenanceId, conversion};
-use crate::basis::pend::HOLDING_TURNS;
+use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
 use crate::metal::memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 
 #[cfg(test)]
@@ -280,7 +280,8 @@ impl Flat {
                 // the output Cells, and two separately installed grants.
                 let mut workspace =
                     TurnWorkspace::<{ MAX_CONVERSION_PARTS + 6 + 2 * HOLDING_TURNS }>::new();
-                let mut plan = workspace.plan();
+                let mut pins = [const { None }; 2 * HOLDING_PINS];
+                let mut plan = workspace.plan_with_pins(&mut pins);
                 original_plan.plan(&mut plan);
                 source.plan(&mut plan)?;
                 for output in outputs {
@@ -299,6 +300,7 @@ impl Flat {
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
+                    state.original(source.held)?.cell.check_convertible()?;
                     state.holdings.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
@@ -403,7 +405,8 @@ impl Flat {
                 let mut workspace = TurnWorkspace::<
                     { 5 + HOLDING_TURNS + (2 + HOLDING_TURNS) * MAX_CONVERSION_PARTS },
                 >::new();
-                let mut plan = workspace.plan();
+                let mut pins = [const { None }; (MAX_CONVERSION_PARTS + 1) * HOLDING_PINS];
+                let mut plan = workspace.plan_with_pins(&mut pins);
                 for (original, source) in originals.into_iter().zip(sources) {
                     original.plan(&mut plan);
                     source.plan(&mut plan)?;
@@ -435,6 +438,7 @@ impl Flat {
                     let mut end = start;
                     for (index, (source, cell)) in sources.into_iter().zip(cells).enumerate() {
                         let original = state.original(source.held)?;
+                        original.cell.check_convertible()?;
                         if original.range.start() != end {
                             return Err(Error::Scope);
                         }

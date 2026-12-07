@@ -1,6 +1,6 @@
 //! Copy's exact destination and independently retained result.
 
-use crate::basis::{copy::PayloadRef, pend::Installation};
+use crate::basis::{copy::PayloadRef, pend::PreparedPosition};
 use crate::{
     basis::copy::{Bytes, INLINE_BYTES, QueueId},
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -8,8 +8,8 @@ use crate::{
 
 use super::LocalHandle;
 use super::{
-    Audience, CageOwner, CageReceipts, CageRef, Error, LocalReceive, ReceiveState, Received,
-    Reservation, Shape, State,
+    Audience, CageLocator, CageOwner, CageReceipts, Cancel, Error, LocalReceive, ReceiveState,
+    Received, Reservation, Shape, State,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,8 +142,8 @@ impl CageReceipts {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct CopyDelivery {
-    cage: CageRef,
+pub(crate) struct CopyDelivery {
+    cage: CageLocator,
     receive: CopyReceive,
 }
 
@@ -178,6 +178,34 @@ impl CopyDelivery {
         Ok(original)
     }
 
+    /// Cancel the original reservation or establish that its exact identity
+    /// has already retired. Never alter a new receive in a recycled slot.
+    pub(crate) fn cancel_original(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = match self.cage.locked(held) {
+            Ok(state) => state,
+            Err(Error::Gone) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let receipt = match state.receipt(self.receive.receipt) {
+            Ok(receipt) => receipt,
+            Err(Error::StaleReceive) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if receipt.audience != Audience::Owner {
+            return Err(Error::WrongAudience);
+        }
+        match receipt.state {
+            ReceiveState::Reserved(original) => self.receive.shape().check(original.shape())?,
+            ReceiveState::Cancelled => return Ok(()),
+            ReceiveState::Delivered(_) => return Err(Error::Delivered),
+            ReceiveState::Vacant => unreachable!("checked original receipt"),
+        }
+        match state.cancel(self.receive.receipt, Audience::Owner)? {
+            Cancel::Cancelled => Ok(()),
+            Cancel::Delivered => Err(Error::Delivered),
+        }
+    }
+
     pub(crate) fn publish_bytes(self, held: &mut TurnAccess<'_>, bytes: Bytes) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         *state
@@ -188,10 +216,18 @@ impl CopyDelivery {
         });
     }
 
-    pub(crate) fn payload_positions(
+    pub(crate) fn deliver_payload(
         self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<[Installation; 2], Error> {
+        payload: PayloadRef,
+    ) -> Result<(), crate::basis::copy::Error> {
+        let positions = self.payload_positions(held)?;
+        payload.deliver(held, positions, PayloadReceiveSeal(()))?;
+        self.publish_payload(held, payload);
+        Ok(())
+    }
+
+    fn payload_positions(self, held: &mut TurnAccess<'_>) -> Result<[PreparedPosition; 2], Error> {
         let state = self.cage.locked(held)?;
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);
@@ -203,7 +239,7 @@ impl CopyDelivery {
         ])
     }
 
-    pub(crate) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
+    fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {
@@ -222,3 +258,6 @@ impl CopyDelivery {
         });
     }
 }
+
+/// Only the complete Cage Payload receiver may install its pair of roots.
+pub(in crate::basis) struct PayloadReceiveSeal(());

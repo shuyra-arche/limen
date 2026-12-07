@@ -1,0 +1,109 @@
+//! Compile-time qualifications at the Basis composition boundary.
+//! These relationships carry no runtime state or authority records.
+
+mod sealed {
+    pub trait Seal<Permit> {}
+    pub trait Receive {}
+    pub trait PayloadReceive {}
+    pub trait HoldingOwner {}
+    pub trait Issue<Permit> {}
+    pub trait Publication {}
+    pub trait Founding<Object, Permit> {}
+    pub trait Private<Permit> {}
+}
+
+// A qualification is not a Permit trait. Only the listed private constructor
+// types can authorize a checked child for their particular domain.
+pub(super) trait Seal<Permit>: sealed::Seal<Permit> {}
+
+impl<Permit, S: sealed::Seal<Permit>> Seal<Permit> for S {}
+
+impl sealed::Seal<super::cage::CageBind> for super::cage::DeriveSeal {}
+impl sealed::Seal<super::cell::CellPermit> for super::cell::DeriveSeal {}
+impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
+impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
+impl sealed::Seal<super::nest::NestReserve> for super::nest::DeriveSeal {}
+impl sealed::Seal<super::nest::ContextPermit> for super::nest::ContextDeriveSeal {}
+impl sealed::Seal<super::pend::ShutPermit> for super::pend::DeriveSeal {}
+impl sealed::Seal<super::sign::SignPermit> for super::sign::DeriveSeal {}
+impl sealed::Seal<super::unit::UnitPermit> for super::unit::DeriveSeal {}
+
+// A Cage receive owner binds the complete receiving operation.
+pub(super) trait Receive: sealed::Receive {}
+impl<S: sealed::Receive> Receive for S {}
+impl sealed::Receive for super::cage::ReceiveSeal {}
+
+// Independent issuance is not a child derivation qualification.
+pub(super) trait Issue<Permit>: sealed::Issue<Permit> {}
+impl<Permit, S: sealed::Issue<Permit>> Issue<Permit> for S {}
+
+impl sealed::Issue<super::cage::CageBind> for super::cage::IssueSeal {}
+impl sealed::Issue<super::cell::CellPermit> for super::cell::IssueSeal {}
+impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSeal {}
+impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
+impl sealed::Issue<super::flat::FlatPermit> for super::flat::IssueSeal {}
+impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
+impl sealed::Issue<super::nest::ContextPermit> for super::nest::ContextIssueSeal {}
+impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
+impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
+
+impl sealed::Issue<super::nest::delivery::Push> for super::nest::delivery::IssueSeal {}
+impl sealed::Issue<super::nest::delivery::Pull> for super::nest::delivery::IssueSeal {}
+
+// Only Cage creates the lexical founding scope of its exact Origin.
+pub(super) trait Publication: sealed::Publication {}
+impl<S: sealed::Publication> Publication for S {}
+impl sealed::Publication for super::cage::PublicationSeal {}
+
+// Founding is qualified by both the actual object and its permit family.
+pub(super) trait Founding<Object, Permit>: sealed::Founding<Object, Permit> {}
+impl<Object, Permit, S: sealed::Founding<Object, Permit>> Founding<Object, Permit> for S {}
+
+impl<const N: usize> sealed::Founding<super::copy::QueueOwner<N>, super::copy::Permit>
+    for super::copy::FoundingSeal
+{
+}
+impl<const N: usize> sealed::Founding<super::sign::TickOwner<N>, super::sign::SignPermit>
+    for super::sign::FoundingSeal
+{
+}
+impl sealed::Founding<super::nest::NestOwner, super::nest::NestManagement>
+    for super::nest::FoundingSeal
+{
+}
+impl sealed::Founding<super::nest::NestOwner, super::nest::ContextPermit>
+    for super::nest::ContextFoundingSeal
+{
+}
+impl sealed::Founding<super::unit::UnitCustody, super::unit::UnitPermit>
+    for super::unit::first_issue::FoundingSeal
+{
+}
+impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermit>
+    for super::flat::FoundingSeal
+{
+}
+
+impl sealed::Receive for super::cage::consent::ReceiveSeal {}
+impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
+
+// Private roots belong to the exact owner retaining their retirement duty.
+pub(super) trait Private<Permit>: sealed::Private<Permit> {}
+impl<Permit, S: sealed::Private<Permit>> Private<Permit> for S {}
+impl sealed::Private<super::flat::FlatPermit> for super::copy::PrivateSeal {}
+impl sealed::Private<super::cell::CellPermit> for super::copy::PrivateSeal {}
+
+// Copy's two-root Payload is one distinct receiving contract.
+pub(super) trait PayloadReceive: sealed::PayloadReceive {}
+impl<S: sealed::PayloadReceive> PayloadReceive for S {}
+impl sealed::PayloadReceive for super::cage::PayloadReceiveSeal {}
+
+// Only real installed-position owners may implement the Pend storage contract.
+pub(super) trait HoldingOwner: sealed::HoldingOwner {}
+impl<S: sealed::HoldingOwner> HoldingOwner for S {}
+impl<P: 'static> sealed::HoldingOwner for super::pend::HoldingSlot<P> {}
+impl sealed::HoldingOwner for super::cage::CageStorage {}
+impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
+    for super::cage::consent::ConsentSlot<S, P>
+{
+}

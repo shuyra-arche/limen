@@ -2,9 +2,14 @@
 
 use crate::{
     basis::{
+        cage::{Delivery, LocalHandle},
         cell::table::CellPage,
+        flat::BoundSource,
         nest::{ContextRef, Error, NestReserve, Qualification},
-        pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
+        pend::{
+            BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
+            HoldingAccess, HoldingSlot, PendPool, RootSupply,
+        },
     },
     metal::{
         memory::mmu::internal::Usage,
@@ -49,22 +54,22 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         }
     }
 
-    /// Install an independent, revocable RESERVE root in the supplied actual
-    /// receiver. Every reservation still validates its exact native layout.
+    /// Issue directly from the actual shared Pend pool to an independent
+    /// holding position. Both are admitted with the original Nest Origin.
     pub fn issue_reserve(
         &self,
-        receiver: &'static DirectSlot<NestReserve>,
+        supply: RootSupply<NestReserve>,
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        let permit = NestReserve::for_window(self.binding.id(), window);
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         self.plan_reserve_issuer(&mut plan)?;
-        receiver.plan_publication(&mut plan);
+        self.binding.owner().plan_origin(&mut plan)?;
+        supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check(held)?;
-            receiver.publish(held, permit).map_err(Error::Pend)
+            NestReserve::publish(self.binding, held, supply, window)
         })?
     }
 
@@ -72,7 +77,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn share_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Share, mode)
@@ -82,7 +87,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn transfer_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Transfer, mode)
@@ -107,26 +112,30 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         Ok(permit)
     }
 
-    pub(crate) fn check_reserve_derivation(
+    pub(crate) fn derive_reserve_delivery(
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
+        pool: &'static PendPool<NestReserve>,
+        receiver: Delivery,
         window: NestRange,
-    ) -> Result<NestReserve, Error> {
-        self.check_reserve_delivery(held, source)?.narrow(window)
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        self.check(held)?;
+        NestReserve::derive_to_cage(self.binding, held, source, pool, receiver, window)
     }
 
     fn deliver_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
-        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 3 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
-        source.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan_authority(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_reserve_delivery(held, source)?;
@@ -140,18 +149,21 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub fn derive_reserve(
         &self,
         source: HoldingAccess<NestReserve>,
-        receiver: &'static DirectSlot<NestReserve>,
+        pool: &'static PendPool<NestReserve>,
+        receiver: &'static HoldingSlot<NestReserve>,
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 4 }>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
-        receiver.plan_publication(&mut plan);
+        pool.plan_publication(&mut plan);
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let narrowed = self.check_reserve_derivation(held, source, window)?;
-            receiver.derive(held, source, narrowed).map_err(Error::Pend)
+            self.check(held)?;
+            NestReserve::derive(self.binding, held, source, pool, receiver, window)
         })?
     }
 }
@@ -166,7 +178,8 @@ impl super::Custody<'_, '_> {
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| self.reserve_span_held(held, range, grant))?
@@ -200,8 +213,9 @@ impl super::Custody<'_, '_> {
             return Err(Error::Scope);
         }
         let source = window.for_extent(range.length()).map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
+        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;
         source.plan(&mut plan).map_err(Error::Flat)?;

@@ -67,13 +67,15 @@ fn an_exhausted_generation_cannot_be_reissued() {
     assert_eq!(
         original,
         DeadlineId {
+            owner: core::ptr::from_ref(&deadlines).addr(),
             slot: 0,
             generation: NonZeroU64::MAX,
         }
     );
     assert_eq!(deadlines.discover_due(20, 1), 1);
     deadlines.retire_due(original, 1).unwrap();
-    assert_eq!(deadlines.arm(2, 40), Err(Failure::Capacity));
+    assert_eq!(deadlines.check_capacity(), Err(Failure::IdentityExhausted));
+    assert_eq!(deadlines.arm(2, 40), Err(Failure::IdentityExhausted));
     assert_eq!(deadlines.check_due(original, 1), Err(Failure::Gone));
 }
 
@@ -183,6 +185,45 @@ fn cancellation_does_not_reuse_an_exhausted_scheduled_or_due_identity() {
         assert_eq!(deadlines.withdraw(original, 7), Err(Failure::Gone));
         assert_eq!(deadlines.earliest(), None);
         assert_eq!(deadlines.due(), None);
-        assert_eq!(deadlines.arm(7, 11), Err(Failure::Capacity));
+        assert_eq!(deadlines.arm(7, 11), Err(Failure::IdentityExhausted));
     }
+}
+
+#[test]
+fn equal_local_deadline_positions_do_not_cross_clock_owners() {
+    let mut first = Deadlines::<_, 1>::new();
+    let mut peer = Deadlines::<_, 1>::new();
+    let original = first.arm(7, 10).unwrap();
+    let other = peer.arm(7, 10).unwrap();
+    assert_ne!(original, other);
+    assert_eq!(peer.withdraw(original, 7), Err(Failure::Gone));
+    assert_eq!(first.discover_due(10, 1), 1);
+    assert_eq!(peer.discover_due(10, 1), 1);
+    assert_eq!(first.retire_due(other, 7), Err(Failure::Gone));
+    first.retire_due(original, 7).unwrap();
+    peer.retire_due(other, 7).unwrap();
+}
+
+#[test]
+fn empty_and_partially_retired_supplies_distinguish_capacity() {
+    let mut empty = Deadlines::<u8, 0>::new();
+    assert_eq!(empty.arm(1, 10), Err(Failure::Capacity));
+
+    let mut deadlines = Deadlines::<_, 2>::new();
+    deadlines.slots[0] = Slot::Vacant {
+        generation: NonZeroU64::MAX,
+        next: None,
+    };
+    let last = deadlines.arm(1, 10).unwrap();
+    let live = deadlines.arm(2, 20).unwrap();
+    assert_eq!(deadlines.check_capacity(), Err(Failure::Capacity));
+    deadlines.unarm(last, 1).unwrap();
+    assert_eq!(deadlines.check_capacity(), Err(Failure::Capacity));
+    deadlines.discover_due(20, 1);
+    assert_eq!(deadlines.check_capacity(), Err(Failure::Capacity));
+    deadlines.retire_due(live, 2).unwrap();
+    assert_eq!(deadlines.check_capacity(), Ok(()));
+    let replacement = deadlines.arm(3, 30).unwrap();
+    assert_eq!(replacement.slot, live.slot);
+    assert_ne!(replacement, live);
 }

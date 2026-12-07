@@ -2,17 +2,25 @@
 
 use core::{
     cell::RefCell,
-    mem::{align_of, size_of},
+    mem::{MaybeUninit, align_of, size_of},
 };
 
 use limen_server::{
-    basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+    basis::{
+        cell::CellPermit,
+        flat::FlatPermit,
+        pend::{
+            Pend, PendPool,
+            initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+        },
+    },
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
             Allocation, AllocationConstruction, Allocator, Allowance, Candidate, Config, Error,
             Initial, LookupObservation, Pending, RamPurpose, RegionId, Request, ReturnReceipt,
             Returned, Search,
+            pool::{GroupSlot, Pool, Stable},
         },
         platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
@@ -43,7 +51,7 @@ const CONFIG: Config = Config {
 };
 
 #[cfg(target_os = "uefi")]
-static WINDOW: window::Window<2> = window::Window::new();
+static WINDOW: window::Window<18> = window::Window::new();
 
 #[cfg(target_os = "uefi")]
 pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
@@ -60,6 +68,8 @@ static OWNER: Scratch = Scratch(RefCell::new(State {
     spending: None,
     closing: None,
     receipt: None,
+    cell_supply: None,
+    flat_supply: None,
 }));
 
 pub(super) struct Scratch(RefCell<State>);
@@ -70,6 +80,31 @@ struct State {
     spending: Option<Handle>,
     closing: Option<Revoker>,
     receipt: Option<ReturnReceipt>,
+    cell_supply: Option<Funding<CellPermit>>,
+    flat_supply: Option<Funding<FlatPermit>>,
+}
+
+type Records<P> = Pool<'static, Stable<Pend<P>>>;
+
+static mut CELL_GROUP: [GroupSlot<'static, Stable<Pend<CellPermit>>>; 1] = [GroupSlot::EMPTY];
+static mut CELL_RECORDS: MaybeUninit<Records<CellPermit>> = MaybeUninit::uninit();
+static mut CELL_SUPPLY: MaybeUninit<PendPool<CellPermit>> = MaybeUninit::uninit();
+static mut FLAT_GROUP: [GroupSlot<'static, Stable<Pend<FlatPermit>>>; 1] = [GroupSlot::EMPTY];
+static mut FLAT_RECORDS: MaybeUninit<Records<FlatPermit>> = MaybeUninit::uninit();
+static mut FLAT_SUPPLY: MaybeUninit<PendPool<FlatPermit>> = MaybeUninit::uninit();
+
+/// This original allocation survives the dispatcher transition and is
+/// returned after all memory-wait authorities settle.
+pub(super) struct Funding<P: 'static> {
+    pub pend: &'static PendPool<P>,
+    records: &'static Records<P>,
+    original: super::pend_material::Return,
+}
+
+impl<P> Funding<P> {
+    pub(super) fn finish(self) {
+        super::pend_material::refund(self.records, self.original);
+    }
 }
 
 // Only this guest's Major accesses the owner. Its early borrow ends before
@@ -127,15 +162,71 @@ fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocatio
 
 pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     #[cfg(target_arch = "riscv64")]
-    let (scope, evidence) = {
-        let scope = extent(BASE, BASE + 2 * PAGE);
-        (scope, retirement(boot, scope))
-    };
+    let entire = extent(BASE, BASE + 18 * PAGE);
     #[cfg(target_os = "uefi")]
-    let (scope, evidence) = {
+    let entire = WINDOW.inspect(boot);
+    let split = entire.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let (scope, grants) = entire.split(split).unwrap();
+    // Each supplier has independent, disjoint backing. The UEFI window
+    // was checked for the complete private conventional range.
+    let split = grants.start().advance(ByteLength::new(2 * PAGE)).unwrap();
+    let (unit, remaining) = grants.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
+    let (edges, copy) = remaining.split(split).unwrap();
+    let split = copy.start().advance(ByteLength::new(4 * PAGE)).unwrap();
+    let (payload, remaining) = copy.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
+    let (queue, remaining) = remaining.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
+    let (cage, remaining) = remaining.split(split).unwrap();
+    let split = remaining
+        .start()
+        .advance(ByteLength::new(2 * PAGE))
+        .unwrap();
+    let (cell, flat) = remaining.split(split).unwrap();
+    let (cell_supply, flat_supply) = unsafe {
+        let edges = super::pend_material::prepare(boot, edges);
+        super::unit_material::prepare(boot, unit, edges);
+        super::copy_material::prepare(boot, payload, edges);
+        super::queue_material::prepare(boot, queue, edges);
+        super::cage_material::prepare(boot, cage, edges);
+        let (records, original) =
+            super::pend_material::install(boot, cell, &mut *(&raw mut CELL_GROUP));
+        let records = (&mut *(&raw mut CELL_RECORDS)).write(records);
+        let pend = (&mut *(&raw mut CELL_SUPPLY)).write(PendPool::new(records, edges));
+        let cell = Funding {
+            pend,
+            records,
+            original,
+        };
+        let (records, original) =
+            super::pend_material::install(boot, flat, &mut *(&raw mut FLAT_GROUP));
+        let records = (&mut *(&raw mut FLAT_RECORDS)).write(records);
+        let pend = (&mut *(&raw mut FLAT_SUPPLY)).write(PendPool::new(records, edges));
+        (
+            cell,
+            Funding {
+                pend,
+                records,
+                original,
+            },
+        )
+    };
+    #[cfg(target_arch = "riscv64")]
+    let evidence = retirement(boot, scope);
+    #[cfg(target_os = "uefi")]
+    let evidence = {
         use limen_server::entry::boot::{Condition, Retirement};
 
-        let scope = WINDOW.inspect(boot);
         let mut evidence = Retirement::new(scope);
         // This window remained private and conventional across ExitBootServices.
         // Only the current writable mapping covers the scratch owner's access.
@@ -144,7 +235,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
             evidence.record(Condition::TranslationRetired);
             evidence.record(Condition::DevicesIsolated);
         }
-        (scope, evidence)
+        evidence
     };
     let middle = scope.start().advance(ByteLength::new(PAGE)).unwrap();
     let (backing, physical) = scope.split(middle).unwrap();
@@ -155,6 +246,8 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     assert!(regions.entries().map(|region| region.physical).eq([scope]));
     let mut root = Some(unsafe { mapped(backing) });
     let mut owner = OWNER.0.borrow_mut();
+    assert!(owner.cell_supply.replace(cell_supply).is_none());
+    assert!(owner.flat_supply.replace(flat_supply).is_none());
     let State {
         allocation,
         allowance,
@@ -189,7 +282,15 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
 }
 
 impl Scratch {
-    pub(super) fn settle(&self) -> (Allowance, RegionId, PhysicalRange) {
+    pub(super) fn settle(
+        &self,
+    ) -> (
+        Allowance,
+        RegionId,
+        PhysicalRange,
+        Funding<CellPermit>,
+        Funding<FlatPermit>,
+    ) {
         let mut owner = self.0.borrow_mut();
         let allowance = owner.allowance.take().unwrap();
         let source = allowance.source();
@@ -298,6 +399,12 @@ impl Scratch {
         write(
             "PASS boot-scratch runtime-stack=1 retired=1 returned=1 same-range=1 new-generation=1\n",
         );
-        (allowance, region, physical)
+        (
+            allowance,
+            region,
+            physical,
+            owner.cell_supply.take().unwrap(),
+            owner.flat_supply.take().unwrap(),
+        )
     }
 }

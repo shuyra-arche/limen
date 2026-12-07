@@ -88,7 +88,7 @@ fn end_stopped(
     let origin = units.state.acquire(|u| {
         let (binding, _) = u.live(occupancy.unit())?;
         Ok::<_, Error>(
-            binding.fault.zip(
+            binding.fault().zip(
                 binding
                     .memory
                     .reference()
@@ -101,7 +101,7 @@ fn end_stopped(
     plan.insert(&room.state).expect("Room");
     plan.insert(&units.state).expect("Unit");
     if let Some((slot, binding)) = origin {
-        plan.insert(&slot.0).expect("original fault");
+        slot.plan(&mut plan).expect("original fault");
         plan.insert(binding.state()).expect("original Nest");
     }
     plan.acquire(TurnMode::Slow, |held| {
@@ -110,7 +110,7 @@ fn end_stopped(
             .expect("Unit")
             .live(occupancy.unit())?
             .0;
-        if binding.fault.map(core::ptr::from_ref)
+        if binding.fault().map(core::ptr::from_ref)
             != origin.map(|(slot, _)| core::ptr::from_ref(slot))
         {
             return Err(Error::Gone);
@@ -122,11 +122,7 @@ fn end_stopped(
                 None,
             ),
             Some((slot, binding)) => {
-                let state = held
-                    .access(&slot.0)
-                    .expect("fault")
-                    .filter(|s| s.unit == occupancy.unit())
-                    .ok_or(Error::Gone)?;
+                let state = slot.observe(held, occupancy.unit())?;
                 if let Some(last) = &rejected {
                     if !core::ptr::eq(last.stopped.slot, slot) || last.stopped.report != report {
                         return Err(Error::Gone);

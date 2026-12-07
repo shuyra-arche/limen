@@ -1,6 +1,49 @@
 //! Sole admission and completion of an original logical protection revision.
-use super::*;
-use limen_treaty::model::PhysicalRange;
+use super::{
+    EffectPosition, Projection, ProjectionId, ProjectionPhase, ProtectRequest, Protection,
+    TargetAccess,
+};
+use crate::{
+    basis::{
+        cell::{self, AcceptedAccess, PreparedAccess, Rights},
+        nest::{
+            ContextPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
+            Qualification, State,
+        },
+        pend::HoldingAccess,
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use core::ptr;
+use limen_treaty::model::{NestRange, PhysicalRange};
+
+impl State {
+    /// Observe the exact active revision before the provider prepares a
+    /// native protection effect. Final admission repeats these checks.
+    pub(crate) fn protection_position(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        qualification: &'static Qualification,
+    ) -> Result<(EffectPosition, NestRange, Rights), Error> {
+        let view = self.refresh_view(id)?;
+        if view.projection.phase() != ProjectionPhase::Active {
+            return Err(Error::Busy);
+        }
+        if !ptr::eq(view.projection.qualification, qualification) {
+            return Err(Error::Scope);
+        }
+        if view.projection.revision() != revision {
+            return Err(Error::State);
+        }
+        Ok((
+            view.projection.effect_position(),
+            view.range,
+            view.projection.rights(),
+        ))
+    }
+}
+
 impl Nest {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
@@ -47,6 +90,9 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
             let original = state.refresh_view(id)?;
+            if original.projection.phase() != ProjectionPhase::Active {
+                return Err(Error::Busy);
+            }
             let slot = original.projection.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
@@ -59,7 +105,8 @@ impl NestLocator {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; TURNS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         slot.plan(&mut plan);
@@ -70,7 +117,7 @@ impl NestLocator {
             receiver.plan(&mut plan);
         }
         if let Some(input) = input {
-            input.plan(&mut plan);
+            input.plan_access(&mut plan).map_err(Error::Cell)?;
         }
         for grant in grants.into_iter().flatten() {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -220,13 +267,13 @@ impl NestLocator {
 impl Projection {
     /// Commit the fully effective target only after the original provider has
     /// established matching physical rights and completed the old revision.
-    pub(crate) fn apply_protection(
+    pub(super) fn apply_protection(
         &mut self,
         cell: &mut cell::CellTurn<'_>,
         id: ProjectionId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<AcceptedAccess>, Error> {
         if self.phase() != ProjectionPhase::Protecting {
             return Err(Error::State);
         }
@@ -251,11 +298,13 @@ impl Projection {
             _ => return Err(Error::State),
         }
         let target = self.complete_protection();
-        if let TargetAccess::Replace(replacement) = target.access {
-            self.current.access = replacement;
-        }
+        let retired = if let TargetAccess::Replace(replacement) = target.access {
+            Some(core::mem::replace(&mut self.current.access, replacement))
+        } else {
+            None
+        };
         self.current.revision = target.revision;
         self.current.rights = target.rights;
-        Ok(())
+        Ok(retired)
     }
 }

@@ -6,7 +6,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{DirectSlot, HoldingAccess},
+        pend::{HoldingAccess, HoldingSlot, RootSupply},
         sign::WaitOutcome,
         unit::End,
     },
@@ -22,9 +22,12 @@ use limen_server::{
 use super::LocalSign;
 
 static SET: WaitSet<1, 1> = WaitSet::new();
+use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
-static ROOT: DirectSlot<Permit> = DirectSlot::new();
+static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
 
 const DELAY: Duration = Duration::from_millis(300);
@@ -96,9 +99,19 @@ pub(super) fn check<T>(
             queued_bytes: 1,
         })
         .unwrap();
-    let id = owner.id();
+    let home = HOME.create().unwrap();
     let rights = Rights::PULL.union(Rights::PUSH).union(Rights::DELETE);
-    let (grant, _) = owner.issue(rights, &ROOT, Slow).unwrap();
+    let (owner, grant, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            rights,
+            RootSupply::new(super::super::copy_material::supply(), &ROOT),
+            Slow,
+        )
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let id = owner.id();
     INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
 
     let unit = unsafe { execution::create(units, due) }.unwrap();
@@ -157,5 +170,7 @@ pub(super) fn check<T>(
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Pending));
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     assert_eq!(enter(), None);
+    grant.release().unwrap();
+    super::super::copy_material::reclaim(owner.publication(), grant.pend_id(), Slow);
     write("PASS copy-deadline native-irq=1 shared=1 event-before-leave=1\n");
 }

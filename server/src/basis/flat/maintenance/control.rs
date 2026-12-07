@@ -1,11 +1,9 @@
 //! Acting maintenance authority and projection of an original consent.
 
 use crate::basis::{
+    cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, Reference},
     cell::ControlRef,
-    pend::{
-        HoldingAccess, HoldingLocator,
-        first_issue::{IssueId, Reference},
-    },
+    pend::{HoldingAccess, HoldingLocator},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -132,8 +130,9 @@ impl Flat {
         holder: RecoveryHolding,
         mode: TurnMode,
     ) -> Result<MaintenanceControl, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat");
         holder.plan(&mut plan)?;
         plan.acquire(mode, |held| {

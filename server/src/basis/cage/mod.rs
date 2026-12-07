@@ -7,30 +7,39 @@ use core::{
 
 use crate::metal::{
     identity::treaty::Generation,
-    memory::allocator::treaty::pool::{self, Occupied, Reservation},
+    memory::allocator::treaty::pool,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::pend::{self, HoldingPosition};
-use binding::BindingPosition;
+use super::pend;
 pub(crate) use binding::CageBinding;
 pub(crate) use binding::CageBindingRef;
 pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
+use lifecycle::Lifecycle;
 pub use permit::CageBind;
-pub use receive::CopyDelivery;
+pub(super) use permit::DeriveSeal;
+pub(crate) use receive::CopyDelivery;
 pub use receive::CopyReceive;
 pub use receive::PayloadResult;
-use receive::{Audience, ReceivePosition, ReceiveState};
+use receive::ReceiveState;
+pub use receive::consent;
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
+pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 pub use retirement::{CageClose, CloseProgress};
+use supply::Positions;
 pub use supply::Segment;
 
 mod binding;
 mod construction;
 mod handle;
+mod lifecycle;
+mod object;
+pub use super::pend::RootIndex as ObjectRoots;
+pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
+pub(super) use object::{DirectoryAppointment, IssueSeal, PublicationSeal};
 mod permit;
 mod receive;
 mod retirement;
@@ -55,17 +64,17 @@ pub enum Error {
     Pending,
     Installed,
     Capacity,
-    Exhausted,
+    IdentityExhausted,
     References,
     Protection,
-    Turn(TurnAcquireError),
+    Acquire(TurnAcquireError),
     Pend(pend::Error),
     Pool(pool::Error),
 }
 
 impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
-        Self::Turn(error)
+        Self::Acquire(error)
     }
 }
 
@@ -83,73 +92,28 @@ const SUPPLIED_HANDLES: usize = 2;
 const SUPPLIED_RECEIVES: usize = 2;
 const SUPPLIED_BINDINGS: usize = 4;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Phase {
-    Vacant,
-    Preparing,
-    Open,
-    Shutting,
-}
-
-struct Tables<const H: usize, const R: usize, const B: usize> {
-    binding_slots: [BindingPosition; B],
-    handles: [HoldingPosition; H],
-    receives: [ReceivePosition; R],
-}
-
-impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
-    const EMPTY: Self = Self {
-        binding_slots: [const {
-            BindingPosition {
-                generation: None,
-                active: false,
-            }
-        }; B],
-        handles: [const { HoldingPosition::EMPTY }; H],
-        receives: [const {
-            ReceivePosition {
-                generation: None,
-                audience: Audience::Owner,
-                state: ReceiveState::Vacant,
-            }
-        }; R],
-    };
-}
-
 struct State {
-    generation: Option<Generation>,
-    phase: Phase,
-    bindings: usize,
-    resident: Tables<HANDLES, RECEIVES, BINDINGS>,
-    supplied: Option<Occupied<'static, 'static, Segment>>,
-    preparing: Option<Reservation<'static, 'static, Segment>>,
-    closing_at: usize,
+    lifecycle: Lifecycle,
+    positions: Positions,
+    objects: object::Objects,
 }
 
 impl State {
     const EMPTY: Self = Self {
-        generation: None,
-        phase: Phase::Vacant,
-        bindings: 0,
-        resident: Tables::EMPTY,
-        supplied: None,
-        preparing: None,
-        closing_at: 0,
+        lifecycle: Lifecycle::Vacant(None),
+        positions: Positions::EMPTY,
+        objects: object::Objects::EMPTY,
     };
 
     fn check_open(&self) -> Result<(), Error> {
-        match self.phase {
-            Phase::Open => Ok(()),
-            Phase::Shutting => Err(Error::Shutting),
-            Phase::Vacant => Err(Error::Gone),
-            Phase::Preparing => Err(Error::Gone),
-        }
+        self.lifecycle.check_open()
     }
 }
 
 /// Caller-owned resident storage. Only the trusted constructor can create a
 /// fresh generation; all four receive and handle slots are prepaid here.
 pub struct CageStorage {
+    distribution: pend::DistributionGate,
     borrows: AtomicUsize,
     state: TurnLock<State>,
 }
@@ -157,28 +121,40 @@ pub struct CageStorage {
 impl CageStorage {
     pub const fn new() -> Self {
         Self {
+            distribution: pend::DistributionGate::new(),
             borrows: AtomicUsize::new(0),
             state: TurnLock::new(State::EMPTY),
         }
     }
 
     pub fn create(&'static self) -> Result<CageOwner, Error> {
-        self.state
-            .acquire(|state| self.initialize(state, Phase::Open).map(CageOwner))?
+        self.prepare_private().map(PrivateCage::into_owner)
     }
 
-    fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageRef, Error> {
-        if state.phase != Phase::Vacant {
-            return Err(Error::Installed);
-        }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+    pub fn prepare_private(&'static self) -> Result<PrivateCage, Error> {
+        self.state
+            .acquire(|state| self.initialize_open(state).map(CageOwner).map(PrivateCage))?
+    }
+
+    fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {
+        let generation = state.lifecycle.next()?;
         *state = State::EMPTY;
-        state.generation = Some(generation);
-        state.phase = phase;
-        Ok(CageRef {
+        state.lifecycle = Lifecycle::Preparing(generation);
+        Ok(CageLocator {
             storage: self,
             generation,
         })
+    }
+
+    fn initialize_open(&'static self, state: &mut State) -> Result<CageLocator, Error> {
+        let reference = self.initialize(state)?;
+        self.open_prepared(state, reference.generation);
+        Ok(reference)
+    }
+
+    fn open_prepared(&self, state: &mut State, generation: Generation) {
+        state.lifecycle.publish(generation);
+        self.distribution.open(generation);
     }
 }
 
@@ -196,19 +172,19 @@ pub struct CageId {
 
 /// An exact locator, without a binding or a counted temporary access.
 #[derive(Clone, Copy)]
-pub struct CageRef {
+pub struct CageLocator {
     storage: &'static CageStorage,
     generation: Generation,
 }
 
-impl PartialEq for CageRef {
+impl PartialEq for CageLocator {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.storage, other.storage) && self.generation == other.generation
     }
 }
-impl Eq for CageRef {}
+impl Eq for CageLocator {}
 
-impl CageRef {
+impl CageLocator {
     pub fn id(self) -> CageId {
         CageId {
             storage: ptr::from_ref(self.storage).addr(),
@@ -221,9 +197,7 @@ impl CageRef {
     }
 
     fn check(self, state: &State) -> Result<(), Error> {
-        if state.generation != Some(self.generation)
-            || !matches!(state.phase, Phase::Open | Phase::Shutting)
-        {
+        if state.lifecycle.live() != Some(self.generation) {
             return Err(Error::Gone);
         }
         Ok(())
@@ -250,7 +224,10 @@ impl CageRef {
     pub fn counts(self) -> Result<(usize, usize), Error> {
         self.storage.state.acquire(|state| {
             self.check(state)?;
-            Ok((state.bindings, self.storage.borrows.load(Ordering::Acquire)))
+            Ok((
+                state.positions.bindings,
+                self.storage.borrows.load(Ordering::Acquire),
+            ))
         })?
     }
 }
@@ -274,14 +251,10 @@ impl Drop for CageBorrow {
     }
 }
 
-pub struct CageOwner(CageRef);
+pub struct CageOwner(CageLocator);
 
 impl CageOwner {
-    pub(crate) fn duplicate(&self) -> Self {
-        Self(self.0)
-    }
-
-    pub fn reference(&self) -> CageRef {
+    pub fn reference(&self) -> CageLocator {
         self.0
     }
 

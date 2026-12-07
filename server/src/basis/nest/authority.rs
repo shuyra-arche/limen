@@ -1,9 +1,22 @@
 //! Range-scoped reservation authority and exact logical commits.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
+use crate::basis::pend::Derivation;
 use limen_treaty::model::NestRange;
 
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
+
 use crate::{
-    basis::pend::{Discovery, HoldingAccess, Sweep},
+    basis::{
+        cage::{Delivery, LocalHandle},
+        pend::{
+            BranchRevoker, Discovery, HoldingAccess, HoldingSlot, PendPool, PreparedUse,
+            RecordCursor, RecordDiscovery, RootSupply, Sweep,
+        },
+    },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
@@ -18,8 +31,63 @@ pub struct NestReserve {
 }
 
 impl NestReserve {
-    pub(crate) fn for_window(nest: NestId, window: NestRange) -> Self {
-        Self { nest, window }
+    pub(crate) fn publish(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        supply: RootSupply<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let nest = binding.id();
+        let origin = binding.owner().origin_held(held, nest)?;
+        supply
+            .issue(
+                held,
+                origin,
+                Self { nest, window },
+                IssueSeal(()),
+                |_, _| {},
+            )
+            .map_err(Error::Pend)
+    }
+
+    pub(crate) fn derive(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        pool: &'static PendPool<Self>,
+        receiver: &'static HoldingSlot<Self>,
+        window: NestRange,
+    ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
+        let narrowed = Self::narrow_held(binding, held, source, window)?;
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
+        proof.commit(pool, receiver).map_err(Error::Pend)
+    }
+
+    pub(crate) fn derive_to_cage(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        pool: &'static PendPool<Self>,
+        receiver: Delivery,
+        window: NestRange,
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        let narrowed = Self::narrow_held(binding, held, source, window)?;
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
+        receiver.derive(proof, pool).map_err(Error::Cage)
+    }
+
+    fn narrow_held(
+        binding: ContextRef,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Self>,
+        window: NestRange,
+    ) -> Result<Self, Error> {
+        binding.check_open(held)?;
+        let parent = source.resolve(held).map_err(Error::Pend)?;
+        if !parent.belongs_to(binding.id()) {
+            return Err(Error::Scope);
+        }
+        parent.narrow(window)
     }
 
     pub(crate) fn belongs_to(self, nest: NestId) -> bool {
@@ -46,6 +114,24 @@ pub enum RevocationProgress {
 }
 
 impl super::Nest {
+    /// Rediscover a pooled reservation root of this exact Nest publication.
+    /// This recovery operation does not require a current native Usage or
+    /// reopen the original distribution gate.
+    pub fn discover_reserve_root(
+        &self,
+        id: NestId,
+        supply: &'static PendPool<NestReserve>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<NestReserve>, Error> {
+        let origin = self
+            .state
+            .acquire(|state| state.record(id).map(|record| record.origin))??;
+        supply
+            .discover_root(origin, cursor, budget)
+            .map_err(Error::Pend)
+    }
+
     /// Hand an exact registered use to its original address owner, including
     /// an owner with only a Fixed Context and no translated worker.
     pub fn advance_revoke(
@@ -61,9 +147,10 @@ impl super::Nest {
             Discovery::Use(original) => original,
         };
         let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut pins = [const { None }; 1];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
-        use_record.plan_branch(&mut plan);
+        use_record.plan_branch(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if !use_record.check_handoff(held).map_err(Error::Pend)? {
                 return Ok(RevocationProgress::Pending);
@@ -73,10 +160,11 @@ impl super::Nest {
             let target = use_record.target();
             if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
-                if state.address.spans.authorization(id)? != Some(use_record) {
-                    return Err(Error::Scope);
+                if state.address.spans.authorization(id)? == Some(use_record) {
+                    state.address.spans.close(id)?;
+                } else {
+                    state.drain_recovery_source(id, use_record)?;
                 }
-                state.address.spans.close(id)?;
             } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
             } else if !state.revoke_recovery(id_nest, target, use_record)?
@@ -98,6 +186,19 @@ impl ContextRef {
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
+        self.reserve_span_with(held, range, reserve, |_, _, _| Ok(()))
+            .map(|(id, ())| id)
+    }
+
+    /// Commit the span and its owner's additional obligations after all participating
+    /// branches have admitted their exact use under this same Turn.
+    pub(super) fn reserve_span_with<T>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        range: NestRange,
+        reserve: HoldingAccess<NestReserve>,
+        publish_source: impl FnOnce(&mut TurnAccess<'_>, SpanId, &PreparedUse) -> Result<T, Error>,
+    ) -> Result<(SpanId, T), Error> {
         let binding = *self;
         binding.check_open(held)?;
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
@@ -110,13 +211,15 @@ impl ContextRef {
         state.check_reservation(range)?;
         let (position, id) = state.address.spans.prepare(binding.id(), range)?;
         let registration = reserve
-            .register_use(held, NestId::use_target::<SpanId>(id.0))
+            .prepare_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;
+        let source = publish_source(held, id, &registration)?;
+        let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")
             .address
             .spans
             .publish(position, id, range, Some(registration));
-        Ok(id)
+        Ok((id, source))
     }
 }

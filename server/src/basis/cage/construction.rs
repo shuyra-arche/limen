@@ -1,14 +1,14 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
-use super::{CageBinding, CageBorrow, CageOwner, Error, Phase, State, TurnAccess, TurnPlan};
-use super::{CageRef, CageStorage};
+use super::{CageBinding, CageBorrow, CageOwner, Error, Lifecycle, State, TurnAccess, TurnPlan};
+use super::{CageLocator, CageStorage};
 
 /// The trusted constructor supplies either vacant resident storage or the exact
 /// generation of an existing namespace whose binding gate will be rechecked.
 #[derive(Clone, Copy)]
 pub enum CageTarget {
     Fresh(&'static CageStorage),
-    Existing(CageRef),
+    Existing(CageLocator),
 }
 
 impl PartialEq for CageTarget {
@@ -40,7 +40,7 @@ impl CageTarget {
                 let state = held.access(&storage.state).ok_or(Error::Protection)?;
                 Ok(PreparedCage {
                     target: self,
-                    reference: storage.initialize(state, Phase::Preparing)?,
+                    reference: storage.initialize(state)?,
                     retention: None,
                 })
             }
@@ -75,7 +75,7 @@ impl CageTarget {
 #[must_use]
 pub(crate) struct PreparedCage {
     target: CageTarget,
-    reference: CageRef,
+    reference: CageLocator,
     retention: Option<CageBorrow>,
 }
 
@@ -84,8 +84,10 @@ impl PreparedCage {
         let state = held
             .access(&self.reference.storage.state)
             .expect("prepared Cage Turn");
-        assert_eq!(state.generation, Some(self.reference.generation));
-        assert_eq!(state.phase, Phase::Preparing);
+        assert_eq!(
+            state.lifecycle,
+            Lifecycle::Preparing(self.reference.generation)
+        );
         state
     }
 
@@ -105,8 +107,10 @@ impl PreparedCage {
             }
             CageTarget::Fresh(_) => {
                 let state = self.private(held);
-                assert_eq!(state.bindings, 1);
-                state.phase = Phase::Open;
+                assert_eq!(state.positions.bindings, 1);
+                self.reference
+                    .storage
+                    .open_prepared(state, self.reference.generation);
                 Some(CageOwner(self.reference))
             }
         }
@@ -117,8 +121,8 @@ impl PreparedCage {
     pub(crate) fn cancel(self, held: &mut TurnAccess<'_>) {
         if let CageTarget::Fresh(_) = self.target {
             let state = self.private(held);
-            assert_eq!(state.bindings, 0);
-            state.phase = Phase::Vacant;
+            assert_eq!(state.positions.bindings, 0);
+            state.lifecycle.cancel(self.reference.generation);
         }
         drop(self.retention);
     }

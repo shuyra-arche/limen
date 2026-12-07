@@ -1,9 +1,11 @@
 //! Content decisions from a real Recoverable Flat's source authority.
 
 use core::num::NonZeroUsize;
+
+pub(in crate::basis) struct IssueSeal(());
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::basis::pend::first_issue::{IssueId, ReceiveId};
+use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
@@ -102,7 +104,7 @@ impl Flat {
     }
 
     /// Confirm the actual source's accepted declaration, not merely possibly
-    /// initialized bytes. FirstIssue, the original decision and its resident
+    /// initialized bytes. The consent group, the original decision and its resident
     /// request receipt become visible in one joint Turn.
     pub fn confirm_content(
         &self,
@@ -138,8 +140,9 @@ impl Flat {
             Ok(cell) => cell,
             Err(error) => return replay()?.ok_or(error),
         };
-        let mut workspace = TurnWorkspace::<6>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 6 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         cell.slot().plan(&mut plan);
@@ -162,9 +165,9 @@ impl Flat {
             let (content, holding) = state.content_and_holding(boundary.held)?;
             let preparation =
                 content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
+            let origin = self.locked(held)?.recovery_contract()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-            let mut completed = None;
-            issue_plan.publish(|held, issue| {
+            let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
                 let state = self.locked(held).expect("preflighted content owner");
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
@@ -178,9 +181,9 @@ impl Flat {
                     evidence,
                 };
                 *receipt.locked(held) = Some(result);
-                completed = Some(result);
-            });
-            Ok(completed.expect("published original confirmation"))
+                result
+            })?;
+            Ok(result)
         })?
     }
 
@@ -192,8 +195,9 @@ impl Flat {
         decision: ContentDecisionId,
         mode: TurnMode,
     ) -> Result<ContentDecision, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -220,8 +224,9 @@ impl Flat {
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
@@ -246,8 +251,9 @@ impl Flat {
         expected: ContentDecision,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;

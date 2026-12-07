@@ -1,9 +1,13 @@
 //! Joint delivery between the original FIFO and the exact receiving Cage.
 
+mod authority;
+mod producer;
 mod pull;
+mod recovery;
+pub use recovery::ServiceProgress;
 
 /// A FIFO whose outstanding Pull retains its exact Cage destination.
-pub type Queue<const N: usize> = copy::Queue<N, crate::basis::cage::CopyDelivery>;
+pub use crate::basis::copy::Queue;
 
 use super::{
     HoldingSource,
@@ -27,6 +31,13 @@ pub enum Error {
     Source(SourceError),
     Copy(copy::Error),
     Cage(cage::Error),
+    Execution(crate::cross::execution::Error),
+}
+
+impl From<crate::cross::execution::Error> for Error {
+    fn from(error: crate::cross::execution::Error) -> Self {
+        Self::Execution(error)
+    }
 }
 
 impl From<SourceError> for Error {
@@ -68,7 +79,8 @@ pub fn select_payload(
 ) -> Result<HeldAt, Error> {
     let select = HoldingSource::<FlatPermit>::from((recipient, result.select)).discover()?;
     let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; pend::HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     select.plan(&mut plan)?;
     result.original.plan(&mut plan);
     plan.acquire(mode, |held| {
@@ -90,7 +102,8 @@ pub fn read_payload(
 ) -> Result<(), Error> {
     let read = HoldingSource::<CellPermit>::from((recipient, result.read)).discover()?;
     let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; pend::HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     read.plan(&mut plan)?;
     result.original.plan_read(&mut plan)?;
     plan.acquire(mode, |held| {

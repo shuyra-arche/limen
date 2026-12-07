@@ -18,6 +18,12 @@ impl Slot {
     }
 }
 
+impl From<Slot> for usize {
+    fn from(slot: Slot) -> Self {
+        slot.index()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Generation(NonZeroU32);
 
@@ -37,9 +43,23 @@ impl Generation {
     }
 }
 
+impl From<Generation> for NonZeroU32 {
+    fn from(generation: Generation) -> Self {
+        generation.0
+    }
+}
+
 impl From<Generation> for core::num::NonZeroU64 {
     fn from(generation: Generation) -> Self {
         generation.0.into()
+    }
+}
+
+impl TryFrom<core::num::NonZeroU64> for Generation {
+    type Error = core::num::TryFromIntError;
+
+    fn try_from(generation: core::num::NonZeroU64) -> Result<Self, Self::Error> {
+        NonZeroU32::try_from(generation).map(Self)
     }
 }
 

@@ -14,7 +14,10 @@ guest::entry! {
         serial: platform::Serial::Second,
         ..platform::Platform::native(4)
     },
-    major: (32 * 1024, 10),
+    prepare: native::prepare_uefi,
+    // The maximum finite Wait joins 32 Tick owners, Unit, Room, Tock
+    // and Sign. Keep the existing stack budget; supply the actual 36 nodes.
+    major: (32 * 1024, 36),
     test: |boot| {
         native::check(boot, guest::finish)
     },

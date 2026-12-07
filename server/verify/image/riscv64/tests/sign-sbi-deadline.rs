@@ -15,7 +15,9 @@ guest::entry! {
         sstc: platform::Setting::Off,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 10),
+    // Retain the smaller synchronization supply: the same maximum Wait
+    // must reject before Arm without consuming any original position.
+    major: (32 * 1024, 16),
     test: |boot| {
         let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
         native::check(boot, Some(service), guest::finish)

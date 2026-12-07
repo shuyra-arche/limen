@@ -2,13 +2,6 @@
 
 use crate::metal::processor::treaty::DispatchSet;
 use crate::{
-    basis::{room::LeaveDestination, unit::Queue},
-    metal::{
-        chrono::treaty::Deadline,
-        processor::treaty::{self, MeterExit, ProcessorId},
-    },
-};
-use crate::{
     basis::{
         room::{self, Occupancy, Room, RoomState},
         sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
@@ -16,6 +9,16 @@ use crate::{
     metal::{
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
+};
+use crate::{
+    basis::{
+        room::{Class, LeaveDestination},
+        unit::FundedWaitOutcome,
+    },
+    metal::{
+        chrono::treaty::Deadline,
+        processor::treaty::{self, MeterExit, ProcessorId},
     },
 };
 use core::num::NonZeroUsize;
@@ -252,7 +255,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
                 return Ok(());
             }
             if !occupancy.has_successor() {
-                return Err(Error::Capacity);
+                return Err(Error::IdentityExhausted);
             }
             let context = local
                 .record_metered_exit(occupancy, MeterExit::Deadline(count))
@@ -260,16 +263,15 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
             // No shared Turn on the masked, metered Unit stack. Its original
             // dispatcher arms the wait after it has actually stopped this Meter.
             unsafe { local.leave(occupancy, context) };
+            let outcome = fund.wait_reply.take();
             current.admit_resumed()?;
-            // A full Sign releases the Unit back to Ready without a registration.
-            // A normal timeout only resumes after the original count was reached.
-            return if fund
-                .wait_accepted
-                .load(core::sync::atomic::Ordering::Acquire)
-            {
-                Ok(())
-            } else {
-                Err(Error::Capacity)
+            // A refused Sign admission returns to Ready, retaining the actual
+            // failure. The original dispatcher settles its Meter before resume.
+            return match outcome {
+                Some(FundedWaitOutcome::Accepted) => Ok(()),
+                Some(FundedWaitOutcome::Capacity) => Err(Error::Capacity),
+                Some(FundedWaitOutcome::IdentityExhausted) => Err(Error::IdentityExhausted),
+                None => Err(Error::State),
             };
         }
     }
@@ -286,13 +288,13 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         if binding.affinity != Some(processor) {
             return Err(Error::Unsupported);
         }
-        let queue = binding.queue;
+        let class = binding.class;
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        match (queue, current.funded.map(|entry| entry.id)) {
-            (Queue::Ordinary, None) => room.check_unfunded(occupancy)?,
-            (Queue::Funded(id), Some(expected)) if id == expected => {
+        match (class, current.funded.map(|entry| entry.id)) {
+            (Class::Ordinary, None) => room.check_unfunded(occupancy)?,
+            (Class::Funded(id), Some(expected)) if id == expected => {
                 room.check_funded(id, occupancy)?;
                 let fund = room.fund(processor, id)?;
                 if fund.sign != sign.identity() || count >= fund.schedule.closes() {
@@ -304,9 +306,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
             return Ok(None);
         }
-        let registration = deadlines
-            .arm(occupancy, count)
-            .map_err(|_| Error::Capacity)?;
+        let registration = deadlines.arm(occupancy, count)?;
         if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(registration)) {
             deadlines
                 .unarm(registration, occupancy)

@@ -33,11 +33,12 @@ pub(super) trait NativeQueue: Sync {
     fn check(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) -> Result<(), Error>;
     fn retain(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize);
     fn release(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize);
+    fn service(&self, id: QueueId) -> Result<(), Error>;
 }
 
 impl<const N: usize> NativeQueue for Queue<N> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        self.plan_observation(plan);
+        Queue::plan(self, plan);
     }
 
     fn condition(
@@ -63,6 +64,11 @@ impl<const N: usize> NativeQueue for Queue<N> {
 
     fn release(&self, held: &mut TurnAccess<'_>, id: QueueId, owner: usize) {
         self.release_observation(held, id, owner);
+    }
+
+    fn service(&self, id: QueueId) -> Result<(), Error> {
+        self.collect_grants(id, 1)?;
+        Ok(())
     }
 }
 
@@ -94,7 +100,7 @@ impl<const W: usize> NativeWaits for CopyWaits<W> {
     }
 
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.links).expect("Copy observation owner");
+        CopyWaits::plan(self, plan);
     }
 
     fn reserve(
@@ -103,19 +109,14 @@ impl<const W: usize> NativeWaits for CopyWaits<W> {
         id: QueueId,
         member: Member,
     ) -> Result<RegistrationId, Error> {
-        Ok(held
-            .access(&self.links)
-            .expect("Copy observation owner")
-            .reserve(self.identity(id), member)?)
+        Ok(CopyWaits::reserve(self, held, id, member)?)
     }
 
     fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
-        held.access(&self.links).expect("Copy observation owner")
+        CopyWaits::local(self, held)
     }
 
     fn locate(&self, local: RegistrationId, member: Member) -> Result<Option<Registration>, Error> {
-        Ok(self
-            .links
-            .acquire(|table| table.linked_grant(local, member))??)
+        Ok(CopyWaits::locate(self, local, member)??)
     }
 }

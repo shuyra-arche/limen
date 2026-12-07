@@ -1,47 +1,114 @@
 //! Initial Unit rights delivered together to their exact, reserved Cage slots.
 
-use super::{Pool, UnitId, UnitPermit, UnitRights};
+use super::{Pool, UnitCustody, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
-        cage::{self, CageOwner, INITIAL_LIMIT, InitialDelivery, InitialReceive},
-        pend::{self, BranchRevoker, RecordStorage},
+        cage::{
+            self, CageOwner, Directory, DirectoryAppointment, INITIAL_LIMIT, InitialDelivery,
+            InitialReceive, ObjectSlot, Published,
+        },
+        pend::{self, BranchRevoker, PendPool},
     },
     metal::{
         identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
 };
 use core::ptr;
 
-/// One prepaid resident founding branch, reusable after Pend permits reuse.
-pub struct UnitGrantRoot(RecordStorage<UnitPermit, Issuer>);
+pub(in crate::basis) struct FoundingSeal(());
+
+/// The issuer's independent receipt position. It owns no Pend material
+/// and exists only for grants whose revoker must be collected separately.
+pub struct UnitRevocationSlot(TurnLock<Issuer>);
 
 struct Issuer {
-    last: Option<Generation>,
-    ready: Option<(Generation, BranchRevoker)>,
+    generation: Option<Generation>,
+    state: ReceiptState,
 }
 
-impl UnitGrantRoot {
+enum ReceiptState {
+    Vacant,
+    Appointed,
+    Ready(BranchRevoker),
+}
+
+impl UnitRevocationSlot {
     pub const fn new() -> Self {
-        Self(RecordStorage::resident(Issuer {
-            last: None,
-            ready: None,
+        Self(TurnLock::new(Issuer {
+            generation: None,
+            state: ReceiptState::Vacant,
         }))
+    }
+
+    fn appoint(&'static self) -> Result<Appointment, IssueError> {
+        self.0
+            .acquire(|issuer| {
+                if matches!(issuer.state, ReceiptState::Ready(_)) {
+                    return Err(IssueError::ReceiptUnavailable);
+                }
+                let generation =
+                    Generation::next(issuer.generation).ok_or(IssueError::IdentityExhausted)?;
+                issuer.generation = Some(generation);
+                issuer.state = ReceiptState::Appointed;
+                Ok(Appointment {
+                    slot: self,
+                    generation,
+                })
+            })
+            .map_err(pend::Error::from)?
     }
 }
 
-impl Default for UnitGrantRoot {
+impl Default for UnitRevocationSlot {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Appointment {
+    slot: &'static UnitRevocationSlot,
+    generation: Generation,
+}
+
+impl PartialEq for Appointment {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.slot, other.slot) && self.generation == other.generation
+    }
+}
+
+impl Eq for Appointment {}
+
+impl Appointment {
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(&self.slot.0);
+    }
+
+    fn check(self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
+        let issuer = held.access(&self.slot.0).ok_or(pend::Error::Protection)?;
+        if issuer.generation != Some(self.generation)
+            || !matches!(issuer.state, ReceiptState::Appointed)
+        {
+            return Err(IssueError::ReceiptUnavailable);
+        }
+        Ok(())
+    }
+
+    fn publish(self, held: &mut TurnAccess<'_>, revoker: BranchRevoker) {
+        self.check(held).expect("preflighted issuer appointment");
+        held.access(&self.slot.0).expect("protected issuer").state = ReceiptState::Ready(revoker);
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IssueError {
     Capacity,
+    IdentityExhausted,
     Conflict,
     Incomplete,
     MissingStop,
+    IndependentStop,
     ReceiptUnavailable,
     Pend(pend::Error),
     Cage(cage::Error),
@@ -81,22 +148,18 @@ impl UnitReceivers {
     }
 }
 
-/// One initial role appointed by the trusted constructor. Its Cage reserved
-/// the actual receiver and its issuer supplied the original resident root.
+/// One initial role appointed by the trusted constructor. Its Cage
+/// reserves the actual receiving position; the group supplies the records.
 #[derive(Clone, Copy)]
 pub struct UnitGrant {
-    root: &'static UnitGrantRoot,
-    generation: Generation,
     destination: InitialDelivery,
     rights: UnitRights,
-    issuer: Option<Generation>,
+    issuer: Option<Appointment>,
 }
 
 impl PartialEq for UnitGrant {
     fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.root, other.root)
-            && self.generation == other.generation
-            && self.destination == other.destination
+        self.destination == other.destination
             && self.rights == other.rights
             && self.issuer == other.issuer
     }
@@ -106,36 +169,9 @@ impl Eq for UnitGrant {}
 
 impl UnitGrant {
     pub fn new(
-        root: &'static UnitGrantRoot,
         owner: &CageOwner,
         receivers: UnitReceivers,
         position: usize,
-    ) -> Result<Self, IssueError> {
-        Self::prepare(root, owner, receivers, position, false)
-    }
-
-    /// Keep the private receipt at the issuer when delegating the grant terms
-    /// to the constructor. Only a successful publication makes it collectible.
-    pub fn revocable(
-        root: &'static UnitGrantRoot,
-        owner: &CageOwner,
-        receivers: UnitReceivers,
-        position: usize,
-    ) -> Result<(Self, UnitRevocationReceipt), IssueError> {
-        let grant = Self::prepare(root, owner, receivers, position, true)?;
-        let receipt = UnitRevocationReceipt {
-            root,
-            offer: grant.issuer.expect("revocable grant"),
-        };
-        Ok((grant, receipt))
-    }
-
-    fn prepare(
-        root: &'static UnitGrantRoot,
-        owner: &CageOwner,
-        receivers: UnitReceivers,
-        position: usize,
-        revocable: bool,
     ) -> Result<Self, IssueError> {
         let rights = receivers
             .rights
@@ -144,58 +180,52 @@ impl UnitGrant {
             .flatten()
             .ok_or(IssueError::Incomplete)?;
         let destination = owner.initial_delivery(receivers.receive, position)?;
-        let mut workspace = TurnWorkspace::<1>::new();
-        let mut plan = workspace.plan();
-        root.0.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            let generation = root.0.resident_root_generation(held)?;
-            let issuer = root.0.issuer(held);
-            if issuer.ready.is_some() {
-                return Err(IssueError::ReceiptUnavailable);
-            }
-            let offer = if revocable {
-                // Two appointments to the same unchanged receiver/record still
-                // have independent issuer receipts if one publication fails.
-                let next = Generation::next(issuer.last).ok_or(pend::Error::Exhausted)?;
-                issuer.last = Some(next);
-                Some(next)
-            } else {
-                None
-            };
-            Ok(Self {
-                root,
-                generation,
-                destination,
-                rights,
-                issuer: offer,
-            })
+        Ok(Self {
+            destination,
+            rights,
+            issuer: None,
         })
-        .map_err(pend::Error::from)?
+    }
+
+    /// Keep a private revoker receipt separate from the actual grant supply.
+    /// A new appointment supersedes an unpublished appointment of this slot.
+    pub fn revocable(
+        slot: &'static UnitRevocationSlot,
+        owner: &CageOwner,
+        receivers: UnitReceivers,
+        position: usize,
+    ) -> Result<(Self, UnitRevocationReceipt), IssueError> {
+        let mut grant = Self::new(owner, receivers, position)?;
+        let issuer = slot.appoint()?;
+        grant.issuer = Some(issuer);
+        Ok((grant, UnitRevocationReceipt(issuer)))
     }
 }
 
 /// Private, non-retaining claim for one issuer's revoker. The Cage holding
 /// and creation receipt confer no access to this endpoint.
-pub struct UnitRevocationReceipt {
-    root: &'static UnitGrantRoot,
-    offer: Generation,
-}
+pub struct UnitRevocationReceipt(Appointment);
 
 impl UnitRevocationReceipt {
-    /// Collect the exact revoker once, independently of the receiver's
-    /// custody, the creation request and any other grant in the group.
+    /// Collect exactly once; no replay or reuse of the slot creates a revoker.
     pub fn take(&self) -> Result<BranchRevoker, IssueError> {
-        let mut workspace = TurnWorkspace::<1>::new();
-        let mut plan = workspace.plan();
-        self.root.0.plan(&mut plan);
-        plan.acquire(TurnMode::Slow, |held| {
-            let ready = &mut self.root.0.issuer(held).ready;
-            if ready.as_ref().is_none_or(|(offer, _)| *offer != self.offer) {
-                return Err(IssueError::ReceiptUnavailable);
-            }
-            Ok(ready.take().expect("matched original receipt").1)
-        })
-        .map_err(pend::Error::from)?
+        self.0
+            .slot
+            .0
+            .acquire(|issuer| {
+                if issuer.generation != Some(self.0.generation)
+                    || !matches!(issuer.state, ReceiptState::Ready(_))
+                {
+                    return Err(IssueError::ReceiptUnavailable);
+                }
+                let ReceiptState::Ready(revoker) =
+                    core::mem::replace(&mut issuer.state, ReceiptState::Vacant)
+                else {
+                    unreachable!("matched receipt");
+                };
+                Ok(revoker)
+            })
+            .map_err(pend::Error::from)?
     }
 }
 
@@ -203,16 +233,70 @@ impl UnitRevocationReceipt {
 /// bounds the request and its Turn workspace independently of result retention.
 const INITIAL_GRANTS: usize = INITIAL_LIMIT;
 
-/// At most one distinct Cage and resident Pend Turn per promised receiver.
-pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS;
+/// Each grant needs its target Cage and at most one independent issuer receipt.
+/// Publication adds one shared record pool, home, optional parent Origin,
+/// custody and original Origin.
+pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS + 5;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct UnitIssues {
+    home: DirectoryAppointment,
+    supervised: bool,
+    object: &'static ObjectSlot<UnitCustody>,
+    supply: &'static PendPool<UnitPermit>,
     grants: [Option<UnitGrant>; INITIAL_GRANTS],
 }
 
+impl PartialEq for UnitIssues {
+    fn eq(&self, other: &Self) -> bool {
+        self.home == other.home
+            && self.supervised == other.supervised
+            && ptr::eq(self.object, other.object)
+            && ptr::eq(self.supply, other.supply)
+            && self.grants == other.grants
+    }
+}
+impl Eq for UnitIssues {}
+
+/// The original request holds this handoff until the designated manager collects it.
+pub(crate) struct UnitPublication {
+    pub(crate) object: Published<UnitCustody>,
+    supervised: bool,
+}
+
+impl UnitPublication {
+    pub(crate) fn collectible(&self, manager: Option<&CageOwner>) -> bool {
+        !self.supervised || manager.is_some_and(|owner| self.object.owned_by(owner))
+    }
+}
+
 impl UnitIssues {
-    pub fn new<const N: usize>(grants: [UnitGrant; N]) -> Result<Self, IssueError> {
+    /// The STOP supervisor provides the original home. Submitting audiences can
+    /// close their own Cages or revoke their grants without losing this STOP.
+    pub fn supervised<const N: usize>(
+        supervisor: &CageOwner,
+        object: &'static ObjectSlot<UnitCustody>,
+        supply: &'static PendPool<UnitPermit>,
+        grants: [UnitGrant; N],
+    ) -> Result<Self, IssueError> {
+        let mut issues = Self::new(supervisor.directory(), object, supply, grants)?;
+        if !grants.iter().any(|grant| {
+            grant.destination.belongs_to(supervisor)
+                && grant.rights.contains(UnitRights::STOP)
+                && grant.issuer.is_none()
+        }) {
+            return Err(IssueError::IndependentStop);
+        }
+        issues.supervised = true;
+        Ok(issues)
+    }
+
+    pub fn new<const N: usize>(
+        home: Directory<'_>,
+        object: &'static ObjectSlot<UnitCustody>,
+        supply: &'static PendPool<UnitPermit>,
+        grants: [UnitGrant; N],
+    ) -> Result<Self, IssueError> {
         if N == 0 || N > INITIAL_GRANTS {
             return Err(IssueError::Capacity);
         }
@@ -227,7 +311,11 @@ impl UnitIssues {
         }
         for (index, grant) in grants.iter().enumerate() {
             if grants[..index].iter().any(|prior| {
-                ptr::eq(prior.root, grant.root) || prior.destination == grant.destination
+                prior.destination == grant.destination
+                    || match (prior.issuer, grant.issuer) {
+                        (Some(prior), Some(next)) => ptr::eq(prior.slot, next.slot),
+                        _ => false,
+                    }
             }) {
                 return Err(IssueError::Conflict);
             }
@@ -243,12 +331,22 @@ impl UnitIssues {
         for (slot, grant) in positions.iter_mut().zip(grants) {
             *slot = Some(grant);
         }
-        Ok(Self { grants: positions })
+        Ok(Self {
+            home: home.appoint(),
+            supervised: false,
+            object,
+            supply,
+            grants: positions,
+        })
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.object.plan_publication(self.home.directory(), plan);
+        self.supply.plan_publication(plan);
         for grant in self.grants.iter().flatten() {
-            grant.root.0.plan(plan);
+            if let Some(issuer) = grant.issuer {
+                issuer.plan(plan);
+            }
             grant.destination.plan(plan);
         }
     }
@@ -257,12 +355,16 @@ impl UnitIssues {
     /// one receipt. The constructor separately checks the exact candidate's
     /// inspection supply with `check_capacity` under this same Turn.
     pub(crate) fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
+        self.object.check_publication(
+            self.home.directory(),
+            held,
+            self.grants.iter().flatten().count(),
+        )?;
+        self.supply
+            .check_publications(held, self.grants.iter().flatten().count())?;
         for grant in self.grants.iter().flatten() {
-            if grant.root.0.issuer(held).ready.is_some() {
-                return Err(IssueError::ReceiptUnavailable);
-            }
-            if grant.root.0.resident_root_generation(held)? != grant.generation {
-                return Err(IssueError::Pend(pend::Error::Receiver));
+            if let Some(issuer) = grant.issuer {
+                issuer.check(held)?;
             }
             grant.destination.check(held)?;
         }
@@ -288,30 +390,63 @@ impl UnitIssues {
             .check_initial_inspect(candidate, required)
     }
 
-    pub(crate) fn publish<B: 'static, M: 'static, S>(
+    pub(crate) fn publish_with<B: 'static, M: 'static, S, R, E: From<cage::Error>>(
         &self,
         held: &mut TurnAccess<'_>,
         pool: &Pool<B, M, S>,
-        unit: UnitId,
-    ) {
-        for grant in self.grants.iter().flatten() {
-            let (holding, revoker) = grant
-                .destination
-                .issue_root(held, &grant.root.0, UnitPermit::new(unit, grant.rights))
-                .expect("preflighted resident Unit grant and receiver");
-            if let Some(offer) = grant.issuer {
-                grant.root.0.issuer(held).ready = Some((offer, revoker));
-            }
-            if grant.rights.contains(UnitRights::INSPECT) {
+        commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<(UnitId, R), E>,
+    ) -> Result<(UnitId, R, UnitPublication), E> {
+        // The actual shared supply was preflighted for the entire group in
+        // check(), under this same Turn. Confirm it before consuming any
+        // Unit material. The domain callback cannot spend this Pend supply.
+        self.supply
+            .check_publications(held, self.grants.iter().flatten().count())
+            .map_err(cage::Error::from)?;
+        // The ancestor's directory gate can close independently of the held
+        // object locks. Perform its final admission before consuming the Unit.
+        let (published, (unit, receipt)) = self.object.publish_group(
+            self.home.directory(),
+            held,
+            self.grants.iter().flatten().count(),
+            |held, _| commit(held),
+            |held, group, _, (unit, receipt)| {
                 held.access(&pool.state)
+                    .expect("Unit owner")
+                    .record(unit)
                     .expect("published Unit")
-                    .track_inspect(unit, holding);
-            }
-        }
-        for grant in self.grants.iter().flatten() {
-            if grant.destination.first() {
-                grant.destination.publish_receipt(held);
-            }
-        }
+                    .hosted = true;
+                for grant in self.grants.iter().flatten() {
+                    let (holding, revoker) = grant.destination.issue_root(
+                        held,
+                        self.supply,
+                        UnitPermit::new(unit, grant.rights),
+                        group,
+                    );
+                    if let Some(issuer) = grant.issuer {
+                        issuer.publish(held, revoker);
+                    }
+                    if grant.rights.contains(UnitRights::INSPECT) {
+                        held.access(&pool.state)
+                            .expect("published Unit")
+                            .track_inspect(unit, holding);
+                    }
+                }
+                for grant in self.grants.iter().flatten() {
+                    if grant.destination.first() {
+                        grant.destination.publish_receipt(held, group);
+                    }
+                }
+                (UnitCustody(unit), (unit, receipt))
+            },
+            FoundingSeal(()),
+        )?;
+        Ok((
+            unit,
+            receipt,
+            UnitPublication {
+                object: published,
+                supervised: self.supervised,
+            },
+        ))
     }
 }

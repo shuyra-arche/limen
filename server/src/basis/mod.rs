@@ -4,6 +4,7 @@ pub mod copy;
 pub mod flat;
 pub mod nest;
 pub mod pend;
+mod qualification;
 pub mod room;
 pub mod sign;
 pub mod unit;

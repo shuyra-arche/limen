@@ -10,7 +10,8 @@ pub use super::{
     leaf::{LeafError, LeafLock},
     snap::{Observation, PublishError, SnapLock, Snapshot, SnapshotBusy},
     turn::{
-        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnPlanError, TurnWorkspace,
+        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPin, TurnPlan, TurnPlanError,
+        TurnWorkspace,
     },
 };
 

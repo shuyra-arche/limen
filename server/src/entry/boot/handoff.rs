@@ -9,7 +9,13 @@ use crate::metal::processor::treaty::ProcessorId;
 use core::ops::Range;
 use limen_treaty::model::PhysicalRange;
 
-/// Facts admitted on the major CPU. These carry no allocation authority.
+/// One founding qualification from the trusted major handoff. Its recipient
+/// supplies the actual Cage storage. It grants no memory allocation rights.
+#[cfg(limen_target)]
+#[must_use]
+pub struct RootCageSeed(());
+
+/// Facts and one-time construction qualifications admitted on the major CPU.
 pub struct Boot<'a> {
     processor: ProcessorId,
     image: PhysicalRange,
@@ -24,6 +30,8 @@ pub struct Boot<'a> {
     stack: Range<usize>,
     #[cfg(limen_target)]
     major: Option<Major>,
+    #[cfg(limen_target)]
+    root_cage: Option<RootCageSeed>,
 }
 
 impl<'a> Boot<'a> {
@@ -56,6 +64,11 @@ impl<'a> Boot<'a> {
     #[cfg(limen_target)]
     pub fn take_major(&mut self) -> Option<Major> {
         self.major.take()
+    }
+
+    #[cfg(limen_target)]
+    pub fn take_root_cage_seed(&mut self) -> Option<RootCageSeed> {
+        self.root_cage.take()
     }
 
     #[cfg_attr(
@@ -144,6 +157,7 @@ impl<'a> Boot<'a> {
             stack: admission.stack,
             physical_stacks,
             major: Some(admission.major),
+            root_cage: Some(RootCageSeed(())),
         }
     }
 

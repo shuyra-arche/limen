@@ -6,9 +6,10 @@ use super::{
 };
 use crate::{
     basis::{
-        room::{FundId, FundedStack, LeaveDestination, Occupancy, Room},
+        pend::HOLDING_PINS,
+        room::{Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::{End, Lifecycle, Queue, UnitPermit, UnitRights},
+        unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
     metal::{
@@ -106,7 +107,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
                 return Ok(prior);
             }
             let (binding, context) = units.live(unit)?;
-            if binding.queue != Queue::Ordinary
+            if binding.class != Class::Ordinary
                 || binding.span.is_none()
                 || binding.affinity != Some(processor)
             {
@@ -210,7 +211,7 @@ pub fn stop_funded_ready_with_permit<'a>(
                 .access_pair(&units.state, &room.state)
                 .expect("Unit and Room");
             let (binding, context) = units.live(unit)?;
-            if binding.queue != Queue::Funded(fund) || binding.affinity != Some(processor) {
+            if binding.class != Class::Funded(fund) || binding.affinity != Some(processor) {
                 return Err(Error::Gone);
             }
             let stack = room.retiring_stack(processor, fund, original)?;
@@ -245,7 +246,8 @@ pub fn stop_deadline_with_permit<'a, const N: usize>(
     room.check_scope(units.scope)?;
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-    let mut plan = work.plan();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit");
     plan.insert(&room.state).expect("Room");
     plan.insert(&sign.deadlines).expect("original clock");

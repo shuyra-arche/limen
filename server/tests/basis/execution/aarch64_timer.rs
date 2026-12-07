@@ -115,6 +115,14 @@ fn schedule(initial: &'static Initial) -> ! {
     unsafe { asm!("mov {}, sp", out(reg) stack, options(nostack, nomem)) };
     assert!(!initial.major_stack.contains(&stack));
 
+    // Finish the firmware/controller preparation before entering the long
+    // resident scenario. Its debug temporaries must not remain on the
+    // dispatcher's stack through every subsequent wait and service pass.
+    (initial.scenario)(prepare(initial))
+}
+
+#[inline(never)]
+fn prepare(initial: &'static Initial) -> Prepared {
     let tree = &initial.tree;
     let controller = GicV3::read(tree).unwrap().expect("physical GIC");
     let description = GenericCounter::describe(tree)
@@ -155,7 +163,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let receiver = unsafe { CpuInterface::admit(frame) }
         .unwrap_or_else(|(_, reason)| panic!("timer GIC interface: {reason:?}"));
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
-    (initial.scenario)(Prepared {
+    Prepared {
         execution,
         counter,
         description,
@@ -164,5 +172,5 @@ fn schedule(initial: &'static Initial) -> ! {
         distributor,
         control,
         complete: initial.complete,
-    })
+    }
 }

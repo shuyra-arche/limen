@@ -3,14 +3,14 @@ use super::Error;
 use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
-        pend::{self, DeliveryMode, HoldingAccess},
+        pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess},
         room::Room,
         unit::{End, Lifecycle, MemberPage, Pool, UnitId, UnitPermit, UnitRights},
     },
     cross::{
         HoldingSource,
         cage::SourceError,
-        holding::{Admission, CAGE_HOLDING_TURNS},
+        holding::{Admission, CAGE_AUTHORITY_TURNS},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
@@ -49,14 +49,15 @@ pub(super) fn with_permit<'a, Binding, Material, Supply, R>(
     operation: impl FnOnce(UnitId, &mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 2 }>::new();
-    let mut plan = work.plan();
+    let mut work = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 }>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("target Unit");
     if let Some(room) = room {
         room.check_scope(units.scope)?;
         plan.insert(&room.state).expect("original Room");
     }
-    source.plan(&mut plan)?;
+    source.plan_authority(&mut plan)?;
     plan.acquire(mode, |held| {
         let (unit, _) = authorize(&source, held, rights)?;
         operation(unit, held)
@@ -165,10 +166,11 @@ fn deliver<'a, Binding, Material, Supply>(
 ) -> Result<LocalHandle, Error> {
     let receiver = owner.delivery(receive)?;
     let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 1 }>::new();
-    let mut plan = work.plan();
+    let mut work = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 1 }>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
     receiver.plan(&mut plan);
-    source.plan(&mut plan)?;
+    source.plan_authority(&mut plan)?;
     plan.acquire(mode, |held| {
         let source = source.holding(held)?;
         if source.resolve(held)?.unit().scope() != units.scope {

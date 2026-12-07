@@ -6,7 +6,7 @@ use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{self, DirectSlot, HoldingAccess},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
         sign::{WaitOutcome, WaitResult},
         unit::UnitId,
     },
@@ -22,9 +22,12 @@ use limen_server::{
 
 use super::{dispatch, finish, vacate};
 
+use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
-static GRANT: DirectSlot<Permit> = DirectSlot::new();
-static PRODUCER: DirectSlot<Permit> = DirectSlot::new();
+static GRANT: HoldingSlot<Permit> = HoldingSlot::new();
+static PRODUCER: HoldingSlot<Permit> = HoldingSlot::new();
 static WAITS: CopyWaits<5> = CopyWaits::new();
 static SET: WaitSet<1, 5> = WaitSet::new();
 static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
@@ -108,12 +111,25 @@ fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId 
 
 pub(super) fn check(runtime: &'static Resident) {
     let owner = QUEUE.create(LIMITS).unwrap();
-    let id = owner.id();
-    let (both, revoke) = owner
-        .issue(Rights::PULL.union(Rights::PUSH), &GRANT, Slow)
+    let home = HOME.create().unwrap();
+    let (owner, both, revoke) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            Rights::PULL.union(Rights::PUSH),
+            RootSupply::new(super::copy_material::supply(), &GRANT),
+            Slow,
+        )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let (producer, _) = owner
-        .issue(Rights::PUSH.union(Rights::DELETE), &PRODUCER, Slow)
+        .issue(
+            both,
+            Rights::PUSH.union(Rights::DELETE),
+            RootSupply::new(super::copy_material::supply(), &PRODUCER),
+            Slow,
+        )
         .unwrap();
     INPUT.acquire(|input| *input = Some((id, both))).unwrap();
     let held = QUEUE.reserve(id, producer, 8, Slow).unwrap();
@@ -149,7 +165,7 @@ pub(super) fn check(runtime: &'static Resident) {
     revoke.revoke().unwrap();
     assert!(service().recheck);
     both.release().unwrap();
-    GRANT.reclaim(revoke.branch_id(), Slow).unwrap();
+    super::copy_material::reclaim(owner.publication(), revoke.pend_id(), Slow);
     vacate(runtime, leave);
     assert_eq!(service().settled, 1);
     finish(runtime, unit, 72);
@@ -168,5 +184,7 @@ pub(super) fn check(runtime: &'static Resident) {
     vacate(runtime, leave);
     assert_eq!(service().settled, 1);
     finish(runtime, unit, 73);
+    producer.release().unwrap();
+    super::copy_material::reclaim(owner.publication(), producer.pend_id(), Slow);
     write("PASS sign-copy-push bytes=1 shared-grant=1 rollback=1 contention=1 revoke=1 reuse=1\n");
 }

@@ -64,6 +64,7 @@ type Entry = fn(&mut Current) -> u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
+    Acquire(TurnAcquireError),
     Busy,
     Capacity,
     IdentityExhausted,
@@ -88,8 +89,8 @@ pub enum Error {
 impl From<crate::basis::copy::Error> for Error {
     fn from(error: crate::basis::copy::Error) -> Self {
         match error {
-            crate::basis::copy::Error::Acquisition(error) => error.into(),
-            crate::basis::copy::Error::Scope => Self::Denied,
+            crate::basis::copy::Error::Acquire(error) => error.into(),
+            crate::basis::copy::Error::Scope | crate::basis::copy::Error::Rights => Self::Denied,
             crate::basis::copy::Error::Gone => Self::Gone,
             crate::basis::copy::Error::Busy => Self::Busy,
             other => Self::Copy(other),
@@ -103,6 +104,7 @@ impl From<TickError> for Error {
             TickError::Acquire(error) => error.into(),
             TickError::Shutting | TickError::Gone => Self::Gone,
             TickError::Capacity => Self::Capacity,
+            TickError::IdentityExhausted => Self::IdentityExhausted,
             TickError::State => Self::State,
             TickError::Denied => Self::Denied,
         }
@@ -114,6 +116,7 @@ impl From<GrantError> for Error {
         match error {
             GrantError::Tick(error) => error.into(),
             GrantError::Pend(error) => error.into(),
+            GrantError::Cage(error) => error.into(),
             GrantError::Rights => Self::Denied,
         }
     }
@@ -154,7 +157,7 @@ impl From<unit::Error> for Error {
             unit::Error::NotEnded => Self::UnitNotEnded,
             unit::Error::MembersRemaining | unit::Error::Inspected => Self::Busy,
             unit::Error::Inspection(error) => error.into(),
-            unit::Error::PageSize | unit::Error::WaitResult => Self::State,
+            unit::Error::Custody | unit::Error::PageSize | unit::Error::WaitResult => Self::State,
         }
     }
 }
@@ -166,6 +169,7 @@ impl From<room::Error> for Error {
             room::Error::Dispatcher(error) => error.into(),
             room::Error::Busy => Self::Busy,
             room::Error::Capacity => Self::Capacity,
+            room::Error::IdentityExhausted => Self::IdentityExhausted,
             room::Error::Gone => Self::Gone,
             room::Error::State => Self::State,
             room::Error::Unsupported => Self::Unsupported,
@@ -179,7 +183,7 @@ impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
         match error {
             TurnAcquireError::Busy => Self::Busy,
-            TurnAcquireError::Capacity => Self::Capacity,
+            TurnAcquireError::Capacity => Self::Acquire(error),
             TurnAcquireError::Context | TurnAcquireError::Empty => Self::Protection,
         }
     }

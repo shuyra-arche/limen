@@ -2,11 +2,12 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use guest::execution::UnitHome;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{self, DirectSlot, HoldingAccess, ShutPermit},
+        pend::{self, HoldingAccess, HoldingSlot, RootSupply, ShutPermit},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
@@ -24,11 +25,14 @@ use super::LocalSign;
 
 static SET: WaitSet<1, 4> = WaitSet::new();
 static TICK: Tick<1> = Tick::new();
+use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};
+static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
+static OBJECT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
-static ROOT: DirectSlot<Permit> = DirectSlot::new();
-static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
-static WATCH: DirectSlot<ShutPermit> = DirectSlot::new();
+static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
+static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+static WATCH: HoldingSlot<ShutPermit> = HoldingSlot::new();
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
@@ -142,16 +146,37 @@ pub(super) fn check<T>(
             queued_bytes: 1,
         })
         .unwrap();
-    let id = owner.id();
-    let (grant, _) = owner
-        .issue(Rights::PULL.union(Rights::DELETE), &ROOT, Slow)
+    let home = HOME.create().unwrap();
+    let (owner, grant, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
+            Rights::PULL.union(Rights::DELETE),
+            RootSupply::new(super::super::copy_material::supply(), &ROOT),
+            Slow,
+        )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
-    let (inspect, revoke) = units
-        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Slow)
+    static UNIT_HOME: UnitHome = UnitHome::new();
+    let (_home, subject_object) = UNIT_HOME.publish(units, subject);
+    let records = super::super::wait_material::unit::supply();
+    let (inspect, revoke) = subject_object
+        .issue_permit(
+            units,
+            UnitRights::INSPECT,
+            RootSupply::new(records, &INSPECT),
+            Slow,
+        )
         .unwrap();
-    let (watch, _) = revoke.issue_shut_observer(&WATCH, Slow).unwrap();
+    let (watch, _) = revoke
+        .issue_shut_observer(
+            RootSupply::new(super::super::wait_material::shut::supply(), &WATCH),
+            Slow,
+        )
+        .unwrap();
     INPUT
         .acquire(|input| {
             *input = Some(Input {
@@ -192,18 +217,21 @@ pub(super) fn check<T>(
     execution::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Armed);
+    let record = super::super::wait_material::unit_roots::discover(
+        &subject_object,
+        records,
+        inspect.pend_id(),
+    );
     inspect.release().unwrap();
     execution::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
-    assert_eq!(
-        INSPECT.reclaim(inspect.branch_id(), Slow),
-        Err(pend::Error::References)
-    );
+    assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
     assert_eq!(service(timer), DeadlineProgress::Recheck);
-    INSPECT.reclaim(inspect.branch_id(), Slow).unwrap();
+    record.reclaim(Slow).unwrap();
     watch.release().unwrap();
+    super::super::wait_material::shut::reclaim_root(subject_object.publication(), watch.pend_id());
     execution::finish_end(units, room, subject).unwrap();
-    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+    assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     vacate(original);
@@ -212,6 +240,8 @@ pub(super) fn check<T>(
     finish(original, 51);
     drain(timer, &mut service, &mut receive, clock.sample().unwrap());
     assert_eq!(enter(), None);
+    grant.release().unwrap();
+    super::super::copy_material::reclaim(owner.publication(), grant.pend_id(), Slow);
     write(
         "PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1 unit-source=1 pend-source=1\n",
     );

@@ -15,7 +15,7 @@ mod retirement;
 use crate::basis::pend::UseTarget;
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
+    sync::treaty::TurnLock,
 };
 use limen_treaty::model::NestRange;
 
@@ -25,18 +25,24 @@ pub use address::{
     Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement, SpanId,
     SpanObservation, SpanPhase, SpanStorage,
 };
+pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
 pub use completion::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
 };
-pub use construction::{NestClose, NestManagement};
+pub(super) use construction::FoundingSeal;
+pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
 use context::Contexts;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
 pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
+pub(super) use context::{
+    DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal,
+    IssueSeal as ContextIssueSeal,
+};
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
@@ -117,6 +123,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Record {
+    origin: super::pend::RootRef,
     pub(crate) id: NestId,
     pub(crate) domain: Option<NestRange>,
     pub(crate) phase: Phase,

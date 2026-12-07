@@ -1,9 +1,10 @@
 //! Prepaid access positions owned by one Cell.
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessRecord, AccessState, ByteRange, CellAccess,
-    CellId, CellOrigin, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot,
-    maintenance, ptr,
+    CellId, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot, maintenance, ptr,
 };
+use super::CellPermit;
+use crate::basis::pend::HoldingAccess;
 
 /// Explicitly supplied ordinary Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
@@ -66,7 +67,7 @@ impl OrdinaryAccesses {
         range: ByteRange,
         rights: Rights,
         receiver: &'static AccessPreparation,
-        source: &'static CellOrigin,
+        source: HoldingAccess<CellPermit>,
     ) -> Result<CellAccess, Error> {
         let Usage::NonExclusive { retained } = &mut self.usage else {
             return Err(Error::Occupied);
@@ -88,6 +89,39 @@ impl OrdinaryAccesses {
             .expect("original reserved access position");
         *retained += 1;
         Ok(access)
+    }
+
+    /// Preflight the exact access for a direct, exclusive acceptance.
+    /// No separate preparation is published in this combined operation.
+    pub(in crate::basis::cell) fn direct_position(&self, cell: CellId) -> Result<AccessId, Error> {
+        if !matches!(self.usage, Usage::NonExclusive { retained: 0 }) {
+            return Err(Error::Occupied);
+        }
+        let key = self.entries.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
+        })?;
+        Ok(AccessId(Key::new(cell, key.slot(), key.generation())))
+    }
+
+    /// All participants, including the persistent authorization edges, were
+    /// preflighted under the same Turn before the first publication.
+    pub(in crate::basis::cell) fn publish_direct(
+        &mut self,
+        id: AccessId,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+    ) -> CellAccess {
+        assert_eq!(self.direct_position(id.0.scope()), Ok(id));
+        let reservation = self.entries.reserve().expect("preflighted direct access");
+        let (record, access) =
+            AccessRecord::prepare(id, range, rights, AccessState::Accepted(consumer));
+        self.entries
+            .publish(reservation, record)
+            .expect("original direct access");
+        self.usage = Usage::Exclusive;
+        access
     }
 
     pub(in crate::basis::cell) fn cancel(
@@ -119,10 +153,10 @@ impl OrdinaryAccesses {
         &self,
         id: AccessId,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: HoldingAccess<CellPermit>,
     ) -> Result<&AccessRecord, Error> {
         let record = self.original(id)?;
-        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && core::ptr::eq(s, source))
+        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
         {
             return Err(Error::Scope);
         }
@@ -133,7 +167,7 @@ impl OrdinaryAccesses {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
@@ -174,7 +208,7 @@ impl OrdinaryAccesses {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellOrigin,
+        source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,

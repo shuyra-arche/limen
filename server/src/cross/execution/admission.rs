@@ -2,8 +2,8 @@
 use super::{Error, UnitPool, control::with_permit, with_unit_room};
 use crate::{
     basis::{
-        room::{AdmissionId, Processors, Room, RoomState},
-        unit::{KernelBinding, Pool, Queue, Records, UnitId, UnitPermit, UnitRights},
+        room::{AdmissionId, Class, Processors, Room, RoomState},
+        unit::{KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
     cross::HoldingSource,
     metal::sync::treaty::TurnMode,
@@ -22,7 +22,7 @@ fn submit_held<Entry, Native, Material, Supply>(
     room: &mut RoomState,
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {
-    let binding = units.live_binding_mut(unit)?;
+    let binding = units.live_binding(unit)?;
     let processors = match (&binding.extension, binding.affinity) {
         (Some(lease), _) => {
             let (original, peer) = lease.supply().processors();
@@ -31,7 +31,7 @@ fn submit_held<Entry, Native, Material, Supply>(
         (None, Some(original)) => Processors::Qualified(original, None),
         (None, None) => Processors::Any,
     };
-    Ok(room.submit(unit, processors, binding.queue)?)
+    Ok(room.submit(unit, processors, binding.class)?)
 }
 
 pub fn submit_with_permit<'a, Entry, Native, Material, Supply>(
@@ -67,10 +67,10 @@ pub fn withdraw_ready(
     with_unit_room(units, room, |units, room| {
         let started = room.ready_started(unit, admission)?;
         let (binding, continuation) = units.live(unit)?;
-        if binding.queue != Queue::Ordinary || binding.extension.is_some() {
+        if binding.class != Class::Ordinary || binding.extension.is_some() {
             return Err(Error::Unsupported);
         }
-        if binding.fault.is_some() {
+        if binding.fault().is_some() {
             return Err(Error::Unsupported);
         }
         // The exact Ready placement under both Turns excludes native writes

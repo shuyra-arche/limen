@@ -1,9 +1,14 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState, state::Ready};
-use crate::basis::{
-    sign::{DeadlineId, TockId},
-    unit::{Queue, UnitId},
+use super::{
+    AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState, ready::Ready,
+};
+use crate::{
+    basis::{
+        sign::{DeadlineId, TockId},
+        unit::UnitId,
+    },
+    metal::identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -30,11 +35,12 @@ impl Placement {
 impl RoomState {
     pub(crate) fn check_observation_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
-        let entry = self.units[slot].as_ref().expect("occupied Unit");
-        if entry.queue != Queue::Ordinary {
+        let entry = self.admissions.get(slot);
+        if entry.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        if entry.withdrawing || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
+        if entry.gate == Gate::Shutting
+            || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);
         }
@@ -42,12 +48,8 @@ impl RoomState {
     }
 
     pub(crate) fn pure_wait(&self, unit: UnitId) -> Result<(Occupancy, DeadlineId), Error> {
-        let entry = self
-            .units
-            .iter()
-            .flatten()
-            .find(|entry| entry.unit == unit)
-            .ok_or(Error::Gone)?;
+        let slot = self.unit_slot(unit).ok_or(Error::Gone)?;
+        let entry = self.admissions.get(slot);
         match entry.placement.park() {
             Some((occupancy, Park::Deadline(tock))) => Ok((occupancy, tock)),
             _ => Err(Error::State),
@@ -60,11 +62,22 @@ impl RoomState {
         let slot = self
             .admission_slot(occupancy.unit(), occupancy.admission())
             .expect("original parked Unit");
-        let entry = self.units[slot].as_mut().expect("original admission");
-        assert!(entry.placement.park() == Some((occupancy, Park::Deadline(tock))));
-        match &mut entry.placement {
-            Placement::Occupied { leave, .. } => *leave = Some(LeaveRequest::Release),
-            Placement::Waiting { .. } => self.units[slot] = None,
+        assert!(
+            self.admissions.get(slot).placement.park() == Some((occupancy, Park::Deadline(tock)))
+        );
+        match self.admissions.get(slot).placement {
+            Placement::Occupied { .. } => {
+                let admission = self.admissions.get_mut(slot);
+                admission.gate = Gate::Shutting;
+                let Placement::Occupied { leave, .. } = &mut admission.placement else {
+                    unreachable!("original occupied wait");
+                };
+                *leave = Some(LeaveRequest::Release);
+            }
+            Placement::Waiting { .. } => {
+                self.admissions.get_mut(slot).gate = Gate::Shutting;
+                self.release_admission(slot);
+            }
             _ => unreachable!("original parked Unit"),
         }
     }
@@ -76,7 +89,7 @@ impl RoomState {
         admission: AdmissionId,
     ) -> Result<(Occupancy, TockId), Error> {
         let slot = self.admission_slot(unit, admission)?;
-        let entry = self.units[slot].as_ref().expect("original admission");
+        let entry = self.admissions.get(slot);
         match entry.placement.park() {
             Some((occupancy, Park::Observed(wait))) => Ok((occupancy, wait)),
             _ => Err(Error::State),
@@ -87,8 +100,8 @@ impl RoomState {
     pub(crate) fn observation_departed(&self, original: Occupancy, wait: TockId) -> bool {
         self.admission_slot(original.unit(), original.admission())
             .ok()
-            .and_then(|slot| self.units[slot].as_ref())
-            .is_some_and(|entry| {
+            .is_some_and(|slot| {
+                let entry = self.admissions.get(slot);
                 matches!(entry.placement,
                 Placement::Waiting { occupancy, park: Park::Observed(id), .. }
                     if occupancy == original && id == wait)
@@ -103,11 +116,11 @@ impl RoomState {
         wait: TockId,
     ) -> Result<(), Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
-        let entry = self.units[slot].as_mut().expect("original admission");
+        let entry = self.admissions.get_mut(slot);
         if entry.placement.park() != Some((original, Park::Observed(wait))) {
             return Err(Error::Gone);
         }
-        entry.withdrawing = true;
+        entry.gate = Gate::Shutting;
         Ok(())
     }
 
@@ -129,7 +142,7 @@ impl RoomState {
 
     fn settle_wait(&mut self, occupancy: Occupancy, park: Park) -> Result<(), Error> {
         let slot = self.admission_slot(occupancy.unit, occupancy.admission)?;
-        let entry = self.units[slot].as_mut().expect("indexed admission");
+        let entry = self.admissions.get(slot);
         if entry.placement.park() != Some((occupancy, park)) {
             return Err(Error::Gone);
         }
@@ -137,10 +150,10 @@ impl RoomState {
             // Only Vacate can move the matching Park off its original processor.
             return Err(Error::Busy);
         };
-        if entry.withdrawing {
-            self.units[slot] = None;
+        if entry.gate == Gate::Shutting {
+            self.release_admission(slot);
         } else {
-            entry.placement = Placement::Ready(Ready::new(next));
+            self.admissions.get_mut(slot).placement = Placement::Ready(Ready::new(next));
             self.enqueue(slot);
         }
         Ok(())
@@ -150,11 +163,11 @@ impl RoomState {
         self.ready_successor(original).is_some()
     }
 
-    fn ready_successor(&self, original: Occupancy) -> Option<(usize, super::OccupancyId)> {
+    fn ready_successor(&self, original: Occupancy) -> Option<(Slot, super::OccupancyId)> {
         let slot = self
             .admission_slot(original.unit, original.admission)
             .ok()?;
-        let entry = self.units[slot].as_ref().expect("original admission");
+        let entry = self.admissions.get(slot);
         let Placement::Ready(ready) = entry.placement else {
             return None;
         };
@@ -170,7 +183,8 @@ impl RoomState {
     ) -> Result<(), Error> {
         let (slot, next) = self.ready_successor(original).ok_or(Error::Gone)?;
         self.unlink_ready(slot);
-        self.units[slot].as_mut().expect("original Ready").placement = Placement::Waiting {
+        let admission = self.admissions.get_mut(slot);
+        admission.placement = Placement::Waiting {
             occupancy: original,
             park: Park::Deadline(tock),
             next,

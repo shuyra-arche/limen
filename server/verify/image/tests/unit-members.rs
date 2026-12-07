@@ -11,6 +11,7 @@ mod members;
 
 guest::entry! {
     platform: platform::Platform::native(1),
-    major: (32 * 1024, 4),
+    prepare: members::prepare_uefi,
+    major: (32 * 1024, 5),
     test: |boot| { members::check(boot); },
 }

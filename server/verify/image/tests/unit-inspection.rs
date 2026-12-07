@@ -9,8 +9,15 @@ use guest::platform;
 #[path = "../../../tests/basis/unit/inspection.rs"]
 mod inspection;
 
+#[cfg(target_os = "uefi")]
+fn prepare() -> Result<(), uefi::Status> {
+    inspection::prepare_uefi()
+}
+
 guest::entry! {
     platform: platform::Platform::native(1),
-    major: (32 * 1024, 7),
+    prepare: prepare,
+    // Unit, original Origin, two ancestor Nodes, Edge, source and receiver, record pool.
+    major: (32 * 1024, 8),
     test: |boot| { inspection::check(boot); },
 }

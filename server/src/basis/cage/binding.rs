@@ -1,31 +1,70 @@
 //! Exact Unit bindings and their lifetime checks.
 
-use super::{BINDINGS, CageRef, Error, Generation, State, TurnAccess};
+use super::{BINDINGS, CageLocator, Error, Generation, State, TurnAccess};
 
-pub(super) struct BindingPosition {
-    pub(super) generation: Option<Generation>,
-    pub(super) active: bool,
+pub(super) enum BindingPosition {
+    Vacant(Option<Generation>),
+    Bound(Generation),
+    Retired,
+}
+
+impl BindingPosition {
+    fn next_generation(&self) -> Option<Generation> {
+        match self {
+            Self::Vacant(previous) => Generation::next(*previous),
+            Self::Bound(_) | Self::Retired => None,
+        }
+    }
+
+    pub(super) fn is_bound(&self) -> bool {
+        matches!(self, Self::Bound(_))
+    }
+
+    fn matches(&self, generation: Generation) -> bool {
+        matches!(self, Self::Bound(current) if *current == generation)
+    }
+
+    fn unbind(&mut self, generation: Generation) {
+        assert!(self.matches(generation));
+        *self = if generation.exhausted() {
+            Self::Retired
+        } else {
+            Self::Vacant(Some(generation))
+        };
+    }
 }
 
 impl State {
     pub(super) fn binding_positions(&mut self) -> impl Iterator<Item = &mut BindingPosition> {
-        self.resident.binding_slots.iter_mut().chain(
-            self.supplied
+        self.positions.resident.binding_slots.iter_mut().chain(
+            self.positions
+                .supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.binding_slots.iter_mut()),
         )
     }
 
     pub(super) fn has_binding(&self, binding: CageBindingRef) -> bool {
-        let slot = self.resident.binding_slots.get(binding.slot).or_else(|| {
-            let index = binding.slot.checked_sub(BINDINGS)?;
-            self.supplied.as_ref()?.get().0.binding_slots.get(index)
-        });
-        slot.is_some_and(|slot| slot.generation == Some(binding.generation) && slot.active)
+        let slot = self
+            .positions
+            .resident
+            .binding_slots
+            .get(binding.slot)
+            .or_else(|| {
+                let index = binding.slot.checked_sub(BINDINGS)?;
+                self.positions
+                    .supplied
+                    .as_ref()?
+                    .get()
+                    .0
+                    .binding_slots
+                    .get(index)
+            });
+        slot.is_some_and(|slot| slot.matches(binding.generation))
     }
 }
 
-impl CageRef {
+impl CageLocator {
     pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
         let state = self.locked(held)?;
         state.check_open()?;
@@ -33,17 +72,25 @@ impl CageRef {
     }
 
     pub(super) fn allocate_binding(self, state: &mut State) -> Result<CageBinding, Error> {
+        let mut reusable = state.positions.supplied.is_none();
         let (slot, position, generation) = state
             .binding_positions()
             .enumerate()
-            .filter(|(_, position)| !position.active)
             .find_map(|(slot, position)| {
-                Generation::next(position.generation).map(|generation| (slot, position, generation))
+                if position.is_bound() {
+                    reusable = true;
+                }
+                position
+                    .next_generation()
+                    .map(|generation| (slot, position, generation))
             })
-            .ok_or(Error::Capacity)?;
-        position.generation = Some(generation);
-        position.active = true;
-        state.bindings += 1;
+            .ok_or(if reusable {
+                Error::Capacity
+            } else {
+                Error::IdentityExhausted
+            })?;
+        *position = BindingPosition::Bound(generation);
+        state.positions.bindings += 1;
         Ok(CageBinding(CageBindingRef {
             reference: self,
             slot,
@@ -76,13 +123,13 @@ pub(crate) struct CageBinding(CageBindingRef);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct CageBindingRef {
-    reference: CageRef,
+    reference: CageLocator,
     slot: usize,
     generation: Generation,
 }
 
 impl CageBinding {
-    pub(crate) fn reference(&self) -> CageRef {
+    pub(crate) fn reference(&self) -> CageLocator {
         self.0.reference
     }
 
@@ -95,7 +142,10 @@ impl CageBinding {
         let state = held
             .access(&binding.reference.storage.state)
             .expect("original bound Cage");
-        assert_eq!(state.generation, Some(binding.reference.generation));
+        assert_eq!(
+            state.lifecycle.instance(),
+            Some(binding.reference.generation)
+        );
         assert!(state.has_binding(binding));
         // Receipts retain this exact proof. Returning it makes their work
         // discoverable without a second queue or scanning the Unit table.
@@ -103,7 +153,11 @@ impl CageBinding {
             .binding_positions()
             .nth(binding.slot)
             .expect("original binding")
-            .active = false;
-        state.bindings -= 1;
+            .unbind(binding.generation);
+        state.positions.bindings -= 1;
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/cage/binding.rs"]
+mod tests;
