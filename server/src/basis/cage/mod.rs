@@ -62,17 +62,17 @@ pub enum Error {
     Pending,
     Installed,
     Capacity,
-    Exhausted,
+    IdentityExhausted,
     References,
     Protection,
-    Turn(TurnAcquireError),
+    Acquire(TurnAcquireError),
     Pend(pend::Error),
     Pool(pool::Error),
 }
 
 impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
-        Self::Turn(error)
+        Self::Acquire(error)
     }
 }
 
@@ -184,7 +184,7 @@ impl CageStorage {
         if state.phase != Phase::Vacant {
             return Err(Error::Installed);
         }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        let generation = Generation::next(state.generation).ok_or(Error::IdentityExhausted)?;
         *state = State::EMPTY;
         state.generation = Some(generation);
         state.phase = phase;
