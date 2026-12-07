@@ -5,13 +5,13 @@ use core::marker::PhantomData;
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, Allocation, Cell, CellId, CellPermit, CellRef, CellSlot, Error, Generation, Handle,
-    MappedStorage, OrdinaryMaterial, OrdinaryRecord, RetainedRange, Rights, SlotBody, State,
-    TurnAccess, full_range,
+    Admission, Allocation, Cell, CellId, CellPermit, CellRef, CellStorage, Error, Generation,
+    Handle, MappedStorage, OrdinaryMaterial, OrdinaryRecord, RetainedRange, Rights, SlotBody,
+    State, TurnAccess, full_range,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
-use super::maintenance::Maintenance;
+use super::care::Care;
 
 /// Candidate identity in the original, still protected ordinary slot.
 /// Preflight consumes neither an instance generation nor physical material.
@@ -21,7 +21,7 @@ pub(super) struct OrdinaryPublication<'held> {
     pub(super) id: CellId,
 }
 
-impl CellSlot {
+impl CellStorage {
     /// Publish the initialized immutable material directly to its private
     /// Flat. The caller preflights the Flat, Holding and return position
     /// in this same Turn; no first physical holding is installed here.
@@ -85,7 +85,7 @@ impl CellSlot {
         publication: OrdinaryPublication<'held>,
         allocation: Allocation,
         storage: RetainedRange<'static>,
-        maintenance: Option<Maintenance>,
+        maintenance: Option<Care>,
     ) -> Cell {
         let id = publication.id;
         let state = held.access(&self.0).expect("preflighted ordinary Cell");
@@ -169,10 +169,10 @@ impl InitializedCell {
 
     pub(super) fn install<'held>(
         self,
-        slot: &'static CellSlot,
+        slot: &'static CellStorage,
         held: &mut TurnAccess<'held>,
         publication: OrdinaryPublication<'held>,
-        maintenance: Option<Maintenance>,
+        maintenance: Option<Care>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
         let (allocation, mapping) = self.into_material().into_parts();

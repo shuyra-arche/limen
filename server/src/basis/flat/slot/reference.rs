@@ -1,13 +1,13 @@
 //! Stable lookup of the exact original SlotRecord and its planned Cell.
 
-use super::super::{Error, Flat, FlatSlot, TurnAccess, TurnPlan};
+use super::super::{Error, Flat, FlatStorage, TurnAccess, TurnPlan};
 use super::{HeldAt, SlotRecord};
 use crate::basis::cell::CellRef;
 
 /// A locator with no grant or retention of the original SlotRecord.
 #[derive(Clone, Copy)]
 pub(in crate::basis::flat) struct SlotLocator {
-    slot: &'static FlatSlot,
+    slot: &'static FlatStorage,
     pub(in crate::basis::flat) at: HeldAt,
 }
 

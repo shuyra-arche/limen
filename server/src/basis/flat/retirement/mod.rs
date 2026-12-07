@@ -3,11 +3,11 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, HeldAt, MaintenanceReceiver, SlotRecord, State, TurnMode, TurnWorkspace,
-    data::{ContentBoundary, ContentDisposition},
+    CareReceiver, Error, Flat, HeldAt, SlotRecord, State, TurnMode, TurnWorkspace,
+    data::{ContentBoundary, Residence},
     slot::reference::{SlotLocator, SlotPlan},
 };
-use crate::basis::cell::{CellId, CellReturn, MaintenanceId, MaintenancePhase};
+use crate::basis::cell::{CareId, CellId, CellReturn, MaintenancePhase};
 
 mod record;
 mod returning;
@@ -38,10 +38,10 @@ pub enum RetirementProgress {
 /// Observing an accepted receiver does not prove its effect has completed.
 pub struct RetirementMaintenance {
     pub held: HeldAt,
-    pub round: MaintenanceId,
+    pub round: CareId,
     pub request: super::MaintenanceRequestId,
     pub phase: MaintenancePhase,
-    pub receiver: Option<MaintenanceReceiver>,
+    pub receiver: Option<CareReceiver>,
 }
 
 impl State {
@@ -245,7 +245,7 @@ impl Flat {
                 return Ok(None);
             };
             let recoverable = state.check_ordinary().is_err();
-            if recoverable && holding.residence() != Some(ContentDisposition::Candidate) {
+            if recoverable && holding.residence() != Some(Residence::Candidate) {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
@@ -313,7 +313,7 @@ impl Flat {
                     after,
                 };
                 let (index, content) = state.content_and_holding(at)?;
-                if content.disposition() != ContentDisposition::Candidate {
+                if content.disposition() != Residence::Candidate {
                     return Err(Error::Conflict);
                 }
                 Some((boundary, index.plan_cancel(turn, at, content, boundary)?))

@@ -1,6 +1,6 @@
 //! Follow the address relation across a partial installation, removal and slot reuse.
 use super::*;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 
 #[inline(never)]
 pub(super) unsafe fn check(
@@ -36,7 +36,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
@@ -49,7 +49,7 @@ pub(super) unsafe fn check(
         id: id.mapping(),
         placement: nest::Placement::Reserved(span),
         range: address.range(bytes.length()).unwrap().into(),
-        target: cell::CellRegion { cell, bytes },
+        target: cell::Slice { cell, bytes },
     };
     assert_eq!(owner.nest().observe_mapping(id.mapping()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
@@ -96,7 +96,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
@@ -116,7 +116,7 @@ pub(super) unsafe fn check(
         .unwrap()
         .unwrap();
     assert_eq!(observed.id, replacement.mapping());
-    assert_eq!(observed.target, cell::CellRegion { cell, bytes });
+    assert_eq!(observed.target, cell::Slice { cell, bytes });
     assert_eq!(
         observed.range,
         address.range(bytes.length()).unwrap().into()

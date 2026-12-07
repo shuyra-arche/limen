@@ -8,7 +8,7 @@ use guest::platform;
 
 use limen_server::metal::sync::treaty::turn_capacity;
 
-#[path = "../../../benches/cross/mapping/layout.rs"]
+#[path = "../../../benches/cross/custody/layout.rs"]
 mod layout;
 const NODES: usize = 5;
 

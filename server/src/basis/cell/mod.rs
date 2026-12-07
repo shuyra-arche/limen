@@ -18,9 +18,9 @@ use crate::metal::{
 use super::pend::{self, initial::Handle};
 
 mod identity;
-pub use identity::{CellId, CellRegion};
-mod ordinary;
-use ordinary::{Admission, OrdinaryMaterial, OrdinaryRecord, OrdinarySlot};
+pub use identity::{CellId, Slice};
+mod general;
+use general::{Admission, OrdinaryMaterial, OrdinaryRecord, OrdinarySlot};
 pub mod table;
 use crate::metal::identity::treaty::Slot;
 use table::TableSlot;
@@ -72,14 +72,14 @@ fn full_range(physical: PhysicalRange) -> ByteRange {
 
 /// One stable physical instance position. Dedicated table access has one
 /// inline record; ordinary Cell access capacity is supplied explicitly.
-pub struct CellSlot(TurnLock<State>);
+pub struct CellStorage(TurnLock<State>);
 
 pub(crate) struct CellTurn<'held> {
-    slot: &'held CellSlot,
+    slot: &'held CellStorage,
     state: &'held mut State,
 }
 
-impl CellSlot {
+impl CellStorage {
     pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
@@ -91,7 +91,7 @@ impl CellSlot {
     }
 
     pub fn for_ordinary<const CAPACITY: usize>(
-        storage: &'static mut AccessStorage<CAPACITY>,
+        storage: &'static mut UseStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
@@ -159,7 +159,7 @@ impl From<TurnAcquireError> for Error {
 /// Stable identity and geometry, not the physical disposition right.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct CellRef {
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     id: CellId,
     allocation: AllocationId,
     physical: PhysicalRange,
@@ -175,12 +175,12 @@ pub(crate) struct Cell {
 
 /// Linear evidence of the registered use, independent of its issuing permit.
 #[must_use]
-pub(crate) struct CellAccess {
-    id: AccessId,
+pub(crate) struct Use {
+    id: UseId,
 }
 
 impl CellRef {
-    pub(in crate::basis) fn slot(self) -> &'static CellSlot {
+    pub(in crate::basis) fn slot(self) -> &'static CellStorage {
         self.slot
     }
 
@@ -216,7 +216,7 @@ impl Cell {
         }
     }
 
-    pub(crate) fn slot(&self) -> &'static CellSlot {
+    pub(crate) fn slot(&self) -> &'static CellStorage {
         self.reference.slot
     }
 
@@ -239,28 +239,28 @@ impl Cell {
 
 pub(super) mod construction;
 pub(in crate::basis) use construction::InitializedCell;
+pub(super) mod care;
 pub(super) mod conversion;
 mod disposition;
-pub(super) mod maintenance;
-pub(super) use access::DeriveSeal;
-pub use access::{AccessCursor, AccessDiscovery};
-pub use access::{CellPermit, derive_access};
+pub use care::MaintenanceObservation;
+pub use care::{CareId, CareMode, MaintenancePhase};
+pub(in crate::basis) use care::{ControlRef, MaintenanceExit};
 pub use disposition::CellReturn;
-pub use maintenance::MaintenanceObservation;
-pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
-pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
+pub(super) use usage::DeriveSeal;
+pub use usage::{AccessCursor, AccessDiscovery};
+pub use usage::{CellPermit, derive_access};
 
-mod access;
-pub use access::AccessConsumer;
-pub(crate) use access::Audience;
-pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
-use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
+mod usage;
+pub use usage::AccessConsumer;
+pub(crate) use usage::Audience;
+use usage::{AccessPhase, AccessState, OrdinaryAccesses, UseRecord};
+pub use usage::{Rights, UseId, UseReceiver, UseRequest, UseStorage};
 mod publication;
 use construction::OrdinaryPublication;
 pub(super) use publication::IssueSeal;
 pub use publication::{CellObject, CellPublicationId, PrivateCell};
 pub mod direct;
-pub(crate) use access::{AcceptedAccess, PreparedAccess};
+pub(crate) use usage::{AdoptedUse, UseCandidate};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cell.rs"]

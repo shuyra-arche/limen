@@ -5,7 +5,7 @@ use limen_server::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{CellObject, CellPermit},
     },
-    cross::mapping::internal::Custody,
+    cross::custody::internal::Custody,
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
@@ -71,7 +71,7 @@ pub(crate) struct Image {
     object: ObjectSlot<CellObject>,
     returning: CellReturn,
     grant: HoldingSlot<CellPermit>,
-    access: AccessPreparation,
+    access: UseReceiver,
 }
 
 impl Image {
@@ -83,7 +83,7 @@ impl Image {
             object: ObjectSlot::new(),
             returning: CellReturn::new(),
             grant: HoldingSlot::new(),
-            access: AccessPreparation::new(),
+            access: UseReceiver::new(),
         }
     }
 
@@ -93,7 +93,7 @@ impl Image {
         allowance: &Allowance,
         physical: PhysicalRange,
         mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-        slot: &'static CellSlot,
+        slot: &'static CellStorage,
         image: &[u8],
     ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
         let (material, spending, closing) = unsafe {
@@ -125,7 +125,7 @@ pub(crate) unsafe fn check(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     address: u64,
     table: Table,
     supply: &'static PendPool<CellPermit>,
@@ -139,7 +139,7 @@ pub(crate) unsafe fn check(
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let request = |rights| {
-        cell::AccessRequest::for_admitted(owner.context(), owner.qualification().id(), rights)
+        cell::UseRequest::for_admitted(owner.context(), owner.qualification().id(), rights)
     };
     assert_eq!(
         object

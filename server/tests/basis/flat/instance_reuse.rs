@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessStorage, CellReturn, CellSlot},
+        cell::{CellReturn, CellStorage, UseStorage},
         flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
     },
     metal::processor::executor::local,
@@ -28,7 +28,7 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
         let (material, spend, close) = one_cell_page(&allowance);
         let allocation = material.id();
         let storage = Box::leak(Box::new(
-            CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let cell = storage.create_private(spend, material, Fast).ok().unwrap();
         let id = cell.id();

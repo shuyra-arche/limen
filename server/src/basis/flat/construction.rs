@@ -1,6 +1,6 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
-    Contract, Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatSlot, Generation,
+    Contract, Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation,
     HoldingIndex, HoldingStorage, Instance, Lifecycle, PageCount, PageOffset, PageRange, PageSize,
     State, TurnLock, TurnMode, TurnWorkspace,
 };
@@ -95,7 +95,7 @@ impl Default for FlatObjectSlot {
     }
 }
 
-impl FlatSlot {
+impl FlatStorage {
     pub fn new<const CAPACITY: usize>(
         storage: &'static mut HoldingStorage<CAPACITY>,
     ) -> Result<Self, Error> {

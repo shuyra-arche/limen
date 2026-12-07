@@ -1,0 +1,20 @@
+//! Concrete native Internal usage, custody and execution-source contracts.
+mod custody;
+mod issuer;
+pub(crate) mod link;
+mod retirement;
+pub(crate) mod view;
+pub use custody::Custody;
+pub use issuer::{ReserveIssuer, settle_flat_recovery_source};
+pub use link::{Binding, ContextSlot, PreparedSharedOffer, Progress, Source, Use};
+pub use retirement::RootCustody;
+pub use view::Effects;
+
+pub(crate) fn range(range: limen_treaty::model::NestRange) -> limen_treaty::model::InternalRange {
+    use limen_treaty::model::{InternalAddress, InternalRange};
+    InternalRange::new(
+        InternalAddress::new(range.start().get()),
+        InternalAddress::new(range.end().get()),
+    )
+    .expect("nonempty original range")
+}

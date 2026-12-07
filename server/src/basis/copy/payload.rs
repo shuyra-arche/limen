@@ -7,9 +7,9 @@ pub(in crate::basis) struct PrivateSeal(());
 
 use crate::{
     basis::{
-        cell::{CellPermit, CellSlot, InitializedCell},
+        cell::{CellPermit, CellStorage, InitializedCell},
         flat::{
-            FlatPermit, FlatRetirement, FlatSlot, Phase,
+            FlatPermit, FlatRetirement, FlatStorage, Phase,
             snapshot::{Placement, Snapshot},
         },
         pend::{self, PendLocator, PendPool, initial::Handle},
@@ -65,8 +65,8 @@ struct PublishedGrants {
 
 impl PayloadSlot {
     pub const fn new(
-        flat: &'static FlatSlot,
-        cell: &'static CellSlot,
+        flat: &'static FlatStorage,
+        cell: &'static CellStorage,
         retirement: &'static FlatRetirement,
         select: &'static PendPool<FlatPermit>,
         read: &'static PendPool<CellPermit>,

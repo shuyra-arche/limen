@@ -4,11 +4,11 @@ mod flat_home;
 use core::{fmt::Write, mem::MaybeUninit};
 use limen_server::{
     basis::{
-        cell::{AccessStorage, CellSlot},
+        cell::{CellStorage, UseStorage},
         flat::{
-            self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit,
-            FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingResult,
-            HoldingStorage, MaintenanceCopy, MaintenanceRequest, MaintenanceZero, Phase,
+            self, CareRequest, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion,
+            FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
+            HoldingResult, HoldingStorage, MaintenanceCopy, MaintenanceZero, Phase,
         },
         pend::{HoldingSlot, initial::InitialSpend},
     },
@@ -40,16 +40,15 @@ const SLOTS: usize = PARTS + 2;
 static mut ALLOWANCE: Option<Allowance> = None;
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static mut ACCESS_STORES: [AccessStorage<1>; SLOTS] = [const { AccessStorage::new() }; SLOTS];
-static mut CELLS: [MaybeUninit<CellSlot>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
+static mut ACCESS_STORES: [UseStorage<1>; SLOTS] = [const { UseStorage::new() }; SLOTS];
+static mut CELLS: [MaybeUninit<CellStorage>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
 static mut HOLDINGS: HoldingStorage<PARTS> = HoldingStorage::new();
-static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 5] = [const { HoldingSlot::new() }; 5];
 static mut SUPPLY: supply::Storage<FlatPermit> = supply::Storage::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-static MAINTENANCE: [MaintenanceRequest; PARTS + 1] =
-    [const { MaintenanceRequest::new() }; PARTS + 1];
+static MAINTENANCE: [CareRequest; PARTS + 1] = [const { CareRequest::new() }; PARTS + 1];
 static SPLIT: FlatConversion<PARTS> = FlatConversion::new();
 static MERGE: FlatConversion<PARTS> = FlatConversion::new();
 #[cfg(target_os = "uefi")]
@@ -173,8 +172,9 @@ pub(crate) fn check(boot: &Boot<'_>) {
     closing.revoke().unwrap();
     spending.release().unwrap();
     let mut private = Some(private);
-    let slot =
-        unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let slot = unsafe {
+        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
     let (home, position) = flat_home::supply!(5);
     let (flat, issuer, object, delete) = slot
         .publish_supervised(
@@ -325,19 +325,19 @@ pub(crate) fn check(boot: &Boot<'_>) {
         };
     }
     layout!(
-        CellSlot,
-        AccessStorage<1>,
-        AccessStorage<8>,
-        FlatSlot,
+        CellStorage,
+        UseStorage<1>,
+        UseStorage<8>,
+        FlatStorage,
         HoldingStorage<1>,
         HoldingStorage<32>,
         ContentStorage<1>,
         ContentStorage<32>,
-        flat::MaintenanceReceiver,
+        flat::CareReceiver,
         flat::ContentEvidenceReceiver,
         flat::RecoveryReceiver,
         flat::RecoveryDeleteReceiver,
-        MaintenanceRequest,
+        CareRequest,
         MaintenanceZero,
         MaintenanceCopy,
         FlatConversion<32>,

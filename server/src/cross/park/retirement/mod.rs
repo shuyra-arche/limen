@@ -11,7 +11,7 @@ use crate::{
         sign::{Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
-    cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
+    cross::{holding::CAGE_HOLDING_TURNS, holding::HoldingSource},
     metal::{
         interrupt::treaty::Reminder,
         processor::treaty::DispatchSet,

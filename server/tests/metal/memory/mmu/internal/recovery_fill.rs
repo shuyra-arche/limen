@@ -11,7 +11,7 @@ pub(super) struct Fill<'a> {
     pub allowance: &'a Allowance,
     pub candidate_ram: PhysicalRange,
     pub mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    pub candidate_cell_slot: &'static CellSlot,
+    pub candidate_cell_slot: &'static CellStorage,
     pub home: limen_server::basis::cage::Directory<'a>,
     pub candidate_hold: RecoveryHolding,
     pub authority: RecoveryHolding,
@@ -31,9 +31,9 @@ pub(super) struct Restored {
     pub held: HeldAt,
     pub object: Published<CellObject>,
     pub grants: NativeGrants,
-    pub publication: ContentPublication,
-    pub restored_decision: flat::ContentDecision,
-    pub backing_after: AccessId,
+    pub publication: Publication,
+    pub restored_decision: flat::Decision,
+    pub backing_after: UseId,
 }
 impl Fill<'_> {
     #[inline(never)]
@@ -47,7 +47,7 @@ impl Fill<'_> {
             .reclaim(Fast)
             .unwrap();
         let request = |context| {
-            cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
+            cell::UseRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
         };
         let (primary, _) = object
             .issue_access(
@@ -151,7 +151,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)
@@ -185,8 +185,8 @@ impl Fill<'_> {
         object: &Published<CellObject>,
         input: Maintained,
         ticket: MaintenanceRequestId,
-        restored: [AccessId; 2],
-    ) -> (ContentPublication, flat::ContentDecision) {
+        restored: [UseId; 2],
+    ) -> (Publication, flat::Decision) {
         let supply = self.cell_supply;
         let Self {
             flat,
@@ -215,7 +215,7 @@ impl Fill<'_> {
             2 * cycle,
             self.evidence_supply,
         );
-        let publication = ContentPublication {
+        let publication = Publication {
             decision: restore.decision,
             version,
         };
@@ -226,7 +226,7 @@ impl Fill<'_> {
                 &select,
                 input.authority,
                 bytes,
-                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -250,7 +250,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)

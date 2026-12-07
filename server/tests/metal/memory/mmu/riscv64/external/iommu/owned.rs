@@ -5,7 +5,7 @@ use limen_server::metal::memory::mmu::external::usage::UsagePhase;
 use limen_server::{
     basis::{
         cell::{
-            CellSlot,
+            CellStorage,
             table::{CellPage, publish},
         },
         pend::initial::{Handle, Initial, InitialSpend},
@@ -45,7 +45,7 @@ type Link = TableBranch<CellPage, Sv39>;
 static mut NODES: [MaybeUninit<Table>; 3] = [const { MaybeUninit::uninit() }; 3];
 static mut LINKS: [[Link; 1]; 3] = [const { [Link::EMPTY] }; 3];
 static BUILD: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
-static CELLS: [CellSlot; 3] = [const { CellSlot::for_table() }; 3];
+static CELLS: [CellStorage; 3] = [const { CellStorage::for_table() }; 3];
 static SPEND: InitialSpend = InitialSpend::for_page_tables();
 static mut DATA: Page = Page([0; 512]);
 

@@ -11,7 +11,7 @@ use crate::{
         room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
         unit::{self, End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::HoldingSource,
+    cross::holding::HoldingSource,
     metal::{
         processor::treaty::{DispatchError, DispatchSet},
         sync::treaty::{TurnAcquireError, TurnMode},

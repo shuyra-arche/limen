@@ -3,7 +3,7 @@ use super::{RecoveryExtent, delivery, request};
 use crate::{
     basis::{
         cell::Rights,
-        nest::{ContextRef, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
+        nest::{DeckLocator, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
@@ -11,17 +11,17 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
-    binding: ContextRef,
+    binding: DeckLocator,
     route: delivery::route::FaultRoute,
     qualification: &'static crate::basis::nest::Qualification,
 }
 pub(crate) struct FaultCandidate {
-    binding: ContextRef,
+    binding: DeckLocator,
     terms: RecoveryAddress,
     extent: RecoveryExtent,
 }
 
-impl ContextRef {
+impl DeckLocator {
     pub(crate) fn locate_fault(
         self,
         address: NestAddress,

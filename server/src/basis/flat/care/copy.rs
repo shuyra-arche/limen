@@ -2,12 +2,12 @@
 
 use super::super::{ContentBoundary, Error, Flat};
 use super::{
-    MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice, ObservedSlice,
+    CareReceiver, MaintenanceControl, MaintenanceOutcome, MaintenanceSlice, ObservedSlice,
     receiver::{Operation, Side},
 };
 use crate::{
     basis::{
-        cell::{AccessId, AccessRequest, CellRef, MaintenanceId, Rights},
+        cell::{CareId, CellRef, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -28,31 +28,31 @@ impl MaintenanceCopy {
     }
 
     /// Select this exact receiver and maintenance round as the byte audience.
-    pub fn access_request(&'static self, round: MaintenanceId, rights: Rights) -> AccessRequest {
-        AccessRequest::for_maintenance(round, MaintenanceReceiver::Copy(self).id(), rights)
+    pub fn access_request(&'static self, round: CareId, rights: Rights) -> UseRequest {
+        UseRequest::for_maintenance(round, CareReceiver::Copy(self).id(), rights)
     }
 
     fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         self.0.plan(plan);
     }
 
-    pub fn observe(&self) -> Result<Option<[AccessId; 2]>, Error> {
+    pub fn observe(&self) -> Result<Option<[UseId; 2]>, Error> {
         self.0.observe()
     }
 
-    pub fn original_pair(&self, side: AccessId) -> Result<[AccessId; 2], Error> {
+    pub fn original_pair(&self, side: UseId) -> Result<[UseId; 2], Error> {
         self.0.original_operation(side)
     }
 
-    pub fn receipt(&self, accesses: [AccessId; 2]) -> Result<Option<MaintenanceOutcome>, Error> {
+    pub fn receipt(&self, accesses: [UseId; 2]) -> Result<Option<MaintenanceOutcome>, Error> {
         self.0.receipt(accesses)
     }
 
-    pub fn acknowledge(&self, accesses: [AccessId; 2]) -> Result<(), Error> {
+    pub fn acknowledge(&self, accesses: [UseId; 2]) -> Result<(), Error> {
         self.0.acknowledge(accesses)
     }
 
-    fn slices(&self, accesses: [AccessId; 2]) -> Result<[ObservedSlice; 2], Error> {
+    fn slices(&self, accesses: [UseId; 2]) -> Result<[ObservedSlice; 2], Error> {
         self.0.slices(accesses)
     }
 
@@ -61,7 +61,7 @@ impl MaintenanceCopy {
     /// # Safety
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
-    pub unsafe fn copy(&'static self, accesses: [AccessId; 2]) -> Result<(), Error> {
+    pub unsafe fn copy(&'static self, accesses: [UseId; 2]) -> Result<(), Error> {
         if let Some(claim) = self.0.claim(accesses)? {
             unsafe { claim.copy() };
         }
@@ -130,7 +130,7 @@ impl Flat {
         write: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
-    ) -> Result<[AccessId; 2], Error> {
+    ) -> Result<[UseId; 2], Error> {
         let (read, read_control) = read.observe_control();
         let (write, write_control) = write.observe_control();
         let controls = [read_control, write_control];
@@ -157,7 +157,7 @@ impl Flat {
                     [Side::new(self, read), Side::new(destination, write)],
                     cells,
                     [Rights::READ, Rights::WRITE],
-                    MaintenanceReceiver::Copy(receiver),
+                    CareReceiver::Copy(receiver),
                 )?;
                 self.publish_content_access_locked(held, read_boundary, read_cancellation);
                 destination.publish_content_access_locked(held, write_boundary, write_cancellation);
@@ -171,7 +171,7 @@ impl Flat {
     pub fn accept_copy(
         &self,
         destination: &Self,
-        accesses: [AccessId; 2],
+        accesses: [UseId; 2],
         controls: [impl Into<MaintenanceControl>; 2],
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
@@ -192,7 +192,7 @@ impl Flat {
             |held, cells| {
                 Ok(receiver
                     .0
-                    .accept(held, cells, accesses, MaintenanceReceiver::Copy(receiver))?)
+                    .accept(held, cells, accesses, CareReceiver::Copy(receiver))?)
             },
         )
     }
@@ -200,7 +200,7 @@ impl Flat {
     pub fn cancel_copy(
         &self,
         destination: &Self,
-        accesses: [AccessId; 2],
+        accesses: [UseId; 2],
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -213,7 +213,7 @@ impl Flat {
     pub fn finish_copy(
         &self,
         destination: &Self,
-        accesses: [AccessId; 2],
+        accesses: [UseId; 2],
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -223,14 +223,14 @@ impl Flat {
     fn settle_copy(
         &self,
         destination: &Self,
-        accesses: [AccessId; 2],
+        accesses: [UseId; 2],
         receiver: &'static MaintenanceCopy,
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {
         receiver.0.settle::<9>(
             accesses,
-            MaintenanceReceiver::Copy(receiver),
+            CareReceiver::Copy(receiver),
             cancel,
             mode,
             |sides| [self.id, destination.id] == sides.map(|side| side.held.flat),

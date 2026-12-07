@@ -8,13 +8,13 @@ use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
-    data::{ContentDisposition, ContentPublication, Data},
+    data::{Data, Publication, Residence},
 };
 use crate::basis::{
     cage::Published,
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit, CellRef,
-        CellReturn, PrivateCell,
+        Cell, CellId, CellObject, CellPermit, CellRef, CellReturn, PrivateCell, UseId, UseReceiver,
+        UseRequest,
     },
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -55,7 +55,7 @@ impl HeldAt {
 /// the slot together with their original Care.
 enum Disposition {
     Plain(Option<CareBinding>),
-    Resident(ContentPublication),
+    Resident(Publication),
     MaintainedData { care: CareBinding, data: Data },
 }
 
@@ -120,10 +120,10 @@ impl SlotRecord {
         }
     }
 
-    pub(super) fn residence(&self) -> Option<ContentDisposition> {
+    pub(super) fn residence(&self) -> Option<Residence> {
         match &self.disposition {
             Disposition::Plain(_) => None,
-            Disposition::Resident(publication) => Some(ContentDisposition::Resident(*publication)),
+            Disposition::Resident(publication) => Some(Residence::Resident(*publication)),
             Disposition::MaintainedData { data, .. } => Some(data.disposition()),
         }
     }
@@ -416,10 +416,10 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
         physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: AccessRequest,
-        receiver: &'static AccessPreparation,
+        request: UseRequest,
+        receiver: &'static UseReceiver,
         mode: TurnMode,
-    ) -> Result<AccessId, Error> {
+    ) -> Result<UseId, Error> {
         let original = self.prepare_holding(expected)?;
         let cell = original.reference();
         let pages = self.selected_pages(expected, range)?;

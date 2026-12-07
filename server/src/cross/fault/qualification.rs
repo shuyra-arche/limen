@@ -3,9 +3,9 @@
 use crate::{
     basis::{
         cell::{Rights, table::CellPage},
-        nest::{ContextRef, Error, Qualification, recovery::fault::FaultTarget},
+        nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
     },
-    cross::mapping::internal::range,
+    cross::custody::internal::range,
     metal::{
         memory::mmu::internal::Usage,
         processor::treaty::{PageFaultCause, PageFaultReport},
@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub(super) fn target(
-    binding: ContextRef,
+    binding: DeckLocator,
     qualification: &'static Qualification,
     root: &Usage<'_, '_, CellPage>,
     report: PageFaultReport,

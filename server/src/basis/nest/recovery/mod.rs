@@ -4,8 +4,8 @@ pub(crate) mod fault;
 pub(super) mod publication;
 pub(crate) mod request;
 mod view;
-use super::address::Source;
-use super::{ContextRef, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase};
+use super::span::Source;
+use super::{DeckLocator, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -181,7 +181,7 @@ enum SourceExit {
     DetachRoute,
 }
 
-impl ContextRef {
+impl DeckLocator {
     /// Publish the logical range and both original Flat roles under the
     /// provider's complete admission Turn.
     pub(crate) fn reserve_recoverable_span_held(

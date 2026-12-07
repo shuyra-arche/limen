@@ -31,7 +31,7 @@ impl Cell {
 
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellId, CellRef, CellSlot, Error, TurnAccess, TurnLock,
+        AccessCursor, Admission, Cell, CellId, CellRef, CellStorage, Error, TurnAccess, TurnLock,
         TurnMode, TurnPlan, TurnWorkspace,
     };
     use super::Retired;
@@ -254,7 +254,7 @@ mod ordinary {
             *receiver = ReturnState::Received(cell);
         }
 
-        pub(in crate::basis) fn slot(&self, id: CellId) -> Result<&'static CellSlot, Error> {
+        pub(in crate::basis) fn slot(&self, id: CellId) -> Result<&'static CellStorage, Error> {
             self.0.acquire(|state| {
                 state
                     .received()
@@ -301,7 +301,7 @@ mod ordinary {
         pub(in crate::basis) unsafe fn retire_locked(
             &self,
             held: &mut TurnAccess<'_>,
-            slot: &'static CellSlot,
+            slot: &'static CellStorage,
             id: CellId,
             receiver: &mut Option<Retired>,
         ) -> Result<(), Error> {

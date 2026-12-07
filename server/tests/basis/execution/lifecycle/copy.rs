@@ -4,12 +4,12 @@ use limen_server::basis::copy::Queue;
 use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
-        cell::{AccessStorage, CellPermit, CellSlot},
+        cell::{CellPermit, CellStorage, UseStorage},
         copy::{
             self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
             PullSlot, QueueId, Rights,
         },
-        flat::{FlatRetirement, FlatSlot, HoldingStorage},
+        flat::{FlatRetirement, FlatStorage, HoldingStorage},
         pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
     },
     cross::{
@@ -36,16 +36,17 @@ static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
-static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
-static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
-static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+static mut ACCESSES: UseStorage<1> = UseStorage::new();
+static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
+static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static mut PAYLOAD: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();
 
 pub(super) unsafe fn initialize() -> &'static PayloadSlot {
-    let flat =
-        unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let flat = unsafe {
+        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
     let cell = unsafe {
-        (&mut *(&raw mut CELL)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     unsafe {
         (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(

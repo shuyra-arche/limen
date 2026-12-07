@@ -15,13 +15,13 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cell::{
-            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellObject,
-            CellPermit, CellReturn, Rights,
+            self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest,
+            UseStorage,
             direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
         },
         unit::End,
     },
-    cross::mapping::{fixed as fixed_path, internal::Source},
+    cross::custody::{fixed as fixed_path, internal::Source},
     metal::{platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };
 use limen_treaty::model::ByteOffset;
@@ -39,10 +39,10 @@ static CELL_RETURN: CellReturn = CellReturn::new();
 static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static DIRECT_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static NEIGHBOR_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
-static INPUT: AccessPreparation = AccessPreparation::new();
+static INPUT: UseReceiver = UseReceiver::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static DIRECT_CONTROL: ObjectSlot<ControlOwner> = ObjectSlot::new();
-static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
+static BYTE_INPUT: UseReceiver = UseReceiver::new();
 type BytePermit = pend::HoldingAccess<Permit>;
 static QUALIFICATION: nest::Qualification = nest::Qualification::new();
 static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
@@ -152,7 +152,7 @@ fn open<'control, 'scope>(
         permit,
     }
 }
-fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> AccessId {
+fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> UseId {
     let region = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
@@ -160,7 +160,7 @@ fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> Ac
         .prepare(
             physical,
             region,
-            AccessRequest::for_direct_bytes(&DIRECT, rights),
+            UseRequest::for_direct_bytes(&DIRECT, rights),
             Fast,
         )
         .unwrap()
@@ -189,7 +189,7 @@ fn seed_byte(
         INPUT.prepare(
             physical,
             region,
-            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE),
+            UseRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast
         ),
         Err(cell::Error::Occupied)
@@ -206,7 +206,7 @@ fn map(
     physical: pend::HoldingAccess<CellPermit>,
 ) -> (
     nest::ProjectionId,
-    limen_server::basis::cell::AccessId,
+    limen_server::basis::cell::UseId,
     pend::BranchRevoker,
 ) {
     let Fixed {
@@ -230,7 +230,7 @@ fn map(
         .prepare(
             physical,
             region,
-            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
+            UseRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -338,7 +338,7 @@ fn withdraw(
     execution: &'static Resident,
     mapping: nest::ProjectionId,
     unit: limen_server::basis::unit::UnitId,
-    (read, byte_permit): (AccessId, BytePermit),
+    (read, byte_permit): (UseId, BytePermit),
 ) -> nest::Exclusion {
     let Fixed { nest, permit, .. } = *fixed;
     let view = mapping;
@@ -427,7 +427,7 @@ fn retire(
     execution: &'static Resident,
     physical: pend::HoldingAccess<CellPermit>,
     mapping: nest::ProjectionId,
-    access: limen_server::basis::cell::AccessId,
+    access: limen_server::basis::cell::UseId,
     exclusion: nest::Exclusion,
 ) {
     let Fixed {
@@ -445,7 +445,7 @@ fn retire(
         .prepare(
             physical,
             region,
-            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
+            UseRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -619,8 +619,8 @@ fn retire(
 fn map_neighbor(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
-) -> (nest::ProjectionId, limen_server::basis::cell::AccessId) {
-    static ADMIT: AccessPreparation = AccessPreparation::new();
+) -> (nest::ProjectionId, limen_server::basis::cell::UseId) {
+    static ADMIT: UseReceiver = UseReceiver::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
         .unwrap();
@@ -628,7 +628,7 @@ fn map_neighbor(
         .prepare(
             physical,
             bytes,
-            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
+            UseRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -672,7 +672,7 @@ fn settle_neighbor(
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
     mapping: nest::ProjectionId,
-    access: limen_server::basis::cell::AccessId,
+    access: limen_server::basis::cell::UseId,
 ) {
     static RECEIPT: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
     let view = mapping;
@@ -739,8 +739,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let bytes = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
-    let request =
-        AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE);
+    let request = UseRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE);
     let (physical, physical_revoke) = input
         .object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
@@ -750,7 +749,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .issue_access(
             RootSupply::new(supply, &DIRECT_PHYSICAL),
             bytes,
-            AccessRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
+            UseRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -762,7 +761,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .issue_access(
             RootSupply::new(supply, &NEIGHBOR_PHYSICAL),
             neighbor_bytes,
-            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
+            UseRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -853,11 +852,11 @@ pub(super) fn check(
 ) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
-    static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<3> = UseStorage::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (material, spending, closing) = unsafe {
         allocation::allocate(

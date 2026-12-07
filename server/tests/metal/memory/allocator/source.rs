@@ -30,12 +30,12 @@ use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
 use std::{boxed::Box, cell::RefCell, vec::Vec};
 
 use crate::basis::{
-    cell::{CellId, MaintenanceId, MaintenanceMode},
+    cell::{CareId, CareMode, CellId},
     flat::{
-        self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
+        self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
-    flat::{MaintenanceRequest, MaintenanceRequestId},
+    flat::{CareRequest, MaintenanceRequestId},
     pend::{
         BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
         MAX_DEPTH, RootSupply,
@@ -71,9 +71,9 @@ fn pages(first: u64, last: u64) -> PhysicalRange {
     range(BASE + first * PAGE, BASE + last * PAGE)
 }
 
-fn flat_slot<const N: usize>() -> &'static FlatSlot {
+fn flat_slot<const N: usize>() -> &'static FlatStorage {
     let storage = Box::leak(Box::new(HoldingStorage::<N>::new()));
-    Box::leak(Box::new(FlatSlot::new(storage).unwrap()))
+    Box::leak(Box::new(FlatStorage::new(storage).unwrap()))
 }
 
 fn flat_retirement() -> &'static FlatRetirement {
@@ -133,7 +133,7 @@ struct FundedFlat {
 
 impl FundedFlat {
     fn publish<const ROOTS: usize>(
-        slot: &'static FlatSlot,
+        slot: &'static FlatStorage,
         pages: limen_treaty::model::PageCount,
         granule: limen_treaty::model::PageSize,
     ) -> (Flat, FlatIssuer, flat::FlatDelete, Self) {
@@ -259,11 +259,11 @@ impl FundedFlat {
 fn begin_flat_maintenance(
     flat: &Flat,
     at: HeldAt,
-    mode: MaintenanceMode,
+    mode: CareMode,
     current: HoldingAccess<FlatPermit>,
     successor: HoldingAccess<FlatPermit>,
-    request: &'static MaintenanceRequest,
-) -> (MaintenanceRequestId, MaintenanceId) {
+    request: &'static CareRequest,
+) -> (MaintenanceRequestId, CareId) {
     let ticket = flat
         .prepare_maintenance(at, mode, current, successor.reference(), request, Fast)
         .unwrap();
@@ -933,7 +933,7 @@ fn table_page_spending_retains_its_origin_and_bounds() {
 fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use crate::{
         basis::{
-            cell::CellSlot,
+            cell::CellStorage,
             cell::table::{MaterialError, TableError, publish as publish_table_cell},
         },
         metal::{
@@ -1025,7 +1025,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
         Ok(InitialAccess::ReadWrite)
     );
 
-    let cell = Box::leak(Box::new(CellSlot::for_table()));
+    let cell = Box::leak(Box::new(CellStorage::for_table()));
     let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
@@ -1085,13 +1085,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         basis::cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
-            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenancePhase, Rights,
-            direct::ByteRequest,
+            AccessDiscovery, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
+            MaintenancePhase, Rights, UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
         },
         basis::flat::{self, MaintenanceSlice, Phase as FlatPhase},
         basis::flat::{
-            MaintenanceOutcome, MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult,
+            CareReceiver, MaintenanceOutcome, MaintenanceRequestState, MaintenanceResult,
             MaintenanceZero,
         },
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -1153,8 +1152,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let material = unsafe { MappedStorage::prepare(material, map) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(AccessStorage::<2>::new()));
-    let cell = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
+    let accesses = Box::leak(Box::new(UseStorage::<2>::new()));
+    let cell = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object_slot: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
@@ -1190,8 +1189,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let physical_funding = super::fund_pend_pool::<CellPermit>();
     let grant_slot = Box::leak(Box::new(HoldingSlot::new()));
-    let read_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
-    let write_request = AccessRequest::for_direct_bytes(consumer, Rights::READ_WRITE);
+    let read_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
+    let write_request = UseRequest::for_direct_bytes(consumer, Rights::READ_WRITE);
     let (physical_grant, revoke_physical) = object
         .issue_access(
             RootSupply::new(physical_funding.supply, grant_slot),
@@ -1200,9 +1199,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             Fast,
         )
         .unwrap();
-    let first = Box::leak(Box::new(AccessPreparation::new()));
-    let second = Box::leak(Box::new(AccessPreparation::new()));
-    let third = Box::leak(Box::new(AccessPreparation::new()));
+    let first = Box::leak(Box::new(UseReceiver::new()));
+    let second = Box::leak(Box::new(UseReceiver::new()));
+    let third = Box::leak(Box::new(UseReceiver::new()));
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE / 2)).unwrap();
     let outside = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE + 1)).unwrap();
     assert_eq!(
@@ -1213,7 +1212,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         first.prepare(
             physical_grant,
             half,
-            AccessRequest::for_direct_bytes(consumer, Rights::EXECUTE),
+            UseRequest::for_direct_bytes(consumer, Rights::EXECUTE),
             Fast
         ),
         Err(CellError::Scope)
@@ -1327,11 +1326,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 left_funding.grant(&left, &left_issuer, left_window, FlatRight::Maintain);
             let (successor, _) =
                 left_funding.grant(&left, &left_issuer, left_window, FlatRight::Maintain);
-            let request = Box::leak(Box::new(MaintenanceRequest::new()));
+            let request = Box::leak(Box::new(CareRequest::new()));
             let ticket = left
                 .prepare_maintenance(
                     held,
-                    MaintenanceMode::ReadOnly,
+                    CareMode::ReadOnly,
                     current,
                     successor.reference(),
                     request,
@@ -1447,11 +1446,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let release = right_release;
             let (outside_control, _) =
                 right_funding.grant(&right, &issuer, outside_window, FlatRight::Maintain);
-            let request = Box::leak(Box::new(MaintenanceRequest::new()));
+            let request = Box::leak(Box::new(CareRequest::new()));
             assert_eq!(
                 right.prepare_maintenance(
                     next,
-                    MaintenanceMode::ReadWrite,
+                    CareMode::ReadWrite,
                     outside_control,
                     successor.reference(),
                     request,
@@ -1462,7 +1461,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(
                 right.prepare_maintenance(
                     next,
-                    MaintenanceMode::ReadWrite,
+                    CareMode::ReadWrite,
                     release,
                     successor.reference(),
                     request,
@@ -1474,7 +1473,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let challenged = right
                 .prepare_maintenance(
                     next,
-                    MaintenanceMode::ReadWrite,
+                    CareMode::ReadWrite,
                     initial,
                     retired.reference(),
                     request,
@@ -1498,7 +1497,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let ticket = right
                 .prepare_maintenance(
                     next,
-                    MaintenanceMode::ReadWrite,
+                    CareMode::ReadWrite,
                     initial,
                     successor.reference(),
                     request,
@@ -1640,7 +1639,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .prepare_zero(zero(round, None, half, zero_grant), work, Fast)
                 .unwrap();
             assert_eq!(work.observe(), Ok(Some(canceled)));
-            // A correct AccessId is not authority to settle another Holding.
+            // A correct UseId is not authority to settle another Holding.
             assert_eq!(
                 left.cancel_zero(held, round, canceled, work, Fast),
                 Err(flat::Error::Scope)
@@ -1779,7 +1778,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let (final_ticket, final_round) = begin_flat_maintenance(
                 &right,
                 next,
-                MaintenanceMode::ReadOnly,
+                CareMode::ReadOnly,
                 successor,
                 reserve,
                 request,
@@ -1834,7 +1833,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let (revoked_ticket, revoked_round) = begin_flat_maintenance(
                 &right,
                 next,
-                MaintenanceMode::ReadWrite,
+                CareMode::ReadWrite,
                 successor,
                 reserve,
                 request,
@@ -1896,7 +1895,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     after: Some(revoked)
                 })
             );
-            let MaintenanceReceiver::Zero(resident) = recovered else {
+            let CareReceiver::Zero(resident) = recovered else {
                 panic!("exact resident zero receiver");
             };
             assert!(core::ptr::eq(resident, work));
@@ -2167,7 +2166,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
 fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocation() {
     use crate::{
         basis::{
-            cell::CellSlot,
+            cell::CellStorage,
             cell::table::{MaterialError, TableError, publish as publish_table_cell},
         },
         metal::memory::{
@@ -2226,7 +2225,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     let storage = unsafe { MappedStorage::prepare(material, map) }
         .ok()
         .unwrap();
-    let cell = Box::leak(Box::new(CellSlot::for_table()));
+    let cell = Box::leak(Box::new(CellStorage::for_table()));
     let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
@@ -3417,12 +3416,12 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     use crate::basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, Error as CellError,
-            MaintenancePhase, Rights, derive_access,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, MaintenancePhase,
+            Rights, UseStorage, derive_access,
         },
         flat,
         flat::MaintenanceSlice,
-        flat::{MaintenanceCopy, MaintenanceOutcome, MaintenanceReceiver},
+        flat::{CareReceiver, MaintenanceCopy, MaintenanceOutcome},
     };
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,
@@ -3483,7 +3482,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             .ok()
             .unwrap();
         let slot = Box::leak(Box::new(
-            CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let private = slot.create_private(spending, material, Fast).ok().unwrap();
         let cell = private.id();
@@ -3569,18 +3568,18 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     let (source_ticket, read_round) = begin_flat_maintenance(
         &source_flat,
         from,
-        MaintenanceMode::ReadOnly,
+        CareMode::ReadOnly,
         source_control,
         source_reserve,
-        Box::leak(Box::new(MaintenanceRequest::new())),
+        Box::leak(Box::new(CareRequest::new())),
     );
     let (target_ticket, write_round) = begin_flat_maintenance(
         &target_flat,
         to,
-        MaintenanceMode::ReadWrite,
+        CareMode::ReadWrite,
         target_control,
         target_reserve,
-        Box::leak(Box::new(MaintenanceRequest::new())),
+        Box::leak(Box::new(CareRequest::new())),
     );
     for (flat, held, round) in [
         (&source_flat, from, read_round),
@@ -3725,7 +3724,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             source_flat.finish_copy(&target_flat, ids, copy, Fast),
             Err(flat::Error::Conflict)
         );
-        let MaintenanceReceiver::Copy(resident) = target_flat
+        let CareReceiver::Copy(resident) = target_flat
             .maintenance_receiver(to, write_round, ids[1], Fast)
             .unwrap()
         else {
@@ -3733,7 +3732,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         };
         assert!(core::ptr::eq(resident, copy));
         assert_eq!(resident.original_pair(ids[1]), Ok(ids));
-        let recovery = MaintenanceReceiver::Copy(resident);
+        let recovery = CareReceiver::Copy(resident);
         assert_eq!(
             recovery.recover(ids[1], Fast),
             Err(flat::Error::Acquire(TurnAcquireError::Busy))
@@ -3975,12 +3974,12 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             .cancel_copy(&target_flat, ids, copy, Fast)
             .unwrap();
         assert_eq!(
-            MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
+            CareReceiver::Copy(copy).recover(ids[1], Fast),
             Ok(MaintenanceOutcome::Cancelled)
         );
         copy.acknowledge(ids).unwrap();
         assert_eq!(
-            MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
+            CareReceiver::Copy(copy).recover(ids[1], Fast),
             Err(flat::Error::Gone)
         );
     }

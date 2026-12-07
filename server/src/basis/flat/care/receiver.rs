@@ -13,8 +13,8 @@ use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
 use crate::{
     basis::{
         cell::{
-            self, AccessId, CellRef, MaintenanceId, Rights,
-            maintenance::access::{self, AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
+            self, CareId, CellRef, Rights, UseId,
+            care::access::{self, AccessSpec, AdoptedUse, IssuedUse, ReceiverId},
         },
         pend::{self, Registration},
     },
@@ -29,7 +29,7 @@ impl SlotLocator {
         self,
         held: &mut TurnAccess<'_>,
         cell: CellRef,
-        expected: Option<MaintenanceReceiver>,
+        expected: Option<CareReceiver>,
     ) -> Result<(), Error> {
         self.candidate(cell).cell(held)?;
         let binding = self.locked(held)?.care().ok_or(Error::Scope)?;
@@ -43,7 +43,7 @@ impl SlotLocator {
         Ok(())
     }
 
-    fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
+    fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
         self.locked(held)
             .expect("preflighted Holding")
             .care_mut()
@@ -51,7 +51,7 @@ impl SlotLocator {
             .attach(receiver);
     }
 
-    fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
+    fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
         self.locked(held)
             .expect("preflighted Holding")
             .care_mut()
@@ -104,14 +104,14 @@ impl MaintenanceOutcome {
 
 /// The actual Flat receiver and its original recovery entry.
 #[derive(Clone, Copy)]
-pub enum MaintenanceReceiver {
+pub enum CareReceiver {
     Zero(&'static MaintenanceZero),
     Copy(&'static MaintenanceCopy),
 }
 
-impl MaintenanceReceiver {
+impl CareReceiver {
     // Cell compares this stable nonzero receiver address with its original round
-    // and AccessId. Recovery takes the actual reference from the checked Holding.
+    // and UseId. Recovery takes the actual reference from the checked Holding.
     pub(in crate::basis::flat) fn id(self) -> ReceiverId {
         match self {
             Self::Zero(receiver) => ReceiverId::of(receiver),
@@ -155,7 +155,7 @@ impl MaintenanceReceiver {
 
     /// Cancel an original preparation or finish an already completed effect.
     /// An accepted effect still waiting or executing retains its material.
-    pub fn recover(self, access: AccessId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
+    pub fn recover(self, access: UseId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
         match self {
             Self::Zero(receiver) => receiver.0.recover::<5>(access, self, mode),
             Self::Copy(receiver) => receiver.0.recover::<9>(access, self, mode),
@@ -170,7 +170,7 @@ impl MaintenanceReceiver {
     /// byte operation if no other executor has started it.
     pub unsafe fn advance(
         self,
-        access: AccessId,
+        access: UseId,
         mode: TurnMode,
     ) -> Result<MaintenanceOutcome, Error> {
         match self.recover(access, mode) {
@@ -188,13 +188,13 @@ impl MaintenanceReceiver {
     }
 }
 
-impl PartialEq for MaintenanceReceiver {
+impl PartialEq for CareReceiver {
     fn eq(&self, other: &Self) -> bool {
         self.id() == other.id()
     }
 }
 
-impl Eq for MaintenanceReceiver {}
+impl Eq for CareReceiver {}
 
 struct Work<T, const N: usize> {
     holdings: [SlotLocator; N],
@@ -204,8 +204,8 @@ struct Work<T, const N: usize> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct History {
     pub(super) held: HeldAt,
-    pub(super) round: MaintenanceId,
-    access: AccessId,
+    pub(super) round: CareId,
+    access: UseId,
 }
 
 #[derive(Clone, Copy)]
@@ -220,8 +220,8 @@ struct Receipt<const N: usize> {
 #[derive(Clone, Copy)]
 struct SettlementSide {
     holding: SlotLocator,
-    round: MaintenanceId,
-    access: AccessId,
+    round: CareId,
+    access: UseId,
 }
 
 impl SettlementSide {
@@ -240,7 +240,7 @@ struct Settlement<const N: usize> {
 }
 
 impl<const N: usize> Settlement<N> {
-    fn ids(&self) -> [AccessId; N] {
+    fn ids(&self) -> [UseId; N] {
         self.sides.map(|side| side.access)
     }
 
@@ -251,16 +251,16 @@ impl<const N: usize> Settlement<N> {
 
 enum Position<const N: usize> {
     Empty,
-    Prepared(Work<PreparedAccess, N>),
-    Accepted(Work<AcceptedAccess, N>),
+    Prepared(Work<IssuedUse, N>),
+    Accepted(Work<AdoptedUse, N>),
     Settled(Receipt<N>),
 }
 
 impl<const N: usize> Position<N> {
-    fn ids(&self) -> Option<[AccessId; N]> {
+    fn ids(&self) -> Option<[UseId; N]> {
         match self {
-            Self::Prepared(work) => Some(work.accesses.each_ref().map(PreparedAccess::id)),
-            Self::Accepted(work) => Some(work.accesses.each_ref().map(AcceptedAccess::id)),
+            Self::Prepared(work) => Some(work.accesses.each_ref().map(IssuedUse::id)),
+            Self::Accepted(work) => Some(work.accesses.each_ref().map(AdoptedUse::id)),
             _ => None,
         }
     }
@@ -301,13 +301,13 @@ impl<const N: usize> Position<N> {
                     round: work.accesses[index].round(),
                     access: work.accesses[index].id(),
                 }),
-                registrations: Some(work.accesses.each_ref().map(AcceptedAccess::registration)),
+                registrations: Some(work.accesses.each_ref().map(AdoptedUse::registration)),
             }),
             _ => None,
         }
     }
 
-    fn receipt(&self, accesses: [AccessId; N]) -> Option<Receipt<N>> {
+    fn receipt(&self, accesses: [UseId; N]) -> Option<Receipt<N>> {
         match self {
             Self::Settled(receipt) if receipt.sides.map(|side| side.access) == accesses => {
                 Some(*receipt)
@@ -383,8 +383,8 @@ impl<const N: usize> Operation<N> {
         sides: [Side; N],
         cells: [CellRef; N],
         rights: [Rights; N],
-        receiver: MaintenanceReceiver,
-    ) -> Result<[AccessId; N], Error> {
+        receiver: CareReceiver,
+    ) -> Result<[UseId; N], Error> {
         if !matches!(self.position(held), Position::Empty) {
             return Err(Error::Conflict);
         }
@@ -402,7 +402,7 @@ impl<const N: usize> Operation<N> {
             sides[index].holding.attach_receiver(held, receiver);
             access
         });
-        let ids = accesses.each_ref().map(PreparedAccess::id);
+        let ids = accesses.each_ref().map(IssuedUse::id);
         self.effect.store(READY, Relaxed);
         *self.position(held) = Position::Prepared(Work {
             holdings: sides.map(|side| side.holding),
@@ -411,11 +411,11 @@ impl<const N: usize> Operation<N> {
         Ok(ids)
     }
 
-    pub(super) fn observe(&self) -> Result<Option<[AccessId; N]>, Error> {
+    pub(super) fn observe(&self) -> Result<Option<[UseId; N]>, Error> {
         Ok(self.position.acquire(|position| position.ids())?)
     }
 
-    pub(super) fn original_operation(&self, access: AccessId) -> Result<[AccessId; N], Error> {
+    pub(super) fn original_operation(&self, access: UseId) -> Result<[UseId; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
                 Position::Settled(receipt) => receipt.sides.map(|side| side.access),
@@ -425,7 +425,7 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    pub(super) fn slices(&self, accesses: [AccessId; N]) -> Result<[ObservedSlice; N], Error> {
+    pub(super) fn slices(&self, accesses: [UseId; N]) -> Result<[ObservedSlice; N], Error> {
         self.position.acquire(|position| {
             if position.ids().ok_or(Error::Gone)? != accesses {
                 return Err(Error::Scope);
@@ -434,27 +434,27 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    fn access_for_registration(&self, original: Registration) -> Result<Option<AccessId>, Error> {
+    fn access_for_registration(&self, original: Registration) -> Result<Option<UseId>, Error> {
         Ok(self.position.acquire(|position| match position {
             Position::Accepted(work) => work
                 .accesses
                 .iter()
                 .find(|access| access.registration() == original)
-                .map(AcceptedAccess::id),
+                .map(AdoptedUse::id),
             _ => None,
         })?)
     }
 
     pub(super) fn receipt(
         &self,
-        accesses: [AccessId; N],
+        accesses: [UseId; N],
     ) -> Result<Option<MaintenanceOutcome>, Error> {
         Ok(self
             .position
             .acquire(|position| position.receipt(accesses).map(|receipt| receipt.outcome))?)
     }
 
-    pub(super) fn acknowledge(&self, accesses: [AccessId; N]) -> Result<(), Error> {
+    pub(super) fn acknowledge(&self, accesses: [UseId; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
             position.receipt(accesses).ok_or(Error::Scope)?;
             *position = Position::Empty;
@@ -464,7 +464,7 @@ impl<const N: usize> Operation<N> {
 
     fn replay(
         &self,
-        accesses: [AccessId; N],
+        accesses: [UseId; N],
         cancel: bool,
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
@@ -486,8 +486,8 @@ impl<const N: usize> Operation<N> {
         &self,
         held: &mut TurnAccess<'_>,
         cells: [CellRef; N],
-        accesses: [AccessId; N],
-        receiver: MaintenanceReceiver,
+        accesses: [UseId; N],
+        receiver: CareReceiver,
     ) -> Result<(), Error> {
         let position = self.position(held);
         if position.ids().ok_or(Error::Gone)? != accesses {
@@ -522,10 +522,7 @@ impl<const N: usize> Operation<N> {
         Ok(())
     }
 
-    pub(super) fn claim(
-        &'static self,
-        ids: [AccessId; N],
-    ) -> Result<Option<EffectClaim<N>>, Error> {
+    pub(super) fn claim(&'static self, ids: [UseId; N]) -> Result<Option<EffectClaim<N>>, Error> {
         self.position.acquire(|position| {
             if let Some(receipt) = position.receipt(ids) {
                 return match receipt.outcome {
@@ -564,8 +561,8 @@ impl<const N: usize> Operation<N> {
     /// an effect, and replay still names the exact original operation.
     pub(super) fn settle<const TURNS: usize>(
         &self,
-        accesses: [AccessId; N],
-        receiver: MaintenanceReceiver,
+        accesses: [UseId; N],
+        receiver: CareReceiver,
         cancel: bool,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
@@ -596,7 +593,7 @@ impl<const N: usize> Operation<N> {
     fn settle_observed<const TURNS: usize>(
         &self,
         original: &Settlement<N>,
-        receiver: MaintenanceReceiver,
+        receiver: CareReceiver,
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -626,7 +623,7 @@ impl<const N: usize> Operation<N> {
         held: &mut TurnAccess<'_>,
         cells: [CellRef; N],
         original: &Settlement<N>,
-        receiver: MaintenanceReceiver,
+        receiver: CareReceiver,
         cancel: bool,
     ) -> Result<(), Error> {
         let position = self.position(held);
@@ -712,8 +709,8 @@ impl<const N: usize> Operation<N> {
 
     pub(super) fn recover<const TURNS: usize>(
         &self,
-        access: AccessId,
-        receiver: MaintenanceReceiver,
+        access: UseId,
+        receiver: CareReceiver,
         mode: TurnMode,
     ) -> Result<MaintenanceOutcome, Error> {
         let original = self.position.acquire(|position| {
@@ -754,10 +751,10 @@ impl Flat {
     pub fn maintenance_receiver(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
+        id: CareId,
+        access: UseId,
         mode: TurnMode,
-    ) -> Result<MaintenanceReceiver, Error> {
+    ) -> Result<CareReceiver, Error> {
         self.with_holding(expected, mode, |held, cell| {
             let receiver = self
                 .locked(held)?

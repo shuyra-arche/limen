@@ -6,7 +6,7 @@ use limen_server::{
         cage::{CageStorage, CloseProgress, Published},
         cell::{CellId, CellObject, CellReturn},
         flat::{
-            FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
+            FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
             HoldingResult, HoldingStorage, RetirementProgress,
         },
         pend::{HoldingSlot, PendPool, RootSupply},
@@ -35,9 +35,10 @@ pub(crate) fn close_shared(
     static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static REQUEST: HoldingRequest = HoldingRequest::new();
     static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
-    static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
-    let slot =
-        unsafe { (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let window = at.range(pages).unwrap();

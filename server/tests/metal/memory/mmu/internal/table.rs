@@ -8,7 +8,7 @@ use limen_server::metal::memory::mmu::internal::read_private;
 
 use limen_server::{
     basis::{
-        cell::CellSlot,
+        cell::CellStorage,
         cell::table::{CellPage, MaterialError, TableError, publish as publish_table_cell},
         pend::{
             self,
@@ -40,7 +40,7 @@ static METADATA_SPENDING: InitialSpend = InitialSpend::new();
 static METADATA: AllocationConstruction = AllocationConstruction::new();
 static FIRST: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
-static CELL: CellSlot = CellSlot::for_table();
+static CELL: CellStorage = CellStorage::for_table();
 static mut TABLE: MaybeUninit<TableStore> = MaybeUninit::uninit();
 static mut RECEIVED: Option<Allocation> = None;
 static mut RETIRED: Option<Retired> = None;

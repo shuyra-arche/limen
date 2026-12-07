@@ -3,7 +3,7 @@ use std::boxed::Box;
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        flat::{FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingStorage},
+        flat::{FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HoldingStorage},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
     },
     cross::holding::CageSource,
@@ -18,7 +18,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     crate::metal::processor::executor::local::supply::<8>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(HoldingStorage::<2>::new()));
-    let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
+    let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let child_slot = Box::leak(Box::new(crate::basis::cage::ObjectSlot::new()));
     let child_object = home

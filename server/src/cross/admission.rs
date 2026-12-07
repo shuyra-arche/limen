@@ -9,7 +9,7 @@ use crate::{
         room::{self, AdmissionId, Class, Processors, Room, RoomState},
         unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
-    cross::HoldingSource,
+    cross::holding::HoldingSource,
     metal::sync::treaty::{TurnAcquireError, TurnMode},
 };
 

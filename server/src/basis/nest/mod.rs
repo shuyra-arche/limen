@@ -6,10 +6,13 @@ mod completion;
 mod construction;
 pub(crate) mod deck;
 mod error;
+mod exclusion;
 pub(crate) mod identity;
+mod memo;
 mod qualification;
 pub(crate) mod recovery;
 mod retirement;
+mod span;
 pub(crate) mod view;
 
 use crate::basis::pend::UseTarget;
@@ -20,11 +23,6 @@ use crate::metal::{
 use limen_treaty::model::NestRange;
 
 use address::Address;
-pub(crate) use address::MappingSource;
-pub use address::{
-    Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement, SpanId,
-    SpanObservation, SpanPhase, SpanStorage,
-};
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
 pub use completion::{
@@ -38,14 +36,17 @@ pub use deck::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
-pub(crate) use deck::{ContextRef, PreparedSeat, Seat};
+pub(crate) use deck::{DeckLocator, PreparedSeat, Seat};
 pub(super) use deck::{
     DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal,
     IssueSeal as ContextIssueSeal,
 };
 pub use error::{DeliveryError, Error};
+pub use exclusion::{Exclusion, ExclusionStorage};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
+pub(crate) use memo::MappingSource;
+pub use memo::{MappingId, MappingObservation, MappingStorage, Placement};
 pub use qualification::Qualification;
 use recovery::RecoveryState;
 pub(crate) use recovery::SpanLocator;
@@ -53,6 +54,7 @@ pub use recovery::{
     FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
 };
+pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use view::ProjectionIndex;
 pub use view::{
     ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,

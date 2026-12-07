@@ -1,8 +1,8 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use super::{
-    AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, AccessRequest,
-    Admission, ByteRange, CellPermit, CellSlot, Error, OrdinaryMaterial, PhysicalRange, Rights,
-    TurnLock, TurnMode, TurnWorkspace, pend, ptr,
+    AccessConsumer, AccessCursor, Admission, AdoptedUse, ByteRange, CellPermit, CellStorage, Error,
+    OrdinaryMaterial, PhysicalRange, Rights, TurnLock, TurnMode, TurnWorkspace, UseId, UseReceiver,
+    UseRequest, pend, ptr,
 };
 use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
@@ -30,7 +30,7 @@ pub enum Outcome {
 }
 
 struct Pending {
-    access: AcceptedAccess,
+    access: AdoptedUse,
     registration: RegisteredUse,
     range: ByteRange,
     extent: PhysicalRange,
@@ -41,11 +41,11 @@ struct Pending {
 enum Request {
     Empty,
     Pending(Pending),
-    Done(AccessId, Outcome),
+    Done(UseId, Outcome),
 }
 enum Step {
     Finished(Outcome),
-    Pending(&'static CellSlot, Registration, Registration),
+    Pending(&'static CellStorage, Registration, Registration),
 }
 
 struct State {
@@ -58,7 +58,7 @@ pub struct ByteRequest {
     control: Control,
 }
 
-impl AccessRequest {
+impl UseRequest {
     pub fn for_direct_bytes(owner: &'static ByteRequest, rights: Rights) -> Self {
         Self::for_direct(owner, rights)
     }
@@ -91,8 +91,8 @@ impl ByteRequest {
     /// together with the consumer control before any byte effect.
     pub fn submit_prepared(
         &'static self,
-        preparation: &'static AccessPreparation,
-        id: AccessId,
+        preparation: &'static UseReceiver,
+        id: UseId,
         authority: HoldingAccess<Permit>,
         op: Operation,
         mode: TurnMode,
@@ -165,7 +165,7 @@ impl ByteRequest {
         authority: HoldingAccess<Permit>,
         op: Operation,
         mode: TurnMode,
-    ) -> Result<AccessId, Error> {
+    ) -> Result<UseId, Error> {
         let required = match op {
             Operation::Read => Rights::READ,
             Operation::Write(_) => Rights::WRITE,
@@ -173,7 +173,7 @@ impl ByteRequest {
         if range.length() != ByteLength::new(1) {
             return Err(Error::Access);
         }
-        let request = AccessRequest::for_direct_bytes(self, required);
+        let request = UseRequest::for_direct_bytes(self, required);
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = discovery.plan_with_pins(&mut pins);
@@ -249,7 +249,7 @@ impl ByteRequest {
             };
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
-            let access = AcceptedAccess::direct(cell.slot(), access, audience, physical);
+            let access = AdoptedUse::direct(cell.slot(), access, audience, physical);
             held.access(&self.state).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
@@ -262,7 +262,7 @@ impl ByteRequest {
         })?
     }
 
-    fn target(id: AccessId) -> AccessConsumer {
+    fn target(id: UseId) -> AccessConsumer {
         let key = id.0;
         let cell = key.scope();
         AccessConsumer(UseTarget::new::<Self>(
@@ -279,7 +279,7 @@ impl ByteRequest {
 
     /// The one-byte native effect and its receipt share the final Turn. An
     /// interrupted observer retries by identity; completed writes never replay.
-    pub fn advance(&self, id: AccessId, mode: TurnMode) -> Result<Outcome, Error> {
+    pub fn advance(&self, id: UseId, mode: TurnMode) -> Result<Outcome, Error> {
         let info = self.state.acquire(|s| match &s.request {
             Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
             Request::Pending(p) if p.access.id() == id => Ok(Step::Pending(
@@ -400,7 +400,7 @@ impl ByteRequest {
         &self,
         cursor: &mut AccessCursor,
         consumer: AccessConsumer,
-        id: AccessId,
+        id: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if consumer != Self::target(id) {
@@ -427,7 +427,7 @@ impl ByteRequest {
         })?
     }
 
-    pub fn forget(&self, id: AccessId) -> Result<(), Error> {
+    pub fn forget(&self, id: UseId) -> Result<(), Error> {
         self.state.acquire(|s| {
             if !matches!(s.request, Request::Done(current, _) if current == id) {
                 return Err(Error::Scope);

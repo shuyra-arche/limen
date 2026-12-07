@@ -2,9 +2,9 @@
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{AccessStorage, CellSlot, MaintenanceMode, MaintenancePhase},
+        cell::{CareMode, CellStorage, MaintenancePhase, UseStorage},
         flat::{
-            ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt, MaintenanceRequest,
+            CareRequest, ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt,
             MaintenanceRequestState, MaintenanceResult,
         },
         pend::HoldingAccess,
@@ -17,13 +17,13 @@ pub(super) fn begin_maintenance(
     flat: &Flat,
     held: HeldAt,
     controls: [Control; 2],
-    slot: &'static MaintenanceRequest,
+    slot: &'static CareRequest,
 ) -> ConversionSource {
     let [control, successor] = controls;
     let request = flat
         .prepare_maintenance(
             held,
-            MaintenanceMode::ReadOnly,
+            CareMode::ReadOnly,
             control,
             successor.reference(),
             slot,
@@ -72,12 +72,12 @@ pub(super) fn converted(source: ConversionSource, taken_over: bool) {
 }
 
 pub(super) fn cell_slots<const N: usize>(
-    stores: &'static mut [AccessStorage<1>; N],
-    slots: &'static mut [MaybeUninit<CellSlot>; N],
-) -> [&'static CellSlot; N] {
+    stores: &'static mut [UseStorage<1>; N],
+    slots: &'static mut [MaybeUninit<CellStorage>; N],
+) -> [&'static CellStorage; N] {
     let mut pairs = stores.into_iter().zip(slots);
     core::array::from_fn(|_| {
         let (storage, slot) = pairs.next().unwrap();
-        &*slot.write(CellSlot::for_ordinary(storage).unwrap())
+        &*slot.write(CellStorage::for_ordinary(storage).unwrap())
     })
 }

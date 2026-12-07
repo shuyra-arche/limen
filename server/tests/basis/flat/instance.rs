@@ -1,7 +1,7 @@
 use super::*;
 use std::boxed::Box;
 
-impl FlatSlot {
+impl FlatStorage {
     pub(crate) fn recovery_home<const N: usize>() -> (
         crate::basis::cage::CageOwner,
         &'static crate::basis::cage::ObjectSlot<crate::basis::flat::RecoverableObject>,
@@ -45,7 +45,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<4>();
         let slot = Box::leak(Box::new(
-            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
         ));
         let first = Box::leak(Box::new(FlatRetirement::new()));
         let second = Box::leak(Box::new(FlatRetirement::new()));
@@ -53,7 +53,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         let granule = PageSize::new(4096).unwrap();
 
         // A prepared construction is a candidate, not an issued instance.
-        let (home, object) = FlatSlot::recovery_home::<10>();
+        let (home, object) = FlatStorage::recovery_home::<10>();
         let candidate = slot
             .prepare_recoverable(
                 home.directory(),
@@ -155,7 +155,7 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<4>();
         let slot = Box::leak(Box::new(
-            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
         ));
         let original_return = Box::leak(Box::new(FlatRetirement::new()));
         let final_return = Box::leak(Box::new(FlatRetirement::new()));

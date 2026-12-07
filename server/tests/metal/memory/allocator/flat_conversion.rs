@@ -11,16 +11,16 @@ use crate::{
             Published,
         },
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
-            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
-            MaintenancePhase, PrivateCell, Rights, direct::ByteRequest,
+            AccessDiscovery, CareMode, CellObject, CellPermit, CellReturn, CellStorage,
+            Error as CellError, MaintenancePhase, PrivateCell, Rights, UseReceiver, UseRequest,
+            UseStorage, direct::ByteRequest,
         },
         flat::ConversionSource,
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject,
             FlatPermit, FlatRight, HeldAt, HoldingOperation,
         },
-        flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
+        flat::{CareRequest, MaintenanceRequestState, MaintenanceResult},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     metal::{
@@ -86,9 +86,9 @@ fn close_flat(
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
 }
 
-fn cell_slot() -> &'static CellSlot {
-    let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()))
+fn cell_slot() -> &'static CellStorage {
+    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()))
 }
 
 fn quiesce(
@@ -100,10 +100,10 @@ fn quiesce(
     let (request, round) = begin_flat_maintenance(
         flat,
         held,
-        MaintenanceMode::ReadOnly,
+        CareMode::ReadOnly,
         control,
         successor,
-        Box::leak(Box::new(MaintenanceRequest::new())),
+        Box::leak(Box::new(CareRequest::new())),
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -306,7 +306,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         .ok()
         .unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    let request = UseRequest::for_direct_bytes(consumer, Rights::READ);
     let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
@@ -320,7 +320,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         .unwrap();
     // An unaccepted preparation is not a live authorization or a physical
     // disposition. It must nevertheless be cancelled before conversion.
-    let pending: &'static AccessPreparation = Box::leak(Box::new(AccessPreparation::new()));
+    let pending: &'static UseReceiver = Box::leak(Box::new(UseReceiver::new()));
     let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
     funding.root(&object, old.pend_id()).reclaim(Fast).unwrap();
@@ -355,10 +355,10 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let (maintenance_request, round) = begin_flat_maintenance(
         &flat,
         held,
-        MaintenanceMode::ReadOnly,
+        CareMode::ReadOnly,
         left_control,
         successor,
-        Box::leak(Box::new(MaintenanceRequest::new())),
+        Box::leak(Box::new(CareRequest::new())),
     );
     let boundary = ConversionSource {
         held,
@@ -463,7 +463,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         assert_ne!(identities[0].1, identities[1].1);
         assert_eq!(allowance.balance(), Ok(occupied));
 
-        let input = Box::leak(Box::new(AccessPreparation::new()));
+        let input = Box::leak(Box::new(UseReceiver::new()));
         assert!(
             flat.select_shared(
                 split_outputs[0].held,

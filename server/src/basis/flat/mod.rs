@@ -28,9 +28,9 @@ pub(crate) use care::maintenance_successor;
 #[cfg(test)]
 pub(crate) use care::while_copy_executing;
 pub use care::{
-    MaintenanceControl, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
-    MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult, MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
+    CareReceiver, CareRequest, MaintenanceControl, MaintenanceCopy, MaintenanceOutcome,
+    MaintenanceReceipt, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+    MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
 };
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
@@ -39,13 +39,12 @@ pub(crate) use data::BoundSource;
 use data::RecoveryContract;
 pub use data::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
-    ContentDecision, ContentDecisionId, ContentDisposition, ContentError, ContentEvidence,
-    ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
-    ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor,
-    ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
-    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,
-    RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryReference, RecoveryRole,
+    ContentDecisionId, ContentError, ContentEvidence, ContentEvidenceConsent, ContentEvidenceIssue,
+    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentEvidenceReceiver,
+    ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery, ContentSpec, ContentState,
+    ContentStorage, Decision, Publication, RECOVERY_ROLE_COUNT, RecoverableConstruction,
+    RecoverableObject, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
+    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole, Residence,
 };
 pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
 pub use data::{RecoveryWindow, ResidentPage};
@@ -172,7 +171,7 @@ struct State {
 
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
 /// retired generation releases the slot for another publication.
-pub struct FlatSlot {
+pub struct FlatStorage {
     identity: usize,
     state: TurnLock<State>,
 }
@@ -183,7 +182,7 @@ pub struct Flat {
     id: FlatId,
     pages: PageCount,
     granule: PageSize,
-    slot: &'static FlatSlot,
+    slot: &'static FlatStorage,
 }
 
 impl State {

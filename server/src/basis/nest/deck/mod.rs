@@ -464,12 +464,12 @@ impl Nest {
 /// Copyable locator for one generational Context in its original Nest.
 /// Actual execution requires a live association and an admitted Unit.
 #[derive(Clone, Copy)]
-pub(crate) struct ContextRef {
+pub(crate) struct DeckLocator {
     pub(super) nest: NestLocator,
     position: Key<()>,
 }
 
-impl ContextRef {
+impl DeckLocator {
     /// Only a candidate until the original Bind grant, Unit and Nest are
     /// checked jointly. A caller-supplied identity alone does not admit a Unit.
     pub(crate) fn candidate(nest: &'static Nest, context: ContextId) -> Self {

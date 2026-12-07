@@ -1,6 +1,6 @@
 //! Observe the original Unit and membership without exposing its native frame.
 use super::{
-    HoldingSource,
+    holding::HoldingSource,
     holding::{
         SourceError,
         unit::{AuthorizationError, with_permit},

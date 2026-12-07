@@ -3,8 +3,8 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-        Rights, derive_access, direct::ByteRequest,
+        CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
+        derive_access, direct::ByteRequest,
     },
     pend::{PendId, PooledRecord},
 };
@@ -66,9 +66,9 @@ impl Supply {
         static SPEND: InitialSpend = InitialSpend::for_cells();
         static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
         static OWNER: ByteRequest = ByteRequest::new();
-        static PREPARATION: AccessPreparation = AccessPreparation::new();
-        static mut ACCESS: AccessStorage<1> = AccessStorage::new();
-        static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+        static PREPARATION: UseReceiver = UseReceiver::new();
+        static mut ACCESS: UseStorage<1> = UseStorage::new();
+        static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
         static ROOT: HoldingSlot<CellPermit> = HoldingSlot::new();
         static CHILD: HoldingSlot<CellPermit> = HoldingSlot::new();
 
@@ -79,7 +79,8 @@ impl Supply {
         assert!(records >= 2 && edge_count >= 1);
 
         let slot = unsafe {
-            (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESS)).unwrap())
+            (&mut *(&raw mut SLOT))
+                .write(CellStorage::for_ordinary(&mut *(&raw mut ACCESS)).unwrap())
         };
         let end = BASE + PAGES as u64 * PAGE;
         // The installed working root retains the identity relationship to this
@@ -106,7 +107,7 @@ impl Supply {
 
         let full = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
         let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-        let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ);
+        let request = UseRequest::for_direct_bytes(&OWNER, Rights::READ);
         let (parent, revoke) = object
             .issue_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
             .unwrap();

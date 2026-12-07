@@ -3,8 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, Allocation, Cell, CellAccess, CellId, CellRef, CellSlot,
-    CellTurn, Error, MappedRange, RetainedRange, Rights, SlotBody, full_range,
+    AccessPhase, Allocation, Cell, CellId, CellRef, CellStorage, CellTurn, Error, MappedRange,
+    RetainedRange, Rights, SlotBody, Use, UseId, UseRecord, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
 
 pub(super) struct TableSlot {
     pub(super) record: Option<TableRecord>,
-    pub(super) access: Option<AccessRecord<AccessPhase>>,
+    pub(super) access: Option<UseRecord<AccessPhase>>,
 }
 
 pub(super) struct TableRecord {
@@ -44,7 +44,7 @@ pub(super) enum TableMaterial {
     Retained(RetainedRange<'static>),
 }
 
-impl CellSlot {
+impl CellStorage {
     pub(super) fn preflight_table(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -112,7 +112,7 @@ impl From<pend::Error> for MaterialError {
 /// Cell material held by the actual Metal Table node.
 pub struct CellPage {
     cell: Cell,
-    access: CellAccess,
+    access: Use,
 }
 
 /// One private construction, tied to its original Table node and Cell.
@@ -122,7 +122,7 @@ pub struct PreparedPage {
     cell: Cell,
     owner: TableOwner,
     admission: Admission,
-    access: Option<CellAccess>,
+    access: Option<Use>,
 }
 
 enum Admission {
@@ -150,7 +150,7 @@ fn owner(node: TableId) -> TableOwner {
     }
 }
 
-fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellSlot> {
+fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellStorage> {
     TableMaterialInfo {
         slot: cell.slot(),
         identity: cell.id(),
@@ -163,25 +163,25 @@ fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellSlot> {
 // its dedicated access. The stored Cell and access remain the linear pair.
 unsafe impl MmuTableMaterial for CellPage {
     type Id = CellId;
-    type Slot = CellSlot;
+    type Slot = CellStorage;
     type Error = MaterialError;
     type Prepared = PreparedPage;
     type Turn<'held> = PageTurn<'held>;
 
-    fn info(&self) -> TableMaterialInfo<CellId, CellSlot> {
+    fn info(&self) -> TableMaterialInfo<CellId, CellStorage> {
         info(&self.cell)
     }
 
-    fn prepared_info(prepared: &PreparedPage) -> TableMaterialInfo<CellId, CellSlot> {
+    fn prepared_info(prepared: &PreparedPage) -> TableMaterialInfo<CellId, CellStorage> {
         info(&prepared.cell)
     }
 
-    fn plan<'a>(slot: &'a CellSlot, plan: &mut TurnPlan<'a, '_>) {
+    fn plan<'a>(slot: &'a CellStorage, plan: &mut TurnPlan<'a, '_>) {
         slot.plan(plan);
     }
 
     fn together<'held, Owner>(
-        slot: &'held CellSlot,
+        slot: &'held CellStorage,
         held: &'held mut TurnAccess<'_>,
         owner: &'held TurnLock<Owner>,
     ) -> (&'held mut Owner, PageTurn<'held>) {
@@ -271,7 +271,7 @@ unsafe impl MmuTableMaterial for CellPage {
 /// A rejected publication returns the original unconsumed storage.
 pub fn publish<F: TableFormat>(
     store: &'static table::TableStore<CellPage, F>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     issuer: Handle,
     material: MappedStorage<'static>,
     mode: TurnMode,
@@ -330,7 +330,7 @@ pub fn publish<F: TableFormat>(
 }
 
 impl TableSlot {
-    fn accepted(&self, access: &CellAccess) -> Result<&AccessRecord<AccessPhase>, Error> {
+    fn accepted(&self, access: &Use) -> Result<&UseRecord<AccessPhase>, Error> {
         let record = self.access.as_ref().ok_or(Error::Access)?;
         record.check(access)?;
         if record.state != AccessPhase::Accepted {
@@ -345,7 +345,7 @@ impl Cell {
         &self,
         held: &'held mut CellTurn<'_>,
         owner: TableOwner,
-    ) -> Result<&'held mut Option<AccessRecord<AccessPhase>>, Error> {
+    ) -> Result<&'held mut Option<UseRecord<AccessPhase>>, Error> {
         let slot = self.state(held)?.table_mut()?;
         let record = slot.record.as_ref().ok_or(Error::Scope)?;
         if record.owner != owner {
@@ -354,22 +354,18 @@ impl Cell {
         Ok(&mut slot.access)
     }
 
-    fn prepare_table(
-        &self,
-        held: &mut CellTurn<'_>,
-        owner: TableOwner,
-    ) -> Result<CellAccess, Error> {
+    fn prepare_table(&self, held: &mut CellTurn<'_>, owner: TableOwner) -> Result<Use, Error> {
         let record = self.table_access(held, owner)?;
         if record.is_some() {
             return Err(Error::Access);
         }
         // The dedicated table slot is never recycled within this Cell.
-        let id = AccessId(Key::new(
+        let id = UseId(Key::new(
             self.id(),
             Slot::new(0).expect("dedicated access slot"),
             Generation::FIRST,
         ));
-        let (entry, access) = AccessRecord::prepare(
+        let (entry, access) = UseRecord::prepare(
             id,
             full_range(self.physical()),
             Rights::READ_WRITE,
@@ -383,7 +379,7 @@ impl Cell {
         &self,
         held: &mut CellTurn<'_>,
         owner: TableOwner,
-        access: &CellAccess,
+        access: &Use,
     ) -> Result<(), Error> {
         let record = self.table_access(held, owner)?;
         let record = record.as_mut().ok_or(Error::Access)?;
@@ -401,7 +397,7 @@ impl Cell {
     pub(crate) fn bytes<'held>(
         &self,
         held: &'held mut CellTurn<'_>,
-        access: &CellAccess,
+        access: &Use,
     ) -> Result<&'held mut [MaybeUninit<u8>], Error> {
         let slot = self.state(held)?.table_mut()?;
         let range = slot.accepted(access)?.range;
@@ -419,7 +415,7 @@ impl Cell {
     pub(crate) fn retained_table(
         &self,
         held: &mut CellTurn<'_>,
-        access: &CellAccess,
+        access: &Use,
     ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, Error> {
         let slot = self.state(held)?.table_mut()?;
         let registered = slot.accepted(access)?;
@@ -436,7 +432,7 @@ impl Cell {
     }
 
     /// Retain the exact storage while ending its exclusive byte reference.
-    pub(crate) fn freeze(&self, held: &mut CellTurn<'_>, access: &CellAccess) -> Result<(), Error> {
+    pub(crate) fn freeze(&self, held: &mut CellTurn<'_>, access: &Use) -> Result<(), Error> {
         let slot = self.state(held)?.table_mut()?;
         slot.accepted(access)?;
         let record = slot.record.as_ref().expect("live table Cell");
@@ -457,11 +453,7 @@ impl Cell {
     /// # Safety
     /// The original owner has excluded all hardware and conflicting access to
     /// this page and kept its original working mapping live.
-    pub(crate) unsafe fn thaw(
-        &self,
-        held: &mut CellTurn<'_>,
-        access: &CellAccess,
-    ) -> Result<(), Error> {
+    pub(crate) unsafe fn thaw(&self, held: &mut CellTurn<'_>, access: &Use) -> Result<(), Error> {
         let slot = self.state(held)?.table_mut()?;
         slot.accepted(access)?;
         let record = slot.record.as_ref().expect("live table Cell");
@@ -487,7 +479,7 @@ impl Cell {
         &self,
         held: &mut CellTurn<'_>,
         owner: TableOwner,
-        access: Option<&CellAccess>,
+        access: Option<&Use>,
     ) -> Result<Retired, Error> {
         let slot = self.state(held)?.table_mut()?;
         let record = slot.record.as_ref().expect("live table Cell");

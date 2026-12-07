@@ -7,8 +7,8 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-            CellSlot, Error as CellError, MaintenancePhase, Rights, direct::ByteRequest,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, MaintenancePhase,
+            Rights, UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -18,7 +18,7 @@ use crate::{
             RecoveryReceiver,
         },
         flat::{
-            HoldingOperation, HoldingRequest, MaintenanceRequest, MaintenanceRequestState,
+            CareRequest, HoldingOperation, HoldingRequest, MaintenanceRequestState,
             MaintenanceResult, MaintenanceZero,
         },
         pend::{self, HoldingSlot, RootSupply},
@@ -32,7 +32,7 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
     let slot = flat_slot::<2>();
     let (home, object) =
-        crate::basis::flat::FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
+        crate::basis::flat::FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
     let prepared = slot
         .prepare_recoverable(
             home.directory(),
@@ -118,12 +118,12 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let allocation = material.id();
         let physical = material.physical();
         let slot = Box::leak(Box::new(
-            CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
         let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
         let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
-        let request = Box::leak(Box::new(MaintenanceRequest::new()));
+        let request = Box::leak(Box::new(CareRequest::new()));
         let page = PageOffset::new(0);
         let (material, denied) = flat
             .create_shared_candidate(
@@ -172,7 +172,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         close_spending.revoke().unwrap();
         spending.release().unwrap();
         let info = flat.inspect(page).unwrap().unwrap();
-        let access = Box::leak(Box::new(AccessPreparation::new()));
+        let access = Box::leak(Box::new(UseReceiver::new()));
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         assert_eq!(info.held, held);
         assert_eq!(info.physical, physical);
@@ -185,7 +185,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let direct = Box::leak(Box::new(ByteRequest::new()));
         let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
         let physical_slot = Box::leak(Box::new(HoldingSlot::new()));
-        let byte_request = AccessRequest::for_direct_bytes(direct, Rights::READ);
+        let byte_request = UseRequest::for_direct_bytes(direct, Rights::READ);
         assert!(matches!(
             published.issue_access(
                 RootSupply::new(physical_funding.supply, physical_slot),
@@ -539,9 +539,9 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let slot = Box::leak(Box::new(
-        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
-    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let request = Box::leak(Box::new(CareRequest::new()));
     let (material, spending, close) = one_cell_page(&allowance);
     let allocation = material.id();
     let physical = material.physical();
@@ -732,12 +732,12 @@ fn restore_and_preserve<const DELETE: bool>() {
     let allocation = material.id();
     let physical = material.physical();
     let cell_slot = Box::leak(Box::new(
-        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
-    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let request = Box::leak(Box::new(CareRequest::new()));
     let page = PageOffset::new(0);
     let (published, (held, round, ticket)) = flat
         .create_shared_candidate(
@@ -765,7 +765,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     let grant = Box::leak(Box::new(HoldingSlot::new()));
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
     assert!(matches!(
         published.issue_access(
             RootSupply::new(physical_funding.supply, grant),
@@ -823,7 +823,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     assert_eq!(publication.version, version);
     assert!(flat.acknowledge_content(&content, pending, Fast).is_err());
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
-    let access = Box::leak(Box::new(AccessPreparation::new()));
+    let access = Box::leak(Box::new(UseReceiver::new()));
     let (physical_holding, _) = published
         .issue_access(
             RootSupply::new(physical_funding.supply, grant),
@@ -917,7 +917,7 @@ fn resume_after_takeover(
     current: &RecoveryHolding,
     successor: &RecoveryHolding,
 ) {
-    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let request = Box::leak(Box::new(CareRequest::new()));
     let ticket = flat
         .prepare_resident_maintenance(held, current, successor.reference(), request, Fast)
         .unwrap();
@@ -1027,7 +1027,7 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     returning: &'static CellReturn,
 ) {
     let held = original.held;
-    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let request = Box::leak(Box::new(CareRequest::new()));
     let (ticket, maintenance) = if DELETE {
         flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(

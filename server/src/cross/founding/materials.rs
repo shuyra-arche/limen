@@ -5,10 +5,10 @@ use super::{Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
-        nest::{ContextRef, PreparedSeat},
+        nest::{DeckLocator, PreparedSeat},
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
-    cross::{continuation::KernelBinding, mapping::internal::Binding},
+    cross::{continuation::KernelBinding, custody::internal::Binding},
     metal::sync::treaty::TurnAccess,
 };
 
@@ -105,7 +105,7 @@ impl Materials {
         self,
         held: &mut TurnAccess<'_>,
         units: &UnitPool,
-        memory: Option<ContextRef>,
+        memory: Option<DeckLocator>,
     ) {
         if let Some(prepared) = self.memory {
             held.access(memory.expect("original Context").state())

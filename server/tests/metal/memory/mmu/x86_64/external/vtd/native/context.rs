@@ -7,7 +7,7 @@ use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest::Error,
-    cross::mapping::external::{RequesterControl, RequesterSlot},
+    cross::custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
     metal::{
         memory::mmu::external::vtd::{Controller, State},

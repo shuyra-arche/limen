@@ -2,10 +2,10 @@
 
 use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
-use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRole};
+use super::{Publication, RecoveryHolding, RecoveryRole, Residence};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-    cell::CellRegion,
+    cell::Slice,
     flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -22,7 +22,7 @@ pub struct RecoveryWindow<'flat> {
 pub struct ResidentPage<'a> {
     window: &'a RecoveryWindow<'a>,
     at: HeldAt,
-    publication: ContentPublication,
+    publication: Publication,
 }
 
 impl Flat {
@@ -73,7 +73,7 @@ impl RecoveryWindow<'_> {
         Ok(())
     }
 
-    pub fn page(&self, at: HeldAt, publication: ContentPublication) -> ResidentPage<'_> {
+    pub fn page(&self, at: HeldAt, publication: Publication) -> ResidentPage<'_> {
         ResidentPage {
             window: self,
             at,
@@ -96,7 +96,7 @@ impl ResidentPage<'_> {
         held: &mut TurnAccess<'_>,
         extent: ByteLength,
         target: ByteRange,
-        region: CellRegion,
+        region: Slice,
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
@@ -120,7 +120,7 @@ impl ResidentPage<'_> {
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,
-        region: CellRegion,
+        region: Slice,
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
@@ -137,7 +137,7 @@ impl ResidentPage<'_> {
         let holding = state.original(self.at)?;
         if holding.cell.id() != region.cell
             || holding.range != page_range
-            || holding.residence() != Some(ContentDisposition::Resident(self.publication))
+            || holding.residence() != Some(Residence::Resident(self.publication))
         {
             return Err(Error::Scope);
         }
@@ -150,7 +150,7 @@ impl ResidentPage<'_> {
 #[derive(Clone, Copy)]
 pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
-    slot: &'static crate::basis::flat::FlatSlot,
+    slot: &'static crate::basis::flat::FlatStorage,
     extent: PageCount,
     granule: limen_treaty::model::PageSize,
     pages: PageRange,
@@ -317,9 +317,9 @@ impl BoundSource {
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,
-        region: CellRegion,
+        region: Slice,
         at: HeldAt,
-        publication: ContentPublication,
+        publication: Publication,
     ) -> Result<(), Error> {
         let flat = self.flat();
         RecoveryWindow {

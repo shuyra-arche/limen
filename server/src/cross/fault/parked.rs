@@ -46,7 +46,7 @@ impl<'a> Parked<'a> {
         })
     }
 
-    fn binding(&self) -> Result<crate::cross::mapping::internal::Binding, Error> {
+    fn binding(&self) -> Result<crate::cross::custody::internal::Binding, Error> {
         let original = self.wait.notice.occupancy.unit();
         self.units.state.acquire(|u| {
             let (b, _) = u.live(original)?;

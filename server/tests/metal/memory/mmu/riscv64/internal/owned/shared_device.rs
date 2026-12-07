@@ -14,7 +14,7 @@ pub(super) fn check(
     owner: &mut Custody<'_, '_>,
     native: &mut external::Custody,
     tree: &Tree<'_>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     range: PhysicalRange,
     source: &'static external::RequesterSlot,
     admin: pend::HoldingAccess<nest::ContextPermit>,
@@ -28,8 +28,8 @@ pub(super) fn check(
     static RETURN: CellReturn = CellReturn::new();
     static CPU: HoldingSlot<CellPermit> = HoldingSlot::new();
     static DEVICE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static CPU_ACCESS: AccessPreparation = AccessPreparation::new();
-    static DEVICE_ACCESS: AccessPreparation = AccessPreparation::new();
+    static CPU_ACCESS: UseReceiver = UseReceiver::new();
+    static DEVICE_ACCESS: UseReceiver = UseReceiver::new();
 
     let before = tree.allowance.balance().unwrap();
     let (material, spending, closing) =
@@ -45,7 +45,7 @@ pub(super) fn check(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = AccessRequest::for_admitted(
+    let request = UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -69,7 +69,7 @@ pub(super) fn check(
         Ok(ProjectionProgress::Active)
     );
     let context = native.context();
-    let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
+    let request = UseRequest::for_requester(context, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();

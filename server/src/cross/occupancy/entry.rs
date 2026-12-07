@@ -3,7 +3,7 @@
 use crate::cross::continuation::{
     Entry, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
 };
-use crate::cross::mapping::internal::Binding;
+use crate::cross::custody::internal::Binding;
 use crate::{
     basis::{
         room::{Occupancy, Room},

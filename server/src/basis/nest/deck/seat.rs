@@ -1,7 +1,7 @@
 //! Prepaid discovery of the exact Unit generations admitted to one Context.
 
 use super::super::{Phase, State};
-use super::{ContextId, ContextRef, Nest};
+use super::{ContextId, DeckLocator, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     metal::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
@@ -139,7 +139,7 @@ impl super::super::State {
         qualification: &'static crate::basis::nest::Qualification,
         audience: crate::basis::cell::Audience,
     ) -> Result<crate::basis::cell::Audience, Error> {
-        use crate::basis::cell::{AccessRequest, Audience};
+        use crate::basis::cell::{Audience, UseRequest};
         self.context_record(id)?;
         let qualification = qualification.id();
         let Some(allowed) = audience.selected_units(id, qualification) else {
@@ -148,7 +148,7 @@ impl super::super::State {
         let count = self.context_record(id)?.gate.published;
         if count != 0 {
             let members = self.contexts.members.as_ref().ok_or(Error::Scope)?;
-            if members.records.capacity() > AccessRequest::MAX_RESERVATIONS {
+            if members.records.capacity() > UseRequest::MAX_RESERVATIONS {
                 return Err(Error::Capacity);
             }
             let mut admitted = 0;
@@ -195,7 +195,7 @@ impl Nest {
 impl State {
     pub(crate) fn prepare_execution(
         &mut self,
-        binding: ContextRef,
+        binding: DeckLocator,
         unit: UnitId,
     ) -> Result<PreparedSeat, Error> {
         let record = self.record(binding.id())?;
@@ -301,7 +301,7 @@ impl State {
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
 pub(crate) struct Seat {
-    binding: ContextRef,
+    binding: DeckLocator,
     position: Option<Key<usize>>,
 }
 
@@ -309,7 +309,7 @@ pub(crate) struct Seat {
 /// The reservation stays outside the live member index until publication.
 #[must_use]
 pub(crate) struct PreparedSeat {
-    binding: ContextRef,
+    binding: DeckLocator,
     unit: UnitId,
     position: Option<Reservation<usize>>,
 }
@@ -319,7 +319,7 @@ impl Seat {
         self.binding.context()
     }
 
-    pub(crate) fn binding(&self) -> ContextRef {
+    pub(crate) fn binding(&self) -> DeckLocator {
         self.binding
     }
 }

@@ -14,9 +14,9 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::custody::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -33,7 +33,7 @@ use limen_server::{
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
-    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+    cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -290,8 +290,8 @@ fn install_context(
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
-    static mut PEER_EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static mut PEER_EFFECTS: limen_server::cross::custody::internal::Effects<1> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
     let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(ContextSlot::new(control, effects)) };
     slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
@@ -319,7 +319,7 @@ type ContextGrant =
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
     pub id: ContextId,
-    pub other: limen_server::cross::mapping::internal::Binding,
+    pub other: limen_server::cross::custody::internal::Binding,
     pub bind: ContextGrant,
     pub inspect: ContextGrant,
     pub revoked: ContextGrant,

@@ -3,7 +3,7 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::cell::AccessId,
+    basis::cell::UseId,
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
@@ -24,8 +24,8 @@ pub struct ProjectionRetired {
     pub observed_revision: u64,
     pub revision: u64,
     pub target_revision: Option<u64>,
-    pub access: AccessId,
-    pub target_access: Option<AccessId>,
+    pub access: UseId,
+    pub target_access: Option<UseId>,
 }
 
 pub type MappingRetirement = Retirement<MappingId, (), MappingRetired>;

@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CellPermit, CellRef, CellSlot, InitializedCell},
+        cell::{CellPermit, CellRef, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -10,19 +10,19 @@ use crate::{
 use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    Contract, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
+    Contract, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
 };
 
 /// The preallocated resource owners which receive the snapshot together.
 pub(in crate::basis) struct Placement {
-    pub flat: &'static FlatSlot,
-    pub cell: &'static CellSlot,
+    pub flat: &'static FlatStorage,
+    pub cell: &'static CellStorage,
     pub retirement: &'static FlatRetirement,
 }
 
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct Snapshot {
-    slot: &'static FlatSlot,
+    slot: &'static FlatStorage,
     held: HeldAt,
     pub(in crate::basis) logical: FlatPermit,
     pub(in crate::basis) physical: CellPermit,

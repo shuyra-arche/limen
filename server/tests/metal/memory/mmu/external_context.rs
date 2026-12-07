@@ -6,15 +6,15 @@ use core::mem::MaybeUninit;
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{ContextOperation, ContextRights, ProjectionStorage};
-use limen_server::cross::mapping::external::{
+use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
 use limen_server::metal::memory::access::treaty::command::Direction;
 use limen_server::{
     basis::{
         cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-            CellSlot, Rights,
+            CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
+            UseStorage,
         },
         nest::{
             self, ContextPermit, ContextStorage, MappingRetirement, MappingStorage, Nest,
@@ -144,7 +144,7 @@ fn transfer(
     source: &'static RequesterSlot,
     allowance: &Allowance,
     target: PhysicalRange,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     direction: Direction,
     close_parent: bool,
     supply: &'static PendPool<CellPermit>,
@@ -156,7 +156,7 @@ fn transfer(
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
-    static INPUT: AccessPreparation = AccessPreparation::new();
+    static INPUT: UseReceiver = UseReceiver::new();
     static MAP: MappingRetirement = MappingRetirement::new();
     static VIEW: ProjectionRetirement = ProjectionRetirement::new();
     let before = allowance.balance().unwrap();
@@ -181,7 +181,7 @@ fn transfer(
     let reserve = source.reserve(context).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
-    let request = AccessRequest::for_requester(context, source.id(), rights);
+    let request = UseRequest::for_requester(context, source.id(), rights);
     let (physical, _) = object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
@@ -305,8 +305,8 @@ pub(crate) fn check(
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
 ) {
-    static mut DATA: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut DATA: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<1> = UseStorage::new();
     let (allowance, start) = prepare_ram(boot);
     let baseline = allowance.balance().unwrap();
     let funding = unsafe {
@@ -426,7 +426,7 @@ pub(crate) fn check(
         context,
     };
     let slot = unsafe {
-        (&mut *(&raw mut DATA)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut DATA)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let target = memory::extent(start + 12 * PAGE, start + 13 * PAGE);
     let first = transfer(

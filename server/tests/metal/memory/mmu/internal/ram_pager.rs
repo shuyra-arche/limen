@@ -12,7 +12,7 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -34,10 +34,10 @@ pub(crate) mod waits;
 use waits::{Arm, Step as WaitStep, Subject};
 
 type Permit = pend::HoldingAccess<ContextPermit>;
-static PRIMARY: AccessPreparation = AccessPreparation::new();
-static PEER: AccessPreparation = AccessPreparation::new();
-static RESTORED: AccessPreparation = AccessPreparation::new();
-static WIDEN: AccessPreparation = AccessPreparation::new();
+static PRIMARY: UseReceiver = UseReceiver::new();
+static PEER: UseReceiver = UseReceiver::new();
+static RESTORED: UseReceiver = UseReceiver::new();
+static WIDEN: UseReceiver = UseReceiver::new();
 static INSPECT: HoldingSlot<ContextPermit> = HoldingSlot::new();
 static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
 static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
@@ -79,7 +79,7 @@ pub(super) fn start(
     window: &flat::RecoveryWindow<'_>,
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
-    publication: ContentPublication,
+    publication: Publication,
     grants: NativeGrants,
     domain: InternalRange,
     address: u64,
@@ -164,7 +164,7 @@ pub(super) fn start(
                 &fill.select,
                 physical,
                 fill.bytes,
-                cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+                cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -492,7 +492,7 @@ fn publish(
             &fill.select,
             page.grants.peer,
             fill.bytes,
-            cell::AccessRequest::for_admitted(route.context, route.qualification, Rights::READ),
+            cell::UseRequest::for_admitted(route.context, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )

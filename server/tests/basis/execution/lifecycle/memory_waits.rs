@@ -11,13 +11,13 @@ use limen_server::{
             self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
         },
         cell::{
-            AccessId, AccessStorage, CellId, CellObject, CellPermit, CellReturn, CellSlot,
-            Error as CellError, MaintenanceMode, MaintenanceObservation, MaintenancePhase,
+            CareMode, CellId, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
+            MaintenanceObservation, MaintenancePhase, UseId, UseStorage,
         },
         flat::{
-            self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt,
-            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
-            MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+            self, CareRequest, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
+            FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
+            HoldingStorage, MaintenanceOutcome, MaintenanceRequestId, MaintenanceRequestState,
             MaintenanceResult, MaintenanceSlice, MaintenanceZero,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -56,12 +56,12 @@ static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
-static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static MAINTENANCE: CareRequest = CareRequest::new();
 static ZERO: MaintenanceZero = MaintenanceZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
-static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
-static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+static mut ACCESSES: UseStorage<1> = UseStorage::new();
+static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
 
 #[derive(Clone, Copy)]
@@ -167,8 +167,8 @@ fn depart(runtime: &Resident, leaving: Occupancy) {
 fn synchronize(
     flat: &Flat,
     held: flat::HeldAt,
-    round: limen_server::basis::cell::MaintenanceId,
-    after: Option<AccessId>,
+    round: limen_server::basis::cell::CareId,
+    after: Option<UseId>,
 ) {
     for _ in 0..5 {
         let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();
@@ -183,7 +183,7 @@ fn synchronize(
 // from the dispatcher and maintenance scenarios on the funded runtime stack.
 #[inline(never)]
 fn publish_cell(
-    cell: &'static CellSlot,
+    cell: &'static CellStorage,
     allowance: &Allowance,
     physical: PhysicalRange,
     home: &CageOwner,
@@ -253,9 +253,9 @@ fn publish_fixture(
 ) -> Fixture {
     let (slot, cell) = unsafe {
         (
-            (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
+            (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap()),
             (&mut *(&raw mut CELL))
-                .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
+                .write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
     let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
@@ -465,7 +465,7 @@ fn check_maintenance(
     let ticket = flat
         .prepare_maintenance(
             held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             current,
             successor.reference(),
             &MAINTENANCE,

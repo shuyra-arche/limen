@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    cell::{AccessRequest, CellObject, CellPermit, CellReturn},
+    cell::{CellObject, CellPermit, CellReturn, UseRequest},
     nest::{
         self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput,
     },
@@ -10,7 +10,7 @@ use limen_server::basis::{
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
-static REQUEST: MaintenanceRequest = MaintenanceRequest::new();
+static REQUEST: CareRequest = CareRequest::new();
 
 // Carry only the actual retained publication and content decision between
 // phases. Debug guests need not keep construction, projection and retirement
@@ -21,9 +21,9 @@ struct Resident {
     held: HeldAt,
     cell: CellId,
     allocation: AllocationId,
-    publication: ContentPublication,
-    decision: flat::ContentDecision,
-    backing_after: AccessId,
+    publication: Publication,
+    decision: flat::Decision,
+    backing_after: UseId,
 }
 
 #[inline(never)]
@@ -39,7 +39,7 @@ pub(super) unsafe fn check(
     successor: RecoveryHolding,
     address: u64,
     load: &impl Fn(u64) -> u64,
-) -> AccessId {
+) -> UseId {
     let before = fill.allowance.balance().unwrap();
     let original = unsafe { restore(fill) };
     let backing_after = original.backing_after;
@@ -241,8 +241,8 @@ unsafe fn exercise(
     let supply = fill.cell_supply;
     static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
     static WIDE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static INPUT: AccessPreparation = AccessPreparation::new();
-    static OBSERVE: AccessPreparation = AccessPreparation::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    static OBSERVE: UseReceiver = UseReceiver::new();
 
     let flat = fill.flat;
     let object = &original.object;
@@ -253,7 +253,7 @@ unsafe fn exercise(
     let bytes = fill.bytes;
     let qualification = owner.qualification().id();
     let context = owner.context();
-    let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
+    let read = UseRequest::for_admitted(context, qualification, Rights::READ);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, read, Fast)
         .unwrap();
@@ -314,7 +314,7 @@ unsafe fn exercise(
         access: prepare(&INPUT, grant, read),
     };
     let stale = RecoveryInput {
-        publication: ContentPublication {
+        publication: Publication {
             version: NonZeroU64::new(2).unwrap(),
             ..publication
         },
@@ -349,9 +349,9 @@ unsafe fn exercise(
     {
         use super::super::super::projections as remote;
         static PEER_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-        static PEER_ACCESS: AccessPreparation = AccessPreparation::new();
+        static PEER_ACCESS: UseReceiver = UseReceiver::new();
         let (context, permit) = peer;
-        let read = AccessRequest::for_admitted(context, qualification, Rights::READ);
+        let read = UseRequest::for_admitted(context, qualification, Rights::READ);
         let (peer, revoke) = object
             .issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast)
             .unwrap();
@@ -393,7 +393,7 @@ unsafe fn exercise(
     }
 
     // The accepted physical use changes only at native Protect completion.
-    let writable = AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
+    let writable = UseRequest::for_admitted(context, qualification, Rights::READ_WRITE);
     let (wide, revoke) = object
         .issue_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast)
         .unwrap();

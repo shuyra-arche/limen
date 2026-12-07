@@ -1,7 +1,7 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
 #[path = "../../../../basis/flat/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 
@@ -9,13 +9,13 @@ use limen_server::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn,
-            CellSlot, PrivateCell, Rights,
+            CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
+            UseRequest, UseStorage,
         },
-        flat::MaintenanceRequest,
+        flat::CareRequest,
         flat::{
             self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-            FlatSlot, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
+            FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
         },
         nest::{ProjectionPhase, ProjectionProgress},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -47,11 +47,11 @@ static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
 static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: AccessPreparation = AccessPreparation::new();
-static mut ACCESS_STORES: [AccessStorage<1>; 4] = [const { AccessStorage::new() }; 4];
-static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() }; 4];
+static ACCESS: UseReceiver = UseReceiver::new();
+static mut ACCESS_STORES: [UseStorage<1>; 4] = [const { UseStorage::new() }; 4];
+static mut CELLS: [MaybeUninit<CellStorage>; 4] = [const { MaybeUninit::uninit() }; 4];
 static mut HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
-static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
@@ -60,7 +60,7 @@ static SPLIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static MERGE: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static CONTROLS: [[HoldingSlot<FlatPermit>; 2]; 3] =
     [const { [const { HoldingSlot::new() }; 2] }; 3];
-static MAINTENANCE: [MaintenanceRequest; 3] = [const { MaintenanceRequest::new() }; 3];
+static MAINTENANCE: [CareRequest; 3] = [const { CareRequest::new() }; 3];
 static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
 static SECOND_SPLIT: FlatConversion = FlatConversion::new();
@@ -92,7 +92,7 @@ unsafe fn native_private(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     address: u64,
     load: &impl Fn(u64) -> u64,
     store: &impl Fn(u64, u64),
@@ -111,7 +111,7 @@ unsafe fn native_private(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = AccessRequest::for_admitted(
+    let request = UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -234,8 +234,9 @@ pub(super) unsafe fn check(
     let original = private.id();
     let mut private = Some(private);
 
-    let slot: &'static FlatSlot =
-        unsafe { (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let slot: &'static FlatStorage = unsafe {
+        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
     let (home, position) = flat_home::supply!(4 + 3 * 2);
     let (flat, issuer, publication, delete) = slot
         .publish_supervised(
@@ -349,7 +350,7 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let request =
-        AccessRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
+        UseRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
     assert!(
         flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
             .is_err()

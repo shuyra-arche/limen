@@ -3,10 +3,10 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::super::{
-    Contract, Error, Flat, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
+    Contract, Error, Flat, FlatId, FlatRetirement, FlatStorage, HeldAt, Phase, State, TurnAccess,
     TurnLock, TurnMode, TurnWorkspace,
 };
-use super::{ContentDisposition, ContentStorage, Data, index::ContentIndex};
+use super::{ContentStorage, Data, Residence, index::ContentIndex};
 use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 use crate::basis::{
     cage::{Directory, DirectoryAppointment, ObjectSlot},
@@ -121,7 +121,7 @@ enum ConstructionState<const CAPACITY: usize> {
     Published(IssueId),
 }
 
-impl FlatSlot {
+impl FlatStorage {
     pub fn prepare_recoverable<const CAPACITY: usize>(
         &'static self,
         home: Directory<'_>,
@@ -505,11 +505,7 @@ impl Flat {
             (Phase::Open, RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain, _) => {
                 Ok(())
             }
-            (
-                Phase::Shutting,
-                RecoveryRole::SettlementMaintain,
-                ContentDisposition::Resident(_),
-            ) => Ok(()),
+            (Phase::Shutting, RecoveryRole::SettlementMaintain, Residence::Resident(_)) => Ok(()),
             (Phase::Shutting, _, _) => Err(Error::Shut),
             _ => Err(Error::Scope),
         }

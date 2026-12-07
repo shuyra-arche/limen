@@ -8,8 +8,8 @@ use crate::{
         pend,
     },
     cross::{
-        HoldingSource,
         continuation::Current,
+        holding::HoldingSource,
         holding::SourceError,
         holding::{Admission, CAGE_HOLDING_TURNS},
     },
