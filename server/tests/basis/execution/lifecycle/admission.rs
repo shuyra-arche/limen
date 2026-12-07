@@ -3,9 +3,8 @@
 use core::arch::asm;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, Error, EstablishError, EstablishFailure, KernelBinding,
-};
+use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::cross::participation::establishment;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
@@ -24,7 +23,7 @@ pub(super) fn reject_constructor(
     admissions: &'static mut Admissions<2>,
     participants: &'static mut Participants<1>,
     dispatchers: &'static mut Dispatchers<Occupancy, 1>,
-) -> EstablishFailure<2, 1> {
+) -> establishment::EstablishFailure<2, 1> {
     let major = boot.processor();
     let device_tree = boot.device_tree();
     let stack_address = core::ptr::from_mut(&mut *stacks);
@@ -37,7 +36,7 @@ pub(super) fn reject_constructor(
     // Individual interrupt sources remain masked. SIE makes the execution
     // environment unsupported before the constructor binds the stack supply.
     unsafe { asm!("csrsi sstatus, 2", options(nostack)) };
-    let rejected = handoff::establish(
+    let rejected = establishment::establish(
         admitted,
         KernelProfile::Direct,
         stacks,
@@ -50,7 +49,7 @@ pub(super) fn reject_constructor(
     let Err(failure) = rejected else {
         panic!("execution admitted with interrupts enabled");
     };
-    assert_eq!(failure.reason, EstablishError::Unsupported);
+    assert_eq!(failure.reason, establishment::EstablishError::Unsupported);
     assert_eq!(boot.processor(), major);
     assert_eq!(boot.device_tree(), device_tree);
     assert!(core::ptr::eq(failure.stacks, stack_address));

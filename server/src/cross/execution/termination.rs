@@ -12,7 +12,7 @@ use crate::{
 
 use super::{Error, UnitPool, with_unit_room};
 
-pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
+pub(in crate::cross) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
     2 + has_nest as usize + has_cage as usize
 }
 

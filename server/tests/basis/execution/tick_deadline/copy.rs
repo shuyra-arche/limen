@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -118,7 +119,7 @@ pub(super) fn check<T>(
     let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
     let mut parked = [None; 2];
     for (index, unit) in [unit, plain].into_iter().enumerate() {
-        execution::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         let original = enter().unwrap();
         assert_eq!(original.unit(), unit);
         vacate(original);
@@ -152,7 +153,7 @@ pub(super) fn check<T>(
 
     let slot = QUEUE.reserve(id, grant, 1, Slow).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, available) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(original.unit(), unit);
     QUEUE.publish(slot, grant, b"a", Slow).unwrap();

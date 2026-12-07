@@ -2,6 +2,7 @@
 
 use super::*;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
@@ -55,7 +56,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         limen_server::cross::founding::create_funded(units, room, fund, entry, span.clone())
     }
     .unwrap();
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     static FUNDED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = FUNDED_HOME[index].publish(units, unit);
     let (control, role) = unit_object
@@ -70,7 +71,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         let other =
             unsafe { limen_server::cross::founding::create_funded(units, room, fund, wait, span) }
                 .unwrap();
-        handoff::submit(units, room, other).unwrap();
+        admission::submit(units, room, other).unwrap();
         static CONTENDER_HOME: UnitHome = UnitHome::new();
         let (_home, other_object) = CONTENDER_HOME.publish(units, other);
         let (control, role) = other_object
@@ -220,7 +221,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
             Slow,
         )
         .unwrap();
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     for id in [old, fund] {
         assert_eq!(
             handoff::stop_funded_ready_with_permit(

@@ -7,6 +7,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
@@ -52,7 +53,7 @@ pub(super) fn check(
         MODE.store(mode, Relaxed);
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         let start = clock.sample().unwrap();
         LIMIT.store(start.count() + clock.frequency().get(), Relaxed);
         timer
@@ -322,10 +323,10 @@ fn check_recovery(
     MODE.store(STOP, Relaxed);
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
         .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let peer =
         unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
-    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
+    let peer_admission = admission::submit(&execution.units, &execution.room, peer).unwrap();
     LIMIT.store(
         clock.sample().unwrap().count() + 5 * clock.frequency().get(),
         Relaxed,

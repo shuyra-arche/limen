@@ -2,6 +2,7 @@
 
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         cage::{
@@ -96,7 +97,7 @@ fn enter(runtime: &Resident, interest: Interest, expected: Result<WaitResult, Er
         .acquire(|input| assert!(input.replace((interest, expected)).is_none()))
         .unwrap();
     let unit = unsafe { limen_server::cross::founding::create(&runtime.units, wait) }.unwrap();
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     dispatch(unit)
 }
 

@@ -2,6 +2,7 @@
 //! The other admissions remain Ready; no Unit executes or owns a machine use.
 
 use core::hint::black_box;
+use limen_server::cross::admission;
 
 use guest::{Boot, bench, execution::Resident};
 use limen_server::{
@@ -59,7 +60,7 @@ impl Workload {
         let mut held: [Option<AdmissionId>; CAPACITY - 1] = [None; CAPACITY - 1];
         let target = self.units[CAPACITY - 1];
         let resident = &self.resident;
-        let submit = |unit| handoff::submit(&resident.units, &resident.room, unit).unwrap();
+        let submit = |unit| admission::submit(&resident.units, &resident.room, unit).unwrap();
         let withdraw = |unit, admission| {
             resident.room.withdraw_unstarted(unit, admission).unwrap();
         };

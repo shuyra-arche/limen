@@ -5,7 +5,10 @@ use limen_server::{
         room::{Admissions, Occupancy, Participants, Room},
         unit::{KernelProfile, Stacks, UnitRecord},
     },
-    cross::execution::{EstablishFailure, KernelBinding, UnitPool, establish_with_stacks},
+    cross::{
+        execution::{KernelBinding, UnitPool},
+        participation::establishment::{EstablishFailure, establish_with_stacks},
+    },
     metal::processor::treaty::{DispatchSet, Dispatchers, Major, Terminal},
 };
 

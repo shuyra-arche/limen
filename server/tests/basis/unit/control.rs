@@ -3,6 +3,7 @@
 use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
 use limen_server::{
     basis::{
@@ -87,7 +88,7 @@ pub(super) fn check() {
         )
         .unwrap();
     assert_eq!(
-        handoff::submit_with_permit(units, room, view, Slow),
+        admission::submit_with_permit(units, room, view, Slow),
         Err(Error::Denied)
     );
     assert_eq!(
@@ -125,7 +126,7 @@ pub(super) fn check() {
     )
     .unwrap();
     let submitter = (CageSource::from_owner(&cage), controller);
-    handoff::submit_with_permit(units, room, submitter, Slow).unwrap();
+    admission::submit_with_permit(units, room, submitter, Slow).unwrap();
     STOP.acquire(|slot| *slot = Some(root)).unwrap();
     let occupancy = dispatch(unit);
     assert_eq!(
@@ -178,7 +179,7 @@ pub(super) fn check() {
             Slow,
         )
         .unwrap();
-    handoff::submit_with_permit(units, room, root, Slow).unwrap();
+    admission::submit_with_permit(units, room, root, Slow).unwrap();
     let occupancy = dispatch(unit);
     assert_eq!(
         handoff::stop_with_permit(units, room, root, Slow),
@@ -229,10 +230,10 @@ fn check_withdrawn() {
                 Slow,
             )
             .unwrap();
-        let admission = handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+        let admission = admission::submit_with_permit(units, room, controller, Slow).unwrap();
         let occupancy = dispatch(unit);
         handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
-        handoff::withdraw_ready(units, room, unit, admission).unwrap();
+        admission::withdraw_ready(units, room, unit, admission).unwrap();
         assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
         let end = if stoppable {
             assert_eq!(
@@ -247,7 +248,7 @@ fn check_withdrawn() {
                 handoff::stop_with_permit(units, room, controller, Slow),
                 Err(Error::Busy)
             );
-            handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+            admission::submit_with_permit(units, room, controller, Slow).unwrap();
             super::finish(unit, dispatch(unit), 73);
             assert!(CLEANED.load(Ordering::Acquire));
             assert_eq!(

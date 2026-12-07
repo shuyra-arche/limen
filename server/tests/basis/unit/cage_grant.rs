@@ -2,6 +2,7 @@
 
 use super::{dispatch, execution, finish};
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreatePermits, CreateSlot, CreateStatus, Creation, KernelStart,
 };
@@ -118,7 +119,7 @@ pub(super) fn check() {
             })
         })
         .unwrap();
-    handoff::submit(units, &resident.room, creator).unwrap();
+    admission::submit(units, &resident.room, creator).unwrap();
     let yield_creator = || {
         let leave = dispatch(creator);
         handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
@@ -162,7 +163,7 @@ pub(super) fn check() {
     assert_eq!(units.member(creator), Ok(Some(child)));
     key.acknowledge().unwrap();
     finish(creator, dispatch(creator), 83);
-    handoff::submit(units, &resident.room, child).unwrap();
+    admission::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 84);
     assert_eq!(space.counts(), Ok((0, 0)));
     assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));

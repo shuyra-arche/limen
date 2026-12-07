@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
 };
+use limen_server::cross::participation::establishment;
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
@@ -104,7 +105,7 @@ pub fn check(mut boot: Boot<'_>) {
     // A record cannot silently replace capacity it already owns.
     let small = records[0].supply_inspection(small).unwrap_err();
     assert!(records[1].supply_inspection(small).is_ok());
-    let (units, room, _) = execution::establish_with_stacks(
+    let (units, room, _) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },

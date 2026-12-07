@@ -23,7 +23,9 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation as room_participation;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
@@ -175,7 +177,7 @@ fn minor(processor: usize, argument: usize) -> ! {
         Err(Error::Unsupported)
     );
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        room_participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     assert_eq!(processor, PEER.load(Relaxed));
@@ -200,10 +202,10 @@ fn schedule_minor(_: &'static ()) -> ! {
         ),
         Err(Error::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers)
+    room_participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual minor processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        room_participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
     OBSERVED.store(PEER.load(Relaxed), Release);
@@ -353,9 +355,10 @@ fn schedule_major(initial: &'static Initial) -> ! {
         ),
         Err(Error::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers).expect("attach actual boot processor");
+    room_participation::attach(&execution.room, &execution.dispatchers)
+        .expect("attach actual boot processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        room_participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
     let major = initial.major;
@@ -373,12 +376,12 @@ fn schedule_major(initial: &'static Initial) -> ! {
     handoff::stop_dormant(&execution.units, &execution.room, dormant)
         .expect("cancel before admission");
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, dormant),
+        admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::UnitNotLive)
     );
     handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert!(idle.changed());
     assert!(
         execution
@@ -421,13 +424,13 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let reused = unsafe { limen_server::cross::founding::create(&execution.units, replacement) }
         .expect("returned stack");
     assert_ne!(reused, unit);
-    handoff::submit(&execution.units, &execution.room, reused).unwrap();
+    admission::submit(&execution.units, &execution.room, reused).unwrap();
     let receipt = dispatch(execution);
     finish(execution, reused, receipt, 41);
     #[cfg(target_arch = "riscv64")]
     {
         let extended = sbi::extension_unit(execution);
-        let admission = handoff::submit(&execution.units, &execution.room, extended).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, extended).unwrap();
         let original = dispatch(execution);
         assert_eq!(original.unit(), extended);
         assert_eq!(original.processor(), major);

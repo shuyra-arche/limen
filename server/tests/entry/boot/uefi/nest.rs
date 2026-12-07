@@ -1,5 +1,7 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
+use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::participation;
 
 use core::{
     arch::asm,
@@ -291,7 +293,7 @@ fn check_open_receipt_retirement(
             )
         }
         .unwrap();
-        handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        admission::submit(&execution.units, &execution.room, unit).unwrap();
         let yielded = handoff::enter(
             &execution.units,
             &execution.room,
@@ -414,7 +416,7 @@ fn check_receipt_retirement(
             )
         }
         .unwrap();
-        handoff::submit(&execution.units, &execution.room, observer).unwrap();
+        admission::submit(&execution.units, &execution.room, observer).unwrap();
         let yielded = handoff::enter(
             &execution.units,
             &execution.room,
@@ -503,7 +505,7 @@ fn check_receipt_retirement(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let ended = handoff::enter(
         &execution.units,
         &execution.room,
@@ -1068,7 +1070,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
             branch: revoker.pend_id(),
         })
     };
-    handoff::submit(&execution.units, &execution.room, probe).unwrap();
+    admission::submit(&execution.units, &execution.room, probe).unwrap();
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let initial = Initial {
         processor: ProcessorId::new(boot.processor()),
@@ -1169,7 +1171,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
 fn finish_probe(initial: &Initial) {
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
     let left = handoff::enter(
         &execution.units,
@@ -1328,7 +1330,7 @@ fn exercise_members(initial: &Initial) {
         "PASS nest-members original-units=2 rollback=1 ended-removed=1 other-retained=1\n",
     );
     // Existing Dormant references can still Submit after closure.
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let yielded = handoff::enter(
         &execution.units,
         &execution.room,
@@ -1341,7 +1343,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(execution.units.lifecycle(initial.unit), Ok(Lifecycle::Live));
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     let withdraw =
-        || handoff::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
+        || admission::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
     assert_eq!(withdraw(), Err(Error::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
     assert_eq!(execution.dispatchers.pending_page_fault(yielded), Ok(None));
@@ -1361,7 +1363,7 @@ fn exercise_members(initial: &Initial) {
         handoff::stop_dormant(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
-    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, yielded.admission());
     assert_eq!(withdraw(), Err(Error::Gone));
     let ended = handoff::enter(

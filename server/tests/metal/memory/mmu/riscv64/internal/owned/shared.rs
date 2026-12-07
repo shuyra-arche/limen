@@ -5,6 +5,7 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
@@ -168,7 +169,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let dispatch = |phase| {
         let occupied = handoff::enter(
             &execution.units,

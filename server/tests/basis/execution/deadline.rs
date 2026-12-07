@@ -7,9 +7,11 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineError, DeadlineProgress, Error,
 };
+use limen_server::cross::participation;
 
 use limen_server::{
     basis::{
@@ -84,7 +86,8 @@ fn schedule(
     reception::install();
 
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).expect("actual Room participation");
+    participation::attach(&execution.room, &execution.dispatchers)
+        .expect("actual Room participation");
     let mut software = unsafe { Receiver::admit(clock.processor()) }.unwrap();
     software.open().unwrap();
     assert_eq!(software.pending(), Ok(false));
@@ -298,7 +301,7 @@ fn service_once(
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }
         .expect("fixed-local Kernel Unit");
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let leave = handoff::enter(
         &execution.units,
         &execution.room,

@@ -1,15 +1,10 @@
-//! Independent resident supplies and attachment to their native executors.
-use super::{Error, dispatch::dispatcher};
-use crate::{
-    basis::room::{Occupancy, Room},
-    metal::{
-        processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
-        sync::treaty::{TurnAcquireError, turn_capacity},
-    },
-};
-
+//! Establish independent resident supplies on the original native major.
+use crate::basis::room::{Occupancy, Room};
 #[cfg(limen_target)]
-use super::{KernelBinding, UnitPool, termination::settlement_nodes};
+use crate::cross::execution::{
+    KernelBinding, UnitPool, current::start, termination::settlement_nodes,
+};
+use crate::metal::{processor::treaty::DispatchSet, sync::treaty::turn_capacity};
 #[cfg(limen_target)]
 use crate::{
     basis::{
@@ -118,7 +113,7 @@ pub fn establish_with_stacks<
             reason,
         });
     }
-    let units = Units::new(stacks, records, super::current::start);
+    let units = Units::new(stacks, records, start);
     let dispatchers = dispatchers.bind();
     let room = Room::new(
         units.scope(),
@@ -128,22 +123,4 @@ pub fn establish_with_stacks<
         participants,
     );
     Ok((unit::Pool::new(units, profile), room, dispatchers))
-}
-
-/// Attach the current Executor from its permanent dispatcher stack.
-pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
-    let (id, _) = qualify_attachment(room, dispatchers)?;
-    room.state.acquire(|room| room.attach(id))??;
-    Ok(())
-}
-
-pub(super) fn qualify_attachment(
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
-    let local = dispatcher(room, dispatchers)?;
-    if turn_capacity().ok_or(Error::Protection)? < room.settlement_nodes {
-        return Err(TurnAcquireError::Capacity.into());
-    }
-    Ok(local)
 }

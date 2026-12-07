@@ -6,6 +6,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     self,
     basis::{
@@ -101,7 +102,7 @@ pub(super) fn check<T>(
             .acquire(|input| *input = Some((source, case)))
             .unwrap();
         let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-        let admission = execution::submit(units, room, unit).unwrap();
+        let admission = admission::submit(units, room, unit).unwrap();
         let original = enter().unwrap();
         assert_eq!(original.unit(), unit);
         if case == Case::Withdraw {
@@ -164,7 +165,7 @@ pub(super) fn check<T>(
         returned.retire(Slow).unwrap();
         if case == Case::Withdraw {
             assert_eq!(enter(), None);
-            assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
+            assert_ne!(admission::submit(units, room, unit).unwrap(), admission);
         }
         let returned = enter().unwrap();
         assert_eq!(returned.unit(), unit);

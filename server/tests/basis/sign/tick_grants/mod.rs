@@ -2,6 +2,9 @@
 
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::participation;
+use limen_server::cross::participation::establishment;
 use limen_server::{
     self,
     basis::{
@@ -66,7 +69,7 @@ pub fn check(mut boot: Boot<'_>) {
     for (index, stack) in wait_stacks.iter_mut().enumerate() {
         assert!(stacks.supply(index, stack).is_ok());
     }
-    let (units, room, dispatchers) = execution::establish_with_stacks(
+    let (units, room, dispatchers) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         stacks,
@@ -135,7 +138,7 @@ fn service<const N: usize>(runtime: &'static Resident, set: &WaitSet<N, 1>) -> u
 }
 
 fn run(runtime: &'static &'static Resident) -> ! {
-    execution::attach(&runtime.room, &runtime.dispatchers).unwrap();
+    participation::attach(&runtime.room, &runtime.dispatchers).unwrap();
     independent_listeners(runtime);
     stop::check(runtime);
     cage::check();
@@ -263,7 +266,7 @@ fn final_listener(current: &mut Current) -> u64 {
 }
 
 fn park(runtime: &'static Resident, unit: UnitId) -> Occupancy {
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     let left = dispatch(runtime, unit);
     vacate(runtime, left);
     left
@@ -373,7 +376,7 @@ fn independent_listeners(runtime: &'static Resident) {
     empty(runtime);
     revoke_first.revoke().unwrap();
     // The producer raises before Sign has advanced either listener's Tock.
-    execution::submit(&runtime.units, &runtime.room, sender).unwrap();
+    admission::submit(&runtime.units, &runtime.room, sender).unwrap();
     finish(runtime, sender, 3);
     assert_eq!(service(runtime, &SET), 2);
     assert_eq!(service(runtime, &SET), 0);

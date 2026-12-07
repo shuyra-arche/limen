@@ -6,7 +6,9 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -130,7 +132,7 @@ fn ordinary_extensions_off() {
 
 fn schedule(initial: &'static Initial) -> ! {
     let execution = initial.execution;
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let first = unsafe {
         limen_server::cross::founding::create_segment(&execution.units, work, initial.first, None)
     }
@@ -169,8 +171,8 @@ fn schedule(initial: &'static Initial) -> ! {
         limen_server::cross::founding::create_segment(&execution.units, work, initial.second, None)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, first).unwrap();
-    handoff::submit(&execution.units, &execution.room, second).unwrap();
+    admission::submit(&execution.units, &execution.room, first).unwrap();
+    admission::submit(&execution.units, &execution.room, second).unwrap();
 
     let rounds = if initial.vector { 5 } else { 3 };
     for round in 0..rounds {
@@ -238,7 +240,7 @@ fn schedule(initial: &'static Initial) -> ! {
     }
     .unwrap();
     assert_ne!(first, reused);
-    handoff::submit(&execution.units, &execution.room, reused).unwrap();
+    admission::submit(&execution.units, &execution.room, reused).unwrap();
     for _ in 0..rounds {
         let occupancy = handoff::enter(
             &execution.units,

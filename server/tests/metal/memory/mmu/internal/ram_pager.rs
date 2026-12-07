@@ -9,6 +9,7 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
@@ -531,7 +532,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         )
     }
     .unwrap();
-    execution::submit(&exec.units, &exec.room, pager).unwrap();
+    admission::submit(&exec.units, &exec.room, pager).unwrap();
     let leave = execution::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
         .unwrap()
         .unwrap();

@@ -3,7 +3,8 @@
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::cross::execution::{Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -93,7 +94,7 @@ pub(super) fn run(
     .expect("resident execution supplies");
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     let initial = Initial {

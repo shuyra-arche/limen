@@ -4,6 +4,7 @@ use core::{arch::asm, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -92,7 +93,7 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")

@@ -2,6 +2,7 @@
 use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
     cross::execution::{self as handoff, Current},
@@ -82,7 +83,7 @@ pub(super) fn check(
             )
         }
         .unwrap();
-        handoff::submit(&exec.units, &exec.room, unit).unwrap();
+        admission::submit(&exec.units, &exec.room, unit).unwrap();
         let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
             .unwrap()
             .unwrap();

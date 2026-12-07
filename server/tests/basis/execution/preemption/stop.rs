@@ -7,6 +7,7 @@ use core::{
 };
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -48,7 +49,7 @@ pub(super) fn check(
                 Slow,
             )
             .unwrap();
-        handoff::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         let original = dispatch_with_timer(&|| enter(execution));
         assert_eq!(original.unit(), unit);
         handoff::vacate(units, room, dispatchers, original).unwrap();
@@ -121,7 +122,7 @@ pub(super) fn check(
         )
         .unwrap();
     WAIT.store(0, Ordering::Release);
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let yielded = enter(execution);
     let stop = || unsafe {
         handoff::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)

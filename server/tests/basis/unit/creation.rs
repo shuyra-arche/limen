@@ -1,6 +1,7 @@
 //! Original request history, exclusive takeover, private preparation and first delivery.
 
 use super::{dispatch, execution, finish};
+use limen_server::cross::admission;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateKey, CreateReceipt, CreateSlot, CreateStatus, Creation,
     KernelStart, PreparedUnit,
@@ -191,7 +192,7 @@ fn publish_fresh(input: &CreateInput) {
     let fresh = receipt.fresh_cage.unwrap();
     assert_eq!(units.cage(child).unwrap().unwrap().id(), fresh);
     assert!(matches!(OTHER_SLOT.take_fresh_cage(key), Err(Error::Gone)));
-    handoff::submit(units, &resident.room, child).unwrap();
+    admission::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 21);
     assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
     let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap()
@@ -420,7 +421,7 @@ fn exercise_group(
     let source = limen_server::cross::holding::CageSource::from_owner(owner);
     let stop_source = limen_server::cross::holding::CageSource::from_owner(stop_owner);
     assert_eq!(
-        handoff::submit_with_permit(units, &execution().room, (source, submit_handle), Slow),
+        admission::submit_with_permit(units, &execution().room, (source, submit_handle), Slow),
         Err(Error::Source(
             limen_server::cross::holding::SourceError::Pend(
                 limen_server::basis::pend::Error::Revoked
@@ -527,7 +528,7 @@ fn ended_creator() {
     let creator =
         unsafe { limen_server::cross::founding::create(units, prepare_and_return) }.unwrap();
     write("TRACE ended creator created\n");
-    handoff::submit(units, &resident.room, creator).unwrap();
+    admission::submit(units, &resident.room, creator).unwrap();
     write("TRACE ended creator submitted\n");
     let occupancy = dispatch(creator);
     super::trace_stack("ended creator left occupancy");

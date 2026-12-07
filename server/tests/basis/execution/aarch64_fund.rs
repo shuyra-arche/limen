@@ -9,6 +9,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::room::PeriodRecord;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, FundConfig, PreparedFund,
 };
@@ -147,7 +148,7 @@ fn schedule(
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let first = handoff::enter_funded(
         &execution.units,
         &execution.room,

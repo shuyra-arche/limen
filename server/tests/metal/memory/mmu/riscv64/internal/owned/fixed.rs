@@ -6,6 +6,7 @@ use guest::execution::Resident;
 use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Published};
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         cell::{
@@ -288,7 +289,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         )
     };
     let unit = bind().unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let enter = || {
         handoff::enter(
             &execution.units,
@@ -313,7 +314,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         occupied,
     )
     .unwrap();
-    handoff::withdraw_ready(
+    admission::withdraw_ready(
         &execution.units,
         &execution.room,
         unit,
@@ -322,7 +323,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
     .unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(fixed.context)));
     // The new admission must still honor this projection's subsequent revocation.
-    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, occupied.admission());
     assert_eq!(unsafe { (BYTE as *const u8).read_volatile() }, 0x4a);
     unit
@@ -494,7 +495,7 @@ fn retire(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupied = handoff::enter(
         &execution.units,
         &execution.room,
@@ -688,7 +689,7 @@ fn settle_neighbor(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupied = handoff::enter(
         &execution.units,
         &execution.room,

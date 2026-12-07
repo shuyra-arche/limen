@@ -12,6 +12,7 @@ use core::{
     },
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
 use limen_server::{
     basis::{
@@ -202,7 +203,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
     }
     .unwrap();
     await_flag(&WAITING, "minor fixed idle observation");
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let mut route = unsafe { sender.bind_ipi(&target) }.unwrap();
     assert!(matches!(route.notify(), Ok(Issuance::Confirmed(_))));
     assert_eq!(route.pending(), Ok(None));

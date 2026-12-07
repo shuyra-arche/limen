@@ -8,7 +8,9 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
@@ -122,10 +124,10 @@ fn receive(current: &mut Current) -> u64 {
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("actual minor Room participation");
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, receive) }.unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     // Room's single admission is exhausted while a second Unit and stack
     // are still available. A failed Submit leaves that Unit dormant.
     let dormant = unsafe {
@@ -133,7 +135,7 @@ fn dispatch(_: &'static ()) -> ! {
     }
     .unwrap();
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, dormant),
+        admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::Capacity)
     );
     handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
@@ -215,7 +217,7 @@ pub(super) fn publish_ready() {
     }
     .expect("peer Kernel Unit");
     let admission =
-        handoff::submit(&execution.units, &execution.room, unit).expect("peer Ready publication");
+        admission::submit(&execution.units, &execution.room, unit).expect("peer Ready publication");
     PUBLISHED
         .acquire(|slot| assert!(slot.replace((unit, admission)).is_none()))
         .unwrap();
@@ -281,7 +283,7 @@ pub(super) fn start(frame: Frame<'static>) -> ! {
     retain(frame);
     let execution = execution();
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     unsafe { execution.dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")

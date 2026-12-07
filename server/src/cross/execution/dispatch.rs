@@ -15,7 +15,7 @@ use core::ops::Range;
 
 use super::{Error, UnitPool, check_dispatchers, current::Start, local, with_unit_room};
 
-pub(super) fn dispatcher(
+pub(in crate::cross) fn dispatcher(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {

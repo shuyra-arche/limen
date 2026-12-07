@@ -7,6 +7,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
@@ -44,7 +45,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         MODE.store(mode, Relaxed);
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         let target = counter()
             .clock()
             .sample()

@@ -2,7 +2,9 @@ use guest::execution::Resident;
 use limen_server;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission as room_admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation as room_participation;
 use limen_server::metal::platform::boot::treaty::write;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -389,7 +391,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
     let execution = execution();
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        room_participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     assert_eq!(
@@ -459,7 +461,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Ok(())
     );
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, dormant),
+        room_admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::UnitNotLive)
     );
     assert_eq!(execution.units.reap(dormant), Err(UnitError::NotEnded));
@@ -499,14 +501,16 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Err(Error::Gone)
     );
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, dormant),
+        room_admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::Gone)
     );
-    let a_admission = handoff::submit(&execution.units, &execution.room, a).expect("submit first");
-    let b_admission = handoff::submit(&execution.units, &execution.room, b).expect("submit second");
+    let a_admission =
+        room_admission::submit(&execution.units, &execution.room, a).expect("submit first");
+    let b_admission =
+        room_admission::submit(&execution.units, &execution.room, b).expect("submit second");
     assert_ne!(a_admission, b_admission);
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, a),
+        room_admission::submit(&execution.units, &execution.room, a),
         Err(Error::Busy)
     );
     assert_eq!(
@@ -599,10 +603,10 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         unsafe { execution.dispatchers.run(entry) },
         Err(DispatchError::Bound)
     );
-    handoff::attach(&execution.room, &execution.dispatchers)
+    room_participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach from the runtime stack");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        room_participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
 
@@ -621,7 +625,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(initial.admission(), a_admission);
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
     assert_eq!(
-        handoff::withdraw_ready(&execution.units, &execution.room, a, a_admission),
+        room_admission::withdraw_ready(&execution.units, &execution.room, a, a_admission),
         Err(Error::Busy)
     );
     participation::detach_after_leave(execution, initial);
@@ -687,7 +691,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(execution.units.reap(b), Ok(End::Returned { value: 41 }));
     assert_eq!(execution.units.reap(b), Err(UnitError::Gone));
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, b),
+        room_admission::submit(&execution.units, &execution.room, b),
         Err(Error::Gone)
     );
 
@@ -697,8 +701,9 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         unsafe { limen_server::cross::founding::create(&execution.units, run_replacement) }
             .expect("reuse returned stack");
     assert_ne!(replacement, b);
-    let replacement_admission = handoff::submit(&execution.units, &execution.room, replacement)
-        .expect("submit replacement");
+    let replacement_admission =
+        room_admission::submit(&execution.units, &execution.room, replacement)
+            .expect("submit replacement");
     assert_ne!(replacement_admission, a_admission);
     assert_ne!(replacement_admission, b_admission);
     let replaced = dispatch(replacement);

@@ -1,6 +1,7 @@
 //! Resident capacity, cursor ordering and teardown while direct members outlive a supervisor.
 
 use guest::execution::UnitHome;
+use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -44,7 +45,7 @@ pub fn check(mut boot: Boot<'_>) {
             .supply_members(unsafe { &mut *(&raw mut MEMBERS) })
             .is_ok()
     );
-    let (units, room, _) = execution::establish_with_stacks(
+    let (units, room, _) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },

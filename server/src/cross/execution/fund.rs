@@ -6,10 +6,10 @@ use super::{
     DeadlineError, DeadlineProgress, Error, UnitPool, check_funded_local as check_local,
     current::Start,
     dispatch::dispatcher,
-    establishment::qualify_attachment,
     wait::{program_deadlines, settle_deadlines},
     with_unit_room,
 };
+use crate::cross::participation::qualify_attachment;
 use crate::{
     basis::{
         room::{

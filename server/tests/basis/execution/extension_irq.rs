@@ -6,7 +6,9 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::participation;
 
 use limen_server::{
     basis::{
@@ -181,7 +183,7 @@ fn schedule(
     assert!(direct);
     reception::install();
     let execution = setup::execution();
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let first = unsafe {
         limen_server::cross::founding::create_segment(
             &execution.units,
@@ -200,8 +202,8 @@ fn schedule(
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, first).unwrap();
-    handoff::submit(&execution.units, &execution.room, second).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, first).unwrap();
+    admission::submit(&execution.units, &execution.room, second).unwrap();
     let span = span();
 
     // The segment may only enter with its original trusted recovery span.
@@ -371,7 +373,7 @@ fn schedule(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, lazy).unwrap();
+    admission::submit(&execution.units, &execution.room, lazy).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let range = lazy_span();
     let target = setup::counter()
@@ -480,7 +482,7 @@ fn schedule(
         limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, discard).unwrap();
+    admission::submit(&execution.units, &execution.room, discard).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let clock = setup::counter().clock();
     let target = clock
@@ -531,7 +533,7 @@ fn schedule(
         limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, fresh).unwrap();
+    admission::submit(&execution.units, &execution.room, fresh).unwrap();
     let returned = unsafe {
         handoff::enter_recoverable(
             &execution.units,

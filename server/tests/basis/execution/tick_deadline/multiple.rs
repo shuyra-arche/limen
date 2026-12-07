@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -192,7 +193,7 @@ pub(super) fn check<T>(
         .unwrap();
 
     let unit = unsafe { limen_server::cross::founding::create(units, due) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     vacate(original);
     assert_eq!(enter(), None);
@@ -216,7 +217,7 @@ pub(super) fn check<T>(
     finish(original, 50);
 
     let unit = unsafe { limen_server::cross::founding::create(units, event) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Armed);
     let record = super::super::wait_material::unit_roots::discover(

@@ -2,6 +2,7 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         nest::{ContextId, ContextPermit, Nest, ProjectionId, RecoveryAttempt},
@@ -118,7 +119,7 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step
                 )
             }
             .unwrap();
-            execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+            admission::submit(&runtime.units, &runtime.room, unit).unwrap();
             let original = enter();
             assert_eq!(original.unit(), unit);
             assert_eq!(runtime.units.lifecycle(unit), Ok(Lifecycle::Live));

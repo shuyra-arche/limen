@@ -1,7 +1,9 @@
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
@@ -237,10 +239,10 @@ fn schedule_minor(_: &'static ()) -> ! {
         ),
         Err(Error::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual minor processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
 
@@ -274,13 +276,13 @@ fn schedule_minor(_: &'static ()) -> ! {
         Err(Error::Busy)
     );
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, first),
+        admission::submit(&execution.units, &execution.room, first),
         Err(Error::Busy)
     );
 
     let other = unsafe { limen_server::cross::founding::create(&execution.units, second) }
         .expect("create on minor");
-    handoff::submit(&execution.units, &execution.room, other).expect("admit on minor");
+    admission::submit(&execution.units, &execution.room, other).expect("admit on minor");
     finish(execution, dispatch(execution, other, minor), 41);
     // The original Unit left its stack. Its exact receipt remains unconsumed.
     assert_eq!(
@@ -357,11 +359,11 @@ fn schedule_third(&processor: &'static usize) -> ! {
         ),
         Err(Error::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("third supplied participation slot");
     observe(processor);
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
 
@@ -371,7 +373,7 @@ fn schedule_third(&processor: &'static usize) -> ! {
         })
     }
     .expect("create on third processor");
-    handoff::submit(&execution.units, &execution.room, unit).expect("admit on third processor");
+    admission::submit(&execution.units, &execution.room, unit).expect("admit on third processor");
     finish(
         execution,
         dispatch(execution, unit, processor),
@@ -394,7 +396,7 @@ fn run_fourth(_: usize, argument: usize) -> ! {
         Err(DispatchError::Capacity)
     );
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     assert_eq!(
@@ -454,7 +456,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     // The platform owns the resident objects and initializes them once.
     let execution: &'static Resident = unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     let initial = Initial {
@@ -496,9 +498,10 @@ fn schedule_major(initial: &'static Initial) -> ! {
         ),
         Err(Error::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers).expect("attach actual boot processor");
+    participation::attach(&execution.room, &execution.dispatchers)
+        .expect("attach actual boot processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Busy)
     );
     let Initial {
@@ -518,7 +521,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .expect("migratable Unit");
     let pinned = unsafe { limen_server::cross::founding::create(&execution.units, pinned) }
         .expect("create on major");
-    handoff::submit(&execution.units, &execution.room, pinned).expect("admit pinned Unit");
+    admission::submit(&execution.units, &execution.room, pinned).expect("admit pinned Unit");
     assert!(matches!(
         unsafe { MINOR.start(8, run_minor, argument, &mut Startup::Sbi(service)) },
         Err(StartError::Rejected(_))
@@ -542,7 +545,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     snapshot::publish();
     wait(Phase::AffinityChecked);
     finish(execution, dispatch(execution, pinned, major), 17);
-    handoff::submit(&execution.units, &execution.room, a).expect("admit migratable Unit");
+    admission::submit(&execution.units, &execution.room, a).expect("admit migratable Unit");
 
     let previous = dispatch(execution, a, major);
     unsafe { (&mut *(&raw mut PREVIOUS)).write(previous) };

@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         room::Occupancy,
@@ -136,7 +137,7 @@ pub(super) fn check(
         limen_server::cross::founding::create_preemptible(&execution.units, outside, prefix)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, outside).unwrap();
+    admission::submit(&execution.units, &execution.room, outside).unwrap();
     let next = || enter(execution);
     let returned = dispatch_with_timer(&next);
     assert_eq!(returned.unit(), outside);
@@ -153,8 +154,8 @@ pub(super) fn check(
     }
     .unwrap();
     let b = unsafe { limen_server::cross::founding::create(&execution.units, peer) }.unwrap();
-    let a_admission = handoff::submit(&execution.units, &execution.room, a).unwrap();
-    let b_admission = handoff::submit(&execution.units, &execution.room, b).unwrap();
+    let a_admission = admission::submit(&execution.units, &execution.room, a).unwrap();
+    let b_admission = admission::submit(&execution.units, &execution.room, b).unwrap();
 
     let stopped = dispatch_with_timer(&|| {
         // Even the exact range cannot replace A's registered timer contract.

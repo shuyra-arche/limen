@@ -2,7 +2,9 @@
 
 use core::{arch::asm, hint::black_box, mem::MaybeUninit, num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
+use limen_server::cross::participation;
 use limen_server::{
     basis::{
         room::{AdmissionId, Occupancy},
@@ -86,7 +88,7 @@ fn schedule(
         unsafe { stack::Watermark::paint(execution.dispatchers.resident_stack_range().unwrap()) };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
     reception::install();
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("Room participation on resident stack");
 
     let late = park(execution, wait_late);
@@ -280,7 +282,7 @@ fn service(
 
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }.unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let leave = handoff::enter(
         &execution.units,
         &execution.room,

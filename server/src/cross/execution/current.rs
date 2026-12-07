@@ -301,7 +301,7 @@ pub(super) struct Start {
 }
 
 #[cfg(limen_target)]
-pub(super) extern "C" fn start(argument: *const ()) -> ! {
+pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     // On first entry this points to the suspended dispatcher's live Start.
     let start = unsafe { argument.cast::<Start>().read() };
     let (_, local) = local(start.dispatchers).expect("attached processor");

@@ -1,23 +1,17 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
-mod admission;
-mod current;
-mod dispatch;
-mod establishment;
+pub(in crate::cross) mod current;
+pub(in crate::cross) mod dispatch;
 pub mod fault;
 mod fund;
 mod schedule;
 #[cfg(limen_target)]
 mod segment;
 mod stop;
-mod termination;
+pub(in crate::cross) mod termination;
 mod wait;
-pub use admission::{submit, submit_with_permit, withdraw_ready};
 pub use current::Current;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
-pub use establishment::attach;
-#[cfg(limen_target)]
-pub use establishment::{EstablishError, EstablishFailure, establish, establish_with_stacks};
 pub use fault::end_page_fault;
 pub use fund::{
     DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,

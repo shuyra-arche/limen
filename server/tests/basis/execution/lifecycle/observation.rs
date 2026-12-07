@@ -3,6 +3,7 @@
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
@@ -122,7 +123,7 @@ fn close_observer(terminal: bool) {
             Fast,
         )
         .unwrap();
-    let admission = handoff::submit(units, room, observer).unwrap();
+    let admission = admission::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let stop_wait =
         |source| handoff::stop_wait_with_permit(units, room, &SOURCE, admission, source, Fast);
@@ -151,7 +152,7 @@ fn close_observer(terminal: bool) {
         assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ended));
         assert_eq!(observer_object.reap(units, Fast), Ok(End::Cancelled));
     } else {
-        handoff::submit(units, room, observer).unwrap();
+        admission::submit(units, room, observer).unwrap();
         finish(observer, dispatch(observer), 2);
         assert_eq!(
             observer_object.reap(units, Fast),
@@ -217,7 +218,7 @@ fn simultaneous_observers() {
         .unwrap();
     for (unit, inspect) in [(subject, own), (peer, other)] {
         supply_source(subject, inspect);
-        handoff::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         handoff::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
     }
     assert_eq!(service(&PEER), QUIET);
@@ -269,7 +270,7 @@ fn already_ended() {
     supply_source(subject, grant);
 
     let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-    handoff::submit(units, room, observer).unwrap();
+    admission::submit(units, room, observer).unwrap();
     finish(observer, dispatch(observer), 1);
     assert_eq!(service(&SOURCE), QUIET);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 1 }));
@@ -340,7 +341,7 @@ pub(super) fn check() {
             supply_source(subject, no_inspect);
             let refused =
                 unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-            handoff::submit(units, room, refused).unwrap();
+            admission::submit(units, room, refused).unwrap();
             finish(refused, dispatch(refused), 3);
             units.reap(refused).unwrap();
             no_inspect.release().unwrap();
@@ -355,7 +356,7 @@ pub(super) fn check() {
 
         supply_source(subject, child);
         let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-        handoff::submit(units, room, observer).unwrap();
+        admission::submit(units, room, observer).unwrap();
         let parked = dispatch(observer);
         assert_eq!(service(&PEER), QUIET);
         assert_eq!(service(&SOURCE), QUIET);
@@ -437,7 +438,7 @@ fn losing_completion() {
         .unwrap();
     supply_source(subject, grant);
     let observer = unsafe { limen_server::cross::founding::create(units, wait_for_tick) }.unwrap();
-    handoff::submit(units, room, observer).unwrap();
+    admission::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let progress =
         || handoff::service_waits(units, room, dispatchers, &MIXED, NonZeroUsize::MIN).unwrap();

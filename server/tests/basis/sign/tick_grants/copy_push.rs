@@ -2,6 +2,7 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -105,7 +106,7 @@ fn closed(current: &mut Current) -> u64 {
 
 fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId {
     let unit = unsafe { limen_server::cross::founding::create(&runtime.units, entry) }.unwrap();
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     unit
 }
 

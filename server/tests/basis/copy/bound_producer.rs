@@ -1,5 +1,6 @@
 //! Real bound producers, original Unit exit and last-grant closure.
 
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         cage::{self, CageStorage, LocalHandle, ObjectSlot},
@@ -12,7 +13,7 @@ use limen_server::{
     },
     cross::{
         copy::{Error, Queue, ServiceProgress},
-        execution::{self, Current},
+        execution::Current,
         holding::CageSource,
     },
     metal::{
@@ -93,7 +94,7 @@ pub(super) fn check() {
         limen_server::cross::founding::create_in_cage(&runtime.units, abandoned, space.reference())
     }
     .unwrap();
-    execution::submit(&runtime.units, &runtime.room, first).unwrap();
+    admission::submit(&runtime.units, &runtime.room, first).unwrap();
     super::finish(first, super::dispatch(first), 91);
     assert_eq!(runtime.units.reap(first), Ok(End::Returned { value: 91 }));
     let next = unsafe {
@@ -101,7 +102,7 @@ pub(super) fn check() {
     }
     .unwrap();
     assert_ne!(first, next);
-    execution::submit(&runtime.units, &runtime.room, next).unwrap();
+    admission::submit(&runtime.units, &runtime.room, next).unwrap();
     super::finish(next, super::dispatch(next), 92);
     assert_eq!(runtime.units.reap(next), Ok(End::Returned { value: 92 }));
 

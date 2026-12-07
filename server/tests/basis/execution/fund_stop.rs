@@ -10,6 +10,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord};
+use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, FundConfig, FundError, PreparedFund,
 };
@@ -181,7 +182,7 @@ fn dispatch(
     }
     .expect("funded native work");
     let admission =
-        handoff::submit(&execution.units, &execution.room, unit).expect("one original admission");
+        admission::submit(&execution.units, &execution.room, unit).expect("one original admission");
 
     let first = handoff::enter_funded(
         &execution.units,
@@ -332,7 +333,7 @@ fn dispatch(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, blocked).unwrap();
+    admission::submit(&execution.units, &execution.room, blocked).unwrap();
     let near_shut = shuts + 2 * hertz.get() - hertz.get() / 10;
     while clock.sample().unwrap().count() < near_shut {
         spin_loop();
@@ -411,7 +412,7 @@ fn extension_budget(
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let interrupts = INTERRUPTS.load(Ordering::Relaxed);
     let stopped = handoff::enter_funded(
         &execution.units,
@@ -514,7 +515,7 @@ fn cross_period(
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, waiter).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, waiter).unwrap();
     let parked = handoff::enter_funded(
         &execution.units,
         &execution.room,
@@ -700,7 +701,7 @@ fn shared_deadline(
     .unwrap();
     let deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(deadline, Ordering::Relaxed);
-    let wait_admission = handoff::submit(&execution.units, &execution.room, waiter).unwrap();
+    let wait_admission = admission::submit(&execution.units, &execution.room, waiter).unwrap();
     let parked = handoff::enter_funded(
         &execution.units,
         &execution.room,
@@ -747,7 +748,7 @@ fn shared_deadline(
         .is_none()
     );
 
-    let runner_admission = handoff::submit(&execution.units, &execution.room, runner).unwrap();
+    let runner_admission = admission::submit(&execution.units, &execution.room, runner).unwrap();
     let interrupts = INTERRUPTS.load(Ordering::Relaxed);
     let stopped = handoff::enter_funded(
         &execution.units,
@@ -850,7 +851,7 @@ fn shared_deadline(
     .unwrap();
     let idle_deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(idle_deadline, Ordering::Relaxed);
-    let idle_admission = handoff::submit(&execution.units, &execution.room, idle_waiter).unwrap();
+    let idle_admission = admission::submit(&execution.units, &execution.room, idle_waiter).unwrap();
     let idle_parked = handoff::enter_funded(
         &execution.units,
         &execution.room,

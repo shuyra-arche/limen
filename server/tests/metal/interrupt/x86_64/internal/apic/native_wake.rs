@@ -14,7 +14,9 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -160,7 +162,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     ));
 
     assert!(matches!(
-        handoff::attach(&execution().room, &execution().dispatchers),
+        participation::attach(&execution().room, &execution().dispatchers),
         Err(Error::Unsupported)
     ));
     unsafe { execution().dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")
@@ -174,7 +176,7 @@ fn schedule(_: &'static ()) -> ! {
             .contains(&ptr::from_ref(black_box(&mark)).addr())
     );
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach from resident dispatcher");
     let receiver = HOOK.owner();
     let endpoint = unsafe { (&*receiver.endpoint.get()).assume_init_ref() };
@@ -359,7 +361,7 @@ pub fn check(mut boot: Boot<'_>) {
     await_phase(&RECHECKED, 3);
     write("PASS x86 native idle: final-check=2 receive=2 eoi=2 if-masked=2 ready=2 recheck=1\n");
     await_phase(&WINDOW, ROOM_ROUND);
-    handoff::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
+    admission::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
     issue(&mut sender);
     await_phase(&RECHECKED, ROOM_ROUND);
     assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));

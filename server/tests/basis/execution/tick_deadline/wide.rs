@@ -2,6 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         sign::{Tick, WaitOutcome, WaitResult},
@@ -144,7 +145,7 @@ pub(super) fn check<T>(
     };
     let full_supply = turn_capacity() == Some(36);
     let unit = unsafe { limen_server::cross::founding::create(units, entry) }.unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
     let vacate = |original| execution::vacate(units, room, dispatchers, original).unwrap();
     let mut original = enter().unwrap();

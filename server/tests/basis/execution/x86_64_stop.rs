@@ -7,6 +7,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
@@ -97,7 +98,7 @@ pub(super) fn check(execution: &'static Resident) {
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, terminal_work) }
                 .unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         arm();
         let before = ordinary_state();
         let leave = handoff::enter(
@@ -299,10 +300,10 @@ fn ordinary_state() -> (usize, u16, u32) {
 fn check_recovery(execution: &'static Resident) {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
         .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let peer =
         unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
-    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
+    let peer_admission = admission::submit(&execution.units, &execution.room, peer).unwrap();
     let mut prior = None;
     for stage in 0..3 {
         if let Some(previous) = prior {

@@ -1,6 +1,7 @@
 //! Fresh publication, independent retentions and shared Cage retirement.
 
 use super::{dispatch, execution, finish};
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CageTarget, CloseProgress},
@@ -91,7 +92,7 @@ pub(super) fn check() {
     let space = owner.reference();
     assert_eq!(space.counts(), Ok((1, 0)));
     assert!(matches!(SPACE.create(), Err(cage::Error::Installed)));
-    handoff::submit(units, room, creator).unwrap();
+    admission::submit(units, room, creator).unwrap();
     let left = dispatch(creator);
     let member = units.member(creator).unwrap().unwrap();
     finish(creator, left, 81);
@@ -100,7 +101,7 @@ pub(super) fn check() {
     let restored = EXTRA.create().expect("failed private generation released");
     restored.begin_close().unwrap();
     finish_close(&restored);
-    handoff::submit(units, room, member).unwrap();
+    admission::submit(units, room, member).unwrap();
     let yielded = dispatch(member);
     handoff::vacate(units, room, &runtime.dispatchers, yielded).unwrap();
     owner.begin_close().unwrap();

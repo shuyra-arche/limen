@@ -15,10 +15,12 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, FundConfig, FundError, KernelBinding,
     PreparedFund,
 };
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -285,7 +287,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(periods.as_ptr(), LOCALS[2].periods.get().cast());
     assert!(matches!(timer.confirmed_deadline(), Ok(None)));
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Acquire(
             limen_server::metal::sync::treaty::TurnAcquireError::Capacity
         ))
@@ -409,7 +411,7 @@ fn schedule(index: usize) {
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
 
     let first = handoff::enter_funded(
         &execution.units,
@@ -520,7 +522,7 @@ fn schedule(index: usize) {
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, contender).unwrap();
+    admission::submit(&execution.units, &execution.room, contender).unwrap();
     handoff::begin_fund_detach(&execution.room, fund).unwrap();
     assert!(matches!(
         handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
@@ -635,7 +637,7 @@ fn schedule(index: usize) {
     let (renewed, _) = reattach(index, retired);
     assert_ne!(renewed, successor);
     retire::reuse(index, successor, renewed, original);
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     assert!(matches!(
         handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
         Err(FundError::Execution(Error::Gone))

@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -148,7 +149,7 @@ pub(super) fn check<T>(
     let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
     let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let event = enter().unwrap();
     assert_eq!(event.unit(), unit);
     assert_eq!(event.admission(), admission);
@@ -172,7 +173,7 @@ pub(super) fn check<T>(
     // The deadline has been removed, but A still needs its original service
     // to deliver the result. A different Tick cannot take over the Sign yet.
     let competing = unsafe { limen_server::cross::founding::create(units, contender) }.unwrap();
-    execution::submit(units, room, competing).unwrap();
+    admission::submit(units, room, competing).unwrap();
     let rejected = enter().unwrap();
     assert_eq!(rejected.unit(), competing);
     vacate(rejected);
@@ -198,7 +199,7 @@ pub(super) fn check<T>(
     vacate(cancelled);
     assert_eq!(progress(timer, &SET), DeadlineProgress::Idle);
     assert_eq!(enter(), None);
-    let replacement = execution::submit(units, room, unit).unwrap();
+    let replacement = admission::submit(units, room, unit).unwrap();
     let timeout = enter().unwrap();
     assert_eq!(timeout.admission(), replacement);
     assert_ne!(replacement, admission);
@@ -207,7 +208,7 @@ pub(super) fn check<T>(
     // A plain deadline and a finite Tick now share this Sign's two prepaid
     // slots. The same comparator and bounded service must deliver both.
     let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
-    let plain_admission = execution::submit(units, room, plain).unwrap();
+    let plain_admission = admission::submit(units, room, plain).unwrap();
     // An expired dispatch appointment wins over the future Tock. With a
     // later appointment instead, that same Tock must wake the actual
     // comparator before the service is called again.
@@ -299,7 +300,7 @@ fn stop_pure(runtime: &'static Resident) {
                 Slow,
             )
             .unwrap();
-        execution::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
             .unwrap()
             .unwrap();

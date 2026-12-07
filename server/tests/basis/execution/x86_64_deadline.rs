@@ -13,9 +13,11 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, KernelBinding,
 };
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
@@ -150,7 +152,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
+        participation::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
@@ -187,7 +189,8 @@ fn schedule(initial: &'static Initial) -> ! {
         .unwrap_or_else(|(_, reason)| panic!("APIC calibration: {reason:?}"));
     let receiver = RECEPTION.owner();
     assert!(receiver.timer.replace(Some(timer)).is_none());
-    handoff::attach(&execution.room, &execution.dispatchers).expect("original Room participation");
+    participation::attach(&execution.room, &execution.dispatchers)
+        .expect("original Room participation");
 
     let late = park(execution, wait_late);
     handoff::vacate(
@@ -376,7 +379,7 @@ fn receive_next(previous: usize) {
 
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }.unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let leave = handoff::enter(
         &execution.units,
         &execution.room,

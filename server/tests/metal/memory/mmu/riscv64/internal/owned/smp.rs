@@ -11,9 +11,11 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -384,7 +386,7 @@ fn end_context_unit(grants: UnitGrants) {
     );
     let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = handoff::enter(
         &execution.units,
         &execution.room,
@@ -597,7 +599,7 @@ fn issue(work: Work) {
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
         if !REQUEST.swap(false, Acquire) {
             spin_loop();
@@ -709,7 +711,7 @@ fn dispatch(_: &'static ()) -> ! {
                     )
                 }
                 .unwrap();
-                handoff::submit(&execution.units, &execution.room, unit).unwrap();
+                admission::submit(&execution.units, &execution.room, unit).unwrap();
                 let occupancy = handoff::enter(
                     &execution.units,
                     &execution.room,
