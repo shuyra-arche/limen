@@ -1,9 +1,12 @@
 use super::*;
+use crate::basis::pend::Error;
+use crate::metal::sync::treaty::TurnLock;
 use crate::metal::{
     memory::allocator::with_pend_pool,
     processor::executor::local,
     sync::treaty::{TurnMode, TurnWorkspace},
 };
+use core::ptr;
 use std::boxed::Box;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,10 +102,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
             Err(Error::Receiver)
         );
         sibling.withdraw(old_two).unwrap();
-        assert_eq!(
-            sibling.0.acquire(|state| state.position.generation()),
-            Ok(None)
-        );
+        assert_eq!(sibling.holding_generation_for_test(), Ok(None));
         assert_eq!(
             issue_group(&issuer, offer, [one, old_two], &domain),
             Err(Error::Receiver)
@@ -144,7 +144,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert_eq!(domain.acquire(|id| *id), Ok(Some(offer.id())));
         assert_eq!(offer.receipt(), Ok(Some(ids)));
         assert_eq!(
-            sibling.0.acquire(|state| state.position.generation()),
+            sibling.holding_generation_for_test(),
             Ok(Some(Generation::FIRST))
         );
         assert_ne!(two.id().generation, Generation::FIRST);
@@ -256,12 +256,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert_eq!(offer.receipt(), Err(Error::Receiver));
         assert!(receiver.read(ids[0]).unwrap().is_none());
         receiver.acknowledge(ids[0]).unwrap();
-        assert_eq!(
-            first
-                .0
-                .acquire(|state| matches!(state.record, ReceiveRecord::Vacant)),
-            Ok(true)
-        );
+        assert_eq!(first.is_vacant_for_test(), Ok(true));
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
         assert_eq!(content_revoker.revoke(), Err(Error::Receiver));
         assert_eq!(
@@ -322,11 +317,7 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
         let ids = issue_group(&issuer, offer, [one, two], &domain).unwrap();
         assert_eq!(material.capacity().unwrap().free, free - 2);
         let (holding, _) = receiver.read(ids[0]).unwrap().unwrap();
-        let (_, root) = receiver
-            .0
-            .acquire(|state| holding.original(state))
-            .unwrap()
-            .unwrap();
+        let root = holding.root_for_test().unwrap();
 
         let retire = || {
             let mut workspace = TurnWorkspace::<RECEIPT_TURNS>::new();
@@ -490,24 +481,14 @@ fn terminal_offer_and_consent_generations_refuse_without_minting_holdings() {
         let receiver = receive.claim().unwrap();
         let free = material.capacity().unwrap().free;
         let offer = issuer.offer(SOURCE, PERMITS).unwrap();
-        receive
-            .0
-            .acquire(|state| state.generation = Some(Generation::LAST))
-            .unwrap();
+        receive.exhaust_generation_for_test().unwrap();
         assert!(matches!(
             receiver.consent(offer, 0, SOURCE, Permit::Content, TurnMode::Slow),
             Err(Error::IdentityExhausted)
         ));
-        assert!(
-            receive
-                .0
-                .acquire(|state| matches!(state.record, ReceiveRecord::Vacant))
-                .unwrap()
-        );
+        assert!(receive.is_vacant_for_test().unwrap());
         issuer.withdraw(offer).unwrap();
-        slot.0
-            .acquire(|state| state.generation = Some(Generation::LAST))
-            .unwrap();
+        slot.exhaust_generation_for_test().unwrap();
         assert!(matches!(
             issuer.offer(SOURCE, PERMITS),
             Err(Error::IdentityExhausted)
