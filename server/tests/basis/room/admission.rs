@@ -114,10 +114,15 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
     );
     state.attach(processor).unwrap();
     state.admissions.next = Some(AdmissionId(NonZeroU64::MAX));
-    let admission = state.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    let admission = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
     assert_eq!(admission, AdmissionId(NonZeroU64::MAX));
     let free = state.admissions.free;
-    assert_eq!(state.submit(unit, Processors::Any, Class::Ordinary), Err(Error::Busy));
+    assert_eq!(
+        state.submit(unit, Processors::Any, Class::Ordinary),
+        Err(Error::Busy)
+    );
     assert_eq!(
         state.submit(other, Processors::Any, Class::Ordinary),
         Err(Error::IdentityExhausted)
@@ -127,7 +132,9 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     let original = state.occupy_candidate(candidate, false).unwrap();
-    state.request_leave(original, LeaveDestination::Release).unwrap();
+    state
+        .request_leave(original, LeaveDestination::Release)
+        .unwrap();
     state.commit_leave(original).unwrap();
     assert!(state.admissions.tree.is_empty());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
