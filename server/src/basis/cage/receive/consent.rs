@@ -754,8 +754,8 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             };
             let generation = match position.record {
                 ReceiveRecord::Vacant => {
-                    let generation = Generation::next(position.generation)
-                        .ok_or(Error::IdentityExhausted)?;
+                    let generation =
+                        Generation::next(position.generation).ok_or(Error::IdentityExhausted)?;
                     position.generation = Some(generation);
                     position.record = ReceiveRecord::Consenting(original);
                     generation
