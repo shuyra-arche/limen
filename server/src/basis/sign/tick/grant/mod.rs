@@ -136,7 +136,7 @@ impl Grants {
             Instance::Vacant { previous: None } => Ok(NonZeroU64::MIN),
             Instance::Vacant {
                 previous: Some(last),
-            } => last.checked_add(1).ok_or(TickError::Capacity),
+            } => last.checked_add(1).ok_or(TickError::IdentityExhausted),
         }
     }
 }
@@ -324,3 +324,7 @@ impl<const N: usize> Tick<N> {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/basis/sign/grant.rs"]
+mod tests;

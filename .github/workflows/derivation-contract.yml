@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 779ab5e6e6a0123870294a28047b17f278e4923e
+          ref: 3bbf594eef6b5cc05afe3f5363c9005e8a562759
           path: production
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 779ab5e6e6a0123870294a28047b17f278e4923e
+          ref: 3bbf594eef6b5cc05afe3f5363c9005e8a562759
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -136,20 +136,19 @@ jobs:
               ) 2>&1 | tee "$root/.integration/$source.$round.log"
             done
           done
-          python3 - <<'PY' | tee "$root/.integration/comparison.txt"
-          import pathlib, re, statistics
-          root = pathlib.Path(".integration")
-          results = {}
-          for source in ("frozen", "candidate"):
-              values = []
-              for i in range(1, 8):
-                  content = (root / f"{source}.{i}.log").read_text()
-                  values.append(float(re.search(r"A7_DERIVE_NS=([0-9.]+)", content).group(1)))
-              results[source] = statistics.median(values)
-              print(source, "all ns/op:", values, "median:", results[source])
-          print("ratio candidate/frozen:", results["candidate"] / results["frozen"])
-          print("Host wall clock includes Instant overhead; no target or hard real-time claim.")
-          PY
+          for source in frozen candidate; do
+            for round in 1 2 3 4 5 6 7; do
+              value=$(sed -nE 's/.*A7_DERIVE_NS=([0-9]+\.[0-9]+).*/\1/p' ".integration/$source.$round.log")
+              [[ $value =~ ^[0-9]+\.[0-9]+$ ]]
+              printf '%s\n' "$value"
+            done | jq -s 'if length == 7 then {samples: ., median: (sort | .[3])} else error("incomplete samples") end' > ".integration/$source.timing.json"
+          done
+          jq -n --slurpfile frozen .integration/frozen.timing.json \
+            --slurpfile candidate .integration/candidate.timing.json '
+            {frozen: $frozen[0], candidate: $candidate[0],
+             ratio: ($candidate[0].median / $frozen[0].median),
+             limit: "Host wall clock includes Instant overhead; no target or hard real-time claim."}
+          ' | tee .integration/comparison.txt
       - name: Preserve cost evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

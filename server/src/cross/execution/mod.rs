@@ -103,6 +103,7 @@ impl From<TickError> for Error {
             TickError::Acquire(error) => error.into(),
             TickError::Shutting | TickError::Gone => Self::Gone,
             TickError::Capacity => Self::Capacity,
+            TickError::IdentityExhausted => Self::IdentityExhausted,
             TickError::State => Self::State,
             TickError::Denied => Self::Denied,
         }

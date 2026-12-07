@@ -49,6 +49,7 @@ pub enum Error {
     DistributionClosed,
     Exhausted,
     IdentityExhausted,
+    OrdinalExhausted,
     Capacity,
     References,
     Protection,
