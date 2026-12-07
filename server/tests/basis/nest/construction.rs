@@ -3,6 +3,10 @@ use super::*;
 use crate::{
     basis::{
         cage::{self, CageStorage, ObjectProgress},
+        nest::{
+            AssociationStorage, ContextClose, ContextStorage, MappingStorage, ProjectionStorage,
+            SpanStorage,
+        },
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
     metal::{

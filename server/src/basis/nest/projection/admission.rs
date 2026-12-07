@@ -5,9 +5,8 @@ use crate::{
         cell::{self, AcceptedAccess, AccessId, Rights},
         flat::BoundSource,
         nest::{
-            AssociationId, ContextId, ContextPermit, ContextRef, Error, MappingId,
-            MappingObservation, Nest, NestLocator, Phase, Placement, ProtectOutcome, Qualification,
-            RequesterSlotId, State,
+            ContextId, ContextPermit, ContextRef, Error, MappingId, MappingObservation, Nest,
+            NestLocator, Phase, Placement, ProtectOutcome, Qualification, State,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
     },
@@ -147,7 +146,9 @@ impl NestLocator {
                         return Ok((ProjectionProgress::Pending, None));
                     }
                     let (physical, rights, finish_native) = check(&view)?;
-                    let retired = view.projection.apply_protection(cell, id, physical, rights)?;
+                    let retired = view
+                        .projection
+                        .apply_protection(cell, id, physical, rights)?;
                     finish_native();
                     Ok((ProjectionProgress::Active, retired))
                 })?;
@@ -213,9 +214,7 @@ impl NestLocator {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    Placement::Reserved(span)
-                        if state.address.spans.is_recoverable(span)? =>
-                    {
+                    Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
                         Some(self.slot)
                     }
                     _ => None,

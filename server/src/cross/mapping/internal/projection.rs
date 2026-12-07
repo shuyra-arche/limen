@@ -30,7 +30,6 @@ use crate::{
         sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
-use core::ptr;
 use limen_treaty::model::{InternalAddress, NestRange};
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
@@ -588,7 +587,9 @@ impl Editor<'_, '_, '_> {
                 original.remove();
             }
             if original.projection().phase() == ProjectionPhase::Active {
-                let effect = self.work.effect(effect_ticket(original.projection(), id)?)?;
+                let effect = self
+                    .work
+                    .effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || NestRange::from(effect.range()) != original.range
                     || rights(effect.access()) != original.projection().rights()

@@ -154,7 +154,7 @@ impl ProjectionId {
     fn accepts_target(nest: NestId, target: UseTarget) -> bool {
         nest.use_identity::<Self>(target).is_some()
     }
-    fn target(self) -> UseTarget {
+    pub(crate) fn target(self) -> UseTarget {
         NestId::use_target::<Self>(Key::new(
             self.mapping.nest(),
             self.position.slot(),
@@ -348,7 +348,7 @@ impl Projection {
         self.stage.activate();
     }
 
-    pub(crate) fn target(&self) -> Option<&Protection> {
+    fn target(&self) -> Option<&Protection> {
         self.stage.target()
     }
 
@@ -421,11 +421,7 @@ impl View<'_> {
 }
 
 impl Projection {
-    fn observation(
-        &self,
-        placement: Placement,
-        range: NestRange,
-    ) -> ProjectionObservation {
+    fn observation(&self, placement: Placement, range: NestRange) -> ProjectionObservation {
         ProjectionObservation {
             placement,
             range,
@@ -491,7 +487,10 @@ impl State {
 
     /// Borrow the original view and propagate its Mapping's explicit closure.
     /// This can enter Removing and update K; it is not a read-only lookup.
-    pub(in crate::basis::nest) fn refresh_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    pub(in crate::basis::nest) fn refresh_view(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<View<'_>, Error> {
         let mut view = self.original_view(id)?;
         if !view.mapping_open() {
             view.remove();
@@ -499,7 +498,7 @@ impl State {
         Ok(view)
     }
 
-    fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;

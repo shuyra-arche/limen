@@ -15,7 +15,7 @@ mod retirement;
 use crate::basis::pend::UseTarget;
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
+    sync::treaty::TurnLock,
 };
 use limen_treaty::model::NestRange;
 
