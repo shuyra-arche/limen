@@ -3,9 +3,7 @@ use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
     cell::{CellObject, CellPermit, CellReturn, UseRequest},
-    nest::{
-        self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput,
-    },
+    nest::{self, DeckPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput},
 };
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -30,8 +28,8 @@ struct Resident {
 pub(super) unsafe fn check(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
-    pager: pend::HoldingAccess<ContextPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    pager: pend::HoldingAccess<DeckPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &flat::RecoveryWindow<'_>,
     fill: &recovery_fill::Fill<'_>,
@@ -118,7 +116,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
             Fast,
         )
         .unwrap();
-    let input = MaintenanceSlice {
+    let input = CareSlice {
         held,
         round,
         after: None,
@@ -156,10 +154,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         ))
     );
     assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));
-    assert_eq!(
-        COPY.receipt(accesses),
-        Ok(Some(MaintenanceOutcome::Completed))
-    );
+    assert_eq!(COPY.receipt(accesses), Ok(Some(CareOutcome::Completed)));
     COPY.acknowledge(accesses).unwrap();
     cell_authority::root(supply, &object, physical.pend_id())
         .reclaim(Fast)
@@ -175,12 +170,12 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     ] {
         assert_eq!(
             unsafe { flat.advance_maintenance(held, round, Fast) },
-            Ok(MaintenancePhase::Quiescent {
+            Ok(CarePhase::Quiescent {
                 after: Some(access)
             })
         );
     }
-    let boundary = ContentBoundary {
+    let boundary = Boundary {
         held,
         maintenance: round,
         after: Some(accesses[1]),
@@ -189,9 +184,9 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     let restored = confirm(
         flat,
         &fill.authority,
-        ContentSpec {
+        Spec {
             boundary,
-            action: ContentAction::Restore(version),
+            action: Action::Restore(version),
         },
         4,
         fill.evidence_supply,
@@ -205,11 +200,11 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         Fast,
     )
     .unwrap();
-    maintenance_done(boundary, ticket, MaintenanceResult::Opened);
+    maintenance_done(boundary, ticket, CareResult::Opened);
     let restored_decision = flat
         .inspect_content(&fill.authority, restored.decision, Fast)
         .unwrap();
-    let ContentState::Restored(publication) = restored_decision.state else {
+    let DecisionState::Restored(publication) = restored_decision.state else {
         panic!("original restored Resident");
     };
     restored.release();
@@ -229,8 +224,8 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
 unsafe fn exercise(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
-    pager: pend::HoldingAccess<ContextPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    pager: pend::HoldingAccess<DeckPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &flat::RecoveryWindow<'_>,
     fill: &recovery_fill::Fill<'_>,
@@ -287,13 +282,13 @@ unsafe fn exercise(
     .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     assert_eq!(load(target + 8), INITIAL_WORD);
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
@@ -327,7 +322,7 @@ unsafe fn exercise(
     assert!(!nest.recovery_ready(first, Fast).unwrap());
     assert_eq!(
         unsafe { owner.advance_projection(projection, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     assert!(nest.recovery_ready(first, Fast).unwrap());
     assert_eq!(load(target + 8), INITIAL_WORD);
@@ -365,7 +360,7 @@ unsafe fn exercise(
         let view = remote::publish(context, attempt, offered, &PEER_ACCESS, permit).unwrap();
         assert_eq!(view.mapping(), projection.mapping());
         assert_ne!(view, projection);
-        remote::advance(view, ProjectionProgress::Active);
+        remote::advance(view, ViewProgress::Active);
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
         remote::read_word(target + 8, INITIAL_WORD);
         peer.release().unwrap();
@@ -376,7 +371,7 @@ unsafe fn exercise(
         );
         revoke.revoke().unwrap();
         assert!(!nest.recovery_ready(attempt, Fast).unwrap());
-        remote::advance(view, ProjectionProgress::Removed);
+        remote::advance(view, ViewProgress::Removed);
         cell_authority::root(supply, object, peer.pend_id())
             .reclaim(Fast)
             .unwrap();
@@ -416,8 +411,7 @@ unsafe fn exercise(
     );
     assert!(!nest.recovery_ready(first, Fast).unwrap());
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap()
-            == ProjectionProgress::Active
+        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
     ));
     cell_authority::root(supply, object, grant.pend_id())
         .reclaim(Fast)
@@ -450,12 +444,12 @@ unsafe fn exercise(
     revoke.revoke().unwrap();
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
-        nest.observe_projection(projection).unwrap().phase,
-        nest::ProjectionPhase::Removing
+        nest.observe_view(projection).unwrap().phase,
+        nest::ViewPhase::Removing
     );
     assert_eq!(
         unsafe { owner.advance_projection(projection, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     cell_authority::root(supply, object, wide.pend_id())
         .reclaim(Fast)
@@ -517,13 +511,13 @@ unsafe fn retire(
         .unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
-    let boundary = ContentBoundary {
+    let boundary = Boundary {
         held,
         maintenance: round,
         after: None,
@@ -531,9 +525,9 @@ unsafe fn retire(
     let preserved = confirm(
         flat,
         &fill.authority,
-        ContentSpec {
+        Spec {
             boundary,
-            action: ContentAction::Preserve(version),
+            action: Action::Preserve(version),
         },
         5,
         fill.evidence_supply,
@@ -548,7 +542,7 @@ unsafe fn retire(
         Fast,
     )
     .unwrap();
-    maintenance_done(boundary, ticket, MaintenanceResult::Released);
+    maintenance_done(boundary, ticket, CareResult::Released);
     let history = flat
         .inspect_content(&fill.authority, preserved.decision, Fast)
         .unwrap();

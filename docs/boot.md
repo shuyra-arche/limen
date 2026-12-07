@@ -131,7 +131,7 @@ original owner's `Retirement::grant` and its unique allocator `Grant`.
 Boot can supply a permanent `PendSpace::for_page_tables` spending position.
 Its trusted issuer supplies the actual Allowance, request-size bound and
 alignment bound. It accepts the PageTable purpose and records a read/write
-ceiling for first access. The issued Allocation carries the original slot
+ceiling for first access. The issued Plot carries the original slot
 through take and return. Cell publication must revalidate the live holding
 and the actual receiver. Metadata, boot reservations and allocations
 created by conversion have an empty first-access ceiling.
@@ -154,7 +154,7 @@ writable RAM range and preserve exclusive access, mapping and attributes
 for each derived use.
 
 For ordinary issued material, `memory::allocator::treaty::MappedStorage::prepare` combines
-the unique Allocation and its exclusive mapping. The complete physical
+the unique Plot and its exclusive mapping. The complete physical
 ranges must match; equal ranges or lengths alone do not prove the original
 allocation generation or the real mapping. Its unsafe boundary requires
 that independent evidence from the actual owner. A failed pair returns

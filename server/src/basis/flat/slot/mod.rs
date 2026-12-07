@@ -13,8 +13,8 @@ use super::{
 use crate::basis::{
     cage::Published,
     cell::{
-        Cell, CellId, CellObject, CellPermit, CellRef, CellReturn, PrivateCell, UseId, UseReceiver,
-        UseRequest,
+        Cell, CellId, CellLocator, CellObject, CellPermit, CellReturn, PrivateCell, UseId,
+        UseReceiver, UseRequest,
     },
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -37,7 +37,7 @@ pub struct HeldAt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingObservation {
+pub struct SlotObservation {
     pub held: HeldAt,
     pub range: PageRange,
     pub cell: CellId,
@@ -67,7 +67,7 @@ pub(super) struct SlotRecord {
 }
 
 impl SlotRecord {
-    pub(super) fn ordinary(insertion: &index::HoldingInsertion<'_>, cell: Cell) -> Self {
+    pub(super) fn ordinary(insertion: &index::SlotInsertion<'_>, cell: Cell) -> Self {
         Self {
             serial: insertion.at().holding.1,
             range: insertion.range,
@@ -77,9 +77,9 @@ impl SlotRecord {
     }
 
     pub(super) fn candidate(
-        insertion: &index::HoldingInsertion<'_>,
+        insertion: &index::SlotInsertion<'_>,
         cell: Cell,
-        request: super::MaintenanceRequestId,
+        request: super::CareRequestId,
     ) -> Self {
         Self {
             disposition: Disposition::MaintainedData {
@@ -128,7 +128,7 @@ impl SlotRecord {
         }
     }
 
-    pub(super) fn bind_care(&mut self, request: super::MaintenanceRequestId) {
+    pub(super) fn bind_care(&mut self, request: super::CareRequestId) {
         let care = CareBinding::new(request);
         self.disposition = match self.disposition {
             Disposition::Plain(None) => Disposition::Plain(Some(care)),
@@ -168,12 +168,12 @@ impl super::State {
         turn: super::FlatTurn<'_>,
         range: PageRange,
         cell: Cell,
-    ) -> HoldingObservation {
+    ) -> SlotObservation {
         let insertion = self
             .prepare(turn, range)
             .expect("preflighted replacement coverage");
         let (id, physical) = (cell.id(), cell.physical());
-        HoldingObservation {
+        SlotObservation {
             held: self.publish(turn, insertion, cell),
             range,
             cell: id,
@@ -209,7 +209,7 @@ impl Flat {
     pub(in crate::basis::flat) fn range(
         &self,
         at: PageOffset,
-        cell: CellRef,
+        cell: CellLocator,
     ) -> Result<PageRange, Error> {
         let length = self.granule.covering(cell.physical().length());
         let range = at.range(length).ok_or(Error::Scope)?;
@@ -219,11 +219,11 @@ impl Flat {
         Ok(range)
     }
 
-    pub(in crate::basis::flat) fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
+    pub(in crate::basis::flat) fn reference(&self, expected: HeldAt) -> Result<CellLocator, Error> {
         Ok(self.prepare_holding(expected)?.reference())
     }
 
-    pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingObservation>, Error> {
+    pub fn inspect(&self, at: PageOffset) -> Result<Option<SlotObservation>, Error> {
         if at.get() >= self.pages.get() {
             return Err(Error::Scope);
         }
@@ -529,7 +529,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.with_holding_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
     }
@@ -539,7 +539,7 @@ impl Flat {
         expected: HeldAt,
         mode: TurnMode,
         extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
-        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.prepare_holding(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();

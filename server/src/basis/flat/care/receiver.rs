@@ -9,12 +9,12 @@ use core::{
 };
 
 use super::super::{Error, Flat, HeldAt, slot::reference::SlotLocator};
-use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
+use super::{CareCopy, CareZero, ObservedSlice};
 use crate::{
     basis::{
         cell::{
-            self, CareId, CellRef, Rights, UseId,
-            care::access::{self, AccessSpec, AdoptedUse, IssuedUse, ReceiverId},
+            self, CareId, CellLocator, Rights, UseId,
+            care::usage::{self, AccessSpec, AdoptedUse, IssuedUse, ReceiverId},
         },
         pend::{self, Registration},
     },
@@ -28,7 +28,7 @@ impl SlotLocator {
     fn check_receiver(
         self,
         held: &mut TurnAccess<'_>,
-        cell: CellRef,
+        cell: CellLocator,
         expected: Option<CareReceiver>,
     ) -> Result<(), Error> {
         self.candidate(cell).cell(held)?;
@@ -87,12 +87,12 @@ impl Side {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaintenanceOutcome {
+pub enum CareOutcome {
     Cancelled,
     Completed,
 }
 
-impl MaintenanceOutcome {
+impl CareOutcome {
     fn settlement(cancel: bool) -> Self {
         if cancel {
             Self::Cancelled
@@ -105,8 +105,8 @@ impl MaintenanceOutcome {
 /// The actual Flat receiver and its original recovery entry.
 #[derive(Clone, Copy)]
 pub enum CareReceiver {
-    Zero(&'static MaintenanceZero),
-    Copy(&'static MaintenanceCopy),
+    Zero(&'static CareZero),
+    Copy(&'static CareCopy),
 }
 
 impl CareReceiver {
@@ -155,7 +155,7 @@ impl CareReceiver {
 
     /// Cancel an original preparation or finish an already completed effect.
     /// An accepted effect still waiting or executing retains its material.
-    pub fn recover(self, access: UseId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
+    pub fn recover(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self {
             Self::Zero(receiver) => receiver.0.recover::<5>(access, self, mode),
             Self::Copy(receiver) => receiver.0.recover::<9>(access, self, mode),
@@ -168,11 +168,7 @@ impl CareReceiver {
     /// The caller preserves the originally admitted coherent RAM mapping
     /// and exclusion for the entire effect. This may perform the accepted
     /// byte operation if no other executor has started it.
-    pub unsafe fn advance(
-        self,
-        access: UseId,
-        mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, Error> {
+    pub unsafe fn advance(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self.recover(access, mode) {
             Err(Error::Acquire(TurnAcquireError::Busy)) => {}
             result => return result,
@@ -211,7 +207,7 @@ pub(super) struct History {
 #[derive(Clone, Copy)]
 struct Receipt<const N: usize> {
     sides: [History; N],
-    outcome: MaintenanceOutcome,
+    outcome: CareOutcome,
 }
 
 // An observation used only to collect the original settlement locks. A
@@ -381,14 +377,14 @@ impl<const N: usize> Operation<N> {
         &self,
         held: &mut TurnAccess<'held>,
         sides: [Side; N],
-        cells: [CellRef; N],
+        cells: [CellLocator; N],
         rights: [Rights; N],
         receiver: CareReceiver,
     ) -> Result<[UseId; N], Error> {
         if !matches!(self.position(held), Position::Empty) {
             return Err(Error::Conflict);
         }
-        access::check_distinct(&cells)?;
+        usage::check_distinct(&cells)?;
         let mut plans = [const { None }; N];
         for (index, (side, cell)) in sides.into_iter().zip(cells).enumerate() {
             side.holding.check_receiver(held, cell, None)?;
@@ -445,10 +441,7 @@ impl<const N: usize> Operation<N> {
         })?)
     }
 
-    pub(super) fn receipt(
-        &self,
-        accesses: [UseId; N],
-    ) -> Result<Option<MaintenanceOutcome>, Error> {
+    pub(super) fn receipt(&self, accesses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
             .acquire(|position| position.receipt(accesses).map(|receipt| receipt.outcome))?)
@@ -475,7 +468,7 @@ impl<const N: usize> Operation<N> {
             if !matches(receipt.sides) {
                 return Err(Error::Scope);
             }
-            if receipt.outcome != MaintenanceOutcome::settlement(cancel) {
+            if receipt.outcome != CareOutcome::settlement(cancel) {
                 return Err(Error::Conflict);
             }
             Ok(true)
@@ -485,7 +478,7 @@ impl<const N: usize> Operation<N> {
     pub(super) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
-        cells: [CellRef; N],
+        cells: [CellLocator; N],
         accesses: [UseId; N],
         receiver: CareReceiver,
     ) -> Result<(), Error> {
@@ -503,7 +496,7 @@ impl<const N: usize> Operation<N> {
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted receiver");
         };
-        let accesses = match access::accept_all(held, cells, work.accesses) {
+        let accesses = match usage::accept_all(held, cells, work.accesses) {
             Ok(accesses) => accesses,
             Err((error, accesses)) => {
                 // Custody only moved into this protected local operation.
@@ -526,8 +519,8 @@ impl<const N: usize> Operation<N> {
         self.position.acquire(|position| {
             if let Some(receipt) = position.receipt(ids) {
                 return match receipt.outcome {
-                    MaintenanceOutcome::Completed => Ok(None),
-                    MaintenanceOutcome::Cancelled => Err(Error::Conflict),
+                    CareOutcome::Completed => Ok(None),
+                    CareOutcome::Cancelled => Err(Error::Conflict),
                 };
             }
             let active = position.ids().ok_or(Error::Gone)?;
@@ -621,13 +614,13 @@ impl<const N: usize> Operation<N> {
     fn settle_locked(
         &self,
         held: &mut TurnAccess<'_>,
-        cells: [CellRef; N],
+        cells: [CellLocator; N],
         original: &Settlement<N>,
         receiver: CareReceiver,
         cancel: bool,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        let outcome = MaintenanceOutcome::settlement(cancel);
+        let outcome = CareOutcome::settlement(cancel);
         if let Some(receipt) = position.receipt(original.ids()) {
             return if receipt.outcome == outcome {
                 Ok(())
@@ -670,11 +663,15 @@ impl<const N: usize> Operation<N> {
     // returns in separate frames. The AArch64 Debug cancellation chain
     // exceeded its resident dispatcher stack when both were in settle.
     #[inline(never)]
-    fn cancel_prepared(&self, held: &mut TurnAccess<'_>, cells: [CellRef; N]) -> Result<(), Error> {
+    fn cancel_prepared(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+    ) -> Result<(), Error> {
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted prepared receiver");
         };
-        if let Err((error, accesses)) = access::cancel_all(held, cells, work.accesses) {
+        if let Err((error, accesses)) = usage::cancel_all(held, cells, work.accesses) {
             *self.position(held) = Position::Prepared(Work {
                 holdings: work.holdings,
                 accesses,
@@ -691,13 +688,13 @@ impl<const N: usize> Operation<N> {
     unsafe fn finish_accepted(
         &self,
         held: &mut TurnAccess<'_>,
-        cells: [CellRef; N],
+        cells: [CellLocator; N],
     ) -> Result<(), Error> {
         let Position::Accepted(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted accepted receiver");
         };
         // Cell checks every side before returning any physical mapping.
-        if let Err((error, accesses)) = unsafe { access::finish_all(held, cells, work.accesses) } {
+        if let Err((error, accesses)) = unsafe { usage::finish_all(held, cells, work.accesses) } {
             *self.position(held) = Position::Accepted(Work {
                 holdings: work.holdings,
                 accesses,
@@ -712,7 +709,7 @@ impl<const N: usize> Operation<N> {
         access: UseId,
         receiver: CareReceiver,
         mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, Error> {
+    ) -> Result<CareOutcome, Error> {
         let original = self.position.acquire(|position| {
             if let Position::Settled(receipt) = position {
                 return if receipt.sides.iter().any(|side| side.access == access) {
@@ -736,7 +733,7 @@ impl<const N: usize> Operation<N> {
         };
         let cancel = original.registrations.is_none();
         match self.settle_observed::<TURNS>(&original, receiver, cancel, mode) {
-            Ok(()) => Ok(MaintenanceOutcome::settlement(cancel)),
+            Ok(()) => Ok(CareOutcome::settlement(cancel)),
             // Another recovery may have retired the original Holdings
             // between observation and collection of the original Cells.
             Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),

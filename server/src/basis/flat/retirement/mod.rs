@@ -4,10 +4,10 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
     CareReceiver, Error, Flat, HeldAt, SlotRecord, State, TurnMode, TurnWorkspace,
-    data::{ContentBoundary, Residence},
+    data::{Boundary, Residence},
     slot::reference::{SlotLocator, SlotPlan},
 };
-use crate::basis::cell::{CareId, CellId, CellReturn, MaintenancePhase};
+use crate::basis::cell::{CareId, CarePhase, CellId, CellReturn};
 
 mod record;
 mod returning;
@@ -39,23 +39,23 @@ pub enum RetirementProgress {
 pub struct RetirementMaintenance {
     pub held: HeldAt,
     pub round: CareId,
-    pub request: super::MaintenanceRequestId,
-    pub phase: MaintenancePhase,
+    pub request: super::CareRequestId,
+    pub phase: CarePhase,
     pub receiver: Option<CareReceiver>,
 }
 
 impl State {
     fn retirement_cursor(&self) -> Option<PageOffset> {
         match self.instance.as_ref()?.lifecycle {
-            super::Lifecycle::Shutting(next) => Some(next),
+            super::Lifecycle::Retiring(next) => Some(next),
             _ => None,
         }
     }
 
     fn begin_retirement(&mut self) {
         let instance = self.instance_mut().expect("preflighted Flat");
-        assert!(instance.lifecycle == super::Lifecycle::Open);
-        instance.lifecycle = super::Lifecycle::Shutting(PageOffset::new(0));
+        assert!(instance.lifecycle == super::Lifecycle::Living);
+        instance.lifecycle = super::Lifecycle::Retiring(PageOffset::new(0));
     }
 
     fn finish_retirement(&mut self) -> Result<(), Error> {
@@ -84,7 +84,7 @@ impl State {
         );
         let cell = self.remove(expected);
         self.instance_mut().expect("original Flat").lifecycle =
-            super::Lifecycle::Shutting(range.end());
+            super::Lifecycle::Retiring(range.end());
         cell
     }
 
@@ -146,7 +146,7 @@ impl Flat {
                 };
                 let binding = binding.ok_or(Error::Conflict)?;
                 let receiver = binding.receiver();
-                if let MaintenancePhase::Accessing { access } = phase {
+                if let CarePhase::Accessing { access } = phase {
                     cell.check_maintenance_receiver(
                         held,
                         round,
@@ -268,7 +268,7 @@ impl Flat {
             let binding = self.locked(held)?.original(at)?.care();
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
-                (Some(binding), Some((round, MaintenancePhase::Quiescent { after }))) => {
+                (Some(binding), Some((round, CarePhase::Quiescent { after }))) => {
                     Ok(Some((binding.request(), round, after)))
                 }
                 (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),
@@ -307,7 +307,7 @@ impl Flat {
                 if !core::ptr::eq(state.recovery_return()?, delete.owner) {
                     return Err(Error::Scope);
                 }
-                let boundary = ContentBoundary {
+                let boundary = Boundary {
                     held: at,
                     maintenance,
                     after,

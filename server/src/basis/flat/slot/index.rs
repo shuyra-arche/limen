@@ -9,14 +9,14 @@ use crate::metal::{
 };
 
 use super::super::{Error, FlatId, FlatTurn};
-use super::{Cell, HeldAt, HoldingObservation, SlotId, SlotRecord};
+use super::{Cell, HeldAt, SlotId, SlotObservation, SlotRecord};
 
-pub struct HoldingStorage<const CAPACITY: usize> {
+pub struct SlotStorage<const CAPACITY: usize> {
     entries: [Entry<SlotRecord>; CAPACITY],
     links: [Link; CAPACITY],
 }
 
-impl<const CAPACITY: usize> HoldingStorage<CAPACITY> {
+impl<const CAPACITY: usize> SlotStorage<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
@@ -25,7 +25,7 @@ impl<const CAPACITY: usize> HoldingStorage<CAPACITY> {
     }
 }
 
-impl<const CAPACITY: usize> Default for HoldingStorage<CAPACITY> {
+impl<const CAPACITY: usize> Default for SlotStorage<CAPACITY> {
     fn default() -> Self {
         Self::new()
     }
@@ -33,28 +33,28 @@ impl<const CAPACITY: usize> Default for HoldingStorage<CAPACITY> {
 
 /// An exact insertion preflight for this uninterrupted Flat Turn. Rotations
 /// or removals invalidate the tree position.
-pub(in crate::basis::flat) struct HoldingInsertion<'held> {
+pub(in crate::basis::flat) struct SlotInsertion<'held> {
     at: HeldAt,
     pub(super) range: PageRange,
     _turn: FlatTurn<'held>,
 }
 
-impl HoldingInsertion<'_> {
+impl SlotInsertion<'_> {
     pub(in crate::basis::flat) fn at(&self) -> HeldAt {
         self.at
     }
 }
 
-pub(in crate::basis::flat) struct HoldingIndex {
+pub(in crate::basis::flat) struct SlotIndex {
     entries: GenerationTable<'static, FlatId, SlotRecord>,
     tree: Tree,
     last: Option<Generation>,
 }
 
-impl HoldingIndex {
+impl SlotIndex {
     pub(in crate::basis::flat) fn new<const CAPACITY: usize>(
         id: FlatId,
-        storage: &'static mut HoldingStorage<CAPACITY>,
+        storage: &'static mut SlotStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         let entries =
             GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
@@ -106,10 +106,7 @@ impl HoldingIndex {
         }
     }
 
-    pub(in crate::basis::flat) fn containing(
-        &self,
-        offset: PageOffset,
-    ) -> Option<HoldingObservation> {
+    pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<SlotObservation> {
         let slot = self.tree.find(|slot| {
             let range = self
                 .entries
@@ -129,7 +126,7 @@ impl HoldingIndex {
             .entries
             .published_at(slot.index())
             .expect("indexed SlotRecord");
-        Some(HoldingObservation {
+        Some(SlotObservation {
             held: Self::held_at(key, holding),
             range: holding.range,
             cell: holding.cell.id(),
@@ -179,7 +176,7 @@ impl HoldingIndex {
         &self,
         turn: FlatTurn<'held>,
         range: PageRange,
-    ) -> Result<HoldingInsertion<'held>, Error> {
+    ) -> Result<SlotInsertion<'held>, Error> {
         let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
         self.position(range)?;
         let key = self.entries.next_key().map_err(reserve_error)?;
@@ -188,7 +185,7 @@ impl HoldingIndex {
             start: range.start(),
             holding: SlotId(key, serial),
         };
-        Ok(HoldingInsertion {
+        Ok(SlotInsertion {
             at,
             range,
             _turn: turn,
@@ -198,7 +195,7 @@ impl HoldingIndex {
     pub(in crate::basis::flat) fn publish<'held>(
         &mut self,
         _turn: FlatTurn<'held>,
-        insertion: HoldingInsertion<'held>,
+        insertion: SlotInsertion<'held>,
         holding: SlotRecord,
     ) -> HeldAt {
         let at = insertion.at;

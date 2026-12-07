@@ -7,8 +7,8 @@ use crate::{
     basis::{
         cell::table::CellPage,
         nest::{
-            ContextId, ContextOperation, ContextPermit, ContextPublication, ContextRights, Error,
-            Phase, Progress, Qualification,
+            DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, Phase, Progress,
+            Qualification,
         },
         pend::{BranchRevoker, HoldingAccess},
     },
@@ -40,17 +40,17 @@ impl Custody<'_, '_> {
     pub fn create_context(
         &mut self,
         root: QualifiedRoot<CellPage>,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
-        (RootCustody, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
             initial,
             const {
-                ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+                DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
                     .expect("valid Context rights")
             },
             mode,
@@ -62,20 +62,20 @@ impl Custody<'_, '_> {
     pub fn create_bindable_context(
         &mut self,
         root: QualifiedRoot<CellPage>,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
-        (RootCustody, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
             initial,
             const {
-                ContextRights::new(&[
-                    ContextOperation::Inspect,
-                    ContextOperation::Shut,
-                    ContextOperation::AdmitUnit,
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
                 ])
                 .expect("valid Context rights")
             },
@@ -87,21 +87,21 @@ impl Custody<'_, '_> {
     pub fn create_projectable_context(
         &mut self,
         root: QualifiedRoot<CellPage>,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
-        (RootCustody, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
             initial,
             const {
-                ContextRights::new(&[
-                    ContextOperation::Inspect,
-                    ContextOperation::Shut,
-                    ContextOperation::AdmitUnit,
-                    ContextOperation::Project,
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                    DeckOperation::Project,
                 ])
                 .expect("valid Context rights")
             },
@@ -113,22 +113,22 @@ impl Custody<'_, '_> {
     pub fn create_editable_context(
         &mut self,
         root: QualifiedRoot<CellPage>,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
-        (RootCustody, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
             initial,
             const {
-                ContextRights::new(&[
-                    ContextOperation::Inspect,
-                    ContextOperation::Shut,
-                    ContextOperation::AdmitUnit,
-                    ContextOperation::Project,
-                    ContextOperation::Protect,
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                    DeckOperation::Project,
+                    DeckOperation::Protect,
                 ])
                 .expect("valid Context rights")
             },
@@ -142,15 +142,14 @@ impl Custody<'_, '_> {
     pub fn create_managed_context(
         &mut self,
         root: QualifiedRoot<CellPage>,
-        initial: ContextPublication,
-        rights: ContextRights,
+        initial: DeckPublication,
+        rights: DeckRights,
         mode: TurnMode,
     ) -> Result<
-        (RootCustody, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
-        if !rights.contains(ContextOperation::Shut) || rights.contains(ContextOperation::Associate)
-        {
+        if !rights.contains(DeckOperation::Shut) || rights.contains(DeckOperation::Associate) {
             return Err((root, Error::Scope));
         }
         let qualification = self.qualification();
@@ -174,7 +173,7 @@ impl Custody<'_, '_> {
                     .expect("Nest")
                     .prepare_context(locator.id())?;
                 let (grant, revoker) =
-                    initial.publish(self.nest(), held, ContextPermit { id, rights })?;
+                    initial.publish(self.nest(), held, DeckPermit { id, rights })?;
                 let position = Slot::new(0).expect("one original root");
                 held.access(locator.state())
                     .expect("Nest")
@@ -212,8 +211,8 @@ impl RootCustody {
             let original = source.prepare(held, id)?;
             let state = held.access(locator.state()).expect("Nest");
             self.check(state)?;
-            if state.record(locator.id())?.phase != Phase::Open
-                || state.context_phase(id)? != Phase::Open
+            if state.record(locator.id())?.phase != Phase::Living
+                || state.deck_phase(id)? != Phase::Living
             {
                 return Err(Error::Shut);
             }
@@ -237,7 +236,7 @@ impl RootCustody {
             _ => Ok(None),
         }
     }
-    pub fn observe_context(&self, id: ContextId) -> Result<super::super::RootObservation, Error> {
+    pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         if id != self.context() {
             return Err(Error::Scope);
         }
@@ -251,7 +250,7 @@ impl RootCustody {
         plan.acquire(TurnMode::Fast, |held| {
             let state = held.access(locator.state()).expect("Nest");
             self.check(state)?;
-            let phase = state.context_phase(id)?;
+            let phase = state.deck_phase(id)?;
             let root = match &self.payload.phase {
                 RootPhase::Frozen(root) => Some(root.id()),
                 RootPhase::Retiring(retirement) => retirement.root_id(),
@@ -267,7 +266,7 @@ impl RootCustody {
         })?
     }
     pub fn shut(&self) -> Result<(), Error> {
-        self.locator().slot.shut_context(self.context())
+        self.locator().slot.close_deck(self.context())
     }
     pub fn advance_retirement(&mut self) -> Result<Progress, Error> {
         if matches!(self.payload.phase, RootPhase::Retired) {
@@ -278,7 +277,7 @@ impl RootCustody {
         let position = self.position();
         if locator
             .state()
-            .acquire(|state| state.begin_context_retirement(id))??
+            .acquire(|state| state.begin_deck_retirement(id))??
             != Phase::Draining
         {
             return Ok(Progress::Pending);
@@ -338,7 +337,7 @@ impl RootCustody {
                 }
                 locator
                     .state()
-                    .acquire(|state| state.finish_context_custody(id, position))??;
+                    .acquire(|state| state.finish_deck_custody(id, position))??;
                 self.payload.phase = RootPhase::Retired;
                 Ok(Progress::Retired)
             }
@@ -400,7 +399,7 @@ impl Custody<'_, '_> {
         locator.state().acquire(|state| {
             state.begin_drain(locator.id())?;
             if !self.payload.retired {
-                state.close_context(self.context())?;
+                state.close_deck(self.context())?;
             }
             Ok(())
         })?
@@ -411,7 +410,7 @@ impl Custody<'_, '_> {
     /// End independent users and preserve the original restore path and table returns.
     pub unsafe fn advance_installed_context_retirement(
         &mut self,
-        id: ContextId,
+        id: DeckId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
         if id != self.context() {
@@ -427,7 +426,7 @@ impl Custody<'_, '_> {
         let phase = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("Nest");
             self.check(state)?;
-            let phase = state.begin_context_retirement(id)?;
+            let phase = state.begin_deck_retirement(id)?;
             self.payload.source.close_peers(held)?;
             self.payload.source.reap(binding, held)?;
             Ok::<_, Error>(phase)
@@ -447,13 +446,9 @@ impl Custody<'_, '_> {
             self.cancel_preparation(mode)?;
             return Ok(Progress::Pending);
         }
-        let view = binding
-            .state()
-            .acquire(|state| state.context_projection(id))??;
+        let view = binding.state().acquire(|state| state.deck_view(id))??;
         if let Some(view) = self.payload.work.editing_projection().or(view) {
-            binding
-                .state()
-                .acquire(|state| state.remove_projection(view))??;
+            binding.state().acquire(|state| state.remove_view(view))??;
             unsafe { self.advance_projection(view, mode) }?;
             return Ok(Progress::Pending);
         }
@@ -467,18 +462,18 @@ impl Custody<'_, '_> {
             self.payload.source.reap(binding, held)?;
             let state = held.access(binding.state()).expect("Nest");
             self.check(state)?;
-            if state.context_has_units(id)?
-                || state.context_projection(id)?.is_some()
-                || state.projection_count(id)? != 0
-                || state.has_context_exclusions(id)
-                || state.context_associations(id)?.count() != 1
+            if state.deck_has_units(id)?
+                || state.deck_view(id)?.is_some()
+                || state.view_count(id)? != 0
+                || state.has_deck_exclusions(id)
+                || state.deck_links(id)?.count() != 1
             {
                 return Ok(Progress::Pending);
             }
-            let source_slot = state.association_position(self.payload.source.id)?;
-            state.detach_association(source_slot, self.payload.source.id);
+            let source_slot = state.link_position(self.payload.source.id)?;
+            state.detach_link(source_slot, self.payload.source.id);
             state
-                .finish_context_custody(id, self.position())
+                .finish_deck_custody(id, self.position())
                 .expect("closed exact native custody with no outstanding relationships");
             self.payload.source.release(held);
             self.payload.retired = true;

@@ -7,7 +7,7 @@ use limen_server::{
         cell::{CellId, CellObject, CellReturn},
         flat::{
             FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            HoldingResult, HoldingStorage, RetirementProgress,
+            HoldingResult, RetirementProgress, SlotStorage,
         },
         pend::{HoldingSlot, PendPool, RootSupply},
     },
@@ -34,7 +34,7 @@ pub(crate) fn close_shared(
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static REQUEST: HoldingRequest = HoldingRequest::new();
-    static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+    static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())

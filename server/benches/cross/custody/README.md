@@ -26,7 +26,7 @@ Use `x86_64-unknown-uefi` and `aarch64-unknown-uefi` for the other native
 layouts, retaining their normal firmware environment. `layout,type,bytes,alignment`
 records contain target `size_of` and `align_of` results. They are a catalog,
 not a sum: Internal Effects are separately supplied; External Custody embeds
-its Effects; Fixed has none. ContextSlot embeds its resident control and work.
+its Effects; Fixed has none. DeckSlot embeds its resident control and work.
 LocalStorage embeds Supply, and the actual stack already pays for its local
 Custody values, candidate arrays, plans and guards. Do not add those embedded
 or stack-resident rows twice. Zero-capacity layouts do not imply that another

@@ -135,8 +135,8 @@ impl PayloadSlot {
         };
         let flat = snapshot.flat();
         match flat.phase()? {
-            Phase::Open => flat.begin_delete(snapshot.delete, mode)?,
-            Phase::Shutting => {
+            Phase::Living => flat.begin_delete(snapshot.delete, mode)?,
+            Phase::Retiring => {
                 let receiver = snapshot.delete.receiver();
                 if let Some(cell) = receiver.observe()? {
                     unsafe { receiver.retire(cell, returned, mode) }?;

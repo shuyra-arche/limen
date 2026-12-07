@@ -4,7 +4,7 @@
 pub(in crate::basis) struct IssueSeal(());
 pub(in crate::basis) struct FoundingSeal(());
 
-use super::{ContextId, ContextObservation, Nest, Phase};
+use super::{DeckId, DeckObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::Derivation;
 use crate::basis::pend::{
@@ -20,7 +20,7 @@ pub(in crate::basis) struct DeriveSeal(());
 /// installed native consumer can perform the operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
-pub enum ContextOperation {
+pub enum DeckOperation {
     Inspect = 1,
     Shut = 2,
     AdmitUnit = 4,
@@ -33,14 +33,14 @@ pub enum ContextOperation {
 
 /// A set of operations that a Context permit can actually carry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContextRights(u8);
+pub struct DeckRights(u8);
 
-impl ContextRights {
-    pub const fn only(operation: ContextOperation) -> Self {
+impl DeckRights {
+    pub const fn only(operation: DeckOperation) -> Self {
         Self(operation as u8)
     }
 
-    pub const fn new(operations: &[ContextOperation]) -> Option<Self> {
+    pub const fn new(operations: &[DeckOperation]) -> Option<Self> {
         let mut bits = 0;
         let mut index = 0;
         while index < operations.len() {
@@ -55,7 +55,7 @@ impl ContextRights {
         }
     }
 
-    pub const fn contains(self, operation: ContextOperation) -> bool {
+    pub const fn contains(self, operation: DeckOperation) -> bool {
         self.0 & (operation as u8) != 0
     }
 
@@ -65,31 +65,31 @@ impl ContextRights {
 }
 
 #[derive(Clone, Copy)]
-pub struct ContextPermit {
-    pub(crate) id: ContextId,
-    pub(crate) rights: ContextRights,
+pub struct DeckPermit {
+    pub(crate) id: DeckId,
+    pub(crate) rights: DeckRights,
 }
 
 /// The original shutdown duty for one Context generation. It remains usable
 /// after the first holding is released or revoked.
-pub struct ContextClose(TurnLock<Option<ContextId>>);
+pub struct DeckClose(TurnLock<Option<DeckId>>);
 
-impl ContextClose {
+impl DeckClose {
     pub const fn new() -> Self {
         Self(TurnLock::new(None))
     }
 
-    pub fn original(&self) -> Result<Option<ContextId>, Error> {
+    pub fn original(&self) -> Result<Option<DeckId>, Error> {
         Ok(self.0.acquire(|original| *original)?)
     }
 
-    pub fn shut(&self, nest: &Nest, id: ContextId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |_, state| state.close_context(id))
+    pub fn shut(&self, nest: &Nest, id: DeckId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |_, state| state.close_deck(id))
     }
 
-    pub fn acknowledge(&self, nest: &Nest, id: ContextId, mode: TurnMode) -> Result<(), Error> {
+    pub fn acknowledge(&self, nest: &Nest, id: DeckId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |original, state| {
-            match state.context_record(id) {
+            match state.deck_record(id) {
                 Ok(_) => Err(Error::Busy),
                 Err(Error::Gone) => {
                     *original = None;
@@ -103,9 +103,9 @@ impl ContextClose {
     fn with_original<R>(
         &self,
         nest: &Nest,
-        id: ContextId,
+        id: DeckId,
         mode: TurnMode,
-        action: impl FnOnce(&mut Option<ContextId>, &mut super::super::State) -> Result<R, Error>,
+        action: impl FnOnce(&mut Option<DeckId>, &mut super::super::State) -> Result<R, Error>,
     ) -> Result<R, Error> {
         if id.nest().scope != core::ptr::from_ref(nest).addr() {
             return Err(Error::Scope);
@@ -127,20 +127,20 @@ impl ContextClose {
     }
 }
 
-impl Default for ContextClose {
+impl Default for DeckClose {
     fn default() -> Self {
         Self::new()
     }
 }
 
 /// Shared record supply, independent first holding and original shutdown duty.
-pub struct ContextPublication {
-    supply: RootSupply<ContextPermit>,
-    close: &'static ContextClose,
+pub struct DeckPublication {
+    supply: RootSupply<DeckPermit>,
+    close: &'static DeckClose,
 }
 
-impl ContextPublication {
-    pub const fn new(supply: RootSupply<ContextPermit>, close: &'static ContextClose) -> Self {
+impl DeckPublication {
+    pub const fn new(supply: RootSupply<DeckPermit>, close: &'static DeckClose) -> Self {
         Self { supply, close }
     }
 
@@ -154,8 +154,8 @@ impl ContextPublication {
         self,
         nest: &Nest,
         held: &mut TurnAccess<'_>,
-        permit: ContextPermit,
-    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        permit: DeckPermit,
+    ) -> Result<(HoldingAccess<DeckPermit>, BranchRevoker), Error> {
         self.check_close(held)?;
         let origin = nest.origin_held(held, permit.id.nest())?;
         let close = self.close;
@@ -173,11 +173,11 @@ impl ContextPublication {
         nest: &'static Nest,
         destination: super::super::NestDestination<'_>,
         held: &mut TurnAccess<'_>,
-        permit: ContextPermit,
+        permit: DeckPermit,
     ) -> Result<
         (
             crate::basis::cage::Published<super::super::NestOwner>,
-            HoldingAccess<ContextPermit>,
+            HoldingAccess<DeckPermit>,
             BranchRevoker,
         ),
         Error,
@@ -212,64 +212,64 @@ impl ContextPublication {
     }
 }
 
-impl ContextPermit {
-    pub(crate) fn fixed_management(id: ContextId) -> Self {
+impl DeckPermit {
+    pub(crate) fn fixed_management(id: DeckId) -> Self {
         Self {
             id,
             rights: const {
-                ContextRights::new(&[
-                    ContextOperation::Inspect,
-                    ContextOperation::Shut,
-                    ContextOperation::AdmitUnit,
-                    ContextOperation::Project,
-                    ContextOperation::Protect,
-                    ContextOperation::Unproject,
-                    ContextOperation::Recover,
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                    DeckOperation::Project,
+                    DeckOperation::Protect,
+                    DeckOperation::Unproject,
+                    DeckOperation::Recover,
                 ])
                 .expect("valid Context rights")
             },
         }
     }
-    pub(crate) fn empty_management(id: ContextId) -> Self {
+    pub(crate) fn empty_management(id: DeckId) -> Self {
         Self {
             id,
             rights: const {
-                ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+                DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
                     .expect("valid Context rights")
             },
         }
     }
 
-    pub(crate) fn admits_recovery(self, context: ContextId) -> bool {
-        self.id == context && self.rights.contains(ContextOperation::Recover)
+    pub(crate) fn admits_recovery(self, context: DeckId) -> bool {
+        self.id == context && self.rights.contains(DeckOperation::Recover)
     }
-    pub(crate) fn admits_project(self, context: ContextId) -> bool {
-        self.id == context && self.rights.contains(ContextOperation::Project)
-    }
-
-    pub(crate) fn admits_protect(self, context: ContextId) -> bool {
-        self.id == context && self.rights.contains(ContextOperation::Protect)
+    pub(crate) fn admits_project(self, context: DeckId) -> bool {
+        self.id == context && self.rights.contains(DeckOperation::Project)
     }
 
-    pub(crate) fn admits_unproject(self, context: ContextId) -> bool {
-        self.id == context && self.rights.contains(ContextOperation::Unproject)
+    pub(crate) fn admits_protect(self, context: DeckId) -> bool {
+        self.id == context && self.rights.contains(DeckOperation::Protect)
     }
 
-    pub(crate) fn admits_unit(self, context: ContextId) -> bool {
-        self.id == context && self.rights.contains(ContextOperation::AdmitUnit)
+    pub(crate) fn admits_unproject(self, context: DeckId) -> bool {
+        self.id == context && self.rights.contains(DeckOperation::Unproject)
+    }
+
+    pub(crate) fn admits_unit(self, context: DeckId) -> bool {
+        self.id == context && self.rights.contains(DeckOperation::AdmitUnit)
     }
 }
 
 impl Nest {
     /// Recover records from the original publishing Origin while its logical
     /// Nest still exists. This grants no distribution or Context authority.
-    pub fn discover_context_root(
+    pub fn discover_deck_root(
         &self,
         id: super::NestId,
-        supply: &'static PendPool<ContextPermit>,
+        supply: &'static PendPool<DeckPermit>,
         cursor: &mut RecordCursor,
         budget: usize,
-    ) -> Result<RecordDiscovery<ContextPermit>, Error> {
+    ) -> Result<RecordDiscovery<DeckPermit>, Error> {
         let origin = self
             .state
             .acquire(|state| state.record(id).map(|record| record.origin))??;
@@ -280,15 +280,15 @@ impl Nest {
 
     /// Derive a restricted grant for the exact managed Context, including
     /// a fixed path whose actual control is retained by its provider.
-    pub fn derive_context(
+    pub fn derive_deck(
         &self,
         nest: super::NestId,
-        source: HoldingAccess<ContextPermit>,
-        pool: &'static PendPool<ContextPermit>,
-        receiver: &'static HoldingSlot<ContextPermit>,
-        rights: ContextRights,
+        source: HoldingAccess<DeckPermit>,
+        pool: &'static PendPool<DeckPermit>,
+        receiver: &'static HoldingSlot<DeckPermit>,
+        rights: DeckRights,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+    ) -> Result<(HoldingAccess<DeckPermit>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -302,15 +302,15 @@ impl Nest {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("original Nest");
-            if state.record(nest)?.phase != Phase::Open
-                || state.context_phase(parent.id)? != Phase::Open
+            if state.record(nest)?.phase != Phase::Living
+                || state.deck_phase(parent.id)? != Phase::Living
             {
                 return Err(Error::Shut);
             }
             let proof = Derivation::new(
                 held,
                 source,
-                ContextPermit { rights, ..parent },
+                DeckPermit { rights, ..parent },
                 DeriveSeal(()),
                 |_, _| {},
             );
@@ -319,11 +319,11 @@ impl Nest {
     }
 
     /// Observe through the actual original holding and all its ancestors.
-    pub fn inspect_context(
+    pub fn inspect_deck(
         &self,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
-    ) -> Result<ContextObservation, Error> {
+    ) -> Result<DeckObservation, Error> {
         let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -331,22 +331,22 @@ impl Nest {
         permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if !grant.rights.contains(ContextOperation::Inspect) {
+            if !grant.rights.contains(DeckOperation::Inspect) {
                 return Err(Error::Scope);
             }
             Ok(held
                 .access(&self.state)
                 .expect("original Nest")
-                .context_record(grant.id)?
+                .deck_record(grant.id)?
                 .observation(grant.id))
         })?
     }
 
     /// Close admission at the same point as validating the live, exact
     /// management branch. Existing return duties can always be settled by the owner.
-    pub fn shut_context_authorized(
+    pub fn close_deck_authorized(
         &self,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut space = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 1 }>::new();
@@ -356,12 +356,12 @@ impl Nest {
         permit.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if !grant.rights.contains(ContextOperation::Shut) {
+            if !grant.rights.contains(DeckOperation::Shut) {
                 return Err(Error::Scope);
             }
             held.access(&self.state)
                 .expect("original Nest")
-                .close_context(grant.id)
+                .close_deck(grant.id)
         })?
     }
 }

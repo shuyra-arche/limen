@@ -3,7 +3,7 @@ use super::super::{Error, Pool, State, UnitId};
 use crate::basis::unit::KernelBinding;
 use crate::{
     basis::{
-        nest::{ContextPermit, FaultNotice, RecoveryAttempt},
+        nest::{DeckPermit, FaultNotice, RecoveryAttempt},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{DeadlineId, SignId},
@@ -20,7 +20,7 @@ pub struct FaultSlot(TurnLock<Option<FaultContinuation>>);
 pub(crate) struct FaultContinuation {
     pub unit: UnitId,
     pub span: crate::basis::nest::SpanId,
-    pub permit: HoldingAccess<ContextPermit>,
+    pub permit: HoldingAccess<DeckPermit>,
     pub deadline: u64,
     pub sign: SignId,
     pub step: FaultStep,
@@ -225,7 +225,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         unit: UnitId,
         slot: &'static FaultSlot,
         span: crate::basis::nest::SpanId,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         deadline: u64,
         sign: SignId,
     ) -> Result<(), Error> {

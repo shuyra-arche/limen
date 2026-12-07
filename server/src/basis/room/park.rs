@@ -39,7 +39,7 @@ impl RoomState {
         if entry.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        if entry.gate == Gate::Shutting
+        if entry.gate == Gate::Closed
             || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);
@@ -68,14 +68,14 @@ impl RoomState {
         match self.admissions.get(slot).placement {
             Placement::Occupied { .. } => {
                 let admission = self.admissions.get_mut(slot);
-                admission.gate = Gate::Shutting;
+                admission.gate = Gate::Closed;
                 let Placement::Occupied { leave, .. } = &mut admission.placement else {
                     unreachable!("original occupied wait");
                 };
                 *leave = Some(LeaveRequest::Release);
             }
             Placement::Waiting { .. } => {
-                self.admissions.get_mut(slot).gate = Gate::Shutting;
+                self.admissions.get_mut(slot).gate = Gate::Closed;
                 self.release_admission(slot);
             }
             _ => unreachable!("original parked Unit"),
@@ -120,7 +120,7 @@ impl RoomState {
         if entry.placement.park() != Some((original, Park::Observed(wait))) {
             return Err(Error::Gone);
         }
-        entry.gate = Gate::Shutting;
+        entry.gate = Gate::Closed;
         Ok(())
     }
 
@@ -150,7 +150,7 @@ impl RoomState {
             // Only Vacate can move the matching Park off its original processor.
             return Err(Error::Busy);
         };
-        if entry.gate == Gate::Shutting {
+        if entry.gate == Gate::Closed {
             self.release_admission(slot);
         } else {
             self.admissions.get_mut(slot).placement = Placement::Ready(Ready::new(next));

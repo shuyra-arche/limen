@@ -14,9 +14,9 @@ pub struct NestId {
 
 /// A directory position and generation within the original Nest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContextId(Key<NestId>);
+pub struct DeckId(Key<NestId>);
 
-impl ContextId {
+impl DeckId {
     pub(crate) fn directory_position(self) -> Key<()> {
         Key::new((), self.0.slot(), self.0.generation())
     }
@@ -36,12 +36,12 @@ pub struct QualificationId(pub(crate) NonZeroUsize);
 
 /// Names the original resident control slot within the issuer's scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequesterSlotId {
+pub struct PierId {
     pub(crate) qualification: QualificationId,
     pub(crate) slot: NonZeroUsize,
 }
 
-impl RequesterSlotId {
+impl PierId {
     pub fn qualification(self) -> QualificationId {
         self.qualification
     }
@@ -50,23 +50,23 @@ impl RequesterSlotId {
 /// The exact association of a qualified requester with a Context. A prepaid
 /// reservation names this same identity before the original binding begins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AssociationId {
-    pub(crate) context: ContextId,
-    pub(crate) source: RequesterSlotId,
+pub struct LinkId {
+    pub(crate) context: DeckId,
+    pub(crate) source: PierId,
     pub(crate) generation: Generation,
 }
 
-impl AssociationId {
-    pub fn context(self) -> ContextId {
+impl LinkId {
+    pub fn context(self) -> DeckId {
         self.context
     }
 
-    pub fn source(self) -> RequesterSlotId {
+    pub fn source(self) -> PierId {
         self.source
     }
 }
 
-/// Locates the Nest itself, independently of its Contexts and native owners.
+/// Locates the Nest itself, independently of its Decks and native owners.
 #[derive(Clone, Copy)]
 pub(crate) struct NestLocator {
     pub(crate) slot: &'static Nest,

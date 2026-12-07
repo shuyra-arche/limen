@@ -1,6 +1,6 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
-use super::{CageBinding, CageBorrow, CageOwner, Error, Lifecycle, State, TurnAccess, TurnPlan};
+use super::{Binding, CageBorrow, CageOwner, Error, Lifecycle, State, TurnAccess, TurnPlan};
 use super::{CageLocator, CageStorage};
 
 /// The trusted constructor supplies either vacant resident storage or the exact
@@ -91,7 +91,7 @@ impl PreparedCage {
         state
     }
 
-    pub(crate) fn bind(&self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
+    pub(crate) fn bind(&self, held: &mut TurnAccess<'_>) -> Result<Binding, Error> {
         match self.target {
             CageTarget::Existing(reference) => reference.bind(held),
             CageTarget::Fresh(_) => self.reference.allocate_binding(self.private(held)),

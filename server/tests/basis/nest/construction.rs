@@ -3,10 +3,7 @@ use super::*;
 use crate::{
     basis::{
         cage::{self, CageStorage, ObjectProgress},
-        nest::{
-            AssociationStorage, ContextClose, ContextStorage, MappingStorage, ProjectionStorage,
-            SpanStorage,
-        },
+        nest::{DeckClose, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
     metal::{
@@ -24,10 +21,10 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
     let nest = Box::leak(Box::new(
         Nest::new(
             Box::leak(Box::new(SpanStorage::<0>::new())),
-            Box::leak(Box::new(MappingStorage::<0>::new())),
-            Box::leak(Box::new(ProjectionStorage::<0>::new())),
-            Box::leak(Box::new(ContextStorage::<0>::new())),
-            Box::leak(Box::new(AssociationStorage::<0>::new())),
+            Box::leak(Box::new(MemoStorage::<0>::new())),
+            Box::leak(Box::new(ViewStorage::<0>::new())),
+            Box::leak(Box::new(DeckStorage::<0>::new())),
+            Box::leak(Box::new(LinkStorage::<0>::new())),
         )
         .unwrap(),
     ));
@@ -104,25 +101,25 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
 
 #[test]
 fn context_issue_and_derivation_settle_the_original_typed_pool() {
-    use crate::basis::nest::{ContextOperation, ContextRights};
+    use crate::basis::nest::{DeckOperation, DeckRights};
 
     local::supply::<12>();
     let management = fund_pend_pool::<NestManagement>();
-    let contexts = fund_pend_pool::<ContextPermit>();
+    let contexts = fund_pend_pool::<DeckPermit>();
     let nest = Box::leak(Box::new(
         Nest::new(
             Box::leak(Box::new(SpanStorage::<0>::new())),
-            Box::leak(Box::new(MappingStorage::<0>::new())),
-            Box::leak(Box::new(ProjectionStorage::<0>::new())),
-            Box::leak(Box::new(ContextStorage::<1>::new())),
-            Box::leak(Box::new(AssociationStorage::<0>::new())),
+            Box::leak(Box::new(MemoStorage::<0>::new())),
+            Box::leak(Box::new(ViewStorage::<0>::new())),
+            Box::leak(Box::new(DeckStorage::<1>::new())),
+            Box::leak(Box::new(LinkStorage::<0>::new())),
         )
         .unwrap(),
     ));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let close = Box::leak(Box::new(NestClose::new()));
     let receiver = Box::leak(Box::new(HoldingSlot::new()));
-    let context_close = Box::leak(Box::new(ContextClose::new()));
+    let context_close = Box::leak(Box::new(DeckClose::new()));
     let context_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let child_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let domain = NestRange::new(NestAddress::new(4096), NestAddress::new(8192)).unwrap();
@@ -137,7 +134,7 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
         .unwrap();
     let available = contexts.records.capacity().unwrap().free;
     let appointment = || {
-        ContextPublication::new(
+        DeckPublication::new(
             RootSupply::new(contexts.supply, context_receiver),
             context_close,
         )
@@ -149,7 +146,7 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
         occupied.push(slot.unwrap());
     }
     assert!(matches!(
-        nest.create_empty_context(original.management, appointment(), TurnMode::Slow),
+        nest.create_empty_deck(original.management, appointment(), TurnMode::Slow),
         Err(Error::Pend(pend::Error::Pool(PoolError::Full)))
     ));
     assert_eq!(context_close.original(), Ok(None));
@@ -158,34 +155,34 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
         slot.cancel().ok().unwrap();
     }
     let (id, grant, _) = nest
-        .create_empty_context(original.management, appointment(), TurnMode::Slow)
+        .create_empty_deck(original.management, appointment(), TurnMode::Slow)
         .unwrap();
     let (child, _) = nest
-        .derive_context(
+        .derive_deck(
             original.id,
             grant,
             contexts.supply,
             child_receiver,
-            ContextRights::only(ContextOperation::Inspect),
+            DeckRights::only(DeckOperation::Inspect),
             TurnMode::Slow,
         )
         .unwrap();
     assert_eq!(contexts.records.capacity().unwrap().free + 2, available);
     assert_eq!(
-        nest.inspect_context(child, TurnMode::Slow).unwrap().phase,
-        Phase::Open
+        nest.inspect_deck(child, TurnMode::Slow).unwrap().phase,
+        Phase::Living
     );
     assert_eq!(
-        nest.shut_context_authorized(child, TurnMode::Slow),
+        nest.close_deck_authorized(child, TurnMode::Slow),
         Err(Error::Scope)
     );
     original.object.seal(TurnMode::Slow).unwrap();
     assert_eq!(
-        nest.inspect_context(child, TurnMode::Slow).unwrap().phase,
-        Phase::Open
+        nest.inspect_deck(child, TurnMode::Slow).unwrap().phase,
+        Phase::Living
     );
-    nest.shut_context_authorized(grant, TurnMode::Slow).unwrap();
-    nest.retire_empty_context(id).unwrap();
+    nest.close_deck_authorized(grant, TurnMode::Slow).unwrap();
+    nest.retire_empty_deck(id).unwrap();
     context_close.acknowledge(nest, id, TurnMode::Slow).unwrap();
     child.release().unwrap();
     grant.release().unwrap();

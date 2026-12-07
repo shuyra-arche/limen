@@ -5,8 +5,8 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::super::{
-    AccessConsumer, Admission, Audience, CellPermit, CellStorage, Error, OrdinaryMaterial, Rights,
-    TurnAccess, TurnPlan, Use, UseId, UseReceiver, UseRequest,
+    Admission, Audience, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnAccess,
+    TurnPlan, Use, UseConsumer, UseId, UseReceiver, UseRequest,
 };
 use super::audience::{ConsumerKey, SourceSelection};
 use crate::basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration};
@@ -68,7 +68,7 @@ impl UseCandidate {
     pub(crate) fn accept_direct<T: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
         owner: &'static T,
         control: &PreparedUse,
     ) -> Result<AdoptedUse, Error> {
@@ -87,7 +87,7 @@ impl UseCandidate {
             .ok_or(Error::Scope)?
             .ordinary()?
             .record()?;
-        let OrdinaryMaterial::Retained(ram) = &cell.storage else {
+        let GeneralMaterial::Retained(ram) = &cell.storage else {
             return Err(Error::Access);
         };
         if ram
@@ -137,7 +137,7 @@ impl UseCandidate {
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
-        consumer: Option<(AccessConsumer, bool)>,
+        consumer: Option<(UseConsumer, bool)>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         self.source.check_access(
@@ -180,7 +180,7 @@ impl UseCandidate {
             return Err(Error::Scope);
         }
         if let Some((owner, exclusive)) = consumer {
-            if exclusive && !matches!(cell.storage, OrdinaryMaterial::Retained(_)) {
+            if exclusive && !matches!(cell.storage, GeneralMaterial::Retained(_)) {
                 return Err(Error::Access);
             }
             slot.accesses.accept(
@@ -210,7 +210,7 @@ impl UseCandidate {
     pub(crate) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         target: Audience,
     ) -> Result<AdoptedUse, Error> {
         self.accept_for(held, owner, target, false, &[])
@@ -221,7 +221,7 @@ impl UseCandidate {
     pub(crate) fn accept_after(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         target: Audience,
         earlier: &[Option<&PreparedUse>],
     ) -> Result<AdoptedUse, Error> {
@@ -231,7 +231,7 @@ impl UseCandidate {
     fn accept_for(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         target: Audience,
         exclusive: bool,
         earlier: &[Option<&PreparedUse>],
@@ -306,7 +306,7 @@ impl AdoptedUse {
 
     pub(crate) fn matches_scope(
         &self,
-        context: crate::basis::nest::ContextId,
+        context: crate::basis::nest::DeckId,
         qualification: crate::basis::nest::QualificationId,
     ) -> bool {
         self.audience.matches_scope(context, qualification)
@@ -315,7 +315,7 @@ impl AdoptedUse {
 
     pub(crate) fn admits_unit(
         &self,
-        context: crate::basis::nest::ContextId,
+        context: crate::basis::nest::DeckId,
         qualification: crate::basis::nest::QualificationId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
@@ -325,8 +325,8 @@ impl AdoptedUse {
 
     pub(crate) fn requester(
         &self,
-        context: crate::basis::nest::identity::ContextId,
-    ) -> Option<crate::basis::nest::identity::RequesterSlotId> {
+        context: crate::basis::nest::identity::DeckId,
+    ) -> Option<crate::basis::nest::identity::PierId> {
         match self.target {
             Audience::Context(audience) if audience.context == context => match audience.sources {
                 SourceSelection::Association(id) => Some(id.source),
@@ -339,9 +339,9 @@ impl AdoptedUse {
 
     pub(crate) fn admits_requester(
         &self,
-        context: crate::basis::nest::identity::ContextId,
-        source: crate::basis::nest::identity::RequesterSlotId,
-        reservation: Option<crate::basis::nest::identity::AssociationId>,
+        context: crate::basis::nest::identity::DeckId,
+        source: crate::basis::nest::identity::PierId,
+        reservation: Option<crate::basis::nest::identity::LinkId>,
     ) -> bool {
         let member = match reservation {
             Some(id) if id.context == context && id.source == source => {
@@ -373,7 +373,7 @@ impl AdoptedUse {
     fn original_locked<'a>(
         &self,
         held: &'a mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         extent: PhysicalRange,
     ) -> Result<&'a super::super::UseRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
@@ -399,7 +399,7 @@ impl AdoptedUse {
     pub(crate) fn check_protection(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         extent: PhysicalRange,
         old: Rights,
         replacement: Option<&UseCandidate>,
@@ -424,7 +424,7 @@ impl AdoptedUse {
     pub(crate) fn narrow(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.original_locked(held, owner, extent)?;
@@ -434,7 +434,7 @@ impl AdoptedUse {
     fn check_pair(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<Rights, Error> {
@@ -469,7 +469,7 @@ impl AdoptedUse {
     pub(crate) fn settle_replaced(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
@@ -482,7 +482,7 @@ impl AdoptedUse {
     pub(crate) fn finish_locked(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        owner: AccessConsumer,
+        owner: UseConsumer,
         extent: PhysicalRange,
         rights: Rights,
         replacement: Option<&Self>,

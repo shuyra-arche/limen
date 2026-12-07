@@ -9,7 +9,7 @@ use limen_server::{
             self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
             PullSlot, QueueId, Rights,
         },
-        flat::{FlatRetirement, FlatStorage, HoldingStorage},
+        flat::{FlatRetirement, FlatStorage, SlotStorage},
         pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
     },
     cross::{
@@ -18,7 +18,7 @@ use limen_server::{
     },
     metal::{
         memory::allocator::treaty::{
-            Allocation, MappedStorage, Retired, Returned,
+            MappedStorage, Plot, Retired, Returned,
             pool::{self, Reservation, Stable},
         },
         platform::boot::treaty::write,
@@ -35,7 +35,7 @@ static RECEIVER: CageStorage = CageStorage::new();
 static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
 static mut ACCESSES: UseStorage<1> = UseStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
@@ -68,7 +68,7 @@ pub(super) enum Scenario {
 
 pub(super) unsafe fn check(
     payload: &'static PayloadSlot,
-    allocation: Allocation,
+    allocation: Plot,
     authority: Handle,
     scenario: Scenario,
 ) -> Returned {
@@ -138,7 +138,7 @@ pub(super) unsafe fn check(
 #[inline(never)]
 unsafe fn produce(
     payload: &'static PayloadSlot,
-    allocation: Allocation,
+    allocation: Plot,
     authority: Handle,
     scenario: Scenario,
     queue: QueueId,

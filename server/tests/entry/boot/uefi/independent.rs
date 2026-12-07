@@ -1,4 +1,4 @@
-//! Two installed CPU Contexts in one Nest, each with its own original tree.
+//! Two installed CPU Decks in one Nest, each with its own original tree.
 use super::memory::{self, extent};
 use core::{
     mem::MaybeUninit,
@@ -7,12 +7,12 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::basis::nest::ProjectionStorage;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::cross::custody::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::basis::nest::ViewStorage;
+use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
 use limen_server::{
     basis::{
-        nest::{self, ContextStorage, MappingStorage, Nest, Progress, SpanStorage},
+        nest::{self, DeckStorage, MemoStorage, Nest, Progress, SpanStorage},
         pend::{HoldingSlot, RootSupply},
     },
     entry::boot::{Boot, Retirement},
@@ -39,17 +39,17 @@ static mut PRIMARY: Word = Word([101; 512]);
 static SECONDARY: Word = Word([202; 512]);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
-static GRANT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<nest::ContextPermit> = pend_supply::Storage::new();
+static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
+static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
+static mut CONTEXTS: DeckStorage<3> = DeckStorage::new();
+static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<nest::DeckPermit> = pend_supply::Storage::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut SLOT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
 
 struct Input {
     nest: &'static Nest,
-    id: nest::ContextId,
+    id: nest::DeckId,
     address: u64,
     root: PhysicalAddress,
     source: &'static limen_server::cross::custody::internal::Source,
@@ -201,8 +201,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
-        limen_server::basis::nest::AssociationStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<2> =
+        limen_server::basis::nest::LinkStorage::new();
     let nest: &'static Nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -215,7 +215,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    static INITIAL: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static INITIAL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
@@ -239,23 +239,23 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             effects,
             &PROCESSOR_SOURCE,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &INITIAL), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &INITIAL), &CLOSE)
             },
             Fast,
         )
         .ok()
         .unwrap();
     assert_eq!(
-        nest.inspect_context(initial, Fast),
-        nest.observe_context(owner.context())
+        nest.inspect_deck(initial, Fast),
+        nest.observe_deck(owner.context())
     );
     let (mut peer_custody, grant, _) = owner
         .create_context(
             remote_tree,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
             },
             Fast,
         )
@@ -286,7 +286,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 101);
     unsafe { (address as *mut u64).write_volatile(303) };
     command(2);
-    owner.nest().shut_context(id).unwrap();
+    owner.nest().close_deck(id).unwrap();
     assert_eq!(peer_custody.advance_retirement(), Ok(Progress::Pending));
     assert_eq!(tree.allowance.balance(), Ok(charged));
     assert_eq!(remote.store.locate(remote.allocation), Ok(Some(remote.id)));
@@ -300,7 +300,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             break;
         }
     }
-    assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
     assert_eq!(tree.allowance.balance(), Ok(primary_charge));
     assert_eq!(actual_root(), major_root);
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 303);
@@ -348,10 +348,10 @@ pub(super) fn run(cpu: usize) {
                 control, old, 0,
             )
         };
-        ContextSlot::from_control(native, effects)
+        DeckSlot::from_control(native, effects)
     };
     #[cfg(target_arch = "aarch64")]
-    let slot = ContextSlot::new(control, effects);
+    let slot = DeckSlot::new(control, effects);
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
     slot.claim(nest, id, input.source).unwrap();
     for _ in 0..12 {

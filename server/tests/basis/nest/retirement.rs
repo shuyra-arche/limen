@@ -1,8 +1,8 @@
-use super::{ProjectionId, ProjectionRetirement, State};
+use super::{ViewId, ViewRetirement, State};
 
-impl ProjectionRetirement {
+impl ViewRetirement {
     /// Keep this exact pending receipt contended on the peer hart.
-    pub fn with_pending_retirement_held(&self, id: ProjectionId, wait: impl FnOnce()) {
+    pub fn with_pending_retirement_held(&self, id: ViewId, wait: impl FnOnce()) {
         self.0
             .acquire(|state| {
                 assert!(matches!(*state, State::Pending(original, _) if original == id));

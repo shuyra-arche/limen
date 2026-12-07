@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        flat::{HoldingRequestId, MaintenanceRequestId},
+        flat::{CareRequestId, HoldingRequestId},
         sign::WaitOutcome,
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -13,7 +13,7 @@ use super::Error;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::cross::park) enum FlatReceipt {
     Holding(HoldingRequestId),
-    Maintenance(MaintenanceRequestId),
+    Maintenance(CareRequestId),
 }
 
 impl FlatReceipt {

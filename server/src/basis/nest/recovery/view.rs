@@ -1,10 +1,10 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    Error, Nest, NestLocator, ProjectionPhase, RecoveryAttempt, RecoveryDecision,
+    Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, ViewPhase,
     recovery::RecoveryExtent,
 };
-use super::super::{MappingId, Placement};
+use super::super::{MemoId, Placement};
 use crate::basis::{
     nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
@@ -14,7 +14,7 @@ use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 impl Nest {
     pub(crate) fn plan_recovery_view(
         &self,
-        id: super::super::ProjectionId,
+        id: super::super::ViewId,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         let source = self.state.acquire(|s| s.view_source(id))??;
@@ -60,7 +60,7 @@ impl Nest {
         };
         let binding = NestLocator::new(self, r.terms.context.nest());
         let mapping = id.mapping();
-        let admission = match binding.projection_admission(id) {
+        let admission = match binding.view_admission(id) {
             Ok(a) => a,
             Err(Error::Gone) => return Ok(None),
             Err(e) => return Err(e),
@@ -99,10 +99,10 @@ impl Nest {
                 .source
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
-            binding.require_context(held, id.context())?;
+            binding.require_deck(held, id.context())?;
             let ready = admission.with_view(binding, held, qualification, |view, _| {
                 Ok(view.projection().revision() == revision
-                    && view.projection().phase() == ProjectionPhase::Active
+                    && view.projection().phase() == ViewPhase::Active
                     && view.projection().rights().covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))
@@ -128,9 +128,9 @@ impl Nest {
 impl super::super::State {
     /// Validate the retained address relation before publishing an exact
     /// recovery result against its still-live projection.
-    pub(crate) fn recovery_mapping_target(
+    pub(crate) fn recovery_memo_target(
         &mut self,
-        mapping: MappingId,
+        mapping: MemoId,
         span: super::super::SpanId,
         target: crate::basis::cell::Slice,
     ) -> Result<
@@ -155,7 +155,7 @@ impl super::super::State {
 
     fn view_source(
         &mut self,
-        id: super::super::ProjectionId,
+        id: super::super::ViewId,
     ) -> Result<crate::basis::flat::BoundSource, Error> {
         let placement = self.original_view(id)?.placement;
         Ok(self
@@ -165,7 +165,7 @@ impl super::super::State {
     }
     pub(crate) fn content_origin(
         &self,
-        mapping: MappingId,
+        mapping: MemoId,
     ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
         self.recovery.requests.iter().find_map(|e| {
             e.origin
@@ -177,7 +177,7 @@ impl super::super::State {
 impl NestLocator {
     pub(crate) fn check_recovery_view(
         self,
-        id: super::super::ProjectionId,
+        id: super::super::ViewId,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let source = held
@@ -189,7 +189,7 @@ impl NestLocator {
 
     pub(crate) fn recovery_content(
         self,
-        id: MappingId,
+        id: MemoId,
         source: crate::basis::flat::BoundSource,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {

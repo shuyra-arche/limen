@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CellPermit, CellRef, CellStorage, InitializedCell},
+        cell::{CellLocator, CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -28,7 +28,7 @@ pub(in crate::basis) struct Snapshot {
     pub(in crate::basis) physical: CellPermit,
     pages: PageCount,
     granule: PageSize,
-    pub(in crate::basis) cell: CellRef,
+    pub(in crate::basis) cell: CellLocator,
     pub(in crate::basis) range: ByteRange,
     pub(in crate::basis) delete: FlatDelete,
 }

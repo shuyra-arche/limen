@@ -3,7 +3,7 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::cell::{AccessCursor, CareId, CareMode, CellId, MaintenancePhase, UseId},
+    basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
     metal::{
         identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
@@ -72,12 +72,8 @@ pub(in crate::basis::flat) struct Active {
 }
 
 impl Active {
-    pub(super) fn receipt(
-        self,
-        after: Option<UseId>,
-        result: MaintenanceResult,
-    ) -> MaintenanceReceipt {
-        MaintenanceReceipt {
+    pub(super) fn receipt(self, after: Option<UseId>, result: CareResult) -> CareReceipt {
+        CareReceipt {
             held: self.held,
             round: self.round,
             after,
@@ -93,27 +89,27 @@ enum Phase {
     Offered(Offer),
     Consented(Offer),
     Active(Active),
-    Done(MaintenanceReceipt),
+    Done(CareReceipt),
 }
 
 #[derive(Clone, Copy)]
-pub struct MaintenanceRequestId {
+pub struct CareRequestId {
     request: &'static CareRequest,
     generation: Generation,
 }
 
-impl PartialEq for MaintenanceRequestId {
+impl PartialEq for CareRequestId {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.request, other.request) && self.generation == other.generation
     }
 }
 
-impl Eq for MaintenanceRequestId {}
+impl Eq for CareRequestId {}
 
-impl fmt::Debug for MaintenanceRequestId {
+impl fmt::Debug for CareRequestId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("MaintenanceRequestId")
+            .debug_struct("CareRequestId")
             .field("request", &ptr::from_ref(self.request))
             .field("generation", &self.generation)
             .finish()
@@ -121,26 +117,26 @@ impl fmt::Debug for MaintenanceRequestId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaintenanceRequestState {
+pub enum CareRequestState {
     Offered,
     Consented,
     Active(CareId),
-    Done(MaintenanceReceipt),
+    Done(CareReceipt),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaintenanceResult {
+pub enum CareResult {
     Opened,
     Released,
     Converted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MaintenanceReceipt {
+pub struct CareReceipt {
     pub held: HeldAt,
     pub round: CareId,
     pub after: Option<UseId>,
-    pub result: MaintenanceResult,
+    pub result: CareResult,
     pub taken_over: bool,
 }
 
@@ -167,7 +163,7 @@ impl CareRequest {
         mode: CareMode,
         current: ControlObservation,
         successor: ControlObservation,
-    ) -> Result<MaintenanceRequestId, Error> {
+    ) -> Result<CareRequestId, Error> {
         if current.same_authority(successor) {
             return Err(Error::Scope);
         }
@@ -191,7 +187,7 @@ impl CareRequest {
             }
             _ => return Err(Error::Conflict),
         };
-        Ok(MaintenanceRequestId {
+        Ok(CareRequestId {
             request: self,
             generation,
         })
@@ -202,13 +198,13 @@ impl CareRequest {
     pub(in crate::basis::flat) fn preflight(
         &'static self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<MaintenanceRequestId, Error> {
+    ) -> Result<CareRequestId, Error> {
         let request = held.access(&self.0).ok_or(Error::Scope)?;
         if !matches!(request.phase, Phase::Empty) || request.observers != 0 {
             return Err(Error::Conflict);
         }
         let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
-        Ok(MaintenanceRequestId {
+        Ok(CareRequestId {
             request: self,
             generation,
         })
@@ -221,7 +217,7 @@ impl Default for CareRequest {
     }
 }
 
-impl MaintenanceRequestId {
+impl CareRequestId {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.request.plan(plan);
     }
@@ -375,7 +371,7 @@ impl MaintenanceRequestId {
         self,
         held: &mut TurnAccess<'_>,
         control: ControlObservation,
-        receipt: MaintenanceReceipt,
+        receipt: CareReceipt,
     ) {
         let request = self
             .original(held)
@@ -392,15 +388,15 @@ impl MaintenanceRequestId {
 
     /// Read the retained decision by its exact request identity. Looking up
     /// the original Cell or Holding is unnecessary after a successful exit.
-    pub fn observe(self) -> Result<MaintenanceRequestState, Error> {
+    pub fn observe(self) -> Result<CareRequestState, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             Ok(match request.phase {
                 Phase::Empty => unreachable!("validated maintenance request"),
-                Phase::Offered(_) => MaintenanceRequestState::Offered,
-                Phase::Consented(_) => MaintenanceRequestState::Consented,
-                Phase::Active(active) => MaintenanceRequestState::Active(active.round),
-                Phase::Done(receipt) => MaintenanceRequestState::Done(receipt),
+                Phase::Offered(_) => CareRequestState::Offered,
+                Phase::Consented(_) => CareRequestState::Consented,
+                Phase::Active(active) => CareRequestState::Active(active.round),
+                Phase::Done(receipt) => CareRequestState::Done(receipt),
             })
         })?
     }
@@ -458,7 +454,7 @@ impl MaintenanceRequestId {
     }
 
     /// Only an acknowledged exact terminal result returns the result slot.
-    pub fn acknowledge(self, receipt: MaintenanceReceipt) -> Result<(), Error> {
+    pub fn acknowledge(self, receipt: CareReceipt) -> Result<(), Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
@@ -481,7 +477,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         mode: TurnMode,
-    ) -> Result<MaintenancePhase, Error> {
+    ) -> Result<CarePhase, Error> {
         self.with_holding(expected, mode, |held, cell| {
             Ok(cell.maintenance_phase(held, id)?)
         })
@@ -494,7 +490,7 @@ impl Flat {
         id: CareId,
         after: Option<UseId>,
         mode: TurnMode,
-    ) -> Result<crate::basis::cell::MaintenanceObservation, Error> {
+    ) -> Result<crate::basis::cell::CareObservation, Error> {
         self.with_holding(expected, mode, |held, cell| {
             Ok(cell.quiescence_observation(held, id, after)?)
         })
@@ -507,10 +503,10 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         mode: TurnMode,
-    ) -> Result<AccessCursor, Error> {
+    ) -> Result<UseCursor, Error> {
         self.with_holding(expected, mode, |held, cell| {
             cell.maintenance_phase(held, id)?;
-            Ok(AccessCursor::maintaining(id, cell.slot(), held)?)
+            Ok(UseCursor::maintaining(id, cell.slot(), held)?)
         })
     }
 
@@ -530,21 +526,18 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         mode: TurnMode,
-    ) -> Result<MaintenancePhase, Error> {
+    ) -> Result<CarePhase, Error> {
         let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
             let phase = cell.maintenance_phase(held, id)?;
-            if matches!(phase, MaintenancePhase::Draining { .. }) {
+            if matches!(phase, CarePhase::Draining { .. }) {
                 return Ok((cell.advance_drain(held, id)?, false));
             }
-            Ok((
-                phase,
-                matches!(phase, MaintenancePhase::Synchronizing { .. }),
-            ))
+            Ok((phase, matches!(phase, CarePhase::Synchronizing { .. })))
         })?;
         if !synchronize {
             return Ok(phase);
         }
-        let MaintenancePhase::Synchronizing { after } = phase else {
+        let CarePhase::Synchronizing { after } = phase else {
             unreachable!("original visibility boundary");
         };
         synchronize_coherent();

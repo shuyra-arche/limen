@@ -11,7 +11,7 @@ use super::super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryPermit,
     RecoveryRole,
 };
-use super::MaintenanceRequestId;
+use super::CareRequestId;
 
 /// A typed observation retained by the original logical consent.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -42,7 +42,7 @@ impl ControlObservation {
 
 /// An actual held ordinary grant or a grouped holding in its original issue.
 #[derive(Clone, Copy)]
-pub struct MaintenanceControl(Authority);
+pub struct CareControl(Authority);
 
 #[derive(Clone, Copy)]
 enum Authority {
@@ -50,21 +50,21 @@ enum Authority {
     Recovery(RecoveryHolding, IssueId),
 }
 
-impl From<HoldingAccess<FlatPermit>> for MaintenanceControl {
+impl From<HoldingAccess<FlatPermit>> for CareControl {
     fn from(holding: HoldingAccess<FlatPermit>) -> Self {
         Self(Authority::Ordinary(holding))
     }
 }
 
-impl PartialEq for MaintenanceControl {
+impl PartialEq for CareControl {
     fn eq(&self, other: &Self) -> bool {
         self.reference() == other.reference()
     }
 }
 
-impl Eq for MaintenanceControl {}
+impl Eq for CareControl {}
 
-impl MaintenanceControl {
+impl CareControl {
     pub(in crate::basis::flat) fn recovery(holding: RecoveryHolding, issue: IssueId) -> Self {
         Self(Authority::Recovery(holding, issue))
     }
@@ -113,7 +113,7 @@ pub(in crate::basis::flat) fn recovery(
 }
 
 pub(crate) fn maintenance_successor(
-    ticket: MaintenanceRequestId,
+    ticket: CareRequestId,
 ) -> Result<HoldingLocator<FlatPermit>, Error> {
     match ticket.control_successor()? {
         ControlObservation::Ordinary(reference) => Ok(reference),
@@ -129,7 +129,7 @@ impl Flat {
         &self,
         holder: RecoveryHolding,
         mode: TurnMode,
-    ) -> Result<MaintenanceControl, Error> {
+    ) -> Result<CareControl, Error> {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -144,7 +144,7 @@ impl Flat {
             ) {
                 return Err(Error::Scope);
             }
-            Ok(MaintenanceControl::recovery(holder, issue))
+            Ok(CareControl::recovery(holder, issue))
         })?
     }
 
@@ -152,7 +152,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         expected: HeldAt,
-        control: MaintenanceControl,
+        control: CareControl,
     ) -> Result<(), Error> {
         if let Some(ordinary) = control.ordinary_holding() {
             let state = self.locked(held)?;

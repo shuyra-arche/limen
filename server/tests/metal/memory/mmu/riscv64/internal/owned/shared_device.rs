@@ -17,7 +17,7 @@ pub(super) fn check(
     slot: &'static CellStorage,
     range: PhysicalRange,
     source: &'static external::RequesterSlot,
-    admin: pend::HoldingAccess<nest::ContextPermit>,
+    admin: pend::HoldingAccess<nest::DeckPermit>,
     pte: *const u64,
     supply: &'static PendPool<CellPermit>,
 ) {
@@ -66,7 +66,7 @@ pub(super) fn check(
     .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     let context = native.context();
     let request = UseRequest::for_requester(context, source.id(), Rights::READ);
@@ -120,15 +120,13 @@ pub(super) fn check(
             .nest()
             .advance_revoke(owner.id(), &sweep, Fast)
             .unwrap();
-        if owner.nest().observe_projection(projection).unwrap().phase
-            == nest::ProjectionPhase::Removing
-        {
+        if owner.nest().observe_view(projection).unwrap().phase == nest::ViewPhase::Removing {
             break;
         }
     }
     assert_eq!(
-        owner.nest().observe_projection(projection).unwrap().phase,
-        nest::ProjectionPhase::Removing
+        owner.nest().observe_view(projection).unwrap().phase,
+        nest::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
     // command until the original device proves drain and translation exit.
@@ -138,7 +136,7 @@ pub(super) fn check(
     );
     assert_eq!(
         native.advance_projection(projection, Fast),
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     assert_ne!(
@@ -154,7 +152,7 @@ pub(super) fn check(
     returned(native, binding, source);
     assert_eq!(
         native.advance_projection(projection, Fast),
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     assert!((0..16).any(|_| {
@@ -168,8 +166,8 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
     assert_eq!(
-        owner.nest().observe_projection(inline).unwrap().phase,
-        nest::ProjectionPhase::Active
+        owner.nest().observe_view(inline).unwrap().phase,
+        nest::ViewPhase::Active
     );
     assert_eq!(
         unsafe { (ADDRESS as *const u32).read_volatile() },
@@ -182,7 +180,7 @@ pub(super) fn check(
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     cpu.release().unwrap();
     cell_access::root(supply, &object, cpu.pend_id())

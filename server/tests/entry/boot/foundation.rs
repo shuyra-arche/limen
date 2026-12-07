@@ -10,9 +10,9 @@ use limen_server::{
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::allocator::treaty::{
-            Allocation, AllocationConstruction, AllocationId, Allocator, Allowance,
-            BudgetObservation, BudgetProgress, Cancellation, Candidate, Config,
-            Error as SourceError, Initial, LookupObservation, MappedStorage, Pending,
+            AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation,
+            BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial,
+            LookupObservation, MappedStorage, Pending, Plot,
             RamPurpose::Metadata,
             Request, ReturnId, ReturnReceipt, Returned, Search,
             pool::{
@@ -50,7 +50,7 @@ const CONFIG: Config = Config {
 static mut SPACE_GROUP_RECEIPT: Option<GroupReceipt> = None;
 static mut DIRECTORY: [GroupSlot<'static, InitialSpend>; 1] = [GroupSlot::EMPTY];
 static mut STORAGE: MaybeUninit<Pool<'static, InitialSpend>> = MaybeUninit::uninit();
-static mut INITIAL: Option<Allocation> = None;
+static mut INITIAL: Option<Plot> = None;
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut SPACE: Option<Occupied<'static, 'static, InitialSpend>> = None;
 static mut SPENDING: Option<Handle> = None;
@@ -60,7 +60,7 @@ static mut FRESH: MaybeUninit<Growth> = MaybeUninit::uninit();
 static mut ABORTED_GROUP: MaybeUninit<Growth> = MaybeUninit::uninit();
 static HISTORY: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
-static mut MATERIAL: Option<Allocation> = None;
+static mut MATERIAL: Option<Plot> = None;
 static mut HISTORY_RECEIPT: Option<ReturnReceipt> = None;
 static mut RECEIPT: Option<ReturnReceipt> = None;
 
@@ -146,7 +146,7 @@ fn check_read_write(mapping: &mut MappedRange<'_>, first: u8, last: u8) {
 fn retire_group(
     pool: &'static Objects,
     prepared: GroupId,
-    material: &mut Option<Allocation>,
+    material: &mut Option<Plot>,
     physical: PhysicalRange,
 ) -> (&'static Objects, ReturnId) {
     assert_eq!(material.as_ref().unwrap().physical(), physical);
@@ -232,7 +232,7 @@ fn exhaust_history(
     allowance: &Allowance,
     handle: Handle,
     physical: PhysicalRange,
-    material: &mut Option<Allocation>,
+    material: &mut Option<Plot>,
 ) {
     let source = allowance.source();
     let before = allowance.balance().unwrap();

@@ -3,8 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessPhase, Allocation, Cell, CellId, CellRef, CellStorage, CellTurn, Error, MappedRange,
-    RetainedRange, Rights, SlotBody, Use, UseId, UseRecord, full_range,
+    Cell, CellId, CellLocator, CellStorage, CellTurn, Error, MappedRange, Plot, RetainedRange,
+    Rights, SlotBody, Use, UseId, UsePhase, UseRecord, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -23,11 +23,11 @@ use crate::{
 
 pub(super) struct TableSlot {
     pub(super) record: Option<TableRecord>,
-    pub(super) access: Option<UseRecord<AccessPhase>>,
+    pub(super) access: Option<UseRecord<UsePhase>>,
 }
 
 pub(super) struct TableRecord {
-    pub(super) allocation: Allocation,
+    pub(super) allocation: Plot,
     pub(super) storage: TableMaterial,
     pub(super) owner: TableOwner,
 }
@@ -82,7 +82,7 @@ impl CellStorage {
             owner,
         });
         state.generation = Some(id.generation);
-        Ok(Cell::new(CellRef {
+        Ok(Cell::new(CellLocator {
             slot: self,
             id,
             allocation,
@@ -330,10 +330,10 @@ pub fn publish<F: TableFormat>(
 }
 
 impl TableSlot {
-    fn accepted(&self, access: &Use) -> Result<&UseRecord<AccessPhase>, Error> {
+    fn accepted(&self, access: &Use) -> Result<&UseRecord<UsePhase>, Error> {
         let record = self.access.as_ref().ok_or(Error::Access)?;
         record.check(access)?;
-        if record.state != AccessPhase::Accepted {
+        if record.state != UsePhase::Adopted {
             return Err(Error::Access);
         }
         Ok(record)
@@ -345,7 +345,7 @@ impl Cell {
         &self,
         held: &'held mut CellTurn<'_>,
         owner: TableOwner,
-    ) -> Result<&'held mut Option<UseRecord<AccessPhase>>, Error> {
+    ) -> Result<&'held mut Option<UseRecord<UsePhase>>, Error> {
         let slot = self.state(held)?.table_mut()?;
         let record = slot.record.as_ref().ok_or(Error::Scope)?;
         if record.owner != owner {
@@ -369,7 +369,7 @@ impl Cell {
             id,
             full_range(self.physical()),
             Rights::READ_WRITE,
-            AccessPhase::Prepared,
+            UsePhase::Issued,
         );
         *record = Some(entry);
         Ok(access)
@@ -384,13 +384,13 @@ impl Cell {
         let record = self.table_access(held, owner)?;
         let record = record.as_mut().ok_or(Error::Access)?;
         record.check(access)?;
-        if record.state != AccessPhase::Prepared {
+        if record.state != UsePhase::Issued {
             return Err(Error::Access);
         }
         if record.range != full_range(self.physical()) || record.rights != Rights::READ_WRITE {
             return Err(Error::Scope);
         }
-        record.state = AccessPhase::Accepted;
+        record.state = UsePhase::Adopted;
         Ok(())
     }
 

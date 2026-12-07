@@ -4,8 +4,8 @@
 mod retirement_owner;
 use core::mem::MaybeUninit;
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
-use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{ContextOperation, ContextRights, ProjectionStorage};
+use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
 use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
@@ -17,9 +17,8 @@ use limen_server::{
             UseStorage,
         },
         nest::{
-            self, ContextPermit, ContextStorage, MappingRetirement, MappingStorage, Nest,
-            NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
-            SpanStorage,
+            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, Nest, NestClose,
+            NestManagement, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
@@ -56,17 +55,17 @@ const WORD: u32 = 0x278c_d14b;
 static WINDOW: window::Window<32> = window::Window::new();
 static mut BUDGET: Option<Allowance> = None;
 static mut STORAGE: MaybeUninit<Nest> = MaybeUninit::uninit();
-static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
+static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
+static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
 static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
 static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
-static ADMIN: HoldingSlot<ContextPermit> = HoldingSlot::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
+static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
-static CONTEXT_CLOSE: ContextClose = ContextClose::new();
+static CONTEXT_CLOSE: DeckClose = DeckClose::new();
 
 pub(crate) fn prepare() -> Result<(), Status> {
     WINDOW.prepare()
@@ -133,8 +132,8 @@ fn wait(
 struct Grants {
     nest: &'static Nest,
     management: HoldingAccess<NestManagement>,
-    admin: HoldingAccess<ContextPermit>,
-    context: nest::ContextId,
+    admin: HoldingAccess<DeckPermit>,
+    context: nest::DeckId,
 }
 
 #[inline(never)]
@@ -157,8 +156,8 @@ fn transfer(
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
     static INPUT: UseReceiver = UseReceiver::new();
-    static MAP: MappingRetirement = MappingRetirement::new();
-    static VIEW: ProjectionRetirement = ProjectionRetirement::new();
+    static MAP: MemoRetirement = MemoRetirement::new();
+    static VIEW: ViewRetirement = ViewRetirement::new();
     let before = allowance.balance().unwrap();
     let read = direction == Direction::ReadMemory;
     let home = CELL_HOME.create().unwrap();
@@ -209,7 +208,7 @@ fn transfer(
         .unwrap();
     grants
         .nest
-        .observe_projection_retirement(view, 1, &VIEW, Fast)
+        .observe_view_retirement(view, 1, &VIEW, Fast)
         .unwrap();
     assert!(
         owner
@@ -238,8 +237,8 @@ fn transfer(
         source.qualification().close().unwrap();
         assert_eq!(source.reserve(context), Err(nest::Error::Shut));
         assert_eq!(
-            owner.observe_context(context).unwrap().phase,
-            nest::Phase::Open
+            owner.observe_deck(context).unwrap().phase,
+            nest::Phase::Living
         );
         grants.nest.shut_empty(grants.management, Fast).unwrap();
     }
@@ -253,7 +252,7 @@ fn transfer(
     );
     assert_eq!(
         owner.advance_projection(view, Fast),
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
         .unwrap();
@@ -345,8 +344,8 @@ pub(crate) fn check(
     let domain = InternalAddress::new(IOVA)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
-        limen_server::basis::nest::AssociationStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
+        limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
             Nest::new(
@@ -384,8 +383,8 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
-            ContextRights::new(&[ContextOperation::Inspect]).unwrap(),
+            DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+            DeckRights::new(&[DeckOperation::Inspect]).unwrap(),
             Fast,
         )
     }
@@ -400,13 +399,13 @@ pub(crate) fn check(
             nest,
             management,
             root,
-            ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
-            ContextRights::new(&[
-                ContextOperation::Inspect,
-                ContextOperation::Shut,
-                ContextOperation::Project,
-                ContextOperation::Unproject,
-                ContextOperation::Associate,
+            DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+            DeckRights::new(&[
+                DeckOperation::Inspect,
+                DeckOperation::Shut,
+                DeckOperation::Project,
+                DeckOperation::Unproject,
+                DeckOperation::Associate,
             ])
             .unwrap(),
             Fast,
@@ -416,7 +415,7 @@ pub(crate) fn check(
     .unwrap();
     let context = owner.context();
     assert_eq!(
-        owner.observe_context(context).unwrap().root,
+        owner.observe_deck(context).unwrap().root,
         Some(original_root)
     );
     let grants = Grants {
@@ -457,17 +456,17 @@ pub(crate) fn check(
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.observe_context(context).unwrap().root,
+        owner.observe_deck(context).unwrap().root,
         Some(original_root)
     );
-    nest.shut_context_authorized(admin, Fast).unwrap();
+    nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     for _ in 0..128 {
         if owner.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(context), Err(nest::Error::Gone));
     CONTEXT_CLOSE.acknowledge(nest, context, Fast).unwrap();
     let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
     custody.shut(Fast).unwrap();

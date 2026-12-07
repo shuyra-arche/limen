@@ -15,7 +15,7 @@ use crate::{
         cage::{CageStorage, ObjectProgress, ObjectSlot},
         flat::BoundSource,
         nest::{
-            self, ContextPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
+            self, DeckPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
             RevocationProgress, delivery,
         },
         pend::{
@@ -111,7 +111,7 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
 fn publish(
     binding: Binding,
     terms: RecoveryAddress,
-    permit: HoldingAccess<ContextPermit>,
+    permit: HoldingAccess<DeckPermit>,
     occupancy: Occupancy,
 ) -> Result<FaultNotice, nest::Error> {
     let target = binding
@@ -156,7 +156,7 @@ fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::E
     })?
 }
 
-fn requests(nest: &Nest, context: nest::ContextId) -> [Option<nest::RecoveryAttempt>; 3] {
+fn requests(nest: &Nest, context: nest::DeckId) -> [Option<nest::RecoveryAttempt>; 3] {
     core::array::from_fn(|i| {
         nest.recovery_request_at(context.nest(), i)
             .unwrap()
@@ -171,7 +171,7 @@ fn requests(nest: &Nest, context: nest::ContextId) -> [Option<nest::RecoveryAtte
 pub fn check_delivery(
     custody: &Custody<'_, '_>,
     terms: RecoveryAddress,
-    permit: HoldingAccess<ContextPermit>,
+    permit: HoldingAccess<DeckPermit>,
     reserve: HoldingAccess<NestReserve>,
     supplies: (
         &'static PendPool<delivery::Push>,

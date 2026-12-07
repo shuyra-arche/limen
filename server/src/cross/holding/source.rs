@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageLocator, CageOwner, LocalHandle},
+        cage::{self, BindingRef, CageLocator, CageOwner, LocalHandle},
         pend::{self, HoldingAccess},
         unit,
     },
@@ -10,7 +10,7 @@ use crate::{
 };
 
 use super::capture::{BoundUnit, CapturedCageSource};
-use crate::basis::{cage::CageBinding, unit::UnitId};
+use crate::basis::unit::UnitId;
 use crate::cross::continuation::{self, Current, UnitPool};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,7 +88,7 @@ impl CageSource<'_> {
     pub(super) fn origin(
         self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<Option<CageBindingRef>, SourceError> {
+    ) -> Result<Option<BindingRef>, SourceError> {
         match self.0 {
             Origin::Owner(_) => Ok(None),
             Origin::Bound { current, reference } => {
@@ -158,7 +158,7 @@ pub(super) fn live_binding<'a>(
     held: &'a mut TurnAccess<'_>,
     units: &'static UnitPool,
     unit: UnitId,
-) -> Result<&'a CageBinding, SourceError> {
+) -> Result<&'a cage::Binding, SourceError> {
     let units = held.access(&units.state).ok_or(SourceError::Protection)?;
     let (binding, _) = units.live(unit)?;
     binding
@@ -184,7 +184,7 @@ impl Current {
             Ok(binding
                 .cage
                 .as_ref()
-                .map(crate::basis::cage::CageBinding::reference))
+                .map(crate::basis::cage::Binding::reference))
         })
     }
 }

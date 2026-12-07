@@ -1,7 +1,7 @@
 //! Address ownership and retirement of ordinary Memo relations.
 
 use super::{
-    Error, MappingRetirement, Nest, NestId, NestManagement, Phase, ProjectionId, SpanId, view::View,
+    Error, MemoRetirement, Nest, NestId, NestManagement, Phase, SpanId, ViewId, view::View,
 };
 use crate::{
     basis::{
@@ -18,7 +18,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{NestAddress, NestRange};
 
 /// Additional source obligations held through the same Memo publication.
-pub(crate) trait MappingSource {
+pub(crate) trait MemoSource {
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
     fn validate(
         &self,
@@ -30,9 +30,9 @@ pub(crate) trait MappingSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>);
+pub struct MemoId(Key<NestId>);
 
-impl MappingId {
+impl MemoId {
     pub fn nest(self) -> NestId {
         self.0.scope()
     }
@@ -53,11 +53,11 @@ impl From<SpanId> for Placement {
 
 impl super::State {
     /// Advance the bounded logical retirement cursor without exposing its storage.
-    pub(crate) fn revoked_span_mapping(
+    pub(crate) fn revoked_span_memo(
         &mut self,
         nest: NestId,
         id: SpanId,
-    ) -> Result<(bool, Option<MappingId>), Error> {
+    ) -> Result<(bool, Option<MemoId>), Error> {
         self.record(nest)?;
         let span = self.address.spans.observe(id)?;
         if span.phase != super::SpanPhase::Shutting {
@@ -69,7 +69,7 @@ impl super::State {
         let slot = self
             .address
             .spans
-            .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
+            .next_memo_slot(id, self.address.mappings.entries.capacity())?;
         let next = self
             .address
             .mappings
@@ -81,23 +81,23 @@ impl super::State {
         Ok((true, next))
     }
 
-    pub(crate) fn mapping_at(&self, address: NestAddress) -> Option<MappingId> {
+    pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
         self.address.mappings.at(address).map(|mapping| mapping.id)
     }
 
-    pub(crate) fn mapping_range(&mut self, id: MappingId) -> Result<NestRange, Error> {
+    pub(crate) fn memo_range(&mut self, id: MemoId) -> Result<NestRange, Error> {
         Ok(self.address.mappings.original(id)?.range)
     }
 
-    pub(crate) fn mapping_position(
+    pub(crate) fn memo_position(
         &mut self,
-        context: super::ContextId,
+        context: super::DeckId,
         placement: Placement,
         range: NestRange,
         recoverable: bool,
     ) -> Result<Insertion, Error> {
         if self.record(context.nest())?.phase == Phase::Draining
-            || self.context_phase(context)? != Phase::Open
+            || self.deck_phase(context)? != Phase::Living
         {
             return Err(Error::Shut);
         }
@@ -111,16 +111,16 @@ impl super::State {
         self.address.mappings.position(range)
     }
 
-    pub(crate) fn prepare_mapping(&self, context: super::ContextId) -> Result<ProjectionId, Error> {
+    pub(crate) fn prepare_memo(&self, context: super::DeckId) -> Result<ViewId, Error> {
         let mapping = self.address.mappings.prepare(context.nest())?;
         self.projection_index.prepare(mapping, context)
     }
 
     /// Publish the address and the first independently issued View under the same Nest Turn.
-    pub(crate) fn publish_mapping(
+    pub(crate) fn publish_memo(
         &mut self,
         position: Insertion,
-        id: ProjectionId,
+        id: ViewId,
         placement: Placement,
         range: NestRange,
         target: cell::Slice,
@@ -135,11 +135,11 @@ impl super::State {
                 placement,
                 range,
                 projection_head: None,
-                views: MappingViews::first(),
+                views: Views::first(),
                 retirement: None,
             },
         );
-        self.link_first_projection(id, projection, span);
+        self.link_first_view(id, projection, span);
     }
 }
 
@@ -151,8 +151,8 @@ impl Placement {
         range: NestRange,
     ) -> Result<(), Error> {
         let parent = state.record(nest)?;
-        if parent.phase != Phase::Open
-            && !(parent.phase == Phase::Shutting
+        if parent.phase != Phase::Living
+            && !(parent.phase == Phase::Closing
                 && parent.domain.is_none()
                 && matches!(self, Self::Reserved(_)))
         {
@@ -161,7 +161,7 @@ impl Placement {
         match self {
             Self::Reserved(span) => state.address.spans.check_map(span, range),
             Self::Standalone => {
-                if state.record(nest)?.phase != Phase::Open {
+                if state.record(nest)?.phase != Phase::Living {
                     return Err(Error::Shut);
                 }
                 if state
@@ -179,8 +179,8 @@ impl Placement {
 
 /// The relation retained by the address owner from Map through settlement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingObservation {
-    pub id: MappingId,
+pub struct MemoObservation {
+    pub id: MemoId,
     pub placement: Placement,
     pub range: NestRange,
     pub target: cell::Slice,
@@ -188,17 +188,17 @@ pub struct MappingObservation {
 
 pub(crate) struct Memo {
     pub(crate) target: cell::Slice,
-    pub(in crate::basis::nest) projection_head: Option<ProjectionId>,
-    pub(in crate::basis::nest) views: MappingViews,
-    id: MappingId,
+    pub(in crate::basis::nest) projection_head: Option<ViewId>,
+    pub(in crate::basis::nest) views: Views,
+    id: MemoId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
-    pub(crate) retirement: Option<&'static MappingRetirement>,
+    pub(crate) retirement: Option<&'static MemoRetirement>,
 }
 
 /// K counts views outside Removing; R counts every unsettled view.
 /// Explicit closure is independent: a closed Memo may still have K > 0.
-pub(in crate::basis::nest) struct MappingViews {
+pub(in crate::basis::nest) struct Views {
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
@@ -213,7 +213,7 @@ pub(in crate::basis::nest) enum MemoPhase {
     Settled,
 }
 
-impl MappingViews {
+impl Views {
     /// A new Memo is only established together with its first View.
     pub(in crate::basis::nest) const fn first() -> Self {
         Self {
@@ -274,8 +274,8 @@ impl Memo {
         self.views.admits_project()
     }
 
-    pub(crate) fn relation(&self) -> MappingObservation {
-        MappingObservation {
+    pub(crate) fn relation(&self) -> MemoObservation {
+        MemoObservation {
             id: self.id,
             placement: self.placement,
             range: self.range,
@@ -284,12 +284,12 @@ impl Memo {
     }
 }
 
-pub struct MappingStorage<const CAPACITY: usize> {
+pub struct MemoStorage<const CAPACITY: usize> {
     entries: [Entry<Memo>; CAPACITY],
     links: [Link; CAPACITY],
 }
 
-impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
+impl<const CAPACITY: usize> MemoStorage<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
@@ -298,13 +298,13 @@ impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
     }
 }
 
-impl<const CAPACITY: usize> Default for MappingStorage<CAPACITY> {
+impl<const CAPACITY: usize> Default for MemoStorage<CAPACITY> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-pub(in crate::basis::nest) struct MappingIndex {
+pub(in crate::basis::nest) struct MemoIndex {
     retirement_after: NestAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Memo>,
@@ -321,9 +321,9 @@ fn compare(range: NestRange, existing: NestRange) -> Ordering {
     }
 }
 
-impl MappingIndex {
+impl MemoIndex {
     pub(in crate::basis::nest) fn new<const CAPACITY: usize>(
-        storage: &'static mut MappingStorage<CAPACITY>,
+        storage: &'static mut MemoStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         let scope = ptr::from_ref(storage).addr();
         let entries =
@@ -340,12 +340,12 @@ impl MappingIndex {
         self.tree.is_empty()
     }
 
-    pub(crate) fn close(&mut self, id: MappingId) -> Result<(), Error> {
+    pub(crate) fn close(&mut self, id: MemoId) -> Result<(), Error> {
         self.original(id)?.views.close();
         Ok(())
     }
 
-    pub(crate) fn next_retirement(&mut self) -> Option<MappingId> {
+    pub(crate) fn next_retirement(&mut self) -> Option<MemoId> {
         let slot = self
             .tree
             .lower_bound(|slot| {
@@ -364,7 +364,7 @@ impl MappingIndex {
         Some(mapping.id)
     }
 
-    pub(crate) fn at(&self, address: NestAddress) -> Option<MappingObservation> {
+    pub(crate) fn at(&self, address: NestAddress) -> Option<MemoObservation> {
         let slot = self.tree.find(|slot| {
             let (_, mapping) = self
                 .entries
@@ -387,7 +387,7 @@ impl MappingIndex {
         )
     }
 
-    pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MappingId> {
+    pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MemoId> {
         let slot = self.tree.lower_bound(|slot| {
             let mapping = self
                 .entries
@@ -421,12 +421,12 @@ impl MappingIndex {
         self.position(range).is_err()
     }
 
-    fn prepare(&self, nest: NestId) -> Result<MappingId, Error> {
+    fn prepare(&self, nest: NestId) -> Result<MemoId, Error> {
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(MappingId(Key::new(nest, key.slot(), key.generation())))
+        Ok(MemoId(Key::new(nest, key.slot(), key.generation())))
     }
 
     fn publish(&mut self, position: Insertion, mapping: Memo) {
@@ -439,11 +439,11 @@ impl MappingIndex {
         self.tree.insert(key.slot(), position);
     }
 
-    fn key(&self, id: MappingId) -> Key<usize> {
+    fn key(&self, id: MemoId) -> Key<usize> {
         Key::new(self.scope, id.0.slot(), id.0.generation())
     }
 
-    pub(crate) fn original(&mut self, id: MappingId) -> Result<&mut Memo, Error> {
+    pub(crate) fn original(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
         let key = self.key(id);
         self.entries
             .get_mut(key)
@@ -451,7 +451,7 @@ impl MappingIndex {
             .ok_or(Error::Gone)
     }
 
-    pub(in crate::basis::nest) fn settle(&mut self, id: MappingId) {
+    pub(in crate::basis::nest) fn settle(&mut self, id: MemoId) {
         let original = self.original(id).expect("retained Memo");
         assert_eq!(original.views.phase(), MemoPhase::Settled);
         assert!(
@@ -469,7 +469,7 @@ impl MappingIndex {
 impl Nest {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Memo. Observation grants no access.
-    pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
+    pub fn observe_memo(&self, id: MemoId) -> Result<MemoObservation, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
             Ok(state.address.mappings.original(id)?.relation())
@@ -478,11 +478,11 @@ impl Nest {
 
     /// Look up one byte in the original half-open address index. A Span
     /// reservation or a vacant slot has no Memo target.
-    pub fn mapping_at(
+    pub fn memo_at(
         &self,
         nest: NestId,
         address: NestAddress,
-    ) -> Result<Option<MappingObservation>, Error> {
+    ) -> Result<Option<MemoObservation>, Error> {
         self.state.acquire(|state| {
             state.record(nest)?;
             Ok(state.address.mappings.at(address))
@@ -494,8 +494,8 @@ impl Nest {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
         &'static self,
-        id: MappingId,
-        receiver: &'static MappingRetirement,
+        id: MemoId,
+        receiver: &'static MemoRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let binding = super::NestLocator::new(self, id.nest());
@@ -529,8 +529,8 @@ impl Nest {
     pub fn unmap_observed(
         &self,
         management: HoldingAccess<NestManagement>,
-        id: MappingId,
-        receipt: &'static MappingRetirement,
+        id: MemoId,
+        receipt: &'static MemoRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut ws = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
@@ -568,7 +568,7 @@ impl Nest {
 
     /// Retirement is a one-way decision. The original address index and
     /// access are retained even if installation never finished.
-    pub fn begin_unmap(&self, id: MappingId) -> Result<(), Error> {
+    pub fn begin_unmap(&self, id: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
             state.address.mappings.close(id)
@@ -577,14 +577,14 @@ impl Nest {
 }
 
 impl super::State {
-    pub(in crate::basis::nest) fn close_next_source_mapping(
+    pub(in crate::basis::nest) fn close_next_source_memo(
         &mut self,
         id: SpanId,
     ) -> Result<(), Error> {
         let pos = self
             .address
             .spans
-            .next_mapping_slot(id, self.address.mappings.entries.capacity())?;
+            .next_memo_slot(id, self.address.mappings.entries.capacity())?;
         let map = self
             .address
             .mappings

@@ -44,7 +44,7 @@ impl State {
         )
     }
 
-    pub(super) fn has_binding(&self, binding: CageBindingRef) -> bool {
+    pub(super) fn has_binding(&self, binding: BindingRef) -> bool {
         let slot = self
             .positions
             .resident
@@ -65,13 +65,13 @@ impl State {
 }
 
 impl CageLocator {
-    pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
+    pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<Binding, Error> {
         let state = self.locked(held)?;
         state.check_open()?;
         self.allocate_binding(state)
     }
 
-    pub(super) fn allocate_binding(self, state: &mut State) -> Result<CageBinding, Error> {
+    pub(super) fn allocate_binding(self, state: &mut State) -> Result<Binding, Error> {
         let mut reusable = state.positions.supplied.is_none();
         let (slot, position, generation) = state
             .binding_positions()
@@ -91,14 +91,14 @@ impl CageLocator {
             })?;
         *position = BindingPosition::Bound(generation);
         state.positions.bindings += 1;
-        Ok(CageBinding(CageBindingRef {
+        Ok(Binding(BindingRef {
             reference: self,
             slot,
             generation,
         }))
     }
 
-    pub(super) fn check_binding(self, state: &State, binding: CageBindingRef) -> Result<(), Error> {
+    pub(super) fn check_binding(self, state: &State, binding: BindingRef) -> Result<(), Error> {
         if binding.reference != self || !state.has_binding(binding) {
             return Err(Error::StaleBinding);
         }
@@ -108,7 +108,7 @@ impl CageLocator {
     pub(super) fn source_state<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
-        observer: Option<CageBindingRef>,
+        observer: Option<BindingRef>,
     ) -> Result<&'a mut State, Error> {
         let state = self.locked(held)?;
         match observer {
@@ -119,21 +119,21 @@ impl CageLocator {
     }
 }
 
-pub(crate) struct CageBinding(CageBindingRef);
+pub(crate) struct Binding(BindingRef);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct CageBindingRef {
+pub(crate) struct BindingRef {
     reference: CageLocator,
     slot: usize,
     generation: Generation,
 }
 
-impl CageBinding {
+impl Binding {
     pub(crate) fn reference(&self) -> CageLocator {
         self.0.reference
     }
 
-    pub(crate) fn proof(&self) -> CageBindingRef {
+    pub(crate) fn proof(&self) -> BindingRef {
         self.0
     }
 

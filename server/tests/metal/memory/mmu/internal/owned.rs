@@ -16,8 +16,8 @@ use limen_server::{
     metal::{
         memory::{
             allocator::treaty::{
-                Allocation, AllocationConstruction, AllocationId, Allowance, Balance, Config,
-                LookupObservation, MappedStorage, RamPurpose, Request, Search,
+                AllocationConstruction, AllocationId, Allowance, Balance, Config,
+                LookupObservation, MappedStorage, Plot, RamPurpose, Request, Search,
             },
             mmu::internal::InternalFormat,
         },
@@ -51,7 +51,7 @@ static mut TABLES: [MaybeUninit<TableStore>; LEVELS] = [const { MaybeUninit::uni
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut HANDLE: Option<pend::initial::Handle> = None;
 static mut REVOCATION: Option<Revoker> = None;
-static mut ALLOCATION: Option<Allocation> = None;
+static mut ALLOCATION: Option<Plot> = None;
 
 unsafe fn make_table(
     store: &'static TableStore,
@@ -86,7 +86,7 @@ unsafe fn make_table(
     assert_eq!(handle.issue(construction, Fast), Ok(allocation_id));
     let original = unsafe { &mut *(&raw mut ALLOCATION) };
     unsafe { construction.take(original) }.unwrap();
-    // Exact Allocation and its independently retained lower CPU mapping.
+    // Exact Plot and its independently retained lower CPU mapping.
     let material = unsafe { MappedStorage::prepare(original.take().unwrap(), mapped(range)) }
         .ok()
         .unwrap();

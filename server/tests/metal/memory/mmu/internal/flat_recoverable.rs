@@ -11,23 +11,23 @@ use limen_server::{
             consent::{ReceiveId, Receiver},
         },
         cell::{
-            self, AccessDiscovery, CareId, CareMode, CellId, CellObject, CellPermit, CellReturn,
-            CellStorage, MaintenancePhase, Rights, UseId, UseReceiver, UseStorage,
+            self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
+            CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
         },
         flat::{
-            self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
-            ContentEvidence, ContentEvidenceIssue, ContentEvidencePermit, ContentEvidenceReceiver,
-            ContentSpec, ContentState, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
-            FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult,
-            HoldingStorage, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding,
-            RecoveryIssue, RecoveryReceiver,
+            self, ContentConfirmation, ContentEvidenceIssue, ContentEvidencePermit,
+            ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
+            FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult, Phase,
+            Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+            SlotStorage, data::Action, data::Boundary, data::DecisionId, data::DecisionState,
+            data::Evidence, data::Spec,
         },
+        flat::{CareControl, CareSlice},
         flat::{
-            CareRequest, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
-            MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+            CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState,
+            CareResult,
         },
-        flat::{MaintenanceControl, MaintenanceSlice},
-        nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId, delivery},
+        nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
         pend::{
             self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
             initial::{Handle, Initial, InitialSpend, Revoker},
@@ -85,7 +85,7 @@ static RECOVERY_ISSUE: RecoveryIssue = RecoveryIssue::new();
 static RECOVERY_ROLES: [RecoveryReceiver; ROLES] = [const { RecoveryReceiver::new() }; ROLES];
 static RECOVERY_RETURN: FlatRetirement = FlatRetirement::new();
 static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
-static mut HOLDINGS: [HoldingStorage<1>; 2] = [const { HoldingStorage::new() }; 2];
+static mut HOLDINGS: [SlotStorage<1>; 2] = [const { SlotStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
 static mut ACCESSES: [UseStorage<3>; 2] = [const { UseStorage::new() }; 2];
@@ -113,12 +113,12 @@ static RECOVERED_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static CANDIDATE_MAINTENANCE: CareRequest = CareRequest::new();
 static RESIDENT_MAINTENANCE: CareRequest = CareRequest::new();
 static NATIVE_ACCESS: UseReceiver = UseReceiver::new();
-static COPY: MaintenanceCopy = MaintenanceCopy::new();
+static COPY: CareCopy = CareCopy::new();
 static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new() }; 6];
 static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
 static CONFIRMATIONS: [ContentConfirmation; 6] = [const { ContentConfirmation::new() }; 6];
 
-type Maintained = MaintenanceSlice<MaintenanceControl>;
+type Maintained = CareSlice<CareControl>;
 
 #[derive(Clone, Copy)]
 struct NativeGrants {
@@ -144,8 +144,8 @@ impl NativeGrants {
 }
 
 struct Confirmation {
-    decision: ContentDecisionId,
-    evidence: ContentEvidence,
+    decision: DecisionId,
+    evidence: Evidence,
     recipient: Receiver<FlatId, ContentEvidencePermit>,
     receive: ReceiveId,
 }
@@ -160,7 +160,7 @@ impl Confirmation {
 fn confirm(
     flat: &Flat,
     authority: &RecoveryHolding,
-    spec: ContentSpec,
+    spec: Spec,
     index: usize,
     supply: &'static PendPool<ContentEvidencePermit>,
 ) -> Confirmation {
@@ -189,7 +189,7 @@ fn confirm(
 
 struct NativeView {
     span: SpanId,
-    mapping: ProjectionId,
+    mapping: ViewId,
     access: UseId,
 }
 
@@ -209,7 +209,7 @@ unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> Nativ
     .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     NativeView {
         span,
@@ -221,7 +221,7 @@ unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> Nativ
 unsafe fn finish_unmap(owner: &mut Custody<'_, '_>, view: NativeView) {
     assert_eq!(
         unsafe { owner.advance_projection(view.mapping, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(view.span).unwrap();
     owner.finish_release_span(view.span).unwrap();
@@ -235,10 +235,10 @@ unsafe fn drain(
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    let next = |cursor: &mut cell::AccessCursor| {
+    let next = |cursor: &mut cell::UseCursor| {
         for _ in 0..=3 {
             let result = cursor.advance(Fast);
-            if result != Ok(AccessDiscovery::More) {
+            if result != Ok(UseDiscovery::More) {
                 return result;
             }
         }
@@ -246,7 +246,7 @@ unsafe fn drain(
     };
     assert_eq!(
         next(&mut cursor),
-        Ok(AccessDiscovery::Accepted {
+        Ok(UseDiscovery::Accepted {
             consumer: view.mapping.consumer(),
             access: view.access
         })
@@ -261,7 +261,7 @@ unsafe fn drain(
             Fast,
         )
         .unwrap();
-    assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
+    assert_eq!(next(&mut cursor), Ok(UseDiscovery::End));
     #[cfg(target_arch = "riscv64")]
     let retained = flat.recovery_span() == Ok(Some(view.span));
     #[cfg(not(target_arch = "riscv64"))]
@@ -269,18 +269,18 @@ unsafe fn drain(
     if retained {
         assert_eq!(
             unsafe { owner.advance_projection(view.mapping, Fast) },
-            Ok(ProjectionProgress::Removed)
+            Ok(ViewProgress::Removed)
         );
     } else {
         unsafe { finish_unmap(owner, view) };
     }
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
 }
 
@@ -301,7 +301,7 @@ fn cancel_failed_copy(
             .is_err()
     );
     source.cancel_copy(target, ids, &COPY, Fast).unwrap();
-    assert_eq!(COPY.receipt(ids), Ok(Some(MaintenanceOutcome::Cancelled)));
+    assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Cancelled)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, held, round), id) in [
         (source, read.held, read.round),
@@ -312,7 +312,7 @@ fn cancel_failed_copy(
     {
         assert_eq!(
             unsafe { flat.advance_maintenance(held, round, Fast) },
-            Ok(MaintenancePhase::Quiescent { after: Some(id) })
+            Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
     read.after = Some(ids[0]);
@@ -331,33 +331,26 @@ unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained
         .unwrap();
     unsafe { COPY.copy(ids) }.unwrap();
     source.finish_copy(target, ids, &COPY, Fast).unwrap();
-    assert_eq!(COPY.receipt(ids), Ok(Some(MaintenanceOutcome::Completed)));
+    assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Completed)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, part), id) in [(source, read), (target, write)].into_iter().zip(ids) {
         assert_eq!(
             unsafe { flat.advance_maintenance(part.held, part.round, Fast) },
-            Ok(MaintenancePhase::Quiescent { after: Some(id) })
+            Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
     ids
 }
 
-fn maintenance_done(
-    boundary: ContentBoundary,
-    request: MaintenanceRequestId,
-    result: MaintenanceResult,
-) {
-    let expected = MaintenanceReceipt {
+fn maintenance_done(boundary: Boundary, request: CareRequestId, result: CareResult) {
+    let expected = CareReceipt {
         held: boundary.held,
         round: boundary.maintenance,
         after: boundary.after,
         result,
         taken_over: false,
     };
-    assert_eq!(
-        request.observe(),
-        Ok(MaintenanceRequestState::Done(expected))
-    );
+    assert_eq!(request.observe(), Ok(CareRequestState::Done(expected)));
     request.acknowledge(expected).unwrap();
 }
 
@@ -498,7 +491,7 @@ struct Stage {
     held: HeldAt,
     current: HoldingAccess<FlatPermit>,
     successor: HoldingAccess<FlatPermit>,
-    request: MaintenanceRequestId,
+    request: CareRequestId,
     backing: Maintained,
 }
 
@@ -628,7 +621,7 @@ unsafe fn prepare_stage(
             Fast,
         )
         .unwrap();
-    let backing = MaintenanceSlice {
+    let backing = CareSlice {
         held: stage_held,
         round: stage_round,
         after: None,
@@ -733,13 +726,13 @@ fn publish_recovery(
 pub(crate) unsafe fn check(
     owner: &mut Custody<'_, '_>,
     nest: &'static limen_server::basis::nest::Nest,
-    pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    pager: pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
     #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
-        limen_server::basis::nest::ContextPermit,
+        limen_server::basis::nest::DeckPermit,
     >,
     #[cfg(target_arch = "riscv64")] peer: (
-        limen_server::basis::nest::ContextId,
-        pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+        limen_server::basis::nest::DeckId,
+        pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
     ),
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -751,7 +744,7 @@ pub(crate) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    context_supply: &'static PendPool<limen_server::basis::nest::ContextPermit>,
+    context_supply: &'static PendPool<limen_server::basis::nest::DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -1046,7 +1039,7 @@ pub(crate) unsafe fn check(
             assert_eq!(
                 owner
                     .nest()
-                    .mapping_at(owner.id(), InternalAddress::new(destination).into()),
+                    .memo_at(owner.id(), InternalAddress::new(destination).into()),
                 Ok(None)
             );
         }
@@ -1075,7 +1068,7 @@ pub(crate) unsafe fn check(
                 assert_eq!(
                     owner
                         .nest()
-                        .mapping_at(owner.id(), InternalAddress::new(resident_address).into()),
+                        .memo_at(owner.id(), InternalAddress::new(resident_address).into()),
                     Ok(None)
                 );
                 assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
@@ -1094,7 +1087,7 @@ pub(crate) unsafe fn check(
         .unwrap();
         assert_eq!(
             unsafe { owner.advance_projection(mapping, Fast) },
-            Ok(ProjectionProgress::Active)
+            Ok(ViewProgress::Active)
         );
         let first_view = NativeView {
             span,
@@ -1203,7 +1196,7 @@ pub(crate) unsafe fn check(
                     .unwrap();
             assert_eq!(
                 unsafe { owner.advance_projection(accepted_mapping, Fast) },
-                Ok(ProjectionProgress::Active)
+                Ok(ViewProgress::Active)
             );
             assert!(nest.recovery_ready(accepted, Fast).unwrap());
             recipients[1]
@@ -1250,7 +1243,7 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(
                 unsafe { owner.advance_projection(accepted_mapping, Fast) },
-                Ok(ProjectionProgress::Removed)
+                Ok(ViewProgress::Removed)
             );
             nest.acknowledge_recovery(pending, RecoveryDecision::Cancelled)
                 .unwrap();
@@ -1304,7 +1297,7 @@ pub(crate) unsafe fn check(
             assert_eq!(
                 owner
                     .nest()
-                    .mapping_at(owner.id(), InternalAddress::new(resident_address).into()),
+                    .memo_at(owner.id(), InternalAddress::new(resident_address).into()),
                 Ok(None)
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
@@ -1342,7 +1335,7 @@ pub(crate) unsafe fn check(
                 Fast,
             )
             .unwrap();
-        let resident = MaintenanceSlice {
+        let resident = CareSlice {
             held,
             round: resident_round,
             after: None,
@@ -1355,7 +1348,7 @@ pub(crate) unsafe fn check(
         cell_authority::root(supply, &object, read.pend_id())
             .reclaim(Fast)
             .unwrap();
-        let preserve_boundary = ContentBoundary {
+        let preserve_boundary = Boundary {
             held,
             maintenance: resident_round,
             after: Some(saved[0]),
@@ -1364,9 +1357,9 @@ pub(crate) unsafe fn check(
         let preserve = confirm(
             &flat,
             &authority,
-            ContentSpec {
+            Spec {
                 boundary: preserve_boundary,
-                action: ContentAction::Preserve(version),
+                action: Action::Preserve(version),
             },
             2 * cycle + 1,
             funding.evidence,
@@ -1394,7 +1387,7 @@ pub(crate) unsafe fn check(
             Fast,
         )
         .unwrap();
-        maintenance_done(preserve_boundary, residency, MaintenanceResult::Released);
+        maintenance_done(preserve_boundary, residency, CareResult::Released);
         assert_eq!(flat.inspect(page), Ok(None));
         assert_eq!(allowance.balance(), Ok(balance_before_release));
         object.revoke(Fast).unwrap();
@@ -1423,7 +1416,7 @@ pub(crate) unsafe fn check(
         let preserved_decision = flat
             .inspect_content(&history, preserve.decision, Fast)
             .unwrap();
-        assert_eq!(preserved_decision.state, ContentState::Preserved(version));
+        assert_eq!(preserved_decision.state, DecisionState::Preserved(version));
         preserve.release();
 
         flat.acknowledge_content(&history, preserved_decision, Fast)
@@ -1440,7 +1433,7 @@ pub(crate) unsafe fn check(
     write(
         "PASS recoverable-span fixed-window=1 capacity=1 source-before-span=1 stale=1 ordinary-map-denied=1\n",
     );
-    let stage_boundary = ContentBoundary {
+    let stage_boundary = Boundary {
         held: stage_held,
         maintenance: stage_round,
         after: backing.after,
@@ -1455,7 +1448,7 @@ pub(crate) unsafe fn check(
             Fast,
         )
         .unwrap();
-    maintenance_done(stage_boundary, stage_request, MaintenanceResult::Opened);
+    maintenance_done(stage_boundary, stage_request, CareResult::Opened);
     stage_current.release().unwrap();
     flat_authority::root(flat_supply, &stage_publication, stage_current.pend_id())
         .reclaim(Fast)

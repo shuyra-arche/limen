@@ -9,9 +9,9 @@ use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveI
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
-    ContentAction, ContentDecisionId, ContentEvidenceConsent, ContentEvidenceIssuer,
-    ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery,
-    ContentSpec, Decision, RecoveryHolding, RecoveryRole,
+    Action, ContentEvidenceConsent, ContentEvidenceIssuer, ContentEvidenceOffer,
+    ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
+    RecoveryHolding, RecoveryRole, Spec,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
@@ -19,8 +19,8 @@ use super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentConfirmationReceipt {
     pub issue: IssueId,
-    pub spec: ContentSpec,
-    pub decision: ContentDecisionId,
+    pub spec: Spec,
+    pub decision: DecisionId,
     pub evidence: ReceiveId,
 }
 
@@ -54,7 +54,7 @@ impl ContentConfirmation {
     fn original(
         saved: Option<ContentConfirmationReceipt>,
         issue: IssueId,
-        spec: ContentSpec,
+        spec: Spec,
         evidence: ReceiveId,
     ) -> Result<Option<ContentConfirmationReceipt>, Error> {
         if saved.is_some_and(|saved| {
@@ -90,7 +90,7 @@ impl Flat {
     pub fn offer_content_evidence(
         &self,
         authority: &RecoveryHolding,
-        spec: ContentSpec,
+        spec: Spec,
         issuer: &ContentEvidenceIssuer,
         mode: TurnMode,
     ) -> Result<ContentEvidenceOffer, Error> {
@@ -109,7 +109,7 @@ impl Flat {
     pub fn confirm_content(
         &self,
         authority: &RecoveryHolding,
-        spec: ContentSpec,
+        spec: Spec,
         issuer: &ContentEvidenceIssuer,
         offer: ContentEvidenceOffer,
         accepted: ContentEvidenceConsent,
@@ -192,7 +192,7 @@ impl Flat {
     pub fn inspect_content(
         &self,
         authority: &RecoveryHolding,
-        decision: ContentDecisionId,
+        decision: DecisionId,
         mode: TurnMode,
     ) -> Result<Decision, Error> {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
@@ -280,8 +280,8 @@ impl Flat {
     }
 }
 
-fn content_authority(action: ContentAction) -> RecoveryRole {
+fn content_authority(action: Action) -> RecoveryRole {
     RecoveryRole::ContentAuthority {
-        discard: action == ContentAction::Discard,
+        discard: action == Action::Discard,
     }
 }

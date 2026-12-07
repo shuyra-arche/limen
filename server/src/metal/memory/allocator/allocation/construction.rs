@@ -6,7 +6,7 @@ use limen_treaty::model::PhysicalRange;
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::super::{
-    Allocation, AllocationId, Allocator, AllowanceId, Candidate, Error, RegionId,
+    AllocationId, Allocator, AllowanceId, Candidate, Error, Plot, RegionId,
     allocation::Phase,
     allowance::SlotState,
     allowance::permit::{AllocationPermit, AllocationPermitSlot},
@@ -25,7 +25,7 @@ enum Preparation {
     Open,
     Reserved(Reservation),
     Shut(Option<Reservation>),
-    Issued(AllocationId, Option<Allocation>),
+    Issued(AllocationId, Option<Plot>),
 }
 
 impl Preparation {
@@ -134,7 +134,7 @@ impl AllocationConstruction {
     ///
     /// The original receiver must guarantee the next exact receiving position
     /// and preserve the obligation through failure and recovery.
-    pub unsafe fn take(&self, receiver: &mut Option<Allocation>) -> Result<(), Error> {
+    pub unsafe fn take(&self, receiver: &mut Option<Plot>) -> Result<(), Error> {
         if receiver.is_some() {
             return Err(Error::Receiver);
         }
@@ -337,12 +337,7 @@ impl Allocator {
         let initial_issuer = issuer.initial_access().map(|_| issuer);
         *held.access(&construction.state).expect("receiver") = Preparation::Issued(
             reservation.id,
-            Some(Allocation::issued(
-                self,
-                reservation.id,
-                physical,
-                initial_issuer,
-            )),
+            Some(Plot::issued(self, reservation.id, physical, initial_issuer)),
         );
         Ok(reservation.id)
     }

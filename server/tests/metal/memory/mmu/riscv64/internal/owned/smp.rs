@@ -14,7 +14,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::custody::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -28,7 +28,7 @@ use limen_server::{
             self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        nest::{NestReserve, ProjectionId, ProjectionRetirement},
+        nest::{NestReserve, ViewId, ViewRetirement},
         pend::{HoldingSlot, PendPool, RootSupply},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -119,7 +119,7 @@ pub(super) fn distinct_nest(
     test: super::distinct::Peer,
     reserve_supply: &'static PendPool<NestReserve>,
     management_supply: &'static PendPool<super::nest::NestManagement>,
-    context_supply: &'static PendPool<super::nest::ContextPermit>,
+    context_supply: &'static PendPool<super::nest::DeckPermit>,
     inspect: impl FnOnce(),
 ) {
     // Build and exercise the logical directory on the major before handing the
@@ -164,7 +164,7 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
         .unwrap();
 }
 
-use limen_server::basis::nest::{ContextId, Nest};
+use limen_server::basis::nest::{DeckId, Nest};
 use limen_server::metal::memory::mmu::treaty::LocalContext;
 use limen_treaty::model::PhysicalAddress;
 
@@ -179,7 +179,7 @@ pub(super) fn fault_sign() -> &'static FaultSign {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
 }
 static mut PEER_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut PEER_CONTEXT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
+static mut PEER_CONTEXT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
 
 pub(super) fn peer() -> usize {
     PEER.load(Relaxed)
@@ -187,7 +187,7 @@ pub(super) fn peer() -> usize {
 
 pub(super) fn start_context(
     nest: &'static Nest,
-    id: ContextId,
+    id: DeckId,
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
 ) {
@@ -195,7 +195,7 @@ pub(super) fn start_context(
     await_flag(&DONE, "peer installed independent Context");
 }
 
-pub(super) fn check_private_fetch(id: ContextId, root: PhysicalAddress, address: u64) {
+pub(super) fn check_private_fetch(id: DeckId, root: PhysicalAddress, address: u64) {
     issue(Work::PrivateFetch(id, root, address));
     await_flag(
         &DONE,
@@ -216,7 +216,7 @@ pub(super) fn finish_shared() {
     await_flag(&DONE, "peer returned its shared root installation");
 }
 
-pub(super) fn check_fault(context: ContextId, permit: ContextGrant) {
+pub(super) fn check_fault(context: DeckId, permit: ContextGrant) {
     issue(Work::Fault(context, permit));
     await_flag(&DONE, "peer checked original fault frames");
 }
@@ -238,14 +238,14 @@ pub(super) fn run_projection() {
     await_flag(&DONE, "peer completed the original projection step");
 }
 
-pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
+pub(super) fn claim_context(nest: &'static Nest, id: DeckId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
 }
 
 pub(super) fn close_installation(
     nest: &'static Nest,
-    id: ContextId,
+    id: DeckId,
     close: ContextGrant,
     claim_first: bool,
 ) {
@@ -253,19 +253,19 @@ pub(super) fn close_installation(
     await_flag(&DONE, "original installation claim settled after close");
 }
 
-pub(super) fn check_closed_qualification(nest: &'static Nest, id: ContextId) {
+pub(super) fn check_closed_qualification(nest: &'static Nest, id: DeckId) {
     issue(Work::ClosedQualification(nest, id));
     await_flag(&DONE, "qualification alone denied original installation");
 }
 
-pub(super) fn withdraw_context(id: ContextId) {
+pub(super) fn withdraw_context(id: DeckId) {
     issue(Work::WithdrawContext(id));
     await_flag(&DONE, "peer returned independent Context");
 }
 
 fn install_context(
     nest: &'static Nest,
-    id: ContextId,
+    id: DeckId,
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
 ) {
@@ -293,7 +293,7 @@ fn install_context(
     static mut PEER_EFFECTS: limen_server::cross::custody::internal::Effects<1> =
         limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
-    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(ContextSlot::new(control, effects)) };
+    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(DeckSlot::new(control, effects)) };
     slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
     assert!(matches!(
         slot.claim(nest, id, &super::PEER_SOURCE),
@@ -307,18 +307,17 @@ fn install_context(
     );
 }
 
-pub(super) fn resident_context() -> &'static ContextSlot {
+pub(super) fn resident_context() -> &'static DeckSlot {
     unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() }
 }
 
 use limen_server::basis::unit::UnitId;
 static ENDING_UNIT: TurnLock<Option<UnitId>> = TurnLock::new(None);
 
-type ContextGrant =
-    limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::ContextPermit>;
+type ContextGrant = limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>;
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
-    pub id: ContextId,
+    pub id: DeckId,
     pub other: limen_server::cross::custody::internal::Binding,
     pub bind: ContextGrant,
     pub inspect: ContextGrant,
@@ -336,7 +335,7 @@ pub(super) fn finish_ending_unit() {
     await_flag(&DONE, "original additional Context Unit reached Ended");
 }
 
-pub(super) fn deny_new_unit(context: ContextId, expected: limen_server::basis::nest::Error) {
+pub(super) fn deny_new_unit(context: DeckId, expected: limen_server::basis::nest::Error) {
     let result = unsafe {
         limen_server::cross::founding::create_in_cpu_context(
             &execution().units,
@@ -460,7 +459,7 @@ fn end_context_unit(grants: UnitGrants) {
     );
 }
 
-fn return_context(id: ContextId) {
+fn return_context(id: DeckId) {
     use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
     let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
@@ -481,23 +480,23 @@ enum Work {
     Projection,
     FaultWork(super::fault_delivery::Step),
     Wait(waits::Step),
-    Fault(ContextId, ContextGrant),
-    PrivateFetch(ContextId, PhysicalAddress, u64),
+    Fault(DeckId, ContextGrant),
+    PrivateFetch(DeckId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
         &'static Nest,
-        ContextId,
+        DeckId,
         core::ops::Range<usize>,
         PhysicalAddress,
     ),
-    WithdrawContext(ContextId),
-    ClaimContext(&'static Nest, ContextId),
-    CloseInstallation(&'static Nest, ContextId, ContextGrant, bool),
-    ClosedQualification(&'static Nest, ContextId),
+    WithdrawContext(DeckId),
+    ClaimContext(&'static Nest, DeckId),
+    CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
+    ClosedQualification(&'static Nest, DeckId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static RecordPool),
-    HoldProjectionRetirement(&'static ProjectionRetirement, ProjectionId),
+    HoldProjectionRetirement(&'static ViewRetirement, ViewId),
     Close(CageOwner),
     Supply(&'static CageOwner, &'static CagePool),
     Unit(UnitWork),
@@ -505,7 +504,7 @@ enum Work {
 
 #[derive(Clone, Copy)]
 struct UnitWork {
-    context: ContextId,
+    context: DeckId,
     source: CageLocator,
     handle: LocalHandle,
     target: &'static CageOwner,
@@ -763,8 +762,8 @@ pub(super) fn with_pend_pool_held(pool: &'static RecordPool, witness: impl FnOnc
 }
 
 pub(super) fn with_projection_retirement_held(
-    receipt: &'static ProjectionRetirement,
-    id: ProjectionId,
+    receipt: &'static ViewRetirement,
+    id: ViewId,
     witness: impl FnOnce(),
 ) {
     issue(Work::HoldProjectionRetirement(receipt, id));
@@ -795,7 +794,7 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 pub(super) fn check_unit_commit(
     owner: &Custody<'_, '_>,
     window: InternalRange,
-    context: ContextId,
+    context: DeckId,
     supply: &'static PendPool<NestReserve>,
 ) {
     let issuer = &owner.reserve_issuer();

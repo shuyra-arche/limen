@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         copy::QueueId,
-        nest::view::ProjectionAdmission,
+        nest::view::ViewAdmission,
         pend::{
             self, PreparedShutObservation, PreparedUse, RegisteredUse, Registration,
             ShutObservation, ShutObservationLocator, UseTarget,
@@ -43,7 +43,7 @@ pub(in crate::cross::park) enum Prepared {
     Pend(PreparedShutObservation),
     Nest(NestCondition),
     Flat(FlatReceipt),
-    Cell(crate::basis::cell::MaintenanceObservation),
+    Cell(crate::basis::cell::CareObservation),
 }
 
 /// The same source route carries an actual accepted observation in the
@@ -72,7 +72,7 @@ pub(in crate::cross::park) enum Route<Pend, Grant> {
         grant: Grant,
     },
     Flat(FlatReceipt),
-    Cell(crate::basis::cell::MaintenanceObservation),
+    Cell(crate::basis::cell::CareObservation),
 }
 
 /// The original route owns any actual source retention.
@@ -323,7 +323,7 @@ impl Route<ShutObservationLocator, Registration> {
     pub(in crate::cross::park) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
-        projection: &mut Option<ProjectionAdmission>,
+        projection: &mut Option<ViewAdmission>,
     ) -> Result<(), Error> {
         self.source().probe(plan, projection)
     }
@@ -331,7 +331,7 @@ impl Route<ShutObservationLocator, Registration> {
     pub(in crate::cross::park) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
-        probe: Option<&ProjectionAdmission>,
+        probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         match self {
             Self::Nest { source, .. } => source.poll(held, probe),

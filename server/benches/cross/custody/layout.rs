@@ -2,7 +2,7 @@
 //!
 //! A row is a layout observation, not a claim that all rows coexist. In
 //! particular, External Custody includes its one EffectStorage, whereas
-//! Internal Custody and ContextSlot borrow separately supplied Effects.
+//! Internal Custody and DeckSlot borrow separately supplied Effects.
 use core::{
     fmt::Write,
     mem::{align_of, size_of},
@@ -73,20 +73,20 @@ pub fn report() {
     }
     rows! {
         "Nest" => nest::Nest,
-        "ContextStorage<0>" => nest::ContextStorage<0>,
-        "ContextStorage<1>" => nest::ContextStorage<1>,
-        "ContextStorage<3>" => nest::ContextStorage<3>,
-        "MappingStorage<0>" => nest::MappingStorage<0>,
-        "MappingStorage<1>" => nest::MappingStorage<1>,
-        "MappingStorage<2>" => nest::MappingStorage<2>,
-        "ProjectionStorage<0>" => nest::ProjectionStorage<0>,
-        "ProjectionStorage<1>" => nest::ProjectionStorage<1>,
-        "ProjectionStorage<3>" => nest::ProjectionStorage<3>,
+        "DeckStorage<0>" => nest::DeckStorage<0>,
+        "DeckStorage<1>" => nest::DeckStorage<1>,
+        "DeckStorage<3>" => nest::DeckStorage<3>,
+        "MemoStorage<0>" => nest::MemoStorage<0>,
+        "MemoStorage<1>" => nest::MemoStorage<1>,
+        "MemoStorage<2>" => nest::MemoStorage<2>,
+        "ViewStorage<0>" => nest::ViewStorage<0>,
+        "ViewStorage<1>" => nest::ViewStorage<1>,
+        "ViewStorage<3>" => nest::ViewStorage<3>,
         "SpanStorage<0>" => nest::SpanStorage<0>,
         "SpanStorage<1>" => nest::SpanStorage<1>,
-        "AssociationStorage<0>" => nest::AssociationStorage<0>,
-        "AssociationStorage<1>" => nest::AssociationStorage<1>,
-        "AssociationStorage<3>" => nest::AssociationStorage<3>,
+        "LinkStorage<0>" => nest::LinkStorage<0>,
+        "LinkStorage<1>" => nest::LinkStorage<1>,
+        "LinkStorage<3>" => nest::LinkStorage<3>,
         "MemberStorage<0>" => nest::MemberStorage<0>,
         "MemberStorage<1>" => nest::MemberStorage<1>,
         "MemberStorage<2>" => nest::MemberStorage<2>,
@@ -97,20 +97,20 @@ pub fn report() {
         "RecoveryRequests<3>" => nest::RecoveryRequests<3>,
         "Qualification" => nest::Qualification,
         "QualificationId" => nest::QualificationId,
-        "AssociationId" => nest::AssociationId,
+        "LinkId" => nest::LinkId,
         "CustodyPosition" => nest::CustodyPosition,
         "NestClose" => nest::NestClose,
-        "ContextClose" => nest::ContextClose,
+        "DeckClose" => nest::DeckClose,
         "HoldingSlot<NestManagement>" => pend::HoldingSlot<nest::NestManagement>,
         "HoldingSlot<NestReserve>" => pend::HoldingSlot<nest::NestReserve>,
-        "HoldingSlot<ContextPermit>" => pend::HoldingSlot<nest::ContextPermit>,
-        "MappingRetirement" => nest::MappingRetirement,
-        "ProjectionRetirement" => nest::ProjectionRetirement,
+        "HoldingSlot<DeckPermit>" => pend::HoldingSlot<nest::DeckPermit>,
+        "MemoRetirement" => nest::MemoRetirement,
+        "ViewRetirement" => nest::ViewRetirement,
         "ProtectCompletion" => nest::ProtectCompletion,
         "InternalCustody" => internal::Custody<'static, 'static>,
         "RootCustody" => internal::RootCustody,
         "InternalSource" => internal::Source,
-        "ContextSlot" => internal::ContextSlot,
+        "DeckSlot" => internal::DeckSlot,
         "InternalEffects<0>" => internal::Effects<0>,
         "InternalEffects<1>" => internal::Effects<1>,
         "InternalEffects<3>" => internal::Effects<3>,
@@ -167,18 +167,18 @@ pub fn report() {
         "ReturnReceipt" => allocator::ReturnReceipt,
         "FlatStorage" => flat::FlatStorage,
         "Flat" => flat::Flat,
-        "HoldingStorage<1>" => flat::HoldingStorage<1>,
+        "SlotStorage<1>" => flat::SlotStorage<1>,
         // Keep the single-slot series for historical comparisons and report
         // a multi-slot pool for the S2 Data/Care representation.
         "SlotId" => flat::SlotId,
         "HeldAt" => flat::HeldAt,
-        "HoldingStorage<8>" => flat::HoldingStorage<8>,
+        "SlotStorage<8>" => flat::SlotStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
         "HoldingRequest" => flat::HoldingRequest,
         "CareRequest" => flat::CareRequest,
-        "MaintenanceSlice" => flat::MaintenanceSlice,
-        "MaintenanceCopy" => flat::MaintenanceCopy,
-        "MaintenanceZero" => flat::MaintenanceZero,
+        "CareSlice" => flat::CareSlice,
+        "CareCopy" => flat::CareCopy,
+        "CareZero" => flat::CareZero,
         "FlatRetirement" => flat::FlatRetirement,
         "FlatReturn" => flat::FlatReturn,
         "FlatDelete" => flat::FlatDelete,
@@ -227,7 +227,7 @@ pub fn report() {
     authority::<flat::FlatPermit>(&mut output, "FlatPermit");
     authority::<nest::NestManagement>(&mut output, "NestManagement");
     authority::<nest::NestReserve>(&mut output, "NestReserve");
-    authority::<nest::ContextPermit>(&mut output, "ContextPermit");
+    authority::<nest::DeckPermit>(&mut output, "DeckPermit");
     authority::<unit::UnitPermit>(&mut output, "UnitPermit");
     authority::<copy::Permit>(&mut output, "CopyPermit");
     authority::<sign::SignPermit>(&mut output, "SignPermit");

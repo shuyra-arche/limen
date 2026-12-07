@@ -8,14 +8,12 @@ use limen_treaty::model::{
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{
-            CareMode, CellObject, CellPermit, CellReturn, CellStorage, MaintenancePhase, UseStorage,
-        },
-        flat::MaintenanceSlice,
-        flat::{CareRequest, MaintenanceZero},
+        cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage},
+        flat::CareSlice,
+        flat::{CareRequest, CareZero},
         flat::{
             FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            HoldingStorage, RetirementProgress,
+            RetirementProgress, SlotStorage,
         },
         pend::{
             HoldingSlot, RootSupply,
@@ -46,7 +44,7 @@ use crate::basis::flat::FlatTurn;
 // Use actual generated Holding, maintenance and access identities from the
 // existing Ordinary path. The independently exercised subject is the content
 // decision state machine, not an authorized Recoverable Flat publication.
-fn boundaries() -> (ContentBoundary, ContentBoundary) {
+fn boundaries() -> (Boundary, Boundary) {
     const PAGE: u64 = 4096;
     const BASE: u64 = 0x100_000;
     const ORIGIN: RegionOrigin = RegionOrigin::Uefi { attributes: 8 };
@@ -162,7 +160,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .ok()
         .unwrap();
 
-    let holdings = Box::leak(Box::new(HoldingStorage::<1>::new()));
+    let holdings = Box::leak(Box::new(SlotStorage::<1>::new()));
     let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, delete, flat_home, flat_position, flat_object) = slot
@@ -227,18 +225,18 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let maintenance = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
-    let before = ContentBoundary {
+    let before = Boundary {
         held,
         maintenance,
         after: None,
     };
-    let receiver = Box::leak(Box::new(MaintenanceZero::new()));
+    let receiver = Box::leak(Box::new(CareZero::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let physical = Box::leak(Box::new(HoldingSlot::new()));
@@ -252,7 +250,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .unwrap();
     let access = flat
         .prepare_zero(
-            MaintenanceSlice {
+            CareSlice {
                 held,
                 round: maintenance,
                 after: None,
@@ -272,13 +270,13 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .reclaim(Fast)
         .unwrap();
     funding.finish();
-    let after = ContentBoundary {
+    let after = Boundary {
         after: Some(access),
         ..before
     };
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: after.after })
+        Ok(CarePhase::Quiescent { after: after.after })
     );
     // ContentIndex below deliberately tests retained historical identities.
     // Settle the generating Ordinary instance without keeping live authority.
@@ -295,8 +293,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         Fast,
     )
     .unwrap();
-    let crate::basis::flat::MaintenanceRequestState::Done(released) = ticket.observe().unwrap()
-    else {
+    let crate::basis::flat::CareRequestState::Done(released) = ticket.observe().unwrap() else {
         panic!("original maintenance result");
     };
     ticket.acknowledge(released).unwrap();
@@ -352,34 +349,34 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
         let mut holding = Data::candidate();
-        let stable = |boundary: ContentBoundary| MaintenancePhase::Quiescent {
+        let stable = |boundary: Boundary| CarePhase::Quiescent {
             after: boundary.after,
         };
-        let version = ContentVersion::new(5).unwrap();
-        let first = ContentSpec {
+        let version = Version::new(5).unwrap();
+        let first = Spec {
             boundary: before,
-            action: ContentAction::Restore(version),
+            action: Action::Restore(version),
         };
         let (id, first_proof, first_revoker) =
-            publish_prepared(&mut index, &mut holding, Phase::Open, first);
-        let pending = index.replay(id, first, Phase::Open).unwrap();
-        assert_eq!(pending.state, ContentState::Prepared);
+            publish_prepared(&mut index, &mut holding, Phase::Living, first);
+        let pending = index.replay(id, first, Phase::Living).unwrap();
+        assert_eq!(pending.state, DecisionState::Prepared);
         let ContentHistoryDiscovery::Found {
             decision: first_found,
             next,
         } = index
-            .discover(None, NonZeroUsize::MIN, Phase::Open)
+            .discover(None, NonZeroUsize::MIN, Phase::Living)
             .unwrap()
         else {
             panic!("discover the originally retained preparation")
         };
         assert_eq!(first_found, pending);
         assert_eq!(
-            index.discover(Some(next), NonZeroUsize::MIN, Phase::Open),
+            index.discover(Some(next), NonZeroUsize::MIN, Phase::Living),
             Ok(ContentHistoryDiscovery::Complete)
         );
         assert_eq!(
-            index.acknowledge(pending, Phase::Open),
+            index.acknowledge(pending, Phase::Living),
             Err(ContentError::Busy)
         );
         assert_eq!(
@@ -388,20 +385,20 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     turn,
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(before),
                     first
                 )
                 .err()),
             Some(ContentError::Busy)
         );
-        let bound = index.evidence(id, Phase::Open).unwrap();
+        let bound = index.evidence(id, Phase::Living).unwrap();
         assert_eq!(
             resolve(bound, &first_proof, |_, verified| index
                 .plan_commit(
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     after,
                     id,
@@ -424,24 +421,24 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .unwrap();
             index.publish_cancel(turn, before.held, &mut holding, plan);
         });
-        let cancelled = index.replay(id, first, Phase::Open).unwrap();
-        assert_eq!(cancelled.state, ContentState::Cancelled);
+        let cancelled = index.replay(id, first, Phase::Living).unwrap();
+        assert_eq!(cancelled.state, DecisionState::Cancelled);
 
-        let second = ContentSpec {
+        let second = Spec {
             boundary: after,
             ..first
         };
         let (restored, restored_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Open, second);
+            publish_prepared(&mut index, &mut holding, Phase::Living, second);
         assert_eq!(
-            index.replay(restored, first, Phase::Open),
+            index.replay(restored, first, Phase::Living),
             Err(ContentError::Scope)
         );
         assert!(matches!(
-            index.evidence(restored, Phase::Shutting),
+            index.evidence(restored, Phase::Retiring),
             Err(ContentError::Action)
         ));
-        let bound = index.evidence(restored, Phase::Open).unwrap();
+        let bound = index.evidence(restored, Phase::Living).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
             resolve(bound, &unrelated, |_, _| ()).err(),
@@ -457,7 +454,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .plan_commit(
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     after,
                     restored,
@@ -473,7 +470,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .plan_commit(
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     after,
                     restored,
@@ -489,12 +486,12 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             version,
         };
         assert_eq!(holding.disposition(), Residence::Resident(publication));
-        let opened = index.replay(restored, second, Phase::Open).unwrap();
-        assert_eq!(opened.state, ContentState::Restored(publication));
-        let wrong_version = ContentVersion::new(version.get() + 1).unwrap();
-        let invalid_preserve = ContentSpec {
+        let opened = index.replay(restored, second, Phase::Living).unwrap();
+        assert_eq!(opened.state, DecisionState::Restored(publication));
+        let wrong_version = Version::new(version.get() + 1).unwrap();
+        let invalid_preserve = Spec {
             boundary: after,
-            action: ContentAction::Preserve(wrong_version),
+            action: Action::Preserve(wrong_version),
         };
         assert_eq!(
             with_turn(|turn| index
@@ -502,7 +499,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     turn,
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     invalid_preserve,
                 )
@@ -511,16 +508,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         assert_eq!(
             admit_action(
-                Phase::Shutting,
+                Phase::Retiring,
                 holding.disposition(),
-                ContentAction::Preserve(version),
+                Action::Preserve(version),
             ),
             Ok(ContentExit::Release)
         );
 
-        let resume = ContentSpec {
+        let resume = Spec {
             boundary: after,
-            action: ContentAction::Resume(version),
+            action: Action::Resume(version),
         };
         assert_eq!(
             with_turn(|turn| index
@@ -528,42 +525,42 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     turn,
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     resume
                 )
                 .err()),
             Some(ContentError::Capacity)
         );
-        index.acknowledge(cancelled, Phase::Open).unwrap();
+        index.acknowledge(cancelled, Phase::Living).unwrap();
         let (resumed, resume_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Open, resume);
+            publish_prepared(&mut index, &mut holding, Phase::Living, resume);
         assert_ne!(resumed, id);
         let ContentHistoryDiscovery::Found {
             decision: reissued, ..
         } = index
-            .discover(None, NonZeroUsize::MIN, Phase::Open)
+            .discover(None, NonZeroUsize::MIN, Phase::Living)
             .unwrap()
         else {
             panic!("the original index slot has been reused")
         };
         assert_eq!(reissued.id, resumed);
-        assert_eq!(reissued.state, ContentState::Prepared);
+        assert_eq!(reissued.state, DecisionState::Prepared);
         assert_eq!(
-            index.acknowledge(cancelled, Phase::Open),
+            index.acknowledge(cancelled, Phase::Living),
             Err(ContentError::Gone)
         );
         assert_eq!(
-            index.inspect(resumed, Phase::Shutting).unwrap().state,
-            ContentState::Cancelled
+            index.inspect(resumed, Phase::Retiring).unwrap().state,
+            DecisionState::Cancelled
         );
-        let bound = index.evidence(resumed, Phase::Open).unwrap();
+        let bound = index.evidence(resumed, Phase::Living).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |_, verified| index
                 .plan_commit(
                     before.held,
                     &holding,
-                    Phase::Shutting,
+                    Phase::Retiring,
                     stable(after),
                     after,
                     resumed,
@@ -574,12 +571,12 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap(),
             Some(ContentError::Action)
         );
-        index.acknowledge(opened, Phase::Shutting).unwrap();
+        index.acknowledge(opened, Phase::Retiring).unwrap();
         holding.forget(opened.id);
         assert_eq!(holding.prepared, Some(resumed));
-        let discard = ContentSpec {
+        let discard = Spec {
             boundary: after,
-            action: ContentAction::Discard,
+            action: Action::Discard,
         };
         assert_eq!(
             with_turn(|turn| index
@@ -587,7 +584,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     turn,
                     before.held,
                     &holding,
-                    Phase::Open,
+                    Phase::Living,
                     stable(after),
                     discard
                 )
@@ -595,8 +592,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         let (discarded, discard_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Shutting, discard);
-        let bound = index.evidence(discarded, Phase::Shutting).unwrap();
+            publish_prepared(&mut index, &mut holding, Phase::Retiring, discard);
+        let bound = index.evidence(discarded, Phase::Retiring).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))
@@ -606,7 +603,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .plan_commit(
                     before.held,
                     &holding,
-                    Phase::Shutting,
+                    Phase::Retiring,
                     stable(after),
                     after,
                     discarded,
@@ -618,13 +615,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         })
         .unwrap();
         assert_eq!(
-            index.inspect(discarded, Phase::Shutting).unwrap().state,
-            ContentState::Discarded
+            index.inspect(discarded, Phase::Retiring).unwrap().state,
+            DecisionState::Discarded
         );
         assert_eq!(holding.disposition(), Residence::Resident(publication));
         for id in [resumed, discarded] {
-            let result = index.inspect(id, Phase::Shutting).unwrap();
-            index.acknowledge(result, Phase::Shutting).unwrap();
+            let result = index.inspect(id, Phase::Retiring).unwrap();
+            index.acknowledge(result, Phase::Retiring).unwrap();
         }
         assert!(index.is_empty());
     })
@@ -633,12 +630,9 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
 }
 
 fn issue(
-    spec: ContentSpec,
+    spec: Spec,
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
-) -> (
-    ContentEvidence,
-    consent::Revoker<FlatId, ContentEvidencePermit>,
-) {
+) -> (Evidence, consent::Revoker<FlatId, ContentEvidencePermit>) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
     let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
@@ -687,16 +681,16 @@ fn publish_prepared(
     index: &mut ContentIndex,
     holding: &mut Data,
     phase: Phase,
-    spec: ContentSpec,
+    spec: Spec,
 ) -> (
-    ContentDecisionId,
-    ContentEvidence,
+    DecisionId,
+    Evidence,
     consent::Revoker<FlatId, ContentEvidencePermit>,
 ) {
     let mut id = None;
     let (proof, revoke) = issue(spec, |held, issue| {
         let turn = FlatTurn::new(held);
-        let stable = MaintenancePhase::Quiescent {
+        let stable = CarePhase::Quiescent {
             after: spec.boundary.after,
         };
         let plan = index
@@ -709,7 +703,7 @@ fn publish_prepared(
 
 fn resolve<R>(
     binding: ContentEvidenceBinding,
-    proof: &ContentEvidence,
+    proof: &Evidence,
     operation: impl for<'held> FnOnce(FlatTurn<'held>, ResolvedContentEvidence<'held>) -> R,
 ) -> Result<R, ContentError> {
     let mut workspace = TurnWorkspace::<{ consent::RECEIPT_TURNS }>::new();

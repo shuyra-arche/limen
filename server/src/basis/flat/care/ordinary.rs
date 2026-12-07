@@ -1,7 +1,7 @@
 //! Ordinary Holding maintenance admission, control and release.
 use super::{
-    CareId, CareMode, CareRequest, ControlObservation, Error, Flat, FlatPermit, FlatRight, HeldAt,
-    MaintenanceRequestId, MaintenanceResult, PAIR_MAINTENANCE_TURNS, control,
+    CareId, CareMode, CareRequest, CareRequestId, CareResult, ControlObservation, Error, Flat,
+    FlatPermit, FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, control,
 };
 use crate::basis::{
     cell::{CellReturn, UseId},
@@ -40,7 +40,7 @@ impl Flat {
         current: HoldingAccess<FlatPermit>,
         successor: HoldingLocator<FlatPermit>,
         request: &'static CareRequest,
-    ) -> Result<MaintenanceRequestId, Error> {
+    ) -> Result<CareRequestId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
         let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
@@ -51,7 +51,7 @@ impl Flat {
         &self,
         original: SlotPlan,
         held: &mut TurnAccess<'_>,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         successor: HoldingLocator<FlatPermit>,
     ) -> Result<CareId, Error> {
@@ -73,7 +73,7 @@ impl Flat {
         successor: HoldingLocator<FlatPermit>,
         request: &'static CareRequest,
         mode: TurnMode,
-    ) -> Result<MaintenanceRequestId, Error> {
+    ) -> Result<CareRequestId, Error> {
         let original = self.prepare_holding(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
@@ -90,7 +90,7 @@ impl Flat {
     pub fn accept_maintenance(
         &self,
         expected: HeldAt,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -122,7 +122,7 @@ impl Flat {
     pub fn begin_maintenance(
         &self,
         expected: HeldAt,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<CareId, Error> {
@@ -146,7 +146,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -181,7 +181,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         after: Option<UseId>,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -205,7 +205,7 @@ impl Flat {
                     after,
                     ticket,
                     current.into(),
-                    MaintenanceResult::Opened,
+                    CareResult::Opened,
                 )
             },
         )
@@ -219,7 +219,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         after: Option<UseId>,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         release: HoldingAccess<FlatPermit>,
         receiver: &'static CellReturn,
@@ -249,7 +249,7 @@ impl Flat {
                     after,
                     ticket,
                     current.into(),
-                    MaintenanceResult::Released,
+                    CareResult::Released,
                 )?;
                 let state = self.locked(held)?;
                 let disposition = state.remove(expected);

@@ -1,13 +1,13 @@
 //! Two independently authorized and physically disjoint maintenance sides.
 
-use super::super::{ContentBoundary, Error, Flat};
+use super::super::{Error, Flat, data::Boundary};
 use super::{
-    CareReceiver, MaintenanceControl, MaintenanceOutcome, MaintenanceSlice, ObservedSlice,
+    CareControl, CareOutcome, CareReceiver, CareSlice, ObservedSlice,
     receiver::{Operation, Side},
 };
 use crate::{
     basis::{
-        cell::{CareId, CellRef, Rights, UseId, UseRequest},
+        cell::{CareId, CellLocator, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -20,9 +20,9 @@ mod tests;
 pub(crate) use tests::while_copy_executing;
 
 /// A permanent ordered [source, destination] receiver and its exact history.
-pub struct MaintenanceCopy(pub(super) Operation<2>);
+pub struct CareCopy(pub(super) Operation<2>);
 
-impl MaintenanceCopy {
+impl CareCopy {
     pub const fn new() -> Self {
         Self(Operation::new())
     }
@@ -44,7 +44,7 @@ impl MaintenanceCopy {
         self.0.original_operation(side)
     }
 
-    pub fn receipt(&self, accesses: [UseId; 2]) -> Result<Option<MaintenanceOutcome>, Error> {
+    pub fn receipt(&self, accesses: [UseId; 2]) -> Result<Option<CareOutcome>, Error> {
         self.0.receipt(accesses)
     }
 
@@ -69,7 +69,7 @@ impl MaintenanceCopy {
     }
 }
 
-impl Default for MaintenanceCopy {
+impl Default for CareCopy {
     fn default() -> Self {
         Self::new()
     }
@@ -83,10 +83,10 @@ impl Flat {
         &self,
         destination: &Self,
         slices: [ObservedSlice; 2],
-        receiver: &'static MaintenanceCopy,
-        controls: [MaintenanceControl; 2],
+        receiver: &'static CareCopy,
+        controls: [CareControl; 2],
         mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, [CellLocator; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = slices;
         let source = self.prepare_holding(read.held)?;
@@ -125,10 +125,10 @@ impl Flat {
     /// quiescent maintained Cells. Neither side is published on rejection.
     pub fn prepare_copy(
         &self,
-        read: MaintenanceSlice<impl Into<MaintenanceControl>>,
+        read: CareSlice<impl Into<CareControl>>,
         destination: &Self,
-        write: MaintenanceSlice<impl Into<MaintenanceControl>>,
-        receiver: &'static MaintenanceCopy,
+        write: CareSlice<impl Into<CareControl>>,
+        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<[UseId; 2], Error> {
         let (read, read_control) = read.observe_control();
@@ -141,7 +141,7 @@ impl Flat {
             controls,
             mode,
             |held, cells| {
-                let [read_boundary, write_boundary] = [read, write].map(|slice| ContentBoundary {
+                let [read_boundary, write_boundary] = [read, write].map(|slice| Boundary {
                     held: slice.held,
                     maintenance: slice.round,
                     after: slice.after,
@@ -172,8 +172,8 @@ impl Flat {
         &self,
         destination: &Self,
         accesses: [UseId; 2],
-        controls: [impl Into<MaintenanceControl>; 2],
-        receiver: &'static MaintenanceCopy,
+        controls: [impl Into<CareControl>; 2],
+        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let controls = controls.map(Into::into);
@@ -201,7 +201,7 @@ impl Flat {
         &self,
         destination: &Self,
         accesses: [UseId; 2],
-        receiver: &'static MaintenanceCopy,
+        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.settle_copy(destination, accesses, receiver, true, mode)
@@ -214,7 +214,7 @@ impl Flat {
         &self,
         destination: &Self,
         accesses: [UseId; 2],
-        receiver: &'static MaintenanceCopy,
+        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.settle_copy(destination, accesses, receiver, false, mode)
@@ -224,7 +224,7 @@ impl Flat {
         &self,
         destination: &Self,
         accesses: [UseId; 2],
-        receiver: &'static MaintenanceCopy,
+        receiver: &'static CareCopy,
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {

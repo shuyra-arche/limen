@@ -1,14 +1,14 @@
 //! Prepaid address exclusion retained independently of the original projection.
-use super::{ContextId, Error, Nest, NestId, Phase, ProjectionId, RequesterSlotId, State};
+use super::{DeckId, Error, Nest, NestId, Phase, PierId, State, ViewId};
 use limen_treaty::model::NestRange;
 
 /// The projection identifies its exact generation and the source its original
 /// permanent control position. The source remains reserved until this duty ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
-    pub projection: ProjectionId,
+    pub projection: ViewId,
     pub range: NestRange,
-    pub source: RequesterSlotId,
+    pub source: PierId,
 }
 
 pub struct ExclusionStorage<const N: usize>([Option<Exclusion>; N]);
@@ -73,7 +73,7 @@ impl State {
         self.address.exclusions.iter().any(Option::is_some)
     }
 
-    pub(crate) fn has_context_exclusions(&self, context: ContextId) -> bool {
+    pub(crate) fn has_deck_exclusions(&self, context: DeckId) -> bool {
         self.address
             .exclusions
             .iter()
@@ -97,20 +97,20 @@ impl State {
     /// its original native owner and operation authority in this Turn.
     pub(crate) fn prepay_disjoint_exclusion(
         &mut self,
-        projection: ProjectionId,
-        source: RequesterSlotId,
+        projection: ViewId,
+        source: PierId,
     ) -> Result<Exclusion, Error> {
         let context = projection.context();
-        if self.record(context.nest())?.phase != Phase::Open
-            || self.context_phase(context)? != Phase::Open
+        if self.record(context.nest())?.phase != Phase::Living
+            || self.deck_phase(context)? != Phase::Living
         {
             return Err(Error::Shut);
         }
         let position = self.vacant_exclusion()?;
-        if !self.projection_retained(projection)? {
+        if !self.view_retained(projection)? {
             return Err(Error::Gone);
         }
-        let range = self.mapping_range(projection.mapping())?;
+        let range = self.memo_range(projection.mapping())?;
         self.allows_new_effect(range)?;
         let duty = Exclusion {
             projection,
@@ -139,7 +139,7 @@ impl State {
             .iter()
             .position(|entry| *entry == Some(duty))
             .ok_or(Error::Gone)?;
-        if self.projection_retained(duty.projection)? {
+        if self.view_retained(duty.projection)? {
             return Err(Error::Busy);
         }
         self.address.exclusions[position] = None;

@@ -1,30 +1,30 @@
 //! Logical address ownership: reservations, mappings and retained exclusions.
 
 use super::{
-    Error, Exclusion, MappingStorage, NestId, Phase, ProjectionId, RequesterSlotId, SpanId,
-    SpanObservation, SpanStorage, State,
+    Error, Exclusion, MemoStorage, NestId, Phase, PierId, SpanId, SpanObservation, SpanStorage,
+    State, ViewId,
 };
 use crate::basis::pend::Registration;
 use limen_treaty::model::NestRange;
 
-use super::memo::MappingIndex;
+use super::memo::MemoIndex;
 use super::span::SpanIndex;
 
 /// All three independent address facts share the original Nest Turn.
 pub(super) struct Address {
     pub(super) spans: SpanIndex,
-    pub(super) mappings: MappingIndex,
+    pub(super) mappings: MemoIndex,
     pub(super) exclusions: &'static mut [Option<Exclusion>],
 }
 
 impl Address {
     pub(super) fn new<const S: usize, const M: usize>(
         spans: &'static mut SpanStorage<S>,
-        mappings: &'static mut MappingStorage<M>,
+        mappings: &'static mut MemoStorage<M>,
     ) -> Result<Self, Error> {
         Ok(Self {
             spans: SpanIndex::new(spans)?,
-            mappings: MappingIndex::new(mappings)?,
+            mappings: MemoIndex::new(mappings)?,
             exclusions: &mut [],
         })
     }
@@ -53,7 +53,7 @@ impl State {
         nest: NestId,
         range: NestRange,
     ) -> Result<SpanId, Error> {
-        if self.record(nest)?.phase != Phase::Open {
+        if self.record(nest)?.phase != Phase::Living {
             return Err(Error::Shut);
         }
         self.check_reservation(range)?;
@@ -72,11 +72,7 @@ impl State {
         self.address.spans.settle(id)
     }
 
-    pub(crate) fn has_projection_exclusion(
-        &self,
-        source: RequesterSlotId,
-        projection: ProjectionId,
-    ) -> bool {
+    pub(crate) fn has_view_exclusion(&self, source: PierId, projection: ViewId) -> bool {
         self.address
             .exclusions
             .iter()
@@ -84,7 +80,7 @@ impl State {
             .any(|duty| duty.source == source && duty.projection == projection)
     }
 
-    pub(crate) fn has_source_exclusions(&self, source: RequesterSlotId) -> bool {
+    pub(crate) fn has_source_exclusions(&self, source: PierId) -> bool {
         self.address
             .exclusions
             .iter()

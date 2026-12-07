@@ -1,5 +1,5 @@
 use super::*;
-use crate::basis::flat::{FlatRight, HoldingStorage, Phase};
+use crate::basis::flat::{FlatRight, Phase, SlotStorage};
 use crate::basis::pend::{HoldingSlot, RootSupply};
 use std::boxed::Box;
 
@@ -12,7 +12,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
         let recovery_delete = owner.claim_recoverable().unwrap();
         let wrong_delete = wrong_owner.claim_recoverable().unwrap();
-        let storage = Box::leak(Box::new(HoldingStorage::<2>::new()));
+        let storage = Box::leak(Box::new(SlotStorage::<2>::new()));
         let slot = Box::leak(Box::new(FlatStorage::new(storage).unwrap()));
         let content = Box::leak(Box::new(ContentStorage::<2>::new()));
         let pages = PageCount::new(2);
@@ -186,7 +186,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         );
         assert_eq!(flat.id(), id);
         assert_eq!(offer.receipt(), Ok(Some(receipts)));
-        assert_eq!(flat.phase(), Ok(Phase::Open));
+        assert_eq!(flat.phase(), Ok(Phase::Living));
         assert_eq!(flat.inspect(PageOffset::new(0)), Ok(None));
         let (granted, revoker) = participants[0].read(receipts[0]).unwrap().unwrap();
         let (binding, _) = participants[1].read(receipts[1]).unwrap().unwrap();
@@ -247,7 +247,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         );
         // Only the genuine constructor of an ordinary Flat can issue its roles.
         let other = Box::leak(Box::new(
-            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));
         let ordinary_home = Box::leak(Box::new(crate::basis::cage::CageStorage::new()))
             .create()
@@ -367,7 +367,7 @@ fn a_short_original_root_preserves_the_entire_private_group() {
         crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let slot = Box::leak(Box::new(
-            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));
         let (home, object) = FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT - 1 }>();
         let storage = Box::leak(Box::new(ContentStorage::<1>::new()));

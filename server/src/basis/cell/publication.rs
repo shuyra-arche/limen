@@ -3,7 +3,7 @@
 pub(in crate::basis) struct IssueSeal(());
 
 use super::{
-    ByteRange, CareId, Cell, CellId, CellPermit, CellRef, CellReturn, CellStorage, ControlRef,
+    ByteRange, CareId, Cell, CellId, CellLocator, CellPermit, CellReturn, CellStorage, ControlRef,
     Error, Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan,
     TurnWorkspace, UseRequest, care::Care,
 };
@@ -135,7 +135,7 @@ impl PrivateCell {
         self.cell.id()
     }
 
-    pub(in crate::basis) fn reference(&self) -> CellRef {
+    pub(in crate::basis) fn reference(&self) -> CellLocator {
         self.cell.reference()
     }
 
@@ -335,7 +335,7 @@ impl Published<CellObject> {
         &self,
         id: CellId,
         mode: TurnMode,
-    ) -> Result<(CellRef, &'static CellReturn), Error> {
+    ) -> Result<(CellLocator, &'static CellReturn), Error> {
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
         self.plan_custody(&mut plan);
@@ -362,7 +362,7 @@ impl Published<CellObject> {
     pub(in crate::basis) fn place(
         &self,
         held: &mut TurnAccess<'_>,
-        reference: CellRef,
+        reference: CellLocator,
         returning: &'static CellReturn,
     ) -> Result<Cell, Error> {
         let cell = self.resident(held)?.local()?;
@@ -410,7 +410,7 @@ impl Published<CellObject> {
         })?
     }
 
-    fn access_cell(&self, mode: TurnMode) -> Result<CellRef, Error> {
+    fn access_cell(&self, mode: TurnMode) -> Result<CellLocator, Error> {
         let mut discovery = TurnWorkspace::<1>::new();
         let mut plan = discovery.plan();
         self.plan_custody(&mut plan);
@@ -420,7 +420,7 @@ impl Published<CellObject> {
     fn access_permit(
         &self,
         held: &mut TurnAccess<'_>,
-        cell: CellRef,
+        cell: CellLocator,
         range: ByteRange,
         request: UseRequest,
     ) -> Result<CellPermit, Error> {

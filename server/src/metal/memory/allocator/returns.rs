@@ -9,7 +9,7 @@ use limen_treaty::model::PhysicalRange;
 use super::treaty::ReturnReceipt;
 
 use super::{
-    Allocation, AllocationId, Allocator, AllowanceId, Error, RegionId,
+    AllocationId, Allocator, AllowanceId, Error, Plot, RegionId,
     allocation::{Phase, remove},
     region::State,
 };
@@ -30,9 +30,9 @@ impl ReturnId {
 
 /// Ownership and completed retirement of the exact original material.
 #[must_use]
-pub struct Retired(pub(super) Allocation);
+pub struct Retired(pub(super) Plot);
 
-impl Allocation {
+impl Plot {
     /// The prepaid Return location belongs to the upstream source's table.
     /// Learning its identity does not authorize handoff or completion.
     pub(super) fn return_position(&self) -> Result<ReturnId, Error> {
@@ -190,10 +190,10 @@ impl Allocator {
 
 impl State {
     /// The caller holds the original Region and proves all mapped, software
-    /// and hardware uses of this Allocation have ended.
+    /// and hardware uses of this Plot have ended.
     pub(super) unsafe fn begin_retired(
         &mut self,
-        allocation: &Allocation,
+        allocation: &Plot,
         owner: ReceiptOwner,
     ) -> Result<ReturnId, Error> {
         let record = self.active(allocation)?;

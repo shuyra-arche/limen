@@ -468,7 +468,7 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
 
     queue.delete(id, permit, Slow).unwrap();
     queue.delete(id, permit, Slow).unwrap();
-    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueObservation::Shutting));
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueObservation::Retiring));
     assert_eq!(queue.reserve(id, permit, 4, Slow), Err(Error::Shutting));
     assert!(matches!(queue.create(limits), Err(Error::Conflict)));
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));

@@ -1,4 +1,4 @@
-//! Settle one original boot scratch Allocation on the resident dispatcher stack.
+//! Settle one original boot scratch Plot on the resident dispatcher stack.
 
 use core::{
     cell::RefCell,
@@ -17,8 +17,8 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
-            Allocation, AllocationConstruction, Allocator, Allowance, Candidate, Config, Error,
-            Initial, LookupObservation, Pending, RamPurpose, RegionId, Request, ReturnReceipt,
+            AllocationConstruction, Allocator, Allowance, Candidate, Config, Error, Initial,
+            LookupObservation, Pending, Plot, RamPurpose, RegionId, Request, ReturnReceipt,
             Returned, Search,
             pool::{GroupSlot, Pool, Stable},
         },
@@ -75,7 +75,7 @@ static OWNER: Scratch = Scratch(RefCell::new(State {
 pub(super) struct Scratch(RefCell<State>);
 
 struct State {
-    allocation: Option<Allocation>,
+    allocation: Option<Plot>,
     allowance: Option<Allowance>,
     spending: Option<Handle>,
     closing: Option<Revoker>,
@@ -143,7 +143,7 @@ fn candidate_for(
     }
 }
 
-fn observe_initial_occupation(source: &'static Allocator, allocation: &Allocation) {
+fn observe_initial_occupation(source: &'static Allocator, allocation: &Plot) {
     let physical = allocation.physical();
     // This is the actual owner of this mapping and only this lexical
     // operation borrows it. The original writable mapping remains active.

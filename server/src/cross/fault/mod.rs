@@ -3,7 +3,7 @@ mod ending;
 mod error;
 mod parked;
 mod qualification;
-use crate::cross::custody::internal::{Binding, ContextSlot, Custody};
+use crate::cross::custody::internal::{Binding, Custody, DeckSlot};
 pub use ending::end_page_fault;
 pub use parked::Parked;
 
@@ -13,7 +13,7 @@ use crate::{
     basis::{
         flat::BoundSource,
         nest::FaultNotice,
-        nest::{ContextId, ContextPermit, RecoveryAttempt, recovery::fault::FaultTarget},
+        nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
@@ -35,7 +35,7 @@ impl Current {
         &self,
         slot: &'static FaultSlot,
         span: crate::basis::nest::SpanId,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         sign: &'static Sign<'static, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
@@ -98,7 +98,7 @@ pub struct Stopped<'a> {
     dispatchers: &'a DispatchSet<Occupancy>,
     occupancy: Occupancy,
     slot: &'static FaultSlot,
-    context: ContextId,
+    context: DeckId,
     native: Binding,
     report: PageFaultReport,
 }
@@ -160,7 +160,7 @@ impl<'a> Stopped<'a> {
     /// Submit from the independently installed additional CPU Context.
     pub fn deliver_peer<const N: usize>(
         &self,
-        owner: &ContextSlot,
+        owner: &DeckSlot,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
@@ -193,7 +193,7 @@ impl<'a> Stopped<'a> {
     /// Make the last delivery attempt on the original peer CPU Context.
     pub fn deliver_peer_or_end<const N: usize>(
         &self,
-        owner: &ContextSlot,
+        owner: &DeckSlot,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<Option<RecoveryAttempt>, Error> {

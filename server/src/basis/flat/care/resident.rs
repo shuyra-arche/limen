@@ -11,10 +11,10 @@ use crate::{
 };
 
 use super::super::{
-    Error, Flat, FlatDelete, HeldAt, MaintenanceControl, RecoveryHolding, RecoveryReference,
-    RecoveryRole, Residence,
+    CareControl, Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole,
+    Residence,
 };
-use super::{CareRequest, MaintenanceRequestId, control, request::Duty};
+use super::{CareRequest, CareRequestId, control, request::Duty};
 
 impl Flat {
     fn resident_maintenance_range(
@@ -43,7 +43,7 @@ impl Flat {
         successor: RecoveryReference,
         request: &'static CareRequest,
         mode: TurnMode,
-    ) -> Result<MaintenanceRequestId, Error> {
+    ) -> Result<CareRequestId, Error> {
         self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
             mode,
@@ -72,7 +72,7 @@ impl Flat {
                     expected,
                     cell.id(),
                     CareMode::ReadOnly,
-                    MaintenanceControl::recovery(*current, issue).reference(),
+                    CareControl::recovery(*current, issue).reference(),
                     control::recovery(successor, issue),
                 )?)
             },
@@ -82,7 +82,7 @@ impl Flat {
     pub fn accept_resident_maintenance(
         &self,
         expected: HeldAt,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -106,7 +106,7 @@ impl Flat {
                     held,
                     expected,
                     cell.id(),
-                    MaintenanceControl::recovery(*successor, issue).reference(),
+                    CareControl::recovery(*successor, issue).reference(),
                 )?)
             },
         )
@@ -115,7 +115,7 @@ impl Flat {
     pub fn begin_resident_maintenance(
         &self,
         expected: HeldAt,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         current: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<CareId, Error> {
@@ -154,7 +154,7 @@ impl Flat {
                     expected,
                     cell,
                     ticket,
-                    MaintenanceControl::recovery(*current, issue).reference(),
+                    CareControl::recovery(*current, issue).reference(),
                     original,
                 )
             },
@@ -167,7 +167,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         round: CareId,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -193,7 +193,7 @@ impl Flat {
                     cell,
                     round,
                     ticket,
-                    MaintenanceControl::recovery(*successor, issue).reference(),
+                    CareControl::recovery(*successor, issue).reference(),
                 )
             },
         )
@@ -209,7 +209,7 @@ impl Flat {
         settlement: &RecoveryHolding,
         request: &'static CareRequest,
         mode: TurnMode,
-    ) -> Result<(MaintenanceRequestId, CareId), Error> {
+    ) -> Result<(CareRequestId, CareId), Error> {
         self.with_holding_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
@@ -231,7 +231,7 @@ impl Flat {
                 )?;
                 self.check_unmaintained(held, expected)?;
                 let ticket = request.preflight(held)?;
-                let current = MaintenanceControl::recovery(*settlement, issue).reference();
+                let current = CareControl::recovery(*settlement, issue).reference();
                 let round = cell.begin_maintenance(held, CareMode::ReadOnly, current.physical())?;
                 self.bind_request(held, expected, ticket);
                 ticket.start_independent(held, expected, cell.id(), round, Duty::Delete(current));

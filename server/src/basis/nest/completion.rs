@@ -7,20 +7,20 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-use super::{Error, MappingId, Placement, ProjectionId};
+use super::{Error, MemoId, Placement, ViewId};
 
 /// All projections of this original address relation have settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingRetired {
-    pub mapping: MappingId,
+pub struct MemoRetired {
+    pub mapping: MemoId,
     pub placement: Placement,
     pub range: NestRange,
 }
 
 /// Native effects and original/target Cell accesses of this projection settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProjectionRetired {
-    pub projection: ProjectionId,
+pub struct ViewRetired {
+    pub projection: ViewId,
     pub observed_revision: u64,
     pub revision: u64,
     pub target_revision: Option<u64>,
@@ -28,8 +28,8 @@ pub struct ProjectionRetired {
     pub target_access: Option<UseId>,
 }
 
-pub type MappingRetirement = Retirement<MappingId, (), MappingRetired>;
-pub type ProjectionRetirement = Retirement<ProjectionId, u64, ProjectionRetired>;
+pub type MemoRetirement = Retirement<MemoId, (), MemoRetired>;
+pub type ViewRetirement = Retirement<ViewId, u64, ViewRetired>;
 
 native_fixture! {
     #[path = "../../../tests/basis/nest/retirement.rs"]
@@ -39,7 +39,7 @@ native_fixture! {
 /// Original one-shot Protect decision, including its intended revision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProtectId {
-    pub projection: ProjectionId,
+    pub projection: ViewId,
     pub revision: u64,
 }
 

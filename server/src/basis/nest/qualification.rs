@@ -9,8 +9,8 @@ use super::{Error, identity::QualificationId};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Phase {
-    Open,
-    Closing,
+    Opened,
+    Closed,
 }
 
 /// The trusted issuer supplies one permanent position per authorization scope.
@@ -22,7 +22,7 @@ pub struct Qualification {
 impl Qualification {
     pub const fn new() -> Self {
         Self {
-            state: TurnLock::new(Phase::Open),
+            state: TurnLock::new(Phase::Opened),
         }
     }
 
@@ -35,7 +35,7 @@ impl Qualification {
     /// Close admission for all sources of this scope. Their outstanding
     /// effects retain their original settlement responsibilities.
     pub fn close(&'static self) -> Result<(), Error> {
-        Ok(self.state.acquire(|phase| *phase = Phase::Closing)?)
+        Ok(self.state.acquire(|phase| *phase = Phase::Closed)?)
     }
 
     pub(crate) fn while_open<R>(
@@ -43,7 +43,7 @@ impl Qualification {
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.state.acquire(|phase| {
-            if *phase != Phase::Open {
+            if *phase != Phase::Opened {
                 return Err(Error::Shut);
             }
             action()
@@ -57,7 +57,7 @@ impl Qualification {
     }
 
     pub(crate) fn is_open(&self, held: &mut TurnAccess<'_>) -> bool {
-        *held.access(&self.state).expect("planned qualification") == Phase::Open
+        *held.access(&self.state).expect("planned qualification") == Phase::Opened
     }
 
     pub(crate) fn check_open(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {

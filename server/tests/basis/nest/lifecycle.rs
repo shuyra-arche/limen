@@ -1,20 +1,20 @@
-use super::{ProjectionPhase, ProjectionStage};
+use super::{ViewPhase, ViewStage};
 use crate::basis::nest::{
     Error,
-    memo::{MappingViews, MemoPhase},
+    memo::{MemoPhase, Views},
 };
 use std::boxed::Box;
 
 #[test]
 fn protection_commit_returns_the_original_material() {
-    let mut stage = ProjectionStage::Installing;
+    let mut stage = ViewStage::Installing;
     let material = Box::new(7_u64);
     let original = core::ptr::from_ref(material.as_ref());
 
-    assert_eq!(stage.phase(), ProjectionPhase::Installing);
+    assert_eq!(stage.phase(), ViewPhase::Installing);
     stage.activate();
     stage.begin_protection(material);
-    assert_eq!(stage.phase(), ProjectionPhase::Protecting);
+    assert_eq!(stage.phase(), ViewPhase::Protecting);
     assert_eq!(
         core::ptr::from_ref(stage.target().unwrap().as_ref()),
         original
@@ -22,15 +22,15 @@ fn protection_commit_returns_the_original_material() {
 
     let committed = stage.complete_protection();
     assert_eq!(core::ptr::from_ref(committed.as_ref()), original);
-    assert_eq!(stage.phase(), ProjectionPhase::Active);
+    assert_eq!(stage.phase(), ViewPhase::Active);
     assert!(stage.target().is_none());
 }
 
 #[test]
 fn mapping_closure_keeps_interrupted_protection_until_settlement() {
-    let mut views = MappingViews::first();
-    let mut first = ProjectionStage::Installing;
-    let mut second = ProjectionStage::<Box<u64>>::Installing;
+    let mut views = Views::first();
+    let mut first = ViewStage::Installing;
+    let mut second = ViewStage::<Box<u64>>::Installing;
     let material = Box::new(11_u64);
     let original = core::ptr::from_ref(material.as_ref());
 
@@ -49,7 +49,7 @@ fn mapping_closure_keeps_interrupted_protection_until_settlement() {
 
     assert!(first.remove());
     views.begin_removal();
-    assert_eq!(first.phase(), ProjectionPhase::Removing);
+    assert_eq!(first.phase(), ViewPhase::Removing);
     assert_eq!(
         core::ptr::from_ref(first.target().unwrap().as_ref()),
         original
@@ -77,8 +77,8 @@ fn mapping_closure_keeps_interrupted_protection_until_settlement() {
 
 #[test]
 fn removing_the_last_view_closes_admission_before_retirement() {
-    let mut views = MappingViews::first();
-    let mut stage = ProjectionStage::<()>::Installing;
+    let mut views = Views::first();
+    let mut stage = ViewStage::<()>::Installing;
 
     assert!(views.admits_project());
     assert!(stage.remove());

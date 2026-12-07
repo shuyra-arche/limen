@@ -8,7 +8,7 @@ use limen_server::metal::platform::boot::treaty::write;
 use limen_server::{
     entry::boot::Boot,
     metal::memory::allocator::treaty::{
-        Allocation, Allowance,
+        Allowance, Plot,
         pool::{
             GroupReceipt, GroupSlot, Pool, Prepared, Reservation, VALUE_ALIGNMENT, VALUE_BYTES,
         },
@@ -24,7 +24,7 @@ struct Boundary([u8; VALUE_BYTES]);
 
 static mut GROUPS: [GroupSlot<'static, Boundary>; 1] = [GroupSlot::EMPTY];
 static mut TYPED: MaybeUninit<Pool<'static, Boundary>> = MaybeUninit::uninit();
-static mut ALLOCATION: Option<Allocation> = None;
+static mut ALLOCATION: Option<Plot> = None;
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut GROUP_RECEIPT: Option<GroupReceipt> = None;
 

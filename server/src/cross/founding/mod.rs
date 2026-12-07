@@ -14,8 +14,8 @@ use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
         nest::{
-            self, ContextPermit,
-            view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
+            self, DeckPermit,
+            view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
@@ -79,13 +79,13 @@ impl KernelStart {
 pub struct CreatePermits {
     pub supervisor: Option<HoldingAccess<UnitPermit>>,
     pub cage: Option<HoldingAccess<CageBind>>,
-    pub context: Option<HoldingAccess<ContextPermit>>,
+    pub context: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct BindingPermits {
     cage: Option<HoldingAccess<CageBind>>,
-    context: Option<HoldingAccess<ContextPermit>>,
+    context: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy)]
@@ -132,7 +132,7 @@ impl Request {
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        views: Option<&ContextViews<UNIT_VIEW_LIMIT>>,
+        views: Option<&DeckViews<UNIT_VIEW_LIMIT>>,
         id: UnitId,
     ) -> Result<(), Error> {
         held.access(&self.units.state)
@@ -153,7 +153,7 @@ impl Request {
     fn validate_memory(
         &self,
         held: &mut TurnAccess<'_>,
-        views: Option<&ContextViews<UNIT_VIEW_LIMIT>>,
+        views: Option<&DeckViews<UNIT_VIEW_LIMIT>>,
         id: UnitId,
         memory: &Binding,
     ) -> Result<(), Error> {
@@ -217,7 +217,7 @@ impl Request {
     fn validate_context(
         &self,
         held: &mut TurnAccess<'_>,
-        grant: &HoldingAccess<ContextPermit>,
+        grant: &HoldingAccess<DeckPermit>,
     ) -> Result<(), Error> {
         let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
         if !permit.admits_unit(self.memory.expect("delegated Context").context()) {
@@ -548,7 +548,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
     })?
 }
 
-type Views = ContextViews<UNIT_VIEW_LIMIT>;
+type Views = DeckViews<UNIT_VIEW_LIMIT>;
 
 fn with_creation<R>(
     key: CreateKey,

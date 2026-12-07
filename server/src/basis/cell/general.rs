@@ -1,23 +1,23 @@
-use super::{Allocation, Error, Generation, OrdinaryAccesses, RetainedRange, care};
+use super::{Error, Generation, OrdinaryAccesses, Plot, RetainedRange, care};
 
-pub(super) struct OrdinarySlot {
-    pub(super) record: Option<OrdinaryRecord>,
+pub(super) struct GeneralStorage {
+    pub(super) record: Option<GeneralRecord>,
     pub(super) accesses: OrdinaryAccesses,
 }
 
-pub(super) struct OrdinaryRecord {
-    pub(super) allocation: Allocation,
-    pub(super) storage: OrdinaryMaterial,
+pub(super) struct GeneralRecord {
+    pub(super) allocation: Plot,
+    pub(super) storage: Material,
     pub(super) admission: Admission,
     pub(super) last_maintenance: Option<Generation>,
 }
 
-impl OrdinarySlot {
-    pub(super) fn record(&self) -> Result<&OrdinaryRecord, Error> {
+impl GeneralStorage {
+    pub(super) fn record(&self) -> Result<&GeneralRecord, Error> {
         self.record.as_ref().ok_or(Error::Scope)
     }
 
-    pub(super) fn record_mut(&mut self) -> Result<&mut OrdinaryRecord, Error> {
+    pub(super) fn record_mut(&mut self) -> Result<&mut GeneralRecord, Error> {
         self.record.as_mut().ok_or(Error::Scope)
     }
 }
@@ -29,7 +29,7 @@ pub(super) enum Admission {
     Shut,
 }
 
-pub(super) enum OrdinaryMaterial {
+pub(super) enum Material {
     Retained(RetainedRange<'static>),
-    WithMaintenanceReceiver,
+    WithCareReceiver,
 }

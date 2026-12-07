@@ -2,7 +2,7 @@
 
 use super::super::{Error, Flat, FlatStorage, TurnAccess, TurnPlan};
 use super::{HeldAt, SlotRecord};
-use crate::basis::cell::CellRef;
+use crate::basis::cell::CellLocator;
 
 /// A locator with no grant or retention of the original SlotRecord.
 #[derive(Clone, Copy)]
@@ -26,7 +26,7 @@ impl SlotLocator {
         })?
     }
 
-    pub(in crate::basis::flat) fn candidate(self, cell: CellRef) -> SlotPlan {
+    pub(in crate::basis::flat) fn candidate(self, cell: CellLocator) -> SlotPlan {
         SlotPlan {
             holding: self,
             cell,
@@ -47,7 +47,7 @@ impl SlotLocator {
 #[derive(Clone, Copy)]
 pub(crate) struct SlotPlan {
     holding: SlotLocator,
-    cell: CellRef,
+    cell: CellLocator,
 }
 
 impl SlotPlan {
@@ -55,7 +55,7 @@ impl SlotPlan {
         self.holding.at
     }
 
-    pub(in crate::basis::flat) fn reference(self) -> CellRef {
+    pub(in crate::basis::flat) fn reference(self) -> CellLocator {
         self.cell
     }
 
@@ -64,7 +64,10 @@ impl SlotPlan {
         self.cell.slot().plan(plan);
     }
 
-    pub(in crate::basis::flat) fn cell(self, held: &mut TurnAccess<'_>) -> Result<CellRef, Error> {
+    pub(in crate::basis::flat) fn cell(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<CellLocator, Error> {
         if self.holding.locked(held)?.cell.id() != self.cell.id() {
             return Err(Error::Scope);
         }

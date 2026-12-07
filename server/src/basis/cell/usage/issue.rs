@@ -1,6 +1,6 @@
 //! Prepaid receiver of one revocable ordinary access preparation.
 use super::super::{
-    CellRef, CellStorage, Error, OrdinaryMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan,
+    CellLocator, CellStorage, Error, GeneralMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan,
     TurnWorkspace, Use, UseId,
 };
 use super::{Audience, CellPermit, UseRequest};
@@ -56,7 +56,7 @@ impl UseReceiver {
     pub(in crate::basis) fn plan_shared(
         &'static self,
         plan: &mut TurnPlan<'_, '_>,
-        cell: CellRef,
+        cell: CellLocator,
         source: HoldingAccess<CellPermit>,
     ) -> Result<(), Error> {
         cell.slot().plan(plan);
@@ -69,7 +69,7 @@ impl UseReceiver {
     pub(in crate::basis) fn prepare_shared(
         &'static self,
         held: &mut TurnAccess<'_>,
-        cell: CellRef,
+        cell: CellLocator,
         range: ByteRange,
         request: UseRequest,
         source: HoldingAccess<CellPermit>,
@@ -88,7 +88,7 @@ impl UseReceiver {
         let access = {
             let mut locked = slot.locked(held);
             let ordinary = cell.state(&mut locked)?.ordinary_mut()?;
-            if !matches!(ordinary.record()?.storage, OrdinaryMaterial::Retained(_)) {
+            if !matches!(ordinary.record()?.storage, GeneralMaterial::Retained(_)) {
                 return Err(Error::Access);
             }
             ordinary

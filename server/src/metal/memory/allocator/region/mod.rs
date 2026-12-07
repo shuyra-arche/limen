@@ -110,7 +110,7 @@ impl Region {
                 unassigned: 0,
                 budget_revision: Revision::Current(0),
                 allocations: GenerationTable::new(AllocationScope(id), allocations)
-                    .expect("checked fresh Allocation slots"),
+                    .expect("checked fresh Plot slots"),
                 returns: GenerationTable::new(ReturnScope(id), returns)
                     .expect("checked fresh Return slots"),
             }),

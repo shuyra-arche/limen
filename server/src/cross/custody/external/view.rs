@@ -5,9 +5,8 @@ use crate::cross::custody::effect::EffectTicket;
 use crate::basis::{
     cell::{Rights, UseId, UseReceiver},
     nest::{
-        AssociationId, ContextId, ContextPermit, CustodyPosition, DeckLocator, Error, MappingId,
-        NestManagement, Placement, ProjectRequest, ProjectionId, ProjectionPhase,
-        ProjectionProgress, Qualification, RequesterSlotId, State,
+        CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
+        PierId, Placement, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
         view::{Installation, ProjectPosition, RequesterAudience},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -37,14 +36,14 @@ impl Custody {
     /// projected bind independently checks all those gates and the source.
     pub fn project_qualified(
         &mut self,
-        mapping: MappingId,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        mapping: MemoId,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         self.project_audience(
             mapping,
             context,
@@ -60,14 +59,14 @@ impl Custody {
     /// Select one original physical isolation group.
     pub fn project(
         &mut self,
-        mapping: MappingId,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        mapping: MemoId,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         source.while_admitting(|| {
             self.project_audience(
                 mapping,
@@ -85,15 +84,15 @@ impl Custody {
     /// The original prepaid association must stay current through publication.
     pub fn project_reserved(
         &mut self,
-        mapping: MappingId,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        mapping: MemoId,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
-        reservation: AssociationId,
+        reservation: LinkId,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         if reservation.source() != source.id() || reservation.context() != context {
             return Err(Error::Scope);
         }
@@ -113,15 +112,15 @@ impl Custody {
 
     fn project_audience(
         &mut self,
-        mapping: MappingId,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        mapping: MemoId,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
         audience: RequesterAudience,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         let binding = self.locator();
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
@@ -226,7 +225,7 @@ impl Custody {
     }
 
     /// Inspect the closed physical audience for this original device view.
-    pub fn projection_requester(&self, id: ProjectionId) -> Result<RequesterSlotId, Error> {
+    pub fn projection_requester(&self, id: ViewId) -> Result<PierId, Error> {
         if id.context() != self.context() {
             return Err(Error::Scope);
         }
@@ -241,9 +240,9 @@ impl Custody {
     /// original Context position until the final joint settlement succeeds.
     pub fn advance_projection(
         &mut self,
-        id: ProjectionId,
+        id: ViewId,
         mode: TurnMode,
-    ) -> Result<ProjectionProgress, Error> {
+    ) -> Result<ViewProgress, Error> {
         let binding = self.locator();
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
@@ -260,28 +259,28 @@ impl Custody {
         }
         let qualification = position.retained(id)?.qualification;
         if custody.bound().is_some() {
-            let active = binding.with_projection_gates(id, qualification, mode, |view, _| {
+            let active = binding.with_view_gates(id, qualification, mode, |view, _| {
                 if view.projection().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(view.projection().phase() == ProjectionPhase::Active)
+                Ok(view.projection().phase() == ViewPhase::Active)
             })?;
             return Ok(if active {
-                ProjectionProgress::Active
+                ViewProgress::Active
             } else {
-                ProjectionProgress::Pending
+                ViewProgress::Pending
             });
         }
         let tree = custody.idle().ok_or(Error::Scope)?;
-        let phase = binding.with_projection_gates(id, qualification, mode, |view, _| {
+        let phase = binding.with_view_gates(id, qualification, mode, |view, _| {
             if view.projection().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }
             Ok(view.projection().phase())
         })?;
         match phase {
-            ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
-            ProjectionPhase::Removing => {}
+            ViewPhase::Active => return Ok(ViewProgress::Active),
+            ViewPhase::Removing => {}
             _ => return Err(Error::State),
         }
         let ticket = EffectTicket {
@@ -332,14 +331,14 @@ impl Custody {
     pub fn map_reserved(
         &mut self,
         management: HoldingAccess<NestManagement>,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
-        reservation: AssociationId,
+        reservation: LinkId,
         address: ExternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         let binding = self.locator();
         let context = reservation.context();
         if context.nest() != binding.id() || reservation.source() != source.id() {

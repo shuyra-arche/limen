@@ -17,10 +17,7 @@ pub(super) unsafe fn check(
     const PAGE: u64 = 4096;
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    assert_eq!(
-        owner.nest().mapping_at(owner.id(), address.into()),
-        Ok(None)
-    );
+    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
     // Shared preparation requires a concrete consumer audience. The old
     // audience-free Origin preparation is no longer admitted.
     assert_eq!(
@@ -28,10 +25,7 @@ pub(super) unsafe fn check(
         Err(cell::Error::Access)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
-    assert_eq!(
-        owner.nest().mapping_at(owner.id(), address.into()),
-        Ok(None)
-    );
+    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
     let access = FIRST_ACCESS
         .prepare(
             authority,
@@ -45,18 +39,18 @@ pub(super) unsafe fn check(
         )
         .unwrap();
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
-    let relation = nest::MappingObservation {
+    let relation = nest::MemoObservation {
         id: id.mapping(),
         placement: nest::Placement::Reserved(span),
         range: address.range(bytes.length()).unwrap().into(),
         target: cell::Slice { cell, bytes },
     };
-    assert_eq!(owner.nest().observe_mapping(id.mapping()), Ok(relation));
+    assert_eq!(owner.nest().observe_memo(id.mapping()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
             owner
                 .nest()
-                .mapping_at(owner.id(), InternalAddress::new(byte).into()),
+                .memo_at(owner.id(), InternalAddress::new(byte).into()),
             Ok(Some(relation))
         );
     }
@@ -64,31 +58,28 @@ pub(super) unsafe fn check(
         assert_eq!(
             owner
                 .nest()
-                .mapping_at(owner.id(), InternalAddress::new(byte).into()),
+                .memo_at(owner.id(), InternalAddress::new(byte).into()),
             Ok(None)
         );
     }
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     owner.nest().unproject(id, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().mapping_at(owner.id(), address.into()),
+        owner.nest().memo_at(owner.id(), address.into()),
         Ok(Some(relation))
     );
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
-    assert_eq!(
-        owner.nest().mapping_at(owner.id(), address.into()),
-        Ok(None)
-    );
+    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
 
     // Reuse the starting address for just the original second Cell page.
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
@@ -107,12 +98,12 @@ pub(super) unsafe fn check(
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
     assert_eq!(
-        owner.nest().observe_mapping(id.mapping()),
+        owner.nest().observe_memo(id.mapping()),
         Err(nest::Error::Gone)
     );
     let observed = owner
         .nest()
-        .mapping_at(owner.id(), address.into())
+        .memo_at(owner.id(), address.into())
         .unwrap()
         .unwrap();
     assert_eq!(observed.id, replacement.mapping());
@@ -123,7 +114,7 @@ pub(super) unsafe fn check(
     );
     assert_eq!(
         unsafe { owner.advance_projection(replacement, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     let original_page = cell_base.advance(ByteLength::new(PAGE)).unwrap();
     read_only(start, original_page, unsafe { descriptor(table, start) });
@@ -136,12 +127,9 @@ pub(super) unsafe fn check(
     owner.nest().begin_unmap(replacement.mapping()).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(replacement, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
-    assert_eq!(
-        owner.nest().mapping_at(owner.id(), address.into()),
-        Ok(None)
-    );
+    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
     limen_server::metal::platform::boot::treaty::write(
         "PASS mapping-target original-cell=1 nonzero-offset=1 half-open=1 partial-retirement=1 stale=1 release=1\n",
     );

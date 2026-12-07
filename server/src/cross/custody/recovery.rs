@@ -4,8 +4,8 @@ use crate::{
         cell::{Rights, Slice, UseId, UseReceiver},
         flat::{BoundSource, ResidentPage},
         nest::{
-            ContextPermit, DeckLocator, Error, MappingId, MappingSource, Placement, ProjectionId,
-            RecoveryDecision, RecoveryInput, SpanId, recovery::request::Request,
+            DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryDecision,
+            RecoveryInput, SpanId, ViewId, recovery::request::Request,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
     },
@@ -19,12 +19,12 @@ pub(crate) struct Publish {
     pub(crate) original: Request,
     pub(crate) grant: Registration,
     pub(crate) input: RecoveryInput,
-    pub(crate) existing: Option<MappingId>,
+    pub(crate) existing: Option<MemoId>,
     pub(crate) rights: Rights,
-    pub(crate) permit: HoldingAccess<ContextPermit>,
+    pub(crate) permit: HoldingAccess<DeckPermit>,
 }
 
-impl MappingSource for Publish {
+impl MemoSource for Publish {
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source.plan(plan).map_err(Error::Flat)?;
         self.grant.plan_admission(plan).map_err(Error::Pend)?;
@@ -53,7 +53,7 @@ impl MappingSource for Publish {
             if state.content_origin(mapping) != Some((self.input.held, self.input.publication)) {
                 return Err(Error::Conflict);
             }
-        } else if !state.has_mapping_origin_capacity() {
+        } else if !state.has_memo_origin_capacity() {
             return Err(Error::Capacity);
         }
 
@@ -77,12 +77,7 @@ impl MappingSource for Publish {
 }
 
 impl Publish {
-    pub(crate) fn record(
-        &self,
-        held: &mut TurnAccess<'_>,
-        projection: ProjectionId,
-        revision: u64,
-    ) {
+    pub(crate) fn record(&self, held: &mut TurnAccess<'_>, projection: ViewId, revision: u64) {
         held.access(self.binding.state())
             .expect("original Nest")
             .publish_recovery_result(
@@ -95,7 +90,7 @@ impl Publish {
     }
 }
 
-impl MappingSource for ResidentPage<'_> {
+impl MemoSource for ResidentPage<'_> {
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.plan(plan).map_err(Error::Flat)
     }
@@ -130,7 +125,7 @@ impl Custody<'_, '_> {
         access: UseId,
         page: &ResidentPage<'_>,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         unsafe {
             self.map_checked::<
                 { 5 + BoundSource::TURNS + CHAIN_TURNS + HOLDING_TURNS },

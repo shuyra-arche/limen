@@ -9,34 +9,34 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{ContextId, ContextPermit, Nest, ProjectionId, RecoveryAttempt},
+        nest::{DeckId, DeckPermit, Nest, RecoveryAttempt, ViewId},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::{End, Lifecycle},
     },
     cross::{
-        custody::internal::ContextSlot,
+        custody::internal::DeckSlot,
         park::{self as execution, WaitProgress, WaitSet, WaitSource},
     },
     metal::sync::treaty::TurnLock,
 };
 
-type Grant = HoldingAccess<ContextPermit>;
+type Grant = HoldingAccess<DeckPermit>;
 static SET: WaitSet<1, 1> = WaitSet::new();
 static PARKED: TurnLock<Option<Occupancy>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<Arm>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Subject {
-    Projection(ProjectionId, u64),
+    Projection(ViewId, u64),
     Recovery(RecoveryAttempt),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Arm {
     pub(crate) nest: &'static Nest,
-    pub(crate) execution: (ContextId, Grant),
+    pub(crate) execution: (DeckId, Grant),
     pub(crate) permit: Grant,
     pub(crate) subject: Subject,
     pub(crate) expected: WaitOutcome,
@@ -96,7 +96,7 @@ fn vacate(runtime: &Resident, original: Occupancy) {
     .unwrap();
 }
 
-pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step) {
+pub(crate) fn on_peer(runtime: &'static Resident, slot: &DeckSlot, step: Step) {
     let enter = || {
         occupancy_entry::enter(
             &runtime.units,

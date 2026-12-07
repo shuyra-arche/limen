@@ -6,7 +6,7 @@ mod retirement;
 pub(crate) mod view;
 pub use custody::Custody;
 pub use issuer::{ReserveIssuer, settle_flat_recovery_source};
-pub use link::{Binding, ContextSlot, PreparedSharedOffer, Progress, Source, Use};
+pub use link::{Binding, DeckSlot, PreparedSharedOffer, Progress, Source, Use};
 pub use retirement::RootCustody;
 pub use view::Effects;
 

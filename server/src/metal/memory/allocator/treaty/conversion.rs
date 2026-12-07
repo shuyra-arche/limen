@@ -9,12 +9,12 @@ use super::super::{
     region::Region,
     returns::ReturnRecord,
 };
-use super::{Allocation, AllocationId, Allocator, AllowanceId, Error, Retired};
+use super::{AllocationId, Allocator, AllowanceId, Error, Plot, Retired};
 
 /// The maximum number of output parts in a split or input parts in a merge.
 pub const MAX_CONVERSION_PARTS: usize = 32;
 
-/// An exact observation made from the original linear Allocation. It lets
+/// An exact observation made from the original linear Plot. It lets
 /// the consumer plan the actual locks without taking the original material.
 #[derive(Clone, Copy)]
 pub struct ConversionInput {
@@ -31,7 +31,7 @@ impl PartialEq for ConversionInput {
 
 impl Eq for ConversionInput {}
 
-impl Allocation {
+impl Plot {
     pub fn conversion_input(&self) -> ConversionInput {
         ConversionInput {
             source: self.source(),
@@ -178,7 +178,7 @@ impl<const INPUTS: usize, const OUTPUTS: usize> Conversion<INPUTS, OUTPUTS> {
 
     /// Check original Issued allocations and unused Return positions plus
     /// gross spare capacity for all outputs. Read each input observation
-    /// from its original Allocation while the actual consumer is protected.
+    /// from its original Plot while the actual consumer is protected.
     /// No Region, Allowance or output state is changed by this check.
     pub fn preflight<'held>(
         &self,
@@ -231,7 +231,7 @@ pub struct PreparedConversion<'held, const INPUTS: usize, const OUTPUTS: usize> 
 }
 
 impl<'held, const INPUTS: usize, const OUTPUTS: usize> PreparedConversion<'held, INPUTS, OUTPUTS> {
-    /// Consume the exact retired originals and create the output Allocation
+    /// Consume the exact retired originals and create the output Plot
     /// and Return identities. No Buddy edit, refund or first-access grant is
     /// produced by this commit.
     ///
@@ -244,7 +244,7 @@ impl<'held, const INPUTS: usize, const OUTPUTS: usize> PreparedConversion<'held,
         self,
         held: &mut TurnAccess<'held>,
         originals: [Retired; INPUTS],
-    ) -> [Allocation; OUTPUTS] {
+    ) -> [Plot; OUTPUTS] {
         assert!(originals.each_ref().map(|item| item.0.conversion_input()) == self.inputs);
         let state = held.access(&self.region.state).expect("conversion Region");
         let mut allocations = [const { None }; OUTPUTS];
@@ -252,7 +252,7 @@ impl<'held, const INPUTS: usize, const OUTPUTS: usize> PreparedConversion<'held,
         state
             .allocations
             .reserve_many(&mut allocations)
-            .expect("preflighted output Allocation slots");
+            .expect("preflighted output Plot slots");
         state
             .returns
             .reserve_many(&mut returns)
@@ -260,15 +260,13 @@ impl<'held, const INPUTS: usize, const OUTPUTS: usize> PreparedConversion<'held,
         let output = core::array::from_fn(|index| {
             let physical = self.outputs[index];
             let id = state.publish_record(
-                allocations[index]
-                    .take()
-                    .expect("output Allocation reservation"),
+                allocations[index].take().expect("output Plot reservation"),
                 returns[index].take().expect("output Return reservation"),
                 physical,
                 self.allowance,
                 Phase::Issued,
             );
-            Allocation::issued(self.source, id, physical, None)
+            Plot::issued(self.source, id, physical, None)
         });
         for (input, record) in originals.into_iter().zip(self.records) {
             state.settle_reserved(input.0.id(), record);
@@ -290,7 +288,7 @@ impl Allocator {
         &'static self,
         input: Retired,
         boundary: PhysicalAddress,
-        receivers: &mut [Option<Allocation>; 2],
+        receivers: &mut [Option<Plot>; 2],
         mode: TurnMode,
     ) -> Result<(), (Retired, Error)> {
         let snapshot = input.0.conversion_input();
@@ -315,7 +313,7 @@ impl Allocator {
         &'static self,
         left: Retired,
         right: Retired,
-        receiver: &mut Option<Allocation>,
+        receiver: &mut Option<Plot>,
         mode: TurnMode,
     ) -> Result<(), (Retired, Retired, Error)> {
         let snapshots = [left.0.conversion_input(), right.0.conversion_input()];
@@ -348,7 +346,7 @@ impl Allocator {
         snapshots: [ConversionInput; INPUTS],
         outputs: [PhysicalRange; OUTPUTS],
         originals: &mut [Option<Retired>; INPUTS],
-        receivers: &mut [Option<Allocation>; OUTPUTS],
+        receivers: &mut [Option<Plot>; OUTPUTS],
         mode: TurnMode,
     ) -> Result<(), Error> {
         if receivers.iter().any(Option::is_some) {

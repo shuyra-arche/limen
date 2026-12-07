@@ -5,9 +5,9 @@ use core::marker::PhantomData;
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, Allocation, Cell, CellId, CellPermit, CellRef, CellStorage, Error, Generation,
-    Handle, MappedStorage, OrdinaryMaterial, OrdinaryRecord, RetainedRange, Rights, SlotBody,
-    State, TurnAccess, full_range,
+    Admission, Cell, CellId, CellLocator, CellPermit, CellStorage, Error, GeneralMaterial,
+    GeneralRecord, Generation, Handle, MappedStorage, Plot, RetainedRange, Rights, SlotBody, State,
+    TurnAccess, full_range,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
@@ -83,7 +83,7 @@ impl CellStorage {
         &'static self,
         held: &mut TurnAccess<'held>,
         publication: OrdinaryPublication<'held>,
-        allocation: Allocation,
+        allocation: Plot,
         storage: RetainedRange<'static>,
         maintenance: Option<Care>,
     ) -> Cell {
@@ -92,7 +92,7 @@ impl CellStorage {
         assert_eq!(self.publication_id(state), Ok(id));
         let physical = allocation.physical();
         assert_eq!(storage.physical(), physical);
-        let reference = CellRef {
+        let reference = CellLocator {
             slot: self,
             id,
             allocation: allocation.id(),
@@ -103,9 +103,9 @@ impl CellStorage {
         if let Some(round) = maintenance {
             assert_eq!(round.id.cell, id);
         }
-        ordinary.record = Some(OrdinaryRecord {
+        ordinary.record = Some(GeneralRecord {
             allocation,
-            storage: OrdinaryMaterial::Retained(storage),
+            storage: GeneralMaterial::Retained(storage),
             admission: maintenance.map_or(Admission::Open, Admission::Maintaining),
             last_maintenance: maintenance.map(|_| Generation::FIRST),
         });

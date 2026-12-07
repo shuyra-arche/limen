@@ -6,7 +6,7 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::ContextSlot;
+use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -21,7 +21,7 @@ use limen_server::{
     metal::sync::treaty::TurnLock,
 };
 
-type Permit = pend::HoldingAccess<nest::ContextPermit>;
+type Permit = pend::HoldingAccess<nest::DeckPermit>;
 static ORIGINAL: FaultSlot = FaultSlot::new();
 static LAST_DELIVERED: TurnLock<Option<UnitId>> = TurnLock::new(None);
 static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
@@ -34,10 +34,10 @@ static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::n
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
-    Start(&'static Nest, nest::ContextId, Permit, nest::SpanId, u64),
+    Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
     StartWriter(
         &'static Nest,
-        nest::ContextId,
+        nest::DeckId,
         Permit,
         nest::SpanId,
         u64,
@@ -121,14 +121,14 @@ fn run(current: &mut Current) -> u64 {
 }
 fn start(
     exec: &'static Resident,
-    slot: &ContextSlot,
+    slot: &DeckSlot,
     nest: &'static Nest,
-    context: nest::ContextId,
+    context: nest::DeckId,
     permit: Permit,
     span: nest::SpanId,
     address: u64,
 ) {
-    assert!(nest.observe_context(context).unwrap().custody.is_some());
+    assert!(nest.observe_deck(context).unwrap().custody.is_some());
     INPUT
         .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
         .unwrap();
@@ -168,7 +168,7 @@ fn finish(exec: &Resident, unit: UnitId, end: End) {
     assert_eq!(exec.units.reap(unit), Ok(end));
 }
 
-pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
+pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
     match step {
         Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT
@@ -375,7 +375,7 @@ pub(super) fn check(
     span: nest::SpanId,
     previous: nest::SpanId,
     source: pend::HoldingAccess<NestReserve>,
-    peer: (nest::ContextId, Permit),
+    peer: (nest::DeckId, Permit),
     page: u64,
     mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,

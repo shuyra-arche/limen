@@ -1,7 +1,7 @@
 //! One local, exclusive PCI source with a retained coherent DMA aperture.
 use crate::basis::{
     cell::{
-        AccessConsumer, AccessCursor, AdoptedUse, Error, Rights, UseId, UseReceiver,
+        AdoptedUse, Error, Rights, UseConsumer, UseCursor, UseId, UseReceiver,
         direct::{Control, ControlOwner, Permit, PublishedControl},
     },
     pend,
@@ -157,7 +157,7 @@ impl Command {
             .map_err(|_| Error::Access)
     }
 
-    fn target(id: UseId) -> AccessConsumer {
+    fn target(id: UseId) -> UseConsumer {
         id.consumer::<Self>()
     }
 
@@ -333,8 +333,8 @@ impl Command {
     /// drain owner. The accepted Use remains live until advance.
     pub fn accept_closed_access(
         &self,
-        cursor: &mut AccessCursor,
-        consumer: AccessConsumer,
+        cursor: &mut UseCursor,
+        consumer: UseConsumer,
         id: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {

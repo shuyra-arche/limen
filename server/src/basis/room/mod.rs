@@ -53,8 +53,8 @@ pub(crate) enum Class {
 /// Closing a gate forbids new admission or occupancy, not original settlement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Gate {
-    Open,
-    Shutting,
+    Opened,
+    Closed,
 }
 
 pub(crate) struct RoomState {

@@ -15,9 +15,9 @@ use limen_server::{
         flat::CareRequest,
         flat::{
             self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-            FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage, Phase,
+            FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
         },
-        nest::{ProjectionPhase, ProjectionProgress},
+        nest::{ViewPhase, ViewProgress},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     metal::{
@@ -50,7 +50,7 @@ static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ACCESS: UseReceiver = UseReceiver::new();
 static mut ACCESS_STORES: [UseStorage<1>; 4] = [const { UseStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellStorage>; 4] = [const { MaybeUninit::uninit() }; 4];
-static mut HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
+static mut HOLDINGS: SlotStorage<2> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
@@ -132,11 +132,11 @@ unsafe fn native_private(
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     for (index, witness) in WITNESSES.into_iter().enumerate() {
         let address = address + index as u64 * PAGE + 8;
@@ -163,7 +163,7 @@ unsafe fn native_private(
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("native use detached before withdrawal"),
         }
-        if owner.nest().observe_projection(mapping).unwrap().phase == ProjectionPhase::Removing {
+        if owner.nest().observe_view(mapping).unwrap().phase == ViewPhase::Removing {
             removing = true;
             break;
         }
@@ -173,12 +173,12 @@ unsafe fn native_private(
     assert_eq!(CELL_RETURN.reservation(), Ok(Some(original)));
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     assert!(CELL_OBJECT.returned().unwrap().is_none());
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();

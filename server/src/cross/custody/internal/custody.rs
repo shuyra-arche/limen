@@ -8,8 +8,8 @@ use crate::{
         cage::Published,
         cell::table::CellPage,
         nest::{
-            ContextId, ContextPermit, ContextPublication, Error, Nest, NestDestination,
-            NestLocator, NestManagement, NestOwner, Phase, Qualification,
+            DeckId, DeckPermit, DeckPublication, Error, Nest, NestDestination, NestLocator,
+            NestManagement, NestOwner, Phase, Qualification,
         },
         pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
@@ -45,14 +45,14 @@ impl<'c, 's> Custody<'c, 's> {
     ) -> R {
         query(self.binding(), &self.payload.root)
     }
-    pub fn observe_context(&self, id: ContextId) -> Result<super::super::RootObservation, Error> {
+    pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         if id != self.context() {
             return Err(Error::Scope);
         }
         self.binding().state().acquire(|state| {
             state.check_custody(id, self.position())?;
             Ok(super::super::RootObservation {
-                phase: state.context_phase(id)?,
+                phase: state.deck_phase(id)?,
                 root: self.payload.root.root_id(),
             })
         })?
@@ -64,10 +64,10 @@ enum Destination<'a> {
     Existing(HoldingAccess<NestManagement>),
 }
 struct AdmittedUsage {
-    context: ContextId,
+    context: DeckId,
     position: Slot,
     source: SourceUse,
-    permit: HoldingAccess<ContextPermit>,
+    permit: HoldingAccess<DeckPermit>,
     revoker: BranchRevoker,
     object: Option<Published<NestOwner>>,
 }
@@ -101,12 +101,12 @@ impl Nest {
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
         source: &'static Source,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
         (
             Custody<'c, 's>,
-            HoldingAccess<ContextPermit>,
+            HoldingAccess<DeckPermit>,
             BranchRevoker,
             Published<NestOwner>,
         ),
@@ -128,10 +128,10 @@ impl Nest {
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
         source: &'static Source,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<
-        (Custody<'c, 's>, HoldingAccess<ContextPermit>, BranchRevoker),
+        (Custody<'c, 's>, HoldingAccess<DeckPermit>, BranchRevoker),
         (Usage<'c, 's, CellPage>, &'static mut Effects<E>, Error),
     > {
         match self.admit_usage(
@@ -155,7 +155,7 @@ impl Nest {
         &'static self,
         root: &Usage<'_, '_, CellPage>,
         source: &'static Source,
-        initial: ContextPublication,
+        initial: DeckPublication,
         destination: Destination<'_>,
         mode: TurnMode,
     ) -> Result<AdmittedUsage, Error> {
@@ -184,7 +184,7 @@ impl Nest {
                     let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
                     let state = held.access(&self.state).expect("Nest");
                     let record = state.record(nest)?;
-                    if record.phase != Phase::Open {
+                    if record.phase != Phase::Living {
                         return Err(Error::Shut);
                     }
                     if !root.supports_window(super::range(record.domain.ok_or(Error::State)?)) {
@@ -194,10 +194,10 @@ impl Nest {
                 }
             };
             let state = held.access(&self.state).expect("Nest");
-            let context = state.next_context(nest)?;
-            let association = state.prepare_association()?;
+            let context = state.next_deck(nest)?;
+            let association = state.prepare_link()?;
             let original = source.prepare(held, context)?;
-            let role = ContextPermit::fixed_management(context);
+            let role = DeckPermit::fixed_management(context);
             let (permit, revoker, object) = match destination {
                 Destination::New(position) => {
                     let (object, grant, revoker) =
@@ -214,7 +214,7 @@ impl Nest {
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
             state.publish_context(context, position);
-            state.attach_association(association, original.id, None);
+            state.attach_link(association, original.id, None);
             Ok(AdmittedUsage {
                 context,
                 position,
@@ -254,7 +254,7 @@ impl Custody<'_, '_> {
         check_span_alignment(range)?;
         self.locator().state().acquire(|state| {
             let record = state.record(self.id())?;
-            if record.phase != Phase::Open {
+            if record.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             state.check_reservation(range)

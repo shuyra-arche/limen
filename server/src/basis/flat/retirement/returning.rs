@@ -3,7 +3,7 @@
 use super::super::{Error, TurnMode, TurnWorkspace};
 use super::FlatDelete;
 use crate::{
-    basis::cell::{AccessCursor, CellId},
+    basis::cell::{CellId, UseCursor},
     metal::memory::allocator::treaty::Retired,
 };
 
@@ -24,7 +24,7 @@ impl FlatReturn {
         })?
     }
 
-    pub fn closed_accesses(self, id: CellId) -> Result<AccessCursor, Error> {
+    pub fn closed_accesses(self, id: CellId) -> Result<UseCursor, Error> {
         if self.observe()? != Some(id) {
             return Err(Error::Scope);
         }
