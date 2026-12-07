@@ -2,6 +2,7 @@
 
 mod branch;
 mod holding;
+mod issue;
 pub mod initial;
 mod location;
 mod record;
@@ -13,6 +14,7 @@ pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
 pub(super) use branch::DeriveSeal;
+pub(super) use issue::Derivation;
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;

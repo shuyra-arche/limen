@@ -1,7 +1,7 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
 use super::{AUTHORITY_TURNS, BranchRevoker, Error, PendLocator, RegisteredUse, Registration};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
@@ -67,9 +67,8 @@ impl HoldingAccess<ShutPermit> {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
-            let receiver = receiver.prepare(held)?;
-            let proof = Derivation::new(held, self, permit, DeriveSeal(()));
-            pool.derive(proof, receiver).map(|(_, child)| child)
+            let proof = Derivation::new(held, self, permit, DeriveSeal(()), |_, _| {});
+            proof.commit(pool, receiver)
         })?
     }
 

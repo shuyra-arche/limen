@@ -1,7 +1,7 @@
 //! Revocable permission to bind a newly created Unit to one Cage generation.
 
 use super::{CageLocator, Error};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::pend::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
@@ -49,9 +49,8 @@ impl CageLocator {
                 return Err(Error::WrongAudience);
             }
             self.locked(held)?.check_open()?;
-            let receiver = receiver.prepare(held)?;
-            let proof = Derivation::new(held, source, grant, DeriveSeal(()));
-            Ok(pool.derive(proof, receiver)?.1)
+            let proof = Derivation::new(held, source, grant, DeriveSeal(()), |_, _| {});
+            Ok(proof.commit(pool, receiver)?.1)
         })?
     }
 }

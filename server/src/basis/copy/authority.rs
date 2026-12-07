@@ -2,7 +2,7 @@
 //! external positions hold scoped PUSH, PULL, PEEK or DELETE rights.
 
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -180,7 +180,6 @@ impl<const N: usize> Queue<N> {
         let original = source.resolve(held)?;
         original.check(original.queue, rights)?;
         self.locked(held, original.queue)?.check_grant_capacity()?;
-        let destination = receiver.prepare(held)?;
         let proof = Derivation::new(
             held,
             source,
@@ -189,12 +188,13 @@ impl<const N: usize> Queue<N> {
                 rights,
             },
             DeriveSeal(()),
+            |held, holding| {
+                self.locked(held, original.queue)
+                    .expect("preflighted queue")
+                    .track_grant(holding);
+            },
         );
-        let (_, (holding, revoker)) = pool.derive(proof, destination)?;
-        self.locked(held, original.queue)
-            .expect("preflighted queue")
-            .track_grant(holding);
-        Ok((holding, revoker))
+        Ok(proof.commit(pool, receiver)?)
     }
 
     pub(super) fn with_right<R>(

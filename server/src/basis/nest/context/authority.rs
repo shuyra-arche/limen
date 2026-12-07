@@ -1,7 +1,7 @@
 //! The first management holding and its narrower, revocable descendants.
 
 use super::{ContextId, ContextObservation, Nest, Phase};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::basis::nest::Error;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
@@ -298,16 +298,14 @@ impl Nest {
             {
                 return Err(Error::Shut);
             }
-            let receiver = receiver.prepare(held).map_err(Error::Pend)?;
             let proof = Derivation::new(
                 held,
                 source,
                 ContextPermit { rights, ..parent },
                 DeriveSeal(()),
+                |_, _| {},
             );
-            pool.derive(proof, receiver)
-                .map(|(_, child)| child)
-                .map_err(Error::Pend)
+            proof.commit(pool, receiver).map_err(Error::Pend)
         })?
     }
 

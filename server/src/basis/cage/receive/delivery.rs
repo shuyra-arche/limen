@@ -1,12 +1,10 @@
 //! Install a grant or the complete founding group under the original Turn.
 
-use crate::basis::pend::{BranchRevoker, PendPool};
+use crate::basis::pend::{BranchRevoker, Derivation, PendPool};
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
-
-use crate::basis::derivation::Derivation;
 
 use super::{
     CageLocator, CageOwner, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
@@ -57,6 +55,9 @@ impl CageOwner {
     }
 }
 
+/// The actual receiving owner alone can appoint its completion.
+pub(in crate::basis) struct ReceiveSeal(());
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Delivery {
     reference: CageLocator,
@@ -69,10 +70,7 @@ impl Delivery {
         self.reference.plan(plan);
     }
 
-    pub(in crate::basis) fn check(
-        &self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<PreparedPosition, Error> {
+    fn check(&self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
@@ -100,14 +98,21 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
-    pub(in crate::basis) fn derive<Permit: Copy + Send + Sync>(
+    pub(in crate::basis) fn derive<'turn, Permit, F>(
         self,
-        mut proof: Derivation<'_, '_, Permit>,
+        proof: Derivation<'_, 'turn, Permit, F>,
         pool: &'static PendPool<Permit>,
-    ) -> Result<(LocalHandle, BranchRevoker), Error> {
-        let destination = self.check(proof.held())?;
-        let (held, (_, revoker)) = pool.derive(proof, destination)?;
-        Ok((self.publish(held), revoker))
+    ) -> Result<(LocalHandle, BranchRevoker), Error>
+    where
+        Permit: Copy + Send + Sync + 'static,
+        F: FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>),
+    {
+        proof.commit_receive(
+            pool,
+            |held| self.check(held),
+            |held, _| self.publish(held),
+            ReceiveSeal(()),
+        )
     }
 
     fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {

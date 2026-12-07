@@ -15,6 +15,7 @@ use copy::PayloadPositions;
 pub use copy::PayloadResult;
 
 pub(crate) use delivery::{Delivery, InitialDelivery};
+pub(in crate::basis) use delivery::ReceiveSeal;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalReceive {

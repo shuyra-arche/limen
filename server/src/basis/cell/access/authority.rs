@@ -3,7 +3,7 @@ use super::super::{
     AccessRequest, Audience, ByteRange, CellId, CellRef, CellSlot, Error, TurnAccess, TurnMode,
     TurnWorkspace,
 };
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
 };
@@ -122,9 +122,8 @@ pub fn derive_access(
     cell.slot().plan(&mut plan);
     plan.acquire(mode, |held| {
         let child = narrow_access(held, source, cell, range, request)?;
-        let receiver = receiver.prepare(held)?;
-        let proof = Derivation::new(held, source, child, DeriveSeal(()));
-        Ok(pool.derive(proof, receiver)?.1)
+        let proof = Derivation::new(held, source, child, DeriveSeal(()), |_, _| {});
+        Ok(proof.commit(pool, receiver)?.1)
     })?
 }
 

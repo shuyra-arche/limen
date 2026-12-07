@@ -5,12 +5,10 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use crate::basis::derivation::Derivation;
-
 use super::{
     BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
     PreparedPosition, RootRef, Sweep,
-    branch::{self, Ancestry},
+    branch::Ancestry,
     holding::{HeldPend, RootReceipt},
     location::lookup_error,
     record::Pend,
@@ -117,26 +115,6 @@ impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
 }
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
-    /// Derive into a separate receive position using this actual typed
-    /// record supply and the original tree's common edge supply.
-    pub(in crate::basis) fn derive<'a, 'turn>(
-        &'static self,
-        proof: Derivation<'a, 'turn, Permit>,
-        receiver: PreparedPosition,
-    ) -> Result<
-        (
-            &'a mut TurnAccess<'turn>,
-            (HoldingAccess<Permit>, BranchRevoker),
-        ),
-        Error,
-    > {
-        let (held, source, narrowed) = proof.into_parts();
-        let child = branch::derive(source, held, receiver, narrowed, self)?;
-        // The original domain or receiving owner still owns its remaining
-        // infallible settlement in this same protected Turn.
-        Ok((held, child))
-    }
-
     pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = self.records.plan(plan);
     }

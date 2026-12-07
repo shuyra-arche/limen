@@ -1,6 +1,6 @@
 //! Range-scoped reservation authority and exact logical commits.
 
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use limen_treaty::model::NestRange;
 
 /// Only this authority owner can construct a checked child admission.
@@ -50,11 +50,8 @@ impl NestReserve {
         window: NestRange,
     ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
         let narrowed = Self::narrow_held(binding, held, source, window)?;
-        let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()));
-        pool.derive(proof, receiver)
-            .map(|(_, child)| child)
-            .map_err(Error::Pend)
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
+        proof.commit(pool, receiver).map_err(Error::Pend)
     }
 
     pub(crate) fn derive_to_cage(
@@ -66,7 +63,7 @@ impl NestReserve {
         window: NestRange,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
         let narrowed = Self::narrow_held(binding, held, source, window)?;
-        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()));
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
         receiver.derive(proof, pool).map_err(Error::Cage)
     }
 

@@ -1,7 +1,7 @@
 //! Real Pend authority on the original Flat and logical range.
 
 use super::{Error, Flat, FlatId, HeldAt};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::pend::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
@@ -140,10 +140,14 @@ impl FlatIssuer {
         plan.acquire(mode, |held| {
             let permit = self.check_maintenance_delivery(flat, held, source)?;
             permit.verify_range(flat.id, range, FlatRight::Maintain)?;
-            let receiver = receiver.prepare(held)?;
-            let proof =
-                Derivation::new(held, source, FlatPermit { range, ..permit }, DeriveSeal(()));
-            Ok(pool.derive(proof, receiver)?.1)
+            let proof = Derivation::new(
+                held,
+                source,
+                FlatPermit { range, ..permit },
+                DeriveSeal(()),
+                |_, _| {},
+            );
+            Ok(proof.commit(pool, receiver)?.1)
         })?
     }
 

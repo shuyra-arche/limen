@@ -27,6 +27,7 @@ pub use receive::consent;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
+pub(super) use receive::ReceiveSeal;
 pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
 

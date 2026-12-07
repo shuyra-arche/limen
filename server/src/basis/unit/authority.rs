@@ -1,7 +1,7 @@
 //! Unit custody, authority issuance and external completion retention.
 
 use super::{End, Error, Pool, Records, UnitCustody, UnitId};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -136,16 +136,20 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
             held.access(&self.state)
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
-            let receiver = receiver.prepare(held)?;
-            let proof =
-                Derivation::new(held, source, UnitPermit::new(unit, rights), DeriveSeal(()));
-            let (_, result) = records.derive(proof, receiver)?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&self.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
+            let proof = Derivation::new(
+                held,
+                source,
+                UnitPermit::new(unit, rights),
+                DeriveSeal(()),
+                |held, holding| {
+                    if rights.contains(UnitRights::INSPECT) {
+                        held.access(&self.state)
+                            .expect("Unit owner")
+                            .track_inspect(unit, holding);
+                    }
+                },
+            );
+            Ok(proof.commit(records, receiver)?)
         })?
     }
 
