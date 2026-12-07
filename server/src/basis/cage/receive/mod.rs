@@ -9,10 +9,10 @@ mod delivery;
 
 use crate::basis::copy::Bytes;
 pub(crate) use copy::CopyDelivery;
-pub(in crate::basis) use copy::PayloadReceiveSeal;
 pub use copy::CopyReceive;
 use copy::CopyTarget;
 use copy::PayloadPositions;
+pub(in crate::basis) use copy::PayloadReceiveSeal;
 pub use copy::PayloadResult;
 
 pub(in crate::basis) use delivery::ReceiveSeal;

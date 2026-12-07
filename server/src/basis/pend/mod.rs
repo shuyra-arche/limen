@@ -27,7 +27,8 @@ pub use branch::{ShutPermit, SweepProgress};
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{
-    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal, RootReceipt,
+    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal,
+    RootReceipt,
 };
 pub use holding::{HoldingAccess, HoldingSlot};
 pub(super) use issue::{Derivation, Founding};

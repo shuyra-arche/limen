@@ -227,10 +227,7 @@ impl CopyDelivery {
         Ok(())
     }
 
-    fn payload_positions(
-        self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<[PreparedPosition; 2], Error> {
+    fn payload_positions(self, held: &mut TurnAccess<'_>) -> Result<[PreparedPosition; 2], Error> {
         let state = self.cage.locked(held)?;
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);

@@ -23,11 +23,11 @@ pub(super) use permit::DeriveSeal;
 pub(crate) use receive::CopyDelivery;
 pub use receive::CopyReceive;
 pub use receive::PayloadResult;
-pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 pub use receive::consent;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
+pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
 

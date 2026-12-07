@@ -127,7 +127,9 @@ impl HoldingPosition {
 /// Only Pend may invoke the raw position mutation methods.
 pub(in crate::basis) struct PositionSeal(());
 
-pub(in crate::basis) trait HoldingOwner: Sync + crate::basis::qualification::HoldingOwner {
+pub(in crate::basis) trait HoldingOwner:
+    Sync + crate::basis::qualification::HoldingOwner
+{
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     /// Typed owners constrain the accepted permit before any contribution
     /// moves; an erased Cage handle accepts the actual delivered type.
@@ -303,7 +305,9 @@ impl PositionRef {
         held: &mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<PreparedPosition, Error> {
-        let position = self.storage.inspect(held, self.epoch, self.index, PositionSeal(()))?;
+        let position = self
+            .storage
+            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
         if position.generation != Some(generation) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
@@ -330,7 +334,9 @@ impl PositionRef {
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<&'a PendRef, Error> {
-        let position = self.storage.inspect(held, self.epoch, self.index, PositionSeal(()))?;
+        let position = self
+            .storage
+            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
         if position.generation != Some(generation) {
             return Err(Error::Receiver);
         }
@@ -379,9 +385,10 @@ impl PreparedPosition {
         if !original.storage.accepts_permit(TypeId::of::<Permit>()) {
             return Err(Error::Receiver);
         }
-        let state = original
-            .storage
-            .inspect(held, original.epoch, original.index, PositionSeal(()))?;
+        let state =
+            original
+                .storage
+                .inspect(held, original.epoch, original.index, PositionSeal(()))?;
         match self.admission {
             PositionAdmission::Vacant(generation) if state.next_generation() == Ok(generation) => {
                 Ok(())

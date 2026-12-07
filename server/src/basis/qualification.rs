@@ -105,4 +105,5 @@ impl<P: 'static> sealed::HoldingOwner for super::pend::HoldingSlot<P> {}
 impl sealed::HoldingOwner for super::cage::CageStorage {}
 impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
     for super::cage::consent::ConsentSlot<S, P>
-{}
+{
+}

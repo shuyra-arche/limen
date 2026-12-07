@@ -94,9 +94,11 @@ impl Delivery {
         mode: DeliveryMode,
     ) -> Result<LocalHandle, Error> {
         let destination = self.check(held)?;
-        Ok(source.deliver_receive(held, destination, mode, ReceiveSeal(()), |held, _| {
-            self.publish(held)
-        })?)
+        Ok(
+            source.deliver_receive(held, destination, mode, ReceiveSeal(()), |held, _| {
+                self.publish(held)
+            })?,
+        )
     }
 
     pub(in crate::basis) fn derive<'turn, Permit, F>(

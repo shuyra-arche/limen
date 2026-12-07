@@ -160,7 +160,7 @@ impl Permit {
 
     pub(crate) fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
         self.check_scope(queue)?;
-        if !self.rights.contains(right) {
+        if !self.rights.covers(right) {
             return Err(Error::Scope);
         }
         Ok(())

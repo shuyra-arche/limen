@@ -30,7 +30,11 @@ impl UnitRights {
     pub const ADMIT_MEMBER: Self = Self(16);
     pub const ALL: Self = Self(31);
 
-    pub const fn contains(self, required: Self) -> bool {
+    pub const fn contains(self, right: Self) -> bool {
+        self.covers(right)
+    }
+
+    pub const fn covers(self, required: Self) -> bool {
         self.0 & required.0 == required.0
     }
 
@@ -132,7 +136,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let original = source.resolve(held)?;
-            if !original.rights.contains(rights) {
+            if !original.rights.covers(rights) {
                 return Err(PermitError::Rights);
             }
             let unit = original.unit;

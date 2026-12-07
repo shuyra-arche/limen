@@ -8,8 +8,8 @@ use crate::metal::{
 };
 
 use crate::basis::pend::{
-    Error, Founding, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef, PositionSeal,
-    PreparedUse, RootReceipt, RootRef, Sweep, UseTarget,
+    Error, Founding, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef,
+    PositionSeal, PreparedUse, RootReceipt, RootRef, Sweep, UseTarget,
 };
 
 /// Finite policy bound for one atomic group. The caller supplies the actual

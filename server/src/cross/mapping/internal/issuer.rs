@@ -139,9 +139,8 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_reserve_delivery(held, source)?;
-            let receiver = receiver.prepare(held).map_err(Error::Pend)?;
             source
-                .deliver_to(held, receiver, delivery_mode)
+                .deliver(held, receiver, delivery_mode)
                 .map_err(Error::Pend)
         })?
     }

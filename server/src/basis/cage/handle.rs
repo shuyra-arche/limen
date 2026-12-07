@@ -3,7 +3,8 @@
 use core::any::TypeId;
 
 use crate::basis::pend::{
-    self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef, PositionSeal,
+    self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
+    PositionSeal,
 };
 
 use super::{
