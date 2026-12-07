@@ -1,72 +1,18 @@
-//! Joint delivery between the original FIFO and the exact receiving Cage.
-
-mod producer;
-mod pull;
-mod recovery;
-pub use recovery::ServiceProgress;
-
-/// A FIFO whose outstanding Pull retains its exact Cage destination.
-pub use crate::basis::copy::Queue;
-
-use super::{
-    HoldingSource,
-    holding::CAGE_HOLDING_TURNS,
-    holding::{CageSource, SourceError},
-};
+//! Read the exact paired payload grants left by the original delivery.
+use super::Error;
 use crate::{
     basis::{
-        cage::{self, PayloadResult},
+        cage::PayloadResult,
         cell::CellPermit,
-        copy,
         flat::{FlatPermit, HeldAt},
         pend,
     },
-    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    cross::{
+        HoldingSource,
+        holding::{CAGE_HOLDING_TURNS, CageSource, SourceError},
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error {
-    Acquire(TurnAcquireError),
-    Source(SourceError),
-    Copy(copy::Error),
-    Cage(cage::Error),
-    Continuation(crate::cross::continuation::Error),
-}
-
-impl From<crate::cross::continuation::Error> for Error {
-    fn from(error: crate::cross::continuation::Error) -> Self {
-        Self::Continuation(error)
-    }
-}
-
-impl From<SourceError> for Error {
-    fn from(error: SourceError) -> Self {
-        Self::Source(error)
-    }
-}
-
-impl From<TurnAcquireError> for Error {
-    fn from(error: TurnAcquireError) -> Self {
-        Self::Acquire(error)
-    }
-}
-
-impl From<copy::Error> for Error {
-    fn from(error: copy::Error) -> Self {
-        Self::Copy(error)
-    }
-}
-
-impl From<cage::Error> for Error {
-    fn from(error: cage::Error) -> Self {
-        Self::Cage(error)
-    }
-}
-impl From<pend::Error> for Error {
-    fn from(error: pend::Error) -> Self {
-        Self::Copy(error.into())
-    }
-}
 
 /// Select the exact Flat placement with the independently installed SELECT.
 pub fn select_payload(

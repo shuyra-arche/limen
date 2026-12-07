@@ -21,8 +21,8 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        execution::{self as handoff, Error, WaitSet, WaitSource},
         holding::{CageSource, SourceError},
+        park::{self as handoff, WaitSet, WaitSource},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
@@ -108,7 +108,7 @@ pub(super) fn check() {
         limen_server::cross::inspection::inspect_members_with_permit(
             units, view, unit, None, &mut page, Slow
         ),
-        Err(Error::Denied)
+        Err(limen_server::cross::inspection::Error::Denied)
     );
     let members = limen_server::cross::inspection::inspect_members_with_permit(
         units, root, unit, None, &mut page, Slow,
@@ -163,7 +163,9 @@ pub(super) fn check() {
     role.revoke().unwrap();
     assert_eq!(
         limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
-        Err(Error::Source(SourceError::Pend(pend::Error::Revoked)))
+        Err(limen_server::cross::inspection::Error::Source(
+            SourceError::Pend(pend::Error::Revoked)
+        ))
     );
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     submitter.0.release(submitter.1, Slow).unwrap();

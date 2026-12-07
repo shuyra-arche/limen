@@ -23,7 +23,7 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 
 use super::super::pend::{HOLDING_TURNS, HoldingAccess};
 use super::{
-    Bytes, Error, Message, MessageId, Permit, Queue, ReservationId, Rights, message::MessageState,
+    Bytes, Error, MessageId, Payload, Permit, Queue, ReservationId, Rights, message::Message,
 };
 
 /// A trusted, prepaid position that can outlive the Copy queue. The Flat,
@@ -204,7 +204,7 @@ impl<const N: usize> Queue<N> {
                 let reference = target.install(held, source, message, &mut pending, input.len())?;
                 self.locked(held, key.scope())
                     .expect("protected queue")
-                    .publish_reserved(key, Message::Payload(reference));
+                    .publish_reserved(key, Payload::Snapshot(reference));
                 Ok(message)
             })?
         })();
@@ -229,7 +229,7 @@ impl<const N: usize> Queue<N> {
                 return Err(Error::Busy);
             }
             match *state.entry(original)? {
-                MessageState::Published(Message::Inline(bytes)) => Ok(bytes),
+                Message::Published(Payload::Inline(bytes)) => Ok(bytes),
                 _ => Err(Error::Conflict),
             }
         });
@@ -254,13 +254,13 @@ impl<const N: usize> Queue<N> {
                 let state = self.locked(held, original.scope())?;
                 state.open()?;
                 if state.front(original.scope()) != Some(original)
-                    || !matches!(*state.entry(original)?, MessageState::Published(Message::Inline(found)) if found == bytes)
+                    || !matches!(*state.entry(original)?, Message::Published(Payload::Inline(found)) if found == bytes)
                 {
                     return Err(Error::Conflict);
                 }
                 let payload = target.install(held, source, message, &mut pending, bytes.as_slice().len())?;
                 self.locked(held, original.scope()).expect("protected queue")
-                    .promote(original, Message::Payload(payload));
+                    .promote(original, Payload::Snapshot(payload));
                 Ok(())
             })?
         })();

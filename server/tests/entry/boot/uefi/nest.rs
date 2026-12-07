@@ -24,7 +24,6 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::execution::Error;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
@@ -576,7 +575,7 @@ fn continuation(current: &mut Current) -> u64 {
     let pc = (load_witness as *const ()).addr();
     assert_eq!(
         unsafe { current.allow_page_fault_in(pc..pc + 1) },
-        Err(Error::Unsupported)
+        Err(limen_server::cross::fault::Error::Unsupported)
     );
     assert_eq!(unsafe { load_witness(alias) }, WITNESS.0[0]);
     let local = core::hint::black_box(42u64);

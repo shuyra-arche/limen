@@ -19,11 +19,11 @@ use crate::{
     },
 };
 
-use super::super::{DeadlineError, DeadlineProgress};
+use super::{DeadlineError, DeadlineProgress};
 use super::{
     Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
-    park::deliver_result,
+    resume::deliver_result,
 };
 use crate::cross::continuation::check_dispatchers;
 use crate::cross::occupancy::stop::{Stop, prior_stop};
@@ -74,14 +74,14 @@ pub unsafe fn service_wait_deadlines<
         .program(sign, timer, None)
 }
 
-pub(in crate::cross::execution) struct DeadlineWork {
-    pub(in crate::cross::execution) next: Option<u64>,
+pub(in crate::cross::park) struct DeadlineWork {
+    pub(in crate::cross::park) next: Option<u64>,
     due: bool,
     recheck: bool,
 }
 
 impl DeadlineWork {
-    pub(in crate::cross::execution) fn program<R: Reminder, const D: usize>(
+    pub(in crate::cross::park) fn program<R: Reminder, const D: usize>(
         self,
         sign: &Sign<'_, D, Occupancy>,
         timer: &mut R,
@@ -98,7 +98,7 @@ impl DeadlineWork {
     }
 }
 
-pub(in crate::cross::execution) fn settle_wait_deadlines<
+pub(in crate::cross::park) fn settle_wait_deadlines<
     const C: usize,
     const M: usize,
     const D: usize,
@@ -503,3 +503,6 @@ pub(super) fn check_index<const C: usize, const M: usize, const D: usize>(
     }
     Ok(())
 }
+
+mod deadline;
+pub use deadline::stop_deadline_with_permit;

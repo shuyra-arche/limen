@@ -3,6 +3,7 @@
 use super::super::super::copy_material;
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::basis::copy::Queue;
 use limen_server::cross::continuation::Current;
 use limen_server::{
     basis::{
@@ -13,10 +14,7 @@ use limen_server::{
         pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, RootSupply},
         sign::{WaitOutcome, WaitResult},
     },
-    cross::{
-        copy::Queue,
-        execution::{self, WaitSet, WaitSource},
-    },
+    cross::park::{self as execution, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 

@@ -18,7 +18,6 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::{DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge;
 use limen_server::cross::occupancy::charge::Reason as FundReason;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
@@ -27,6 +26,7 @@ use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::funded;
+use limen_server::cross::{park::DeadlineProgress, park::Error};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{

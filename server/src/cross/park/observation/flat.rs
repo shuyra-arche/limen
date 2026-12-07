@@ -11,7 +11,7 @@ use crate::{
 use super::Error;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::cross::execution::wait) enum FlatReceipt {
+pub(in crate::cross::park) enum FlatReceipt {
     Holding(HoldingRequestId),
     Maintenance(MaintenanceRequestId),
 }

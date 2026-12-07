@@ -1,5 +1,4 @@
 //! Unit inspection and grant delivery through the original installed Pend.
-use crate::cross::execution::Error;
 use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
@@ -14,6 +13,33 @@ use crate::{
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
 };
+
+/// Rejection of a Unit permit delivery to its original Cage receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Busy,
+    Protection,
+    Source(SourceError),
+    Cage(crate::basis::cage::Error),
+    Gone,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Capacity => Self::Acquire(error),
+            TurnAcquireError::Context | TurnAcquireError::Empty => Self::Protection,
+        }
+    }
+}
+
+impl From<crate::basis::cage::Error> for Error {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
 
 impl From<SourceError> for Error {
     fn from(error: SourceError) -> Self {

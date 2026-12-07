@@ -17,7 +17,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
-pub(in crate::cross::execution::wait) enum Pending {
+pub(in crate::cross::park) enum Pending {
     Tick(&'static dyn TickSource),
     Listen(&'static dyn TickSource, Admission<SignPermit>),
     Copy {
@@ -83,7 +83,7 @@ fn prepare_grant<'a, Permit: Copy>(
 }
 
 impl WaitSource<'_> {
-    pub(in crate::cross::execution::wait) fn discover(
+    pub(in crate::cross::park) fn discover(
         &self,
         units: &'static UnitPool,
         destination: &mut Option<Pending>,
@@ -158,7 +158,7 @@ impl WaitSource<'_> {
 }
 
 impl Pending {
-    pub(in crate::cross::execution::wait) fn source(&self) -> Source {
+    pub(in crate::cross::park) fn source(&self) -> Source {
         match self {
             Self::Tick(tick) | Self::Listen(tick, _) => Source::Tick(*tick),
             Self::Copy {
@@ -181,10 +181,7 @@ impl Pending {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn plan(
-        &self,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
+    pub(in crate::cross::park) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source().plan(plan)?;
         match self {
             Self::Listen(_, authority) => authority.plan(plan)?,
@@ -197,7 +194,7 @@ impl Pending {
         Ok(())
     }
 
-    pub(in crate::cross::execution::wait) fn condition(
+    pub(in crate::cross::park) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
         probe: Option<&ProjectionAdmission>,
@@ -206,7 +203,7 @@ impl Pending {
         self.source().condition(held, probe)
     }
 
-    pub(in crate::cross::execution::wait) fn prepare_use<'a>(
+    pub(in crate::cross::park) fn prepare_use<'a>(
         &self,
         held: &mut TurnAccess<'_>,
         prepared: &Prepared,

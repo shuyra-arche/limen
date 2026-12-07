@@ -19,7 +19,9 @@ use limen_server::{
         sign::{Sign, Tick, WaitOutcome},
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{self, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource},
+    cross::park::{
+        self as execution, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
+    },
     metal::{
         chrono::treaty::{Clock, Deadline},
         interrupt::treaty::Reminder,
@@ -50,7 +52,7 @@ fn contender(current: &mut Current) -> u64 {
     assert_eq!(
         unsafe { current.wait_any_until(&OTHER_SET, &[WaitSource::Tick(&OTHER)], sign, later) }
             .map(|result| result.outcome),
-        Err(execution::Error::Busy)
+        Err(limen_server::cross::park::Error::Busy)
     );
     assert_eq!(current.occupancy(), Ok(original));
     72
@@ -315,7 +317,7 @@ fn stop_pure(runtime: &'static Resident) {
         }
         assert_eq!(
             park_retirement::stop_deadline_with_permit(units, room, grant, &other, Slow),
-            Err(execution::Error::Gone)
+            Err(limen_server::cross::park::Error::Gone)
         );
         assert_eq!(
             execution_stop::stop_with_permit(units, room, grant, Slow),

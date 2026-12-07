@@ -1,5 +1,5 @@
 use super::{
-    CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueObservation, Rights,
+    CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, Queue, QueueObservation, Rights,
 };
 use crate::{
     basis::{
@@ -8,7 +8,7 @@ use crate::{
             self, HoldingAccess, HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
         },
     },
-    cross::copy::{Error as DeliveryError, Queue},
+    cross::message::Error as DeliveryError,
     metal::sync::treaty::TurnMode::Slow,
 };
 use std::boxed::Box;
@@ -110,6 +110,10 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         queue.claim(id, pull, &a, target, request, Slow),
         Err(DeliveryError::Copy(Error::Busy))
     ));
+    assert!(
+        request.current().unwrap().is_none(),
+        "failed Claim did not publish Pull"
+    );
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
@@ -137,6 +141,8 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     );
     a.receipts().cancel(target).unwrap();
     a.receipts().forget(target).unwrap();
+    assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
+    assert_eq!(queue.recover(key, Slow), Ok(PullOutcome::Cancelled));
     key.forget().unwrap();
 
     let b = resident(CageStorage::new()).create().unwrap();
@@ -147,6 +153,10 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     ));
     let target = b.reserve_bytes(id, 4).unwrap();
     let restored = queue.claim(id, pull, &b, target, request, Slow).unwrap();
+    assert!(
+        restored != key,
+        "same Pull slot must publish a new generation"
+    );
     let result = queue.receive(restored, Slow).unwrap();
     assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == original));
     assert_eq!(
@@ -807,7 +817,7 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
 
 #[test]
 fn last_grant_closes_after_child_and_transferred_holding_end() {
-    use crate::cross::copy::ServiceProgress;
+    use crate::cross::message::ServiceProgress;
 
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
@@ -880,5 +890,65 @@ fn last_grant_closes_after_child_and_transferred_holding_end() {
     }
     assert!(reclaimed);
     reclaim(owner.publication(), funding.supply, parent.pend_id());
+    funding.finish();
+}
+
+#[test]
+fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<3>::new());
+    let (owner, grant, _) = publish(
+        queue
+            .create(Limits {
+                message_bytes: usize::MAX,
+                queued_bytes: usize::MAX,
+            })
+            .unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
+    let id = owner.id();
+    let empty = queue.reserve(id, grant, 0, Slow).unwrap();
+    let empty = queue.publish(empty, grant, &[], Slow).unwrap();
+    let large = queue
+        .reserve(id, grant, super::INLINE_BYTES + 1, Slow)
+        .unwrap();
+    let out_of_line = [0xa5; super::INLINE_BYTES + 1];
+    assert_eq!(
+        queue.publish(large, grant, &out_of_line, Slow),
+        Err(Error::Capacity)
+    );
+    // A rejected inline publication neither removes its reservation nor
+    // returns that slot. There is exactly one unused position.
+    let spare = queue.reserve(id, grant, 1, Slow).unwrap();
+    assert_eq!(queue.reserve(id, grant, 1, Slow), Err(Error::Capacity));
+    queue.cancel(spare, grant).unwrap();
+    queue.cancel(large, grant).unwrap();
+    let full = queue.reserve(id, grant, super::INLINE_BYTES, Slow).unwrap();
+    assert_eq!(
+        queue.reserve(id, grant, usize::MAX, Slow),
+        Err(Error::Capacity)
+    );
+    let bytes = [0x59; super::INLINE_BYTES];
+    queue.publish(full, grant, &bytes, Slow).unwrap();
+    assert_eq!(
+        queue.peek(id, grant, Slow),
+        Ok(QueueObservation::Ready {
+            message: empty,
+            length: 0
+        })
+    );
+    queue.delete(id, grant, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    let mut retired = false;
+    for _ in 0..4 {
+        if queue.advance_close(id, Slow).unwrap() == CloseProgress::Retired {
+            retired = true;
+            break;
+        }
+    }
+    assert!(retired);
+    release(&owner, funding.supply, &[grant]);
     funding.finish();
 }

@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::super::Error;
+use super::Error;
 use crate::cross::continuation::{Current, UnitPool};
 
 pub(super) fn check_arm(

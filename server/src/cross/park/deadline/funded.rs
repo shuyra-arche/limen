@@ -6,14 +6,11 @@ use crate::{
     },
     cross::{
         continuation::check_funded_local as check_local,
-        execution::{
-            DeadlineProgress,
-            wait::{program_deadlines, settle_deadlines},
-        },
         occupancy::{
             charge::{FundError, Reason as Error},
             entry::dispatcher,
         },
+        park::{DeadlineProgress, program_deadlines, settle_deadlines},
     },
     metal::{interrupt::treaty::ReminderProgress, processor::treaty::DispatchSet},
 };

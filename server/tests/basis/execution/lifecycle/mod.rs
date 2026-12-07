@@ -7,11 +7,11 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::{self as handoff};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::park as handoff;
 use limen_server::cross::participation as room_participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty::write;
@@ -162,15 +162,15 @@ fn trace_layout() {
             ("Occupancy", size_of::<Occupancy>()),
             (
                 "CopyQueue<1>",
-                size_of::<limen_server::cross::copy::Queue<1>>(),
+                size_of::<limen_server::basis::copy::Queue<1>>(),
             ),
             (
                 "CopyQueue<2>",
-                size_of::<limen_server::cross::copy::Queue<2>>(),
+                size_of::<limen_server::basis::copy::Queue<2>>(),
             ),
             (
                 "CopyQueue<32>",
-                size_of::<limen_server::cross::copy::Queue<32>>(),
+                size_of::<limen_server::basis::copy::Queue<32>>(),
             ),
             ("PullSlot", size_of::<limen_server::basis::copy::PullSlot>()),
             (

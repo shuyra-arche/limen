@@ -1,5 +1,6 @@
 //! Real bound producers, original Unit exit and last-grant closure.
 
+use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use limen_server::{
     basis::{
@@ -13,8 +14,8 @@ use limen_server::{
     },
     cross::{
         continuation::Current,
-        copy::{Error, Queue, ServiceProgress},
         holding::CageSource,
+        message::{Error, ServiceProgress},
     },
     metal::{
         platform::boot::treaty::write,
@@ -32,6 +33,12 @@ static ORIGINAL: TurnLock<Option<ReservationId>> = TurnLock::new(None);
 
 fn abandoned(current: &mut Current) -> u64 {
     let (id, handle) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    for length in [0, limen_server::basis::copy::INLINE_BYTES + 1] {
+        assert_eq!(
+            QUEUE.reserve_inline_from(current, handle, id, length, Fast),
+            Err(Error::Copy(CopyError::Capacity))
+        );
+    }
     let reservation = QUEUE
         .reserve_inline_from(current, handle, id, 2, Fast)
         .unwrap();

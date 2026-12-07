@@ -2,10 +2,10 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -13,7 +13,10 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Error, WaitSet, WaitSource},
+    cross::{
+        park::Error,
+        park::{self as execution, WaitSet, WaitSource},
+    },
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},

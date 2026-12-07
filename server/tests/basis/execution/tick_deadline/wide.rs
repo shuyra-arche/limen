@@ -12,7 +12,10 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, DeadlineError, DeadlineProgress, Error, WaitSet, WaitSource},
+    cross::{
+        park::Error,
+        park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
+    },
     metal::{
         interrupt::treaty::Reminder,
         platform::boot::treaty::write,
@@ -153,16 +156,29 @@ pub(super) fn check<T>(
     let mut original = enter().unwrap();
     assert_eq!(original.unit(), unit);
     assert_eq!(original.admission(), admission);
-    vacate(original);
     if full_supply {
-        assert_eq!(enter(), None);
         TICKS[COUNT - 1].raise().unwrap();
+        // Visit the entire roster while Room still owes the exact Vacate.
+        // Selecting the last source does not consume the native receipt
+        // or return the continuation to the Ready queue.
+        let step =
+            || execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN).unwrap();
+        for _ in 0..COUNT {
+            assert_eq!(step().settled, 0);
+        }
+        assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
+        vacate(original);
+        assert_eq!(enter(), None);
+
+        // The winning Tock has been chosen but its remaining sources must
+        // each retire under their owner. One unit of work cannot do that.
+        let first = step();
+        assert_eq!(first.settled, 0);
+        assert!(first.recheck);
+        assert_eq!(enter(), None);
         let mut settled = 0;
         for _ in 0..2 * COUNT {
-            let progress =
-                execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN)
-                    .unwrap();
-            settled += progress.settled;
+            settled += step().settled;
         }
         assert_eq!(settled, 1);
 
@@ -181,13 +197,15 @@ pub(super) fn check<T>(
         assert_eq!(original.admission(), admission);
         assert_ne!(original, second);
         vacate(original);
+    } else {
+        vacate(original);
     }
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: RETURNED }));
     assert_eq!(enter(), None);
     assert_eq!(service(timer), DeadlineProgress::Idle);
     write(if full_supply {
-        "PASS sign-wide-wait sources=32 rollback=31 winner=31 finite-rearm=1 cleanup=32\n"
+        "PASS sign-wide-wait sources=32 rollback=31 winner=31 finite-rearm=1 cleanup=32 original-leave-retained=1 loser-blocks-ready=1\n"
     } else {
         "PASS sign-wide-wait sources=32 turn-supply-rejected=1 original-occupancy=1 retry=1\n"
     });

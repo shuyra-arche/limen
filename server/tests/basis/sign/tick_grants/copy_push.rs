@@ -2,9 +2,9 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
-use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -13,8 +13,9 @@ use limen_server::{
         unit::UnitId,
     },
     cross::{
-        execution::{self, Error, WaitSet, WaitSource},
         holding::SourceError,
+        park::Error,
+        park::{self as execution, WaitSet, WaitSource},
     },
     metal::{
         platform::boot::treaty::write,

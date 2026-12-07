@@ -12,9 +12,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
 };
 
-use super::{
-    Error, MessageId, Permit, Queue, QueueId, Rights, message::MessageState, queue::State,
-};
+use super::{Error, MessageId, Permit, Queue, QueueId, Rights, message::Message, queue::State};
 
 /// Prepaid source registrations for one resident queue at a time. Its capacity is
 /// supplied independently of message slots and remains resident through
@@ -92,7 +90,7 @@ impl<const N: usize> Queue<N> {
         let Some(head) = state.front(id) else {
             return Ok(None);
         };
-        Ok(matches!(state.entry(head)?, MessageState::Published(_)).then_some(WaitOutcome::Event))
+        Ok(matches!(state.entry(head)?, Message::Published(_)).then_some(WaitOutcome::Event))
     }
 
     pub(crate) fn push_observation(
@@ -169,12 +167,12 @@ impl<const N: usize> Queue<N> {
                 return Ok(QueueObservation::Empty);
             };
             Ok(match *state.entry(key)? {
-                MessageState::Reserved(_) => QueueObservation::Waiting,
-                MessageState::Published(message) => QueueObservation::Ready {
+                Message::Reserved(_) => QueueObservation::Waiting,
+                Message::Published(message) => QueueObservation::Ready {
                     message: MessageId(key),
                     length: message.length(),
                 },
-                MessageState::Claimed(..) => QueueObservation::Claimed,
+                Message::Claimed(..) => QueueObservation::Claimed,
             })
         })
     }

@@ -1,5 +1,8 @@
 //! Joint Unit, Room and Sign waits against the actual local clock.
 
+mod funded;
+pub use funded::service_funded_deadlines;
+
 use crate::metal::processor::treaty::DispatchSet;
 use crate::{
     basis::{
@@ -23,7 +26,7 @@ use crate::{
 };
 use core::num::NonZeroUsize;
 
-use super::super::Error;
+use super::Error;
 use crate::cross::continuation::{Current, check_dispatchers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +222,7 @@ fn with_room_sign<const N: usize, R>(
     })?
 }
 
-pub(in crate::cross::execution) fn wait_until<const N: usize>(
+pub(in crate::cross::park) fn wait_until<const N: usize>(
     current: &Current,
     sign: &Sign<'_, N, Occupancy>,
     deadline: Deadline<'_>,

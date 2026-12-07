@@ -2,11 +2,10 @@
 
 use crate::{
     basis::{
-        copy::{CopyWaits, QueueId},
+        copy::{CopyWaits, Queue, QueueId},
         pend::Registration,
         sign::{LocalTable, Member, RegistrationId, WaitOutcome},
     },
-    cross::copy::Queue,
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 

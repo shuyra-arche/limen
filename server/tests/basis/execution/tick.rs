@@ -16,7 +16,10 @@ use limen_server::{
         sign::{Tick, TickError, WaitOutcome},
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Error, WaitSet, WaitSource},
+    cross::{
+        park::Error,
+        park::{self as handoff, WaitSet, WaitSource},
+    },
 };
 
 static SET: WaitSet<1, 1> = WaitSet::new();

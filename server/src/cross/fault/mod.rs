@@ -1,12 +1,12 @@
 //! Publish a trusted page-fault description after the exact native departure.
-mod end;
+mod ending;
+mod error;
 mod parked;
 mod qualification;
 use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
-pub use end::end_page_fault;
+pub use ending::end_page_fault;
 pub use parked::Parked;
 
-use super::Error;
 use crate::cross::continuation::{Current, UnitPool, check_dispatchers, with_unit_room};
 use crate::metal::processor::treaty;
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
     },
 };
 use core::ops::Range;
+pub use error::Error;
 
 impl Current {
     /// Pay for the original fault and fix its absolute deadline before executing
@@ -217,7 +218,7 @@ impl<'a> Stopped<'a> {
                     | NestError::Pend(pend::Error::Revoked),
                 )),
             ) => {
-                end::end_rejected(self, sign, error)?;
+                ending::end_rejected(self, sign, error)?;
                 Ok(None)
             }
             Err(error) => Err(error),

@@ -24,7 +24,7 @@ use limen_server::{
         },
         sign::WaitOutcome,
     },
-    cross::execution::{self},
+    cross::fault,
     metal::sync::treaty::TurnLock,
 };
 use limen_treaty::model::InternalRange;
@@ -143,7 +143,7 @@ pub(super) fn start(
     nest.configure_fault_route(span, reserve, push, Fast)
         .unwrap();
     assert_ne!(previous, span);
-    assert_eq!(fault_delivery::deliver(), Err(execution::Error::Gone));
+    assert_eq!(fault_delivery::deliver(), Err(fault::Error::Gone));
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     smp::fault_work(Step::End(Some(
         limen_server::basis::unit::FaultReason::SourceShut,
