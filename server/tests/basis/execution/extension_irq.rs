@@ -146,7 +146,7 @@ pub fn check(boot: Boot<'_>, shape: Floating, bytes: Option<usize>, complete: fn
     unsafe { Material::prepare(&raw mut SECOND, &boot, shape, bytes, 2) };
     unsafe { Material::prepare(&raw mut LAZY, &boot, shape, bytes, 3) };
     unsafe { Material::prepare(&raw mut DISCARD, &boot, shape, bytes, 4) };
-    setup::run(boot, None, schedule, complete)
+    setup::run(boot, None, None, schedule, complete)
 }
 
 fn extensions_off() {

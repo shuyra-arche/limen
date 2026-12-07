@@ -64,7 +64,12 @@ pub(super) struct Prepared {
     pub(super) complete: fn() -> !,
 }
 
-pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn() -> !) -> ! {
+pub(super) fn run(
+    mut boot: Boot<'_>,
+    supply: Option<fn(&mut Stacks)>,
+    scenario: fn(Prepared) -> !,
+    complete: fn() -> !,
+) -> ! {
     let original = boot
         .device_tree_description()
         .expect("original checked DTB");
@@ -79,11 +84,15 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
         scenario,
         complete,
     };
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    if let Some(supply) = supply {
+        supply(stacks);
+    }
     let execution = Resident::new(
         boot.take_major().expect("original major relation"),
         boot.terminal(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },

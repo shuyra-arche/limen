@@ -45,6 +45,8 @@ mod hardware;
 mod native_stop;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "wait_material.rs"]
 mod wait_material;
 use wait_material::copy as copy_material;
@@ -139,11 +141,13 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         owner: RefCell::new(Some(owner)),
         complete,
     };
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    deadline_stack::supply(stacks);
     let execution = Resident::new(
         boot.take_major().expect("original major"),
         boot.terminal(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -337,6 +341,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 );
                 native_stop::check(execution);
                 wait_material::finish();
+    deadline_stack::report();
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
                 );

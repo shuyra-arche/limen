@@ -78,7 +78,7 @@ fn interrupt(_: &(), capture: Interrupt<'_>) {
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    setup::run(boot, schedule, complete)
+    setup::run(boot, None, schedule, complete)
 }
 
 fn schedule(

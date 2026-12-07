@@ -108,7 +108,7 @@ pub(crate) fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
         let segment = Segment::new(image, None, handler_work, 0).unwrap();
         (&mut *(&raw mut HANDLER_SEGMENT)).write(segment);
     }
-    setup::run(boot, None, dispatch, complete)
+    setup::run(boot, None, None, dispatch, complete)
 }
 
 fn dispatch(

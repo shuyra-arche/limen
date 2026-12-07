@@ -42,6 +42,8 @@ mod reception;
 mod setup;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "wait_material.rs"]
 mod wait_material;
 use wait_material::copy as copy_material;
@@ -64,7 +66,7 @@ struct Parked {
 
 pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn() -> !) -> ! {
     wait_material::prepare(&boot);
-    setup::run(boot, firmware_timer, schedule, complete)
+    setup::run(boot, Some(deadline_stack::supply), firmware_timer, schedule, complete)
 }
 
 fn tick_sources() -> (
@@ -259,6 +261,7 @@ fn schedule(
         native_stop::check(execution, &mut timer);
     }
     wait_material::finish();
+    deadline_stack::report();
     complete()
 }
 
