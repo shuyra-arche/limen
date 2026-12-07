@@ -94,7 +94,7 @@ impl Admission {
 
 /// A slot is either available on the free chain or belongs to one exact
 /// admission. Its Tree links are stored separately and never move.
-pub(super) enum AdmissionEntry {
+enum AdmissionEntry {
     Free { next: Option<Slot> },
     Active(Admission),
 }
@@ -126,6 +126,7 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
                 .entries
                 .iter()
                 .all(|entry| matches!(entry, AdmissionEntry::Free { next: None }))
+            && self.links.iter().all(|link| *link == Link::EMPTY)
             && self.ready_revision.load(Relaxed) == 0
     }
 
@@ -156,18 +157,24 @@ impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
 }
 
 pub(super) struct AdmissionStore {
-    pub(super) entries: &'static mut [AdmissionEntry],
-    pub(super) tree: Tree,
-    pub(super) free: Option<Slot>,
+    entries: &'static mut [AdmissionEntry],
+    tree: Tree,
+    free: Option<Slot>,
     next: Option<AdmissionId>,
 }
 
 impl AdmissionStore {
-    pub(super) fn get(&self, slot: Slot) -> &Admission {
-        match &self.entries[slot.index()] {
-            AdmissionEntry::Active(admission) => admission,
-            AdmissionEntry::Free { .. } => unreachable!("indexed admission slot is free"),
+    /// A candidate slot may have been released or reused. Its caller still
+    /// checks the complete original identity before using the observation.
+    pub(super) fn at(&self, slot: Slot) -> Option<&Admission> {
+        match self.entries.get(slot.index())? {
+            AdmissionEntry::Active(admission) => Some(admission),
+            AdmissionEntry::Free { .. } => None,
         }
+    }
+
+    pub(super) fn get(&self, slot: Slot) -> &Admission {
+        self.at(slot).expect("indexed admission slot is active")
     }
 
     pub(super) fn get_mut(&mut self, slot: Slot) -> &mut Admission {
@@ -188,18 +195,8 @@ impl RoomState {
         if unit.scope() != self.scope {
             return Err(Error::Gone);
         }
-        if self.admitted(unit) {
-            return Err(Error::Busy);
-        }
-        if let Class::Funded(id) = class {
-            if id.room != self.scope {
-                return Err(Error::Gone);
-            }
-            self.check_funded_admission(id)?;
-        }
-
-        // Prepare the exact UnitId insertion before consuming a slot or ordinal.
-        let slot = self.admissions.free.ok_or(Error::Capacity)?;
+        // One ordered traversal rejects duplicates and prepares the insert
+        // under this same Turn, before consuming either a slot or ordinal.
         let position = self
             .admissions
             .tree
@@ -208,6 +205,14 @@ impl RoomState {
                     .cmp(&self.admissions.get(other).unit.index_key())
             })
             .map_err(|_| Error::Busy)?;
+        if let Class::Funded(id) = class {
+            if id.room != self.scope {
+                return Err(Error::Gone);
+            }
+            self.check_funded_admission(id)?;
+        }
+
+        let slot = self.admissions.free.ok_or(Error::Capacity)?;
         let admission = self.admissions.next.ok_or(Error::IdentityExhausted)?;
         let next = match &self.admissions.entries[slot.index()] {
             AdmissionEntry::Free { next } => *next,
@@ -381,3 +386,7 @@ impl Room {
             .map_err(Error::Acquire)?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/room/admission.rs"]
+mod tests;

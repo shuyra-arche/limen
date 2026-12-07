@@ -70,7 +70,7 @@ impl Participant {
     }
 }
 
-pub(super) enum ParticipantEntry {
+enum ParticipantEntry {
     Free { next: Option<Slot> },
     Active(Participant),
 }
@@ -124,14 +124,14 @@ impl<const CAPACITY: usize> Default for Participants<CAPACITY> {
 }
 
 pub(super) struct ParticipantStore {
-    pub(super) entries: &'static mut [ParticipantEntry],
-    pub(super) tree: Tree,
-    pub(super) free: Option<Slot>,
+    entries: &'static mut [ParticipantEntry],
+    tree: Tree,
+    free: Option<Slot>,
     next_round: &'static mut Option<NonZeroU64>,
 }
 
 impl ParticipantStore {
-    pub(super) fn get(&self, slot: Slot) -> &Participant {
+    fn get(&self, slot: Slot) -> &Participant {
         match &self.entries[slot.index()] {
             ParticipantEntry::Active(participant) => participant,
             ParticipantEntry::Free { .. } => unreachable!("indexed participant slot is free"),
@@ -158,19 +158,16 @@ impl ParticipantStore {
 
     /// Remove only the exact round and return its slot to the prepaid free chain.
     pub(super) fn remove(&mut self, id: ParticipationId) -> Participant {
-        let processor = self.original(id).expect("original participant").processor;
-        let member = self
-            .tree
-            .find(|slot| processor.get().cmp(&self.get(slot).processor.get()))
-            .expect("original participant index");
-        assert_eq!(member, id.slot);
-        self.tree.remove(member);
+        // Active slots and tree members are one invariant; the original
+        // round establishes membership without a second ProcessorId search.
+        self.original(id).expect("original participant");
+        self.tree.remove(id.slot);
         let next = self.free;
         let entry = mem::replace(
-            &mut self.entries[member.index()],
+            &mut self.entries[id.slot.index()],
             ParticipantEntry::Free { next },
         );
-        self.free = Some(member);
+        self.free = Some(id.slot);
         match entry {
             ParticipantEntry::Active(participant) => participant,
             ParticipantEntry::Free { .. } => unreachable!("removed participant was active"),
@@ -384,3 +381,7 @@ impl Room {
             .map_err(Error::Acquire)?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/room/participant_index.rs"]
+mod tests;

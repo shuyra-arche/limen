@@ -2,7 +2,6 @@
 
 use super::{
     Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
-    admission::AdmissionEntry,
 };
 use crate::{
     basis::unit::UnitId,
@@ -225,11 +224,7 @@ impl RoomState {
     /// it commits or declines. Final nomination still checks FIFO order.
     pub(crate) fn check_candidate_ready(&self, candidate: DispatchCandidate) -> Result<(), Error> {
         let original = candidate.occupancy;
-        let Some(AdmissionEntry::Active(entry)) =
-            self.admissions.entries.get(candidate.slot.index())
-        else {
-            return Err(Error::Busy);
-        };
+        let entry = self.admissions.at(candidate.slot).ok_or(Error::Busy)?;
         let participant = self
             .participants
             .original(original.participation)
