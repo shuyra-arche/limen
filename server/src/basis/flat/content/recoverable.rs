@@ -391,11 +391,7 @@ impl State {
         expected: HeldAt,
     ) -> Result<(&ContentIndex, &ContentHolding), Error> {
         let content = self.content_index()?;
-        let holding = self
-            .original(expected)?
-            .content
-            .as_ref()
-            .ok_or(Error::Scope)?;
+        let holding = self.original(expected)?.data().ok_or(Error::Scope)?;
         Ok((content, holding))
     }
 
@@ -411,7 +407,7 @@ impl State {
         let holding = self.holdings.original_mut(expected)?;
         Ok((
             &mut contract.content,
-            holding.content.as_mut().ok_or(Error::Scope)?,
+            holding.data_mut().ok_or(Error::Scope)?,
         ))
     }
 
@@ -501,11 +497,11 @@ impl Flat {
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
         let holding = state.original(expected)?;
-        let content = holding.content.as_ref().ok_or(Error::Scope)?;
+        let content = holding.residence().ok_or(Error::Scope)?;
         if permit.flat != self.id || !permit.extent.covers(holding.range) {
             return Err(Error::Scope);
         }
-        match (state.phase(), permit.role, content.disposition()) {
+        match (state.phase(), permit.role, content) {
             (Phase::Open, RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain, _) => {
                 Ok(())
             }

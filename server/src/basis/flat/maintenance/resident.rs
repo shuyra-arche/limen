@@ -28,11 +28,7 @@ impl Flat {
             state.check_open()?;
         }
         let holding = state.original(expected)?;
-        if !holding
-            .content
-            .as_ref()
-            .is_some_and(|content| matches!(content.disposition(), ContentDisposition::Resident(_)))
-        {
+        if !matches!(holding.residence(), Some(ContentDisposition::Resident(_))) {
             return Err(Error::Scope);
         }
         Ok(holding.range)

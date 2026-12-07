@@ -1001,6 +1001,12 @@ fn resume_after_takeover(
     };
     assert_eq!(opened.result, MaintenanceResult::Opened);
     assert!(opened.taken_over);
+    // The publication persists without an outstanding Cell Care. Acknowledging
+    // its content history does not reattach or close the original round.
+    assert_eq!(
+        flat.maintenance_phase(held, maintenance, Fast),
+        Err(flat::Error::Cell(CellError::Scope))
+    );
     assert_eq!(ticket.takeover_recorded(), Ok(true));
     ticket.acknowledge(opened).unwrap();
     assert_eq!(ticket.takeover_recorded(), Err(flat::Error::Scope));

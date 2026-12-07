@@ -137,11 +137,7 @@ impl ResidentPage<'_> {
         let holding = state.original(self.at)?;
         if holding.cell.id() != region.cell
             || holding.range != page_range
-            || holding
-                .content
-                .as_ref()
-                .map(|content| content.disposition())
-                != Some(ContentDisposition::Resident(self.publication))
+            || holding.residence() != Some(ContentDisposition::Resident(self.publication))
         {
             return Err(Error::Scope);
         }

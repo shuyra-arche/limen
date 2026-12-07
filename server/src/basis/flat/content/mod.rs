@@ -204,6 +204,24 @@ impl ContentHolding {
         self.disposition
     }
 
+    pub(super) fn resident(publication: ContentPublication) -> Self {
+        Self {
+            disposition: ContentDisposition::Resident(publication),
+            prepared: None,
+        }
+    }
+
+    pub(super) fn has_pending(&self) -> bool {
+        self.prepared.is_some()
+    }
+
+    pub(super) fn settled_publication(&self) -> Option<ContentPublication> {
+        match self.disposition {
+            ContentDisposition::Resident(publication) if !self.has_pending() => Some(publication),
+            _ => None,
+        }
+    }
+
     fn forget(&mut self, decision: ContentDecisionId) {
         if self.prepared == Some(decision) {
             self.prepared = None;

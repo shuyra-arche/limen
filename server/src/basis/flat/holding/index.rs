@@ -259,11 +259,11 @@ impl HoldingIndex {
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
         let original = self.original(expected).expect("original Holding");
         assert!(
-            original.maintenance.is_none(),
+            original.care().is_none(),
             "settle original maintenance before removing its Holding"
         );
         assert!(
-            original.content.is_none(),
+            original.residence().is_none(),
             "settle original content before removing its Holding"
         );
         let key = expected.holding.0;

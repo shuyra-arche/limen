@@ -149,7 +149,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
     ) -> Result<(), Error> {
-        if self.locked(held)?.original(at)?.maintenance.is_some() {
+        if self.locked(held)?.original(at)?.care().is_some() {
             return Err(Error::Conflict);
         }
         Ok(())
@@ -166,8 +166,7 @@ impl Flat {
             .expect("original Flat locked")
             .original_mut(at)
             .expect("preflighted Holding");
-        assert!(original.maintenance.is_none());
-        original.maintenance = Some(MaintenanceBinding::new(request));
+        original.bind_care(request);
     }
 
     pub(super) fn begin_consented(
@@ -199,7 +198,7 @@ impl Flat {
         let original = state.original(at)?;
         if original.cell.id() != cell.id()
             || original
-                .maintenance
+                .care()
                 .is_none_or(|binding| binding.request != ticket)
         {
             return Err(Error::Scope);
@@ -269,7 +268,7 @@ impl Flat {
         if self
             .locked(held)?
             .original(receipt.held)?
-            .maintenance
+            .care()
             .expect("active binding")
             .receiver
             .is_some()
@@ -301,10 +300,7 @@ impl Flat {
             .expect("original Flat locked")
             .original_mut(receipt.held)
             .expect("preflighted Holding");
-        let binding = original
-            .maintenance
-            .take()
-            .expect("preflighted maintenance binding");
+        let binding = original.finish_care();
         assert_eq!(binding.request, ticket);
         assert!(binding.receiver.is_none());
         ticket.finish(held, control, receipt);
@@ -323,19 +319,21 @@ impl Flat {
     ) -> Result<(), Error> {
         let prepared =
             self.check_controlled_exit(held, at, cell, round, after, ticket, control, result)?;
-        self.commit_exit(held, cell, prepared)
+        Self::commit_cell_exit(held, cell, &prepared)?;
+        self.finish_request(held, prepared);
+        Ok(())
     }
 
-    pub(super) fn finish_settlement(
+    pub(super) fn check_settlement<'held>(
         &self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellRef,
         round: MaintenanceId,
         after: Option<AccessId>,
         ticket: MaintenanceRequestId,
         authority: Settlement,
-    ) -> Result<(), Error> {
+    ) -> Result<PreparedExit<'held>, Error> {
         match authority {
             Settlement::Delete(delete) => {
                 delete.check_accepted(held, self.id)?;
@@ -352,22 +350,22 @@ impl Flat {
             }
         }
         let active = self.active_request(held, at, cell, round, ticket)?;
-        let prepared = self.prepare_exit(
+        self.prepare_exit(
             held,
             cell,
             active,
             ticket,
             after,
             MaintenanceResult::Released,
-        )?;
-        self.commit_exit(held, cell, prepared)
+        )
     }
 
-    fn commit_exit<'held>(
-        &self,
+    /// Finish the preflighted physical round. The original Flat still
+    /// owns its Care binding until any Data decision has been committed.
+    pub(super) fn commit_cell_exit<'held>(
         held: &mut TurnAccess<'held>,
         cell: CellRef,
-        prepared: PreparedExit<'held>,
+        prepared: &PreparedExit<'held>,
     ) -> Result<(), Error> {
         let MaintenanceReceipt {
             round,
@@ -379,8 +377,7 @@ impl Flat {
             MaintenanceResult::Opened => MaintenanceExit::Open,
             MaintenanceResult::Released | MaintenanceResult::Converted => MaintenanceExit::Shut,
         };
-        cell.finish_maintenance_exit(held, round, after, exit)?;
-        self.finish_request(held, prepared);
-        Ok(())
+        cell.finish_maintenance_exit(held, round, after, exit)
+            .map_err(Error::from)
     }
 }

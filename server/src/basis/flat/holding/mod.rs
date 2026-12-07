@@ -6,7 +6,8 @@ use limen_treaty::model::{ByteRange, PageOffset, PageRange, PhysicalRange};
 
 use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
-    TurnAccess, TurnMode, TurnPlan, TurnWorkspace, content::ContentHolding,
+    TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    content::{ContentDisposition, ContentHolding, ContentPublication},
     maintenance::MaintenanceBinding,
 };
 use crate::basis::{
@@ -49,12 +50,23 @@ impl HeldAt {
     }
 }
 
+/// Without an original Care, recoverable Data can only retain its published
+/// residence. Candidate and pending decisions are representable only in
+/// the slot together with their original Care.
+enum Disposition {
+    Plain(Option<MaintenanceBinding>),
+    Resident(ContentPublication),
+    MaintainedData {
+        care: MaintenanceBinding,
+        data: ContentHolding,
+    },
+}
+
 pub(super) struct Holding {
     pub(super) serial: Generation,
     pub(super) range: PageRange,
     pub(super) cell: Cell,
-    pub(super) maintenance: Option<MaintenanceBinding>,
-    pub(super) content: Option<ContentHolding>,
+    disposition: Disposition,
 }
 
 impl Holding {
@@ -63,8 +75,7 @@ impl Holding {
             serial: insertion.at().holding.1,
             range: insertion.range,
             cell,
-            maintenance: None,
-            content: None,
+            disposition: Disposition::Plain(None),
         }
     }
 
@@ -74,10 +85,83 @@ impl Holding {
         request: super::MaintenanceRequestId,
     ) -> Self {
         Self {
-            maintenance: Some(MaintenanceBinding::new(request)),
-            content: Some(ContentHolding::candidate()),
+            disposition: Disposition::MaintainedData {
+                care: MaintenanceBinding::new(request),
+                data: ContentHolding::candidate(),
+            },
             ..Self::ordinary(insertion, cell)
         }
+    }
+
+    pub(super) fn care(&self) -> Option<MaintenanceBinding> {
+        match self.disposition {
+            Disposition::Plain(care) => care,
+            Disposition::Resident(_) => None,
+            Disposition::MaintainedData { care, .. } => Some(care),
+        }
+    }
+
+    pub(super) fn care_mut(&mut self) -> Option<&mut MaintenanceBinding> {
+        match &mut self.disposition {
+            Disposition::Plain(care) => care.as_mut(),
+            Disposition::Resident(_) => None,
+            Disposition::MaintainedData { care, .. } => Some(care),
+        }
+    }
+
+    pub(super) fn data(&self) -> Option<&ContentHolding> {
+        match &self.disposition {
+            Disposition::MaintainedData { data, .. } => Some(data),
+            _ => None,
+        }
+    }
+
+    pub(super) fn data_mut(&mut self) -> Option<&mut ContentHolding> {
+        match &mut self.disposition {
+            Disposition::MaintainedData { data, .. } => Some(data),
+            _ => None,
+        }
+    }
+
+    pub(super) fn residence(&self) -> Option<ContentDisposition> {
+        match &self.disposition {
+            Disposition::Plain(_) => None,
+            Disposition::Resident(publication) => Some(ContentDisposition::Resident(*publication)),
+            Disposition::MaintainedData { data, .. } => Some(data.disposition()),
+        }
+    }
+
+    pub(super) fn bind_care(&mut self, request: super::MaintenanceRequestId) {
+        let care = MaintenanceBinding::new(request);
+        self.disposition = match self.disposition {
+            Disposition::Plain(None) => Disposition::Plain(Some(care)),
+            Disposition::Resident(publication) => Disposition::MaintainedData {
+                care,
+                data: ContentHolding::resident(publication),
+            },
+            _ => unreachable!("preflighted Slot without Care"),
+        };
+    }
+
+    pub(super) fn finish_care(&mut self) -> MaintenanceBinding {
+        let care = self.care().expect("preflighted original Care");
+        self.disposition = match &self.disposition {
+            Disposition::Plain(Some(_)) => Disposition::Plain(None),
+            Disposition::MaintainedData { data, .. } => Disposition::Resident(
+                data.settled_publication()
+                    .expect("settled Data before Care"),
+            ),
+            _ => unreachable!("preflighted original Care"),
+        };
+        care
+    }
+
+    pub(super) fn detach_data(&mut self) {
+        let Disposition::MaintainedData { care, data } = &self.disposition else {
+            unreachable!("original Data and Care");
+        };
+        assert!(!data.has_pending(), "original decision settled");
+        self.disposition = Disposition::Plain(Some(*care));
     }
 }
 

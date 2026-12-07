@@ -270,12 +270,10 @@ impl Flat {
             // A cancelled opening decision may still name an original live
             // Holding. Detach only its exact link, not a newer decision or
             // the independently retained current publication.
-            if let Ok(original) = state.original_mut(expected.spec.boundary.held) {
-                original
-                    .content
-                    .as_mut()
-                    .expect("original Recoverable Holding")
-                    .forget(expected.id);
+            if let Ok(original) = state.original_mut(expected.spec.boundary.held)
+                && let Some(data) = original.data_mut()
+            {
+                data.forget(expected.id);
             }
             Ok(())
         })?

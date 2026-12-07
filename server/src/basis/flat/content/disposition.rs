@@ -11,8 +11,7 @@ use super::super::{
 };
 use super::{
     ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
-    ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference,
-    RecoveryRole,
+    ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference, RecoveryRole,
     index::{ContentCancellation, ContentCommit},
 };
 use crate::{
@@ -64,13 +63,7 @@ impl State {
     // The original content obligation is settled before the address index
     // can return the sole Cell. All steps remain in the same Flat Turn.
     fn detach_content(&mut self, at: HeldAt) {
-        let content = &mut self.original_mut(at).expect("original Holding").content;
-        assert!(
-            content
-                .as_ref()
-                .is_some_and(|content| content.prepared.is_none())
-        );
-        *content = None;
+        self.original_mut(at).expect("original Slot").detach_data();
     }
 }
 
@@ -295,8 +288,7 @@ impl Flat {
         state.check_open()?;
         let holding = state.original(at)?;
         if holding.cell.id() != cell.id()
-            || holding.content.as_ref().map(ContentHolding::disposition)
-                != Some(ContentDisposition::Resident(publication))
+            || holding.residence() != Some(ContentDisposition::Resident(publication))
         {
             return Err(Error::Scope);
         }
@@ -353,7 +345,7 @@ impl Flat {
                     ContentExit::Open,
                     evidence,
                 )?;
-                self.finish_controlled_exit(
+                let exit = self.check_controlled_exit(
                     held,
                     boundary.held,
                     cell,
@@ -363,12 +355,14 @@ impl Flat {
                     control,
                     MaintenanceResult::Opened,
                 )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted original content");
                 content.publish_commit(turn, boundary.held, holding, commit);
+                self.finish_request(held, exit);
                 Ok(())
             },
         )
@@ -432,7 +426,7 @@ impl Flat {
                     ContentExit::Release,
                     evidence,
                 )?;
-                self.finish_controlled_exit(
+                let exit = self.check_controlled_exit(
                     held,
                     boundary.held,
                     cell,
@@ -442,9 +436,12 @@ impl Flat {
                     control,
                     MaintenanceResult::Released,
                 )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_content_release(turn, boundary.held, commit);
+                self.finish_request(held, exit);
+                let state = self.locked(held).expect("original Flat remains protected");
                 let disposition = state.remove(boundary.held);
                 returning.receive_disposition(held, disposition);
                 Ok(())
@@ -500,7 +497,7 @@ impl Flat {
                     ContentExit::Release,
                     evidence,
                 )?;
-                self.finish_settlement(
+                let exit = self.check_settlement(
                     held,
                     boundary.held,
                     cell,
@@ -509,9 +506,12 @@ impl Flat {
                     ticket,
                     Settlement::Delete(delete),
                 )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_content_release(turn, boundary.held, commit);
+                self.finish_request(held, exit);
+                let state = self.locked(held).expect("original Flat remains protected");
                 let disposition = state.settle_retirement_holding(boundary.held, extent);
                 returning.receive_disposition(held, disposition);
                 Ok(())
@@ -549,7 +549,7 @@ impl Flat {
                     return Err(Error::Scope);
                 }
                 let cancellation = content.plan_cancel(turn, boundary.held, holding, boundary)?;
-                self.finish_settlement(
+                let exit = self.check_settlement(
                     held,
                     boundary.held,
                     cell,
@@ -558,9 +558,12 @@ impl Flat {
                     ticket,
                     Settlement::CandidateWithdrawal(delete),
                 )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 state.finish_candidate_withdrawal(turn, boundary.held, cancellation);
+                self.finish_request(held, exit);
+                let state = self.locked(held).expect("original Flat remains protected");
                 let disposition = state.remove(boundary.held);
                 returning.receive_disposition(held, disposition);
                 Ok(())

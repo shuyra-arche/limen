@@ -32,7 +32,7 @@ impl HoldingRef {
         expected: Option<MaintenanceReceiver>,
     ) -> Result<(), Error> {
         self.candidate(cell).cell(held)?;
-        let binding = self.locked(held)?.maintenance.ok_or(Error::Scope)?;
+        let binding = self.locked(held)?.care().ok_or(Error::Scope)?;
         if binding.receiver != expected {
             return Err(if expected.is_none() {
                 Error::Conflict
@@ -46,8 +46,7 @@ impl HoldingRef {
     fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
         self.locked(held)
             .expect("preflighted Holding")
-            .maintenance
-            .as_mut()
+            .care_mut()
             .expect("preflighted maintenance")
             .attach(receiver);
     }
@@ -55,8 +54,7 @@ impl HoldingRef {
     fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: MaintenanceReceiver) {
         self.locked(held)
             .expect("preflighted Holding")
-            .maintenance
-            .as_mut()
+            .care_mut()
             .expect("preflighted maintenance")
             .detach(receiver);
     }
@@ -764,7 +762,7 @@ impl Flat {
             let receiver = self
                 .locked(held)?
                 .original(expected)?
-                .maintenance
+                .care()
                 .and_then(|binding| binding.receiver)
                 .ok_or(Error::Scope)?;
             cell.check_maintenance_receiver(held, id, access, receiver.id())?;
