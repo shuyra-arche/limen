@@ -119,6 +119,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
             length: 4
         })
     );
+    assert_eq!(a.receipts().bytes_result(target), Err(cage::Error::Cancelled));
     a.receipts().cancel(target).unwrap();
     a.receipts().forget(target).unwrap();
     key.forget().unwrap();
@@ -364,7 +365,16 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     assert_eq!(queue.advance_claim(id, Slow), Ok(true));
     assert_eq!(queue.advance_claim(id, Slow), Ok(false));
     assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
-    assert_eq!(target.receipts().bytes_result(receive), Ok(None));
+    assert_eq!(
+        target.receipts().bytes_result(receive),
+        Err(cage::Error::Cancelled)
+    );
+    assert!(matches!(
+        queue.claim(id, next, &target, receive, b, Slow),
+        Err(DeliveryError::Cage(cage::Error::Cancelled))
+    ));
+    target.receipts().forget(receive).unwrap();
+    let receive = target.reserve_bytes(id, 2).unwrap();
     let next_key = queue.claim(id, next, &target, receive, b, Slow).unwrap();
     assert!(
         matches!(queue.receive(next_key, Slow), Ok(PullOutcome::Delivered(receipt)) if receipt.message == message)

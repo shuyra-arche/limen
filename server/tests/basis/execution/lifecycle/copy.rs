@@ -236,6 +236,10 @@ fn reject_delivery(queue: QueueId, authority_queue: HoldingAccess<Permit>) {
     );
     assert_eq!(QUEUE.advance_claim(queue, Fast), Ok(true));
     assert_eq!(QUEUE.recover(key, Fast), Ok(PullOutcome::Cancelled));
+    assert!(matches!(
+        unavailable.receipts().payload_result(rejected),
+        Err(CageError::Cancelled)
+    ));
     unavailable.receipts().cancel(rejected).unwrap();
     unavailable.receipts().forget(rejected).unwrap();
     key.forget().unwrap();
@@ -274,13 +278,10 @@ unsafe fn deliver(
         assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
         assert_eq!(QUEUE.advance_close(queue, Fast), Ok(CloseProgress::Pending));
         assert_eq!(QUEUE.advance_close(queue, Fast), Ok(CloseProgress::Retired));
-        assert!(
-            receiver
-                .receipts()
-                .payload_result(target)
-                .unwrap()
-                .is_none()
-        );
+        assert!(matches!(
+            receiver.receipts().payload_result(target),
+            Err(CageError::Cancelled)
+        ));
         receiver.receipts().cancel(target).unwrap();
         receiver.receipts().forget(target).unwrap();
         key.forget().unwrap();

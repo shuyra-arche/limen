@@ -9,7 +9,7 @@ use crate::{
 };
 
 use super::{
-    CloseProgress, Error, MessageId, Permit, Queue, QueueId,
+    Error, MessageId, Permit, Queue, QueueId,
     queue::{Entry, Message},
 };
 
@@ -116,8 +116,8 @@ impl PullKey {
     ) -> Result<Option<PullOutcome>, Error> {
         match self.check(held.access(&self.slot.0).expect("original Pull"))? {
             Status::Finished { original, result } if original == message => Ok(Some(result)),
-            Status::Finished { .. } => Err(Error::Conflict),
-            _ => Ok(None),
+            Status::Pending(original) if original == message => Ok(None),
+            _ => Err(Error::Conflict),
         }
     }
     fn check(self, state: &PullRecord) -> Result<Status, Error> {
@@ -148,8 +148,12 @@ impl PullKey {
     }
 
     fn finish(self, held: &mut TurnAccess<'_>, original: MessageId, result: PullOutcome) {
-        held.access(&self.slot.0).expect("original Pull").status =
-            Status::Finished { original, result };
+        let record = held.access(&self.slot.0).expect("original Pull");
+        assert!(
+            record.generation == Some(self.generation)
+                && matches!(record.status, Status::Pending(message) if message == original)
+        );
+        record.status = Status::Finished { original, result };
     }
 }
 
@@ -188,6 +192,10 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let record = held
             .access(&claim.request.slot.0)
             .expect("preflighted Pull");
+        assert!(
+            matches!(record.status, Status::Vacant)
+                && Generation::next(record.generation) == Some(claim.request.generation)
+        );
         record.generation = Some(claim.request.generation);
         record.status = Status::Pending(original);
     }
@@ -278,6 +286,9 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         message: Key<QueueId>,
         request: PullKey,
     ) -> Result<(Message, Claim<D>), Error> {
+        if state.front(message.scope()) != Some(message) {
+            return Err(Error::Conflict);
+        }
         let Entry::Claimed(payload, claim) = state.position(message)?.entry else {
             return Err(Error::Conflict);
         };
@@ -287,33 +298,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         Ok((payload, claim))
     }
 
-    /// Abandon the exact accepted Pull. A retry uses a new Pull key and
-    /// observes the original FIFO head when the queue still admits delivery.
-    pub fn recover(&self, request: PullKey, mode: TurnMode) -> Result<PullOutcome, Error> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        plan.insert(&self.0).expect("original Copy queue");
-        plan.insert(&request.slot.0).expect("original Pull");
-        plan.acquire(mode, |held| {
-            let message =
-                match request.check(held.access(&request.slot.0).expect("original Pull"))? {
-                    Status::Finished { original, result } if self.owns(original.0.scope()) => {
-                        return Ok(result);
-                    }
-                    Status::Finished { .. } => return Err(Error::Gone),
-                    Status::Pending(original) => original,
-                    Status::Vacant => unreachable!("checked Pull"),
-                };
-            let state = self.locked(held, message.0.scope())?;
-            Self::claim_at(state, message.0, request)?;
-            // Closing preserves this FIFO head until its original custody is settled.
-            self.settle_claim(held, message, request, PullOutcome::Cancelled);
-            Ok(PullOutcome::Cancelled)
-        })?
-    }
-
     /// Settle one FIFO position or retire the original already closed queue.
-    pub fn advance_close(&self, id: QueueId, mode: TurnMode) -> Result<CloseProgress, Error> {
+    pub(crate) fn advance_close_local(&self, id: QueueId, mode: TurnMode) -> Result<CloseStep, Error> {
         let step = self.0.acquire(|state| {
             self.check(state, id)?;
             if !state.closing() {
@@ -321,30 +307,27 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             }
             let Some(key) = state.front(id) else {
                 if state.has_observations() {
-                    return Ok(CloseStep::Pending);
+                    return Ok(Work::Pending);
                 }
                 state.retire();
-                return Ok(CloseStep::Complete);
+                return Ok(Work::Complete);
             };
             match state.position(key)?.entry {
-                Entry::Claimed(_, claim) => Ok(CloseStep::Claim(claim.request)),
+                Entry::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
                 Entry::Published(Message::Payload(payload)) => {
-                    Ok(CloseStep::Payload(MessageId(key), payload))
+                    Ok(Work::Payload(MessageId(key), payload))
                 }
                 _ => {
                     state.remove(key);
-                    Ok(CloseStep::Pending)
+                    Ok(Work::Pending)
                 }
             }
         })??;
         match step {
-            CloseStep::Complete => Ok(CloseProgress::Retired),
-            CloseStep::Pending => Ok(CloseProgress::Pending),
-            CloseStep::Claim(request) => match self.recover(request, mode) {
-                Ok(_) | Err(Error::Gone) => Ok(CloseProgress::Pending),
-                Err(error) => Err(error),
-            },
-            CloseStep::Payload(message, payload) => {
+            Work::Complete => Ok(CloseStep::Retired),
+            Work::Pending => Ok(CloseStep::Pending),
+            Work::Claim(request) => Ok(CloseStep::Claim(request)),
+            Work::Payload(message, payload) => {
                 let mut work = TurnWorkspace::<2>::new();
                 let mut plan = work.plan();
                 plan.insert(&self.0).expect("original Copy queue");
@@ -354,20 +337,26 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                     if state.front(id) != Some(message.0)
                         || !matches!(state.position(message.0)?.entry, Entry::Published(Message::Payload(found)) if found == payload)
                     {
-                        return Ok(CloseProgress::Pending);
+                        return Ok(CloseStep::Pending);
                     }
                     payload.retire(held)?;
                     self.locked(held, id)?.remove(message.0);
-                    Ok(CloseProgress::Pending)
+                    Ok(CloseStep::Pending)
                 })?
             }
         }
     }
 }
 
-enum CloseStep {
+enum Work {
     Complete,
     Pending,
     Claim(PullKey),
     Payload(MessageId, super::PayloadRef),
+}
+
+pub(crate) enum CloseStep {
+    Retired,
+    Pending,
+    Claim(PullKey),
 }

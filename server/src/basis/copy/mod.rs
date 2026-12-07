@@ -12,7 +12,7 @@ pub(in crate::basis) use payload::PayloadRef;
 pub use payload::PayloadSlot;
 pub(crate) use queue::Message;
 pub use queue::{CloseProgress, Limits, MessageId, Queue, QueueOwner, QueueStatus, ReservationId};
-pub(crate) use receive::{Claim, PullState};
+pub(crate) use receive::{Claim, CloseStep, PullState};
 pub use receive::{PullKey, PullOutcome, PullSlot, Receipt};
 
 use crate::{

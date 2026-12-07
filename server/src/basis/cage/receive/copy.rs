@@ -8,7 +8,8 @@ use crate::{
 
 use super::LocalHandle;
 use super::{
-    Audience, CageLocator, CageOwner, CageReceipts, Error, LocalReceive, ReceiveState, Received,
+    Audience, CageLocator, CageOwner, CageReceipts, Cancel, Error, LocalReceive, ReceiveState,
+    Received,
     Reservation, Shape, State,
 };
 
@@ -176,6 +177,34 @@ impl CopyDelivery {
         let original = state.delivery_destination(self.receive.receipt)?;
         self.receive.shape().check(original.shape())?;
         Ok(original)
+    }
+
+    /// Cancel the original reservation or establish that its exact identity
+    /// has already retired. Never alter a new receive in a recycled slot.
+    pub(crate) fn cancel_original(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = match self.cage.locked(held) {
+            Ok(state) => state,
+            Err(Error::Gone) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let receipt = match state.receipt(self.receive.receipt) {
+            Ok(receipt) => receipt,
+            Err(Error::StaleReceive) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if receipt.audience != Audience::Owner {
+            return Err(Error::WrongAudience);
+        }
+        match receipt.state {
+            ReceiveState::Reserved(original) => self.receive.shape().check(original.shape())?,
+            ReceiveState::Cancelled => return Ok(()),
+            ReceiveState::Delivered(_) => return Err(Error::Delivered),
+            ReceiveState::Vacant => unreachable!("checked original receipt"),
+        }
+        match state.cancel(self.receive.receipt, Audience::Owner)? {
+            Cancel::Cancelled => Ok(()),
+            Cancel::Delivered => Err(Error::Delivered),
+        }
     }
 
     pub(crate) fn publish_bytes(self, held: &mut TurnAccess<'_>, bytes: Bytes) {

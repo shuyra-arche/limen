@@ -1,6 +1,7 @@
 //! Joint delivery between the original FIFO and the exact receiving Cage.
 
 mod pull;
+mod recovery;
 
 /// A FIFO whose outstanding Pull retains its exact Cage destination.
 pub type Queue<const N: usize> = copy::Queue<N, crate::basis::cage::CopyDelivery>;
