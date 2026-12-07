@@ -5,11 +5,15 @@ use crate::{
         sign::Sign,
     },
     cross::{
+        continuation::check_funded_local as check_local,
         execution::{
-            DeadlineProgress, Error, check_funded_local as check_local,
+            DeadlineProgress,
             wait::{program_deadlines, settle_deadlines},
         },
-        occupancy::{charge::FundError, entry::dispatcher},
+        occupancy::{
+            charge::{FundError, Reason as Error},
+            entry::dispatcher,
+        },
     },
     metal::{interrupt::treaty::ReminderProgress, processor::treaty::DispatchSet},
 };
@@ -25,7 +29,7 @@ pub fn service_funded_deadlines<const N: usize>(
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, FundError> {
     let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local()?;
+    check_local().map_err(Error::from)?;
     let qualification = local.accounting().qualification().ok_or(Error::State)?;
     let original = room
         .state
@@ -38,7 +42,8 @@ pub fn service_funded_deadlines<const N: usize>(
     if !local.accounting().idle() {
         return Err(Error::Busy.into());
     }
-    let (next, due) = settle_deadlines(room, sign, budget.get().min(N))?;
+    let (next, due) =
+        settle_deadlines(room, sign, budget.get().min(N)).map_err(FundError::Deadline)?;
     let mut timer = local.accounting().timer().ok_or(Error::State)?;
     let progress = program_deadlines(sign, &mut **timer, next, due)?;
     if next.is_none() && !due && progress == DeadlineProgress::Armed {

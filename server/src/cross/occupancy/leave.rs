@@ -1,4 +1,5 @@
 //! Actual native departure and settlement of the original Occupancy.
+use super::Error;
 use crate::cross::continuation::{
     Current, UnitPool, check_dispatchers, current::Running, local, with_unit_room,
 };
@@ -7,7 +8,6 @@ use crate::{
         room::{LeaveDestination, Occupancy, Room},
         unit::End,
     },
-    cross::execution::Error,
     metal::processor::treaty::DispatchSet,
 };
 

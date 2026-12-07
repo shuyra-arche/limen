@@ -6,7 +6,8 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -142,7 +143,7 @@ fn first(current: &mut Current) -> u64 {
     let rejected = LEAVE
         .acquire(|_| current.yield_now())
         .expect("occupied Unit can acquire an ordinary Turn");
-    assert_eq!(rejected, Err(Error::Protection));
+    assert_eq!(rejected, Err(OccupancyError::Protection));
     current
         .yield_now()
         .expect("leave with an independent Unit on the other processor");
@@ -227,7 +228,7 @@ fn run_minor(_: usize, argument: usize) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     unsafe { execution.dispatchers.run(&MINOR_RUNTIME) }.expect("resident dispatcher")
 }
@@ -244,7 +245,7 @@ fn schedule_minor(_: &'static ()) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual minor processor");
@@ -321,7 +322,7 @@ fn schedule_minor(_: &'static ()) -> ! {
             &execution.dispatchers,
             previous
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(migrated)));
     publish(Phase::MigratedStopped);
@@ -344,7 +345,7 @@ fn run_third(processor: usize, argument: usize) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let entry = unsafe {
         (&mut *(&raw mut THIRD_RUNTIME)).write(RuntimeEntry::new(schedule_third, processor))
@@ -364,7 +365,7 @@ fn schedule_third(&processor: &'static usize) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     participation::attach(&execution.room, &execution.dispatchers)
         .expect("third supplied participation slot");
@@ -413,7 +414,7 @@ fn run_fourth(_: usize, argument: usize) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(
         execution.dispatchers.pending_leave(),
@@ -503,7 +504,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual boot processor");
@@ -576,7 +577,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
             &execution.dispatchers,
             previous
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, a),

@@ -6,6 +6,7 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::{
     basis::{
@@ -15,7 +16,7 @@ use limen_server::{
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, Error, WaitSet, WaitSource},
+    cross::execution::{self, WaitSet, WaitSource},
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},
@@ -170,7 +171,7 @@ pub(super) fn check(runtime: &'static Resident) {
             &runtime.dispatchers,
             runtime.terminal,
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     vacate(runtime, original);
     assert_eq!(service().settled, 1);

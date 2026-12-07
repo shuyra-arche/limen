@@ -4,7 +4,8 @@ use core::arch::asm;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::continuation::KernelBinding;
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::participation::establishment;
 use limen_server::metal::processor::treaty::DispatchError;
@@ -82,7 +83,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
         execution.terminal,
     );
     unsafe { asm!("csrci sstatus, 2", options(nostack)) };
-    assert_eq!(rejected, Err(Error::Unsupported));
+    assert_eq!(rejected, Err(OccupancyError::Unsupported));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
 
     // Change only the actual FS field: the integer-only kernel target
@@ -105,7 +106,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     );
     unsafe { asm!("csrc sstatus, {}", in(reg) 3usize << 13, options(nostack)) };
     assert_ne!(observed & (3 << 13), 0, "QEMU exposes the actual FS field");
-    assert_eq!(rejected, Err(Error::Unsupported));
+    assert_eq!(rejected, Err(OccupancyError::Unsupported));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
 
     // Global SIE is still off. A single locally enabled source is a
@@ -127,7 +128,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     );
     unsafe { asm!("csrc sie, {}", in(reg) 1usize << 5, options(nostack)) };
     assert_ne!(observed & (1 << 5), 0);
-    assert_eq!(rejected, Err(Error::Unsupported));
+    assert_eq!(rejected, Err(OccupancyError::Unsupported));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     limen_server::metal::platform::boot::treaty::write(
         "PASS native-control fs=1 source-mask=1 restored=1\n",

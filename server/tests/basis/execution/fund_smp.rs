@@ -20,6 +20,7 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::execution::{DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge;
+use limen_server::cross::occupancy::charge::Reason as FundReason;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::park::deadline as funded_deadlines;
@@ -280,7 +281,7 @@ fn reject_attachment(_: &'static ()) -> ! {
         .expect_err("two nodes cannot settle Direct with Cage");
     assert_eq!(
         rejected.reason,
-        charge::FundError::Execution(Error::Acquire(
+        charge::FundError::Execution(FundReason::Acquire(
             limen_server::metal::sync::treaty::TurnAcquireError::Capacity
         ))
     );
@@ -398,7 +399,7 @@ fn schedule(index: usize) {
             other.sign(),
             NonZeroUsize::MIN
         ),
-        Err(charge::FundError::Execution(Error::Timing)),
+        Err(charge::FundError::Execution(FundReason::Timing)),
     );
     let period = execution
         .room
@@ -446,7 +447,7 @@ fn schedule(index: usize) {
             fund,
             other.first()
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     assert_eq!(
         charge_settlement::vacate_funded(
@@ -456,11 +457,11 @@ fn schedule(index: usize) {
             other.fund(),
             first
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     assert_eq!(
         funded::advance_funded_period(&execution.room, &execution.dispatchers, fund, period),
-        Err(charge::FundError::Execution(Error::Busy)),
+        Err(charge::FundError::Execution(FundReason::Busy)),
     );
     let initial = settle(execution, fund, first, counter);
     assert_eq!(initial.period, period);
@@ -494,7 +495,7 @@ fn schedule(index: usize) {
             fund,
             first
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     assert_eq!(
         charge_settlement::vacate_funded(
@@ -504,7 +505,7 @@ fn schedule(index: usize) {
             fund,
             next
         ),
-        Err(charge::FundError::Execution(Error::Unsupported))
+        Err(charge::FundError::Execution(FundReason::Unsupported))
     );
     assert_eq!(
         charge_settlement::vacate_funded_with_sign(
@@ -515,7 +516,7 @@ fn schedule(index: usize) {
             next,
             other.sign()
         ),
-        Err(charge::FundError::Execution(Error::Timing))
+        Err(charge::FundError::Execution(FundReason::Timing))
     );
     let contender = unsafe {
         limen_server::cross::founding::create_funded(
@@ -531,7 +532,7 @@ fn schedule(index: usize) {
     funded::begin_fund_detach(&execution.room, fund).unwrap();
     assert!(matches!(
         funded::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
-        Err(charge::FundError::Execution(Error::Busy))
+        Err(charge::FundError::Execution(FundReason::Busy))
     ));
     let closed = settle(execution, fund, next, counter);
     assert_eq!(closed.period, period);
@@ -633,7 +634,7 @@ fn schedule(index: usize) {
     assert_ne!(successor, fund);
     assert!(matches!(
         funded::begin_fund_detach(&execution.room, fund),
-        Err(charge::FundError::Execution(Error::Gone))
+        Err(charge::FundError::Execution(FundReason::Gone))
     ));
     let (spent, original) = retire::check(index, fund, successor, shuts);
     let retired =
@@ -645,7 +646,7 @@ fn schedule(index: usize) {
     participation::attach(&execution.room, &execution.dispatchers).unwrap();
     assert!(matches!(
         funded::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
-        Err(charge::FundError::Execution(Error::Gone))
+        Err(charge::FundError::Execution(FundReason::Gone))
     ));
     local.done.store(1, Release);
 }

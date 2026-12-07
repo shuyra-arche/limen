@@ -10,7 +10,8 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -220,7 +221,7 @@ fn schedule(
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(
         unsafe {
@@ -232,7 +233,7 @@ fn schedule(
                 span.start..span.end - 1,
             )
         },
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
 
     STOP.store(true, Ordering::Relaxed);
@@ -320,7 +321,7 @@ fn schedule(
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(
         unsafe {
@@ -332,7 +333,7 @@ fn schedule(
                 span.clone(),
             )
         },
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let resumed = unsafe {
         occupancy_entry::enter_recoverable(

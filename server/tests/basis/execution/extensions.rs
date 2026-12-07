@@ -9,7 +9,8 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -290,7 +291,7 @@ fn unused(_: &mut Current) -> u64 {
 fn work(current: &mut Current) -> u64 {
     assert_eq!(
         unsafe { current.allow_stop_in(1..2) },
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let value = unsafe { current.run_segment() }.unwrap();
     ordinary_extensions_off();

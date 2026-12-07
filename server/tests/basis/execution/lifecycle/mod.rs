@@ -7,8 +7,9 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::{self as handoff, Error};
+use limen_server::cross::execution::{self as handoff};
 use limen_server::cross::founding::Error as FoundingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
@@ -229,7 +230,7 @@ fn first(current: &mut Current) -> u64 {
             &execution().dispatchers,
             still_running,
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     assert_eq!(current.occupancy(), Ok(still_running));
     assert_eq!(
@@ -239,7 +240,7 @@ fn first(current: &mut Current) -> u64 {
             &execution().dispatchers,
             execution().terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     assert_eq!(
         ending::finish_end(&execution().units, &execution().room, current.id()),
@@ -316,7 +317,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     occupancy_leave::vacate(
         &execution.units,
@@ -423,7 +424,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let empty = PEND_SPACE.create().unwrap();
     let seed = boot.take_root_cage_seed().expect("original root Cage seed");
@@ -472,7 +473,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
 
     ending::stop_dormant(&execution.units, &execution.room, dormant)
@@ -498,7 +499,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     ending::finish_end(&execution.units, &execution.room, dormant)
         .expect("finish without admission");
@@ -617,7 +618,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
 
     let entry = unsafe { (&*(&raw const RUNTIME)).assume_init_ref() };
@@ -662,7 +663,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
             &execution.dispatchers,
             initial
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leaving)));
     finish(b, leaving, 41);
@@ -696,7 +697,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
                     &execution.dispatchers,
                     initial
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
             finish(a, resumed, 0x1234_5678);
             assert_eq!(space_ref.counts(), Ok((0, 1)));
@@ -737,7 +738,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
             &execution.dispatchers,
             leaving
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(
         execution.units.lifecycle(a),

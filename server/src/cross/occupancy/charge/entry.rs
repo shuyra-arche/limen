@@ -1,5 +1,5 @@
 //! Program coverage and enter the exact paid Occupancy.
-use super::{FundError, settlement::vacate_funded};
+use super::{FundError, Reason as Error, settlement::vacate_funded};
 use crate::cross::continuation::{UnitPool, current::FundEntry, with_unit_room};
 use crate::{
     basis::{
@@ -7,7 +7,8 @@ use crate::{
         sign::Sign,
     },
     cross::{
-        execution::{DeadlineProgress, Error, check_funded_local as check_local},
+        continuation::check_funded_local as check_local,
+        execution::DeadlineProgress,
         occupancy::entry::{Start, dispatcher},
         park::deadline::service_funded_deadlines,
     },
@@ -50,7 +51,7 @@ pub fn enter_funded<const N: usize>(
 ) -> Result<Option<Occupancy>, FundError> {
     room.check_scope(units.scope).map_err(Error::from)?;
     let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local()?;
+    check_local().map_err(Error::from)?;
     if !local.accounting().idle() {
         return Err(Error::Busy.into());
     }

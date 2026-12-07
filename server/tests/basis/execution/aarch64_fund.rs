@@ -12,7 +12,8 @@ use limen_server::basis::room::PeriodRecord;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::execution::{DeadlineProgress, Error};
+use limen_server::cross::execution::DeadlineProgress;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -175,7 +176,7 @@ fn schedule(
             &execution.dispatchers,
             first
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(INTERRUPTS.load(Ordering::Acquire), 1);

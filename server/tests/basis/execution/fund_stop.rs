@@ -14,8 +14,10 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
-use limen_server::cross::execution::{DeadlineProgress, Error};
+use limen_server::cross::execution::DeadlineProgress;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::charge;
+use limen_server::cross::occupancy::charge::Reason as FundReason;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -159,7 +161,7 @@ fn dispatch(
     };
     assert_eq!(
         rejected.reason,
-        charge::FundError::Execution(Error::Protection)
+        charge::FundError::Execution(FundReason::Protection)
     );
     unsafe { VECTORS.install() }.expect("permanent native timer entry");
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
@@ -172,7 +174,7 @@ fn dispatch(
     assert_eq!(first_period.window().get(), 1);
     assert_eq!(
         funded::advance_funded_period(&execution.room, &execution.dispatchers, owner, first_period),
-        Err(charge::FundError::Execution(Error::Timing)),
+        Err(charge::FundError::Execution(FundReason::Timing)),
     );
     let span =
         (&raw const limen_test_budget_begin).addr()..(&raw const limen_test_budget_end).addr();
@@ -225,7 +227,7 @@ fn dispatch(
             &execution.dispatchers,
             first
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
@@ -238,7 +240,7 @@ fn dispatch(
 
     assert_eq!(
         funded::advance_funded_period(&execution.room, &execution.dispatchers, owner, first_period),
-        Err(charge::FundError::Execution(Error::Busy)),
+        Err(charge::FundError::Execution(FundReason::Busy)),
     );
     let first_charge = settle(execution, owner, first);
     assert_eq!(first_charge.period, first_period);
@@ -254,7 +256,7 @@ fn dispatch(
             owner,
             first
         ),
-        Err(charge::FundError::Execution(Error::Gone))
+        Err(charge::FundError::Execution(FundReason::Gone))
     ));
 
     MAY_FINISH.store(true, Ordering::Release);
@@ -285,7 +287,7 @@ fn dispatch(
             owner,
             first
         ),
-        Err(charge::FundError::Execution(Error::Gone))
+        Err(charge::FundError::Execution(FundReason::Gone))
     ));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
     let second_charge = settle(execution, owner, second);
@@ -349,7 +351,7 @@ fn dispatch(
             owner,
             sign
         ),
-        Err(charge::FundError::Execution(Error::Timing))
+        Err(charge::FundError::Execution(FundReason::Timing))
     ));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(execution.units.lifecycle(blocked), Ok(Lifecycle::Living));
@@ -386,7 +388,7 @@ fn dispatch(
             owner,
             sign
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
 
     write(
@@ -538,7 +540,7 @@ fn cross_period(
     }
     assert_eq!(
         funded::advance_funded_period(&execution.room, &execution.dispatchers, owner, first),
-        Err(charge::FundError::Execution(Error::Busy)),
+        Err(charge::FundError::Execution(FundReason::Busy)),
     );
     let old_charge = settle(execution, owner, parked);
     check_charge(&old_charge);
@@ -558,7 +560,7 @@ fn cross_period(
     assert_ne!(next, first);
     assert_eq!(
         funded::advance_funded_period(&execution.room, &execution.dispatchers, owner, first),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     assert_eq!(
         execution
@@ -614,7 +616,7 @@ fn cross_period(
             owner,
             parked
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     let new_charge = settle(execution, owner, resumed);
     check_charge(&new_charge);
@@ -676,7 +678,7 @@ fn shared_deadline(
             &wrong,
             NonZeroUsize::MIN
         ),
-        Err(charge::FundError::Execution(Error::Timing)),
+        Err(charge::FundError::Execution(FundReason::Timing)),
     );
 
     let waiter = unsafe {
@@ -722,7 +724,7 @@ fn shared_deadline(
             &execution.dispatchers,
             parked
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let wait_charge = settle(execution, owner, parked);
     check_charge(&wait_charge);
@@ -800,7 +802,7 @@ fn shared_deadline(
             owner,
             stopped
         ),
-        Err(charge::FundError::Execution(Error::Gone)),
+        Err(charge::FundError::Execution(FundReason::Gone)),
     );
     let returned_charge = settle(execution, owner, returned);
     check_charge(&returned_charge);
@@ -968,7 +970,7 @@ fn settle(execution: &Resident, owner: FundId, occupancy: Occupancy) -> ChargeSe
             &execution.dispatchers,
             occupancy
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     let clock = setup::counter().clock();

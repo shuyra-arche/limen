@@ -95,3 +95,11 @@ pub(in crate::cross) fn local(
     treaty::try_current_processor().ok_or(Error::Protection)?;
     treaty::current(records).ok_or(Error::Unsupported)
 }
+
+/// A local native stopped-window path is available on the current Processor.
+pub(in crate::cross) fn check_funded_local() -> Result<ProcessorId, Error> {
+    if !treaty::stop_ready() {
+        return Err(Error::Protection);
+    }
+    treaty::try_current_processor().ok_or(Error::Protection)
+}

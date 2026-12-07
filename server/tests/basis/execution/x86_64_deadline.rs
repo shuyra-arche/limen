@@ -16,7 +16,8 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::{self as handoff, DeadlineProgress, Error};
+use limen_server::cross::execution::{self as handoff, DeadlineProgress};
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -419,7 +420,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
             &execution.dispatchers,
             parked.leave
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
     occupancy_leave::vacate(

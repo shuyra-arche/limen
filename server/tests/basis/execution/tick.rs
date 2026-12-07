@@ -7,6 +7,7 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -91,7 +92,7 @@ fn vacate(occupancy: Occupancy) {
     .unwrap();
 }
 
-fn enter() -> Result<Option<Occupancy>, Error> {
+fn enter() -> Result<Option<Occupancy>, limen_server::cross::occupancy::Error> {
     let runtime = execution();
     occupancy_entry::enter(
         &runtime.units,
@@ -154,7 +155,7 @@ fn check_terminal_stop(event_first: bool) {
     if event_first {
         // The original Event won, but the still Occupied Room cannot settle.
         assert_eq!(service(), 0);
-        assert_eq!(enter(), Err(Error::Busy));
+        assert_eq!(enter(), Err(OccupancyError::Busy));
         vacate(original);
     }
     assert_eq!(enter(), Ok(None));
@@ -213,7 +214,7 @@ pub(super) fn check() {
     assert_eq!(service(), 0);
     withdraw(&SET, leaving, admitted).unwrap();
     assert_eq!(TICK.lower(), Ok(true));
-    assert_eq!(enter(), Err(Error::Busy));
+    assert_eq!(enter(), Err(OccupancyError::Busy));
     vacate(leaving);
     assert_eq!(service(), 1);
     assert_eq!(enter(), Ok(None));

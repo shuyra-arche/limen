@@ -5,8 +5,10 @@ use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::charge::FundError;
+use limen_server::cross::occupancy::charge::Reason as FundReason;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
 use limen_server::cross::occupancy::stop::{FundedStackRelease, Stop};
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
@@ -122,25 +124,25 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     let first = enter().unwrap().unwrap();
     assert_eq!(first.unit(), unit);
     funded::begin_fund_detach(room, fund).unwrap();
-    assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+    assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
     assert_eq!(dispatchers.pending_leave(), Ok(Some(first)));
     let paid = settle(execution, fund, first, counter);
     let denied = contender.as_ref().map(|(other, other_control, _, _)| {
         // The first deadline still owns the only registration.
-        assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+        assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
         let next = enter().unwrap().unwrap();
         assert_eq!(next.unit(), *other);
         let last = settle(execution, fund, next, counter);
         assert_eq!(last.spent, paid.spent + last.evidence.maximum);
-        assert_eq!(stop(fund, proof(next), control), Err(Error::Gone));
+        assert_eq!(stop(fund, proof(next), control), Err(StopError::Gone));
         assert_eq!(
             stop(fund, FundedStackRelease::unentered(next), *other_control),
-            Err(Error::Busy)
+            Err(StopError::Busy)
         );
         (next, last.spent)
     });
     if index == 0 {
-        assert_eq!(enter(), Err(FundError::Execution(Error::Budget)));
+        assert_eq!(enter(), Err(FundError::Execution(FundReason::Budget)));
         let (submit, branch) = unit_object
             .issue_permit(
                 units,
@@ -149,7 +151,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
                 Slow,
             )
             .unwrap();
-        assert_eq!(stop(fund, proof(first), submit), Err(Error::Denied));
+        assert_eq!(stop(fund, proof(first), submit), Err(StopError::Denied));
         submit.release().unwrap();
         unit_material::roots::discover(&unit_object, unit_material::supply(), branch.pend_id())
             .reclaim(Slow)
@@ -165,29 +167,32 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     if index == 1 {
         // The accepted wait becomes Ready only when Sign actually settles
         // it after final close. The Capacity continuation is already Ready.
-        assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+        assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
         drain(local, fund);
     }
-    assert_eq!(stop(old, proof(first), control), Err(Error::Gone));
+    assert_eq!(stop(old, proof(first), control), Err(StopError::Gone));
     assert_eq!(
         stop(fund, proof(LOCALS[1 - index].first()), control),
-        Err(Error::Gone)
+        Err(StopError::Gone)
     );
-    assert_eq!(stop(fund, proof(local.first()), control), Err(Error::Gone));
+    assert_eq!(
+        stop(fund, proof(local.first()), control),
+        Err(StopError::Gone)
+    );
     assert_eq!(
         execution_stop::stop_with_permit(units, room, control, Slow),
-        Err(Error::Busy)
+        Err(StopError::Busy)
     );
     let wrong_kind = if index == 0 {
         unsafe { FundedStackRelease::deadline(first) }
     } else {
         unsafe { FundedStackRelease::interrupted(first) }
     };
-    assert_eq!(stop(fund, wrong_kind, control), Err(Error::Busy));
+    assert_eq!(stop(fund, wrong_kind, control), Err(StopError::Busy));
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     assert!(matches!(
         funded::detach_fund(room, dispatchers, fund, local.sign()),
-        Err(FundError::Execution(Error::Busy))
+        Err(FundError::Execution(FundReason::Busy))
     ));
     assert_eq!(stop(fund, proof(first), control), Ok(Stop::Selected));
     ending::finish_end(units, room, unit).unwrap();
@@ -247,7 +252,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
                 control,
                 Slow
             ),
-            Err(Error::Gone)
+            Err(StopError::Gone)
         );
     }
     funded::begin_fund_detach(room, fund).unwrap();

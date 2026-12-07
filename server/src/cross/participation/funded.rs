@@ -5,8 +5,11 @@ use crate::{
         sign::{Sign, SignId},
     },
     cross::{
-        execution::{Error, check_funded_local as check_local},
-        occupancy::{charge::FundError, entry::dispatcher},
+        continuation::check_funded_local as check_local,
+        occupancy::{
+            charge::{FundError, Reason as Error},
+            entry::dispatcher,
+        },
         participation::qualify_attachment,
     },
     metal::{
@@ -230,7 +233,7 @@ pub fn detach_fund<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<DetachedFund, FundError> {
     let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local()?;
+    check_local().map_err(Error::from)?;
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();
     plan.insert(&room.state).expect("Room owner");
@@ -284,7 +287,7 @@ pub fn advance_funded_period(
     expected: PeriodKey,
 ) -> Result<PeriodSettlement, FundError> {
     let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local()?;
+    check_local().map_err(Error::from)?;
     if !local.accounting().idle() {
         return Err(Error::Busy.into());
     }

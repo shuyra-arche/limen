@@ -10,6 +10,7 @@ use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
 use limen_server::cross::park::retirement as park_retirement;
 use limen_server::{
     basis::{
@@ -318,7 +319,7 @@ fn stop_pure(runtime: &'static Resident) {
         );
         assert_eq!(
             execution_stop::stop_with_permit(units, room, grant, Slow),
-            Err(execution::Error::Busy)
+            Err(StopError::Busy)
         );
         assert_eq!(
             park_retirement::stop_deadline_with_permit(units, room, grant, sign, Slow),

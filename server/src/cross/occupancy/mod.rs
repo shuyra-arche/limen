@@ -3,3 +3,6 @@ pub mod charge;
 pub mod entry;
 pub mod leave;
 pub mod stop;
+
+mod error;
+pub use error::Error;

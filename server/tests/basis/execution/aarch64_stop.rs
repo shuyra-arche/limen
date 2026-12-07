@@ -11,7 +11,8 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 
@@ -89,7 +90,7 @@ pub(super) fn check(
                 &execution.dispatchers,
                 execution.terminal
             ),
-            Err(Error::Busy)
+            Err(OccupancyError::Busy)
         );
         assert!(timer.confirmed_deadline().unwrap().is_none());
         assert!(timer.pending_effect().unwrap().is_none());
@@ -103,7 +104,7 @@ pub(super) fn check(
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         previous = Some(leave);
@@ -144,7 +145,7 @@ pub(super) fn check(
                 &execution.dispatchers,
                 leave
             ),
-            Err(Error::Gone)
+            Err(OccupancyError::Gone)
         );
     }
     assert_eq!(
@@ -357,7 +358,7 @@ fn check_recovery(
                     &execution.dispatchers,
                     execution.terminal
                 ),
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             let wrong = (&raw const limen_test_arm_discard_begin).addr()
                 ..(&raw const limen_test_arm_discard_end).addr();
@@ -371,7 +372,7 @@ fn check_recovery(
                         wrong,
                     )
                 },
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
@@ -381,7 +382,7 @@ fn check_recovery(
                     &execution.dispatchers,
                     prior
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         RESUME.store(stage, Relaxed);
@@ -428,7 +429,7 @@ fn check_recovery(
                     &execution.dispatchers,
                     prior
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         assert_eq!(

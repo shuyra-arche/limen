@@ -10,7 +10,8 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::execution::{self as handoff, DeadlineError, DeadlineProgress, Error};
+use limen_server::cross::execution::{self as handoff, DeadlineError, DeadlineProgress};
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -108,7 +109,7 @@ fn schedule(
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     // The timer-only Hook covers no software IRQ, and no software notification
     // was issued while this line was open with global IRQ delivery masked.
@@ -171,7 +172,7 @@ fn schedule(
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     occupancy_leave::vacate(
         &execution.units,
@@ -352,7 +353,7 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
             &execution.dispatchers,
             parked.leave
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
     occupancy_leave::vacate(

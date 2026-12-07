@@ -2,17 +2,91 @@
 
 use crate::cross::continuation::with_unit_room;
 use crate::cross::continuation::{UnitPool, check_dispatchers};
-use crate::cross::execution::Error;
-use crate::cross::holding::unit::with_permit;
+use crate::cross::holding::{
+    SourceError,
+    unit::{AuthorizationError, with_permit},
+};
 use crate::{
     basis::{
-        room::{Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
-        unit::{End, Lifecycle, UnitPermit, UnitRights},
+        room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
+        unit::{self, End, Lifecycle, UnitPermit, UnitRights},
     },
     cross::HoldingSource,
-    metal::{processor::treaty::DispatchSet, sync::treaty::TurnMode},
+    metal::{
+        processor::treaty::{DispatchError, DispatchSet},
+        sync::treaty::{TurnAcquireError, TurnMode},
+    },
 };
 use core::ops::Range;
+
+/// A stop request did not qualify for the original Unit or native departure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Source(SourceError),
+    Denied,
+    Busy,
+    Gone,
+    State,
+    Unsupported,
+    Occupancy(super::Error),
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<AuthorizationError> for Error {
+    fn from(error: AuthorizationError) -> Self {
+        match error {
+            AuthorizationError::Source(error) => Self::Source(error),
+            AuthorizationError::Denied => Self::Denied,
+        }
+    }
+}
+
+impl From<super::Error> for Error {
+    fn from(error: super::Error) -> Self {
+        match error {
+            super::Error::Busy => Self::Busy,
+            super::Error::Gone => Self::Gone,
+            super::Error::State => Self::State,
+            super::Error::Unsupported => Self::Unsupported,
+            other => Self::Occupancy(other),
+        }
+    }
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<DispatchError> for Error {
+    fn from(error: DispatchError) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<crate::cross::continuation::Error> for Error {
+    fn from(error: crate::cross::continuation::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -246,19 +320,19 @@ impl crate::cross::continuation::Current {
     /// unmask must order this publication before an IRQ can be delivered, for
     /// example by using an assembly unmask with a compiler memory clobber.
     /// A switch or terminal return closes this permission.
-    pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
+    pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, super::Error> {
         if self.is_funded() {
-            return Err(Error::Unsupported);
+            return Err(super::Error::Unsupported);
         }
         self.check_wait_context()?;
         // The integer-only stop contract cannot abandon a native segment.
         if self.has_segment() {
-            return Err(Error::Unsupported);
+            return Err(super::Error::Unsupported);
         }
         let running = self.running()?;
         with_unit_room(self.units, self.room, |units, room| {
             if units.live(self.id())?.0.stoppable {
-                return Err(Error::Unsupported);
+                return Err(super::Error::Unsupported);
             }
             Ok(room.check_occupied(running.occupancy)?)
         })?;
@@ -266,6 +340,6 @@ impl crate::cross::continuation::Current {
             .local
             .allow_stop_in(span)
             .then_some(running.occupancy)
-            .ok_or(Error::State)
+            .ok_or(super::Error::State)
     }
 }

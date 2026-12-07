@@ -11,6 +11,7 @@ use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
 use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
@@ -100,7 +101,7 @@ pub(super) fn check() {
     );
     assert_eq!(
         execution_stop::stop_with_permit(units, room, view, Slow),
-        Err(Error::Denied)
+        Err(StopError::Denied)
     );
     let mut page = [None; 1];
     assert_eq!(
@@ -193,7 +194,7 @@ pub(super) fn check() {
     let occupancy = dispatch(unit);
     assert_eq!(
         execution_stop::stop_with_permit(units, room, root, Slow),
-        Err(Error::Busy)
+        Err(StopError::Busy)
     );
     assert_eq!(
         handoff::stop_wait_with_permit(units, room, &SET, occupancy.admission(), root, Slow),
@@ -262,7 +263,7 @@ fn check_withdrawn() {
             assert!(!CLEANED.load(Ordering::Acquire));
             assert_eq!(
                 execution_stop::stop_with_permit(units, room, controller, Slow),
-                Err(Error::Busy)
+                Err(StopError::Busy)
             );
             admission::submit_with_permit(units, room, controller, Slow).unwrap();
             super::finish(unit, dispatch(unit), 73);

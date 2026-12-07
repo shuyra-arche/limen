@@ -16,11 +16,11 @@ use crate::{
 };
 use core::ops::Range;
 
+use super::Error;
 #[cfg(limen_target)]
 use super::charge::entry::end;
 #[cfg(limen_target)]
 use crate::cross::continuation::{Current, local};
-use crate::cross::execution::Error;
 use crate::metal::processor::treaty::Dispatcher;
 
 pub(in crate::cross) fn dispatcher(

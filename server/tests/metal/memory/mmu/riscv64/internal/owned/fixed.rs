@@ -9,6 +9,7 @@ use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -20,10 +21,7 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::{
-        execution::{self as handoff},
-        mapping::{fixed as fixed_path, internal::Source},
-    },
+    cross::mapping::{fixed as fixed_path, internal::Source},
     metal::{platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };
 use limen_treaty::model::ByteOffset;
@@ -375,7 +373,7 @@ fn withdraw(
     let physical_sweep = physical.revoke().unwrap();
     assert!(matches!(
         enter(),
-        Err(handoff::Error::Nest(nest::Error::Shut))
+        Err(OccupancyError::Nest(nest::Error::Shut))
     ));
     assert_ne!(
         nest.advance_revoke(fixed.owner, &physical_sweep, Fast),

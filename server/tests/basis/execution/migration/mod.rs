@@ -28,7 +28,8 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
@@ -181,7 +182,7 @@ fn minor(processor: usize, argument: usize) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
@@ -207,7 +208,7 @@ fn schedule_minor(_: &'static ()) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     room_participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual minor processor");
@@ -360,7 +361,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     room_participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual boot processor");
@@ -422,7 +423,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
             &execution.dispatchers,
             first
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(last)));
     finish(execution, unit, last, 0x1234_5678);

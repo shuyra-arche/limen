@@ -11,7 +11,8 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::execution::Error;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -117,7 +118,7 @@ fn receive(current: &mut Current) -> u64 {
             &execution().dispatchers,
             execution().terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
     retain(frame);
     current.yield_now().unwrap();
@@ -183,7 +184,7 @@ fn dispatch(_: &'static ()) -> ! {
             &execution.dispatchers,
             leaving
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(ended)));
     occupancy_leave::vacate(

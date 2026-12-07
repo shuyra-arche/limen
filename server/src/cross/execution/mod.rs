@@ -18,10 +18,7 @@ use crate::{
         sign::{GrantError, TickError},
         unit,
     },
-    metal::{
-        processor::treaty::{self, ProcessorId},
-        sync::treaty::TurnAcquireError,
-    },
+    metal::{processor::treaty, sync::treaty::TurnAcquireError},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,11 +181,4 @@ impl From<treaty::DispatchError> for Error {
             treaty::DispatchError::Unsupported => Self::Unsupported,
         }
     }
-}
-
-pub(in crate::cross) fn check_funded_local() -> Result<ProcessorId, Error> {
-    if !treaty::stop_ready() {
-        return Err(Error::Protection);
-    }
-    treaty::try_current_processor().ok_or(Error::Protection)
 }

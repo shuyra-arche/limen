@@ -12,6 +12,7 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
 use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
@@ -19,7 +20,6 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::Error,
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -65,7 +65,7 @@ pub(super) fn check(
         }
         assert_eq!(
             execution_stop::stop_with_permit(units, room, control, Slow),
-            Err(Error::Busy)
+            Err(StopError::Busy)
         );
         assert_eq!(
             unsafe {
@@ -79,9 +79,9 @@ pub(super) fn check(
                 )
             },
             Err(if settle_first {
-                Error::Gone
+                StopError::Gone
             } else {
-                Error::Busy
+                StopError::Busy
             })
         );
         assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
@@ -139,9 +139,9 @@ pub(super) fn check(
     let stop = || unsafe {
         execution_stop::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
     };
-    assert_eq!(stop(), Err(Error::Busy));
+    assert_eq!(stop(), Err(StopError::Busy));
     occupancy_leave::vacate(units, room, dispatchers, yielded).unwrap();
-    assert_eq!(stop(), Err(Error::Busy));
+    assert_eq!(stop(), Err(StopError::Busy));
     let returned = enter(execution);
     occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
     ending::finish_end(units, room, unit).unwrap();

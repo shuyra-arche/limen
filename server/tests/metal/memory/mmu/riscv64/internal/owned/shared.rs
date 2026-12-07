@@ -9,6 +9,7 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -20,7 +21,6 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::execution::{self as handoff},
     metal::{
         memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
         platform::description::treaty::devicetree::DeviceTree,
@@ -204,7 +204,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(handoff::Error::Nest(nest::Error::Busy))
+        Err(OccupancyError::Nest(nest::Error::Busy))
     ));
     assert!(installation.synchronize().unwrap());
     signal(Step::BreakFenced);
