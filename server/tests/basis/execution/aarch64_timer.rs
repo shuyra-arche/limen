@@ -27,12 +27,41 @@ use limen_server::{
         },
         memory::access::treaty::register::RegisterWindow,
         platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::Dispatchers,
+        processor::treaty::{Dispatchers, Stack},
     },
 };
 use limen_treaty::model::{InternalAddress, PhysicalRange};
 
 static mut STACKS: Stacks = Stacks::new();
+static mut DIAGNOSTIC_STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
+static mut DIAGNOSTIC_RANGES: [Range<usize>; 2] = [0..0, 0..0];
+
+fn supply_diagnostic_stacks() -> &'static mut Stacks {
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    let supplied = unsafe { &mut *(&raw mut DIAGNOSTIC_STACKS) };
+    for (index, stack) in supplied.iter_mut().enumerate() {
+        let range = stack.range();
+        for address in range.clone() {
+            unsafe { (address as *mut u8).write_volatile(0xa7) };
+        }
+        unsafe { (*(&raw mut DIAGNOSTIC_RANGES))[index] = range };
+        assert!(stacks.supply(index, stack).is_ok());
+    }
+    stacks
+}
+
+// Only called on the original dispatcher after Unit execution has stopped.
+pub(super) fn report_diagnostic_stacks() {
+    use core::fmt::Write;
+    let ranges = unsafe { &*(&raw const DIAGNOSTIC_RANGES) };
+    let mut output = limen_server::metal::platform::boot::treaty::console().unwrap();
+    for (index, range) in ranges.iter().enumerate() {
+        let first = range.clone().find(|address| unsafe {
+            (*address as *const u8).read_volatile() != 0xa7
+        }).unwrap_or(range.end);
+        writeln!(output, "TRACE D: Unit stack {index} capacity={} touched={} untouched={}", range.len(), range.end - first, first - range.start).unwrap();
+    }
+}
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
@@ -81,7 +110,7 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
         boot.take_major().expect("original major relation"),
         boot.terminal(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        supply_diagnostic_stacks(),
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },

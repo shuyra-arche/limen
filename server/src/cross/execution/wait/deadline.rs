@@ -188,9 +188,14 @@ fn settle_pure<const N: usize>(
     registration: DeadlineId,
 ) -> Result<(), Error> {
     match room.settle_timeout(occupancy, registration) {
-        Ok(()) => deadlines
-            .retire_due(registration, occupancy)
-            .expect("observed exact Due"),
+        Ok(()) => {
+            deadlines.retire_due(registration, occupancy).expect("observed exact Due");
+            #[cfg(limen_target)]
+            if let Some(mut out) = crate::metal::platform::boot::treaty::console() {
+                use core::fmt::Write;
+                let _ = writeln!(out, "TRACE D: pure settle retired {registration:?} {occupancy:?}");
+            }
+        }
         Err(room::Error::Busy) => deadlines
             .rotate_due(registration, occupancy)
             .expect("observed exact Due"),
@@ -312,6 +317,11 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
                 .unarm(registration, occupancy)
                 .expect("just armed Tock");
             return Err(error.into());
+        }
+        #[cfg(limen_target)]
+        if let Some(mut out) = crate::metal::platform::boot::treaty::console() {
+            use core::fmt::Write;
+            let _ = writeln!(out, "TRACE D: pure arm {registration:?} {occupancy:?}");
         }
         Ok(Some(context))
     })??;

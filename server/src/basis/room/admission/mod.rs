@@ -283,10 +283,26 @@ impl RoomState {
         unit: UnitId,
         admission: AdmissionId,
     ) -> Result<Slot, Error> {
-        let slot = self.unit_slot(unit).ok_or(Error::Gone)?;
-        (self.admissions.get(slot).admission == admission)
-            .then_some(slot)
-            .ok_or(Error::Gone)
+        let slot = match self.unit_slot(unit) {
+            Some(slot) => slot,
+            None => {
+                #[cfg(limen_target)]
+                if let Some(mut out) = crate::metal::platform::boot::treaty::console() {
+                    use core::fmt::Write;
+                    let _ = writeln!(out, "TRACE D: lookup missing {unit:?} {admission:?}");
+                }
+                return Err(Error::Gone);
+            }
+        };
+        let actual = self.admissions.get(slot).admission;
+        #[cfg(limen_target)]
+        if actual != admission {
+            if let Some(mut out) = crate::metal::platform::boot::treaty::console() {
+                use core::fmt::Write;
+                let _ = writeln!(out, "TRACE D: admission expected {admission:?} found {actual:?}");
+            }
+        }
+        (actual == admission).then_some(slot).ok_or(Error::Gone)
     }
 
     fn ready_id(&self, slot: Slot) -> Result<OccupancyId, Error> {

@@ -1,6 +1,6 @@
 //! Copy and ordinary deadlines share the local native reminder.
 
-use core::{num::NonZeroUsize, time::Duration};
+use core::{fmt::Write, num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::cross::copy::Queue;
 use limen_server::{
@@ -123,6 +123,9 @@ pub(super) fn check<T>(
         assert_eq!(original.unit(), unit);
         vacate(original);
         parked[index] = Some(original);
+        if let Some(mut out) = limen_server::metal::platform::boot::treaty::console() {
+            writeln!(out, "TRACE D: mixed parked {index} {original:?}").unwrap();
+        }
     }
     assert_eq!(enter(), None);
     write("TRACE D: mixed Copy/pure first service\n");
@@ -133,6 +136,9 @@ pub(super) fn check<T>(
         while let Some(returned) = enter() {
             let index = usize::from(returned.unit() == plain);
             let original = parked[index].take().unwrap();
+            if let Some(mut out) = limen_server::metal::platform::boot::treaty::console() {
+                writeln!(out, "TRACE D: mixed returning {index} {returned:?}").unwrap();
+            }
             assert_eq!(returned.unit(), original.unit());
             assert_eq!(returned.admission(), original.admission());
             assert_ne!(returned, original);

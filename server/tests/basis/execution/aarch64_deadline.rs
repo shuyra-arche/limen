@@ -28,6 +28,8 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
+#[path = "../../../benches/metal/machine/stack.rs"]
+mod diagnostic_stack;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 #[path = "wait_material.rs"]
@@ -78,6 +80,9 @@ fn schedule(
         complete,
     }: setup::Prepared,
 ) -> ! {
+    let diagnostic_stack = unsafe {
+        diagnostic_stack::Watermark::paint(execution.dispatchers.resident_stack_range().unwrap())
+    };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
     reception::install();
     handoff::attach(&execution.room, &execution.dispatchers)
@@ -208,9 +213,18 @@ fn schedule(
             reception::receive(timer, until)
         },
         |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
-        |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
+        |timer| {
+            let result = tick_deadline::copy::service(execution, sign, timer);
+            if result.is_err() {
+                setup::report_diagnostic_stacks();
+                diagnostic_stack.report("mixed-deadline-failure");
+            }
+            result.unwrap()
+        },
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
+    setup::report_diagnostic_stacks();
+    diagnostic_stack.report("mixed-deadline-complete");
     native_stop::check(execution, clock, &mut timer);
     wait_material::finish();
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
