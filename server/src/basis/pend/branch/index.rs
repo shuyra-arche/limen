@@ -143,12 +143,12 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
         let distance = u64::try_from(earlier)
             .ok()
             .and_then(|count| count.checked_add(1))
-            .ok_or(super::Error::Exhausted)?;
+            .ok_or(super::Error::OrdinalExhausted)?;
         let ordinal = self
             .index
             .last
             .checked_add(distance)
-            .ok_or(super::Error::Exhausted)?;
+            .ok_or(super::Error::OrdinalExhausted)?;
         Ok(Position { index, ordinal })
     }
 
@@ -236,3 +236,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
         Some(edge)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/pend/index.rs"]
+mod tests;

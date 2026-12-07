@@ -23,6 +23,7 @@ pub enum TickError {
     Acquire(TurnAcquireError),
     Shutting,
     Capacity,
+    IdentityExhausted,
     Denied,
     Gone,
     State,
