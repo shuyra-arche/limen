@@ -4,7 +4,7 @@ mod pull;
 mod recovery;
 
 /// A FIFO whose outstanding Pull retains its exact Cage destination.
-pub type Queue<const N: usize> = copy::Queue<N, crate::basis::cage::CopyDelivery>;
+pub use crate::basis::copy::Queue;
 
 use super::{
     HoldingSource,

@@ -19,7 +19,7 @@ pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
-pub use receive::CopyDelivery;
+pub(crate) use receive::CopyDelivery;
 pub use receive::CopyReceive;
 pub use receive::PayloadResult;
 pub use receive::consent;

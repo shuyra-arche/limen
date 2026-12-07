@@ -22,11 +22,11 @@ use super::{dispatch, empty, finish, park, vacate};
 
 static SET: WaitSet<2, 1> = WaitSet::new();
 use limen_server::basis::{
-    cage::{CopyDelivery, ObjectSlot},
+    cage::ObjectSlot,
     copy::QueueOwner,
 };
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
-static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
+static OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static WAITS: CopyWaits<2> = CopyWaits::new();
 static GRANTS: [HoldingSlot<Permit>; 3] = [const { HoldingSlot::new() }; 3];

@@ -23,11 +23,11 @@ use limen_server::{
 use super::{dispatch, finish, vacate};
 
 use limen_server::basis::{
-    cage::{CopyDelivery, ObjectSlot},
+    cage::ObjectSlot,
     copy::QueueOwner,
 };
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
-static OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
+static OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static GRANT: HoldingSlot<Permit> = HoldingSlot::new();
 static PRODUCER: HoldingSlot<Permit> = HoldingSlot::new();

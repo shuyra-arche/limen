@@ -1,4 +1,4 @@
-use super::{CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueStatus, Rights};
+use super::{CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueObservation, Rights};
 use crate::{
     basis::{
         cage::{self, CageStorage},
@@ -12,8 +12,8 @@ use crate::{
 use std::boxed::Box;
 
 fn publish<const N: usize>(
-    owner: super::QueueOwner<N, cage::CopyDelivery>,
-) -> super::PublishedQueue<N, cage::CopyDelivery> {
+    owner: super::QueueOwner<N>,
+) -> super::PublishedQueue<N> {
     let home = resident(CageStorage::new()).create().unwrap();
     owner
         .publish_in(home.directory(), resident(cage::ObjectSlot::new()), Slow)
@@ -45,7 +45,7 @@ fn reclaim<T>(
 }
 
 fn release<const N: usize>(
-    owner: &super::PublishedQueue<N, cage::CopyDelivery>,
+    owner: &super::PublishedQueue<N>,
     supply: &'static PendPool<Permit>,
     holdings: &[HoldingAccess<Permit>],
 ) {
@@ -89,7 +89,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     assert_eq!(queue.reserve(id, push, 3, Slow), Err(Error::Capacity));
     let second = queue.reserve(id, push, 2, Slow).unwrap();
     let later = queue.publish(second, push, b"CD", Slow).unwrap();
-    assert_eq!(queue.peek(id, pull, Slow), Ok(QueueStatus::Waiting));
+    assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Waiting));
 
     let a = resident(CageStorage::new()).create().unwrap();
     let request = resident(PullSlot::new());
@@ -105,7 +105,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         wrong.receive(key, Slow),
         Err(DeliveryError::Copy(Error::Gone))
     );
-    assert_eq!(queue.peek(id, pull, Slow), Ok(QueueStatus::Claimed));
+    assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Claimed));
     a.begin_close().unwrap();
     assert_eq!(
         queue.receive(key, Slow),
@@ -114,7 +114,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     assert_eq!(queue.recover(key, Slow), Ok(PullOutcome::Cancelled));
     assert_eq!(
         queue.peek(id, pull, Slow),
-        Ok(QueueStatus::Ready {
+        Ok(QueueObservation::Ready {
             message: original,
             length: 4
         })
@@ -152,7 +152,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     );
     assert_eq!(
         queue.peek(id, pull, Slow),
-        Ok(QueueStatus::Ready {
+        Ok(QueueObservation::Ready {
             message: later,
             length: 2
         })
@@ -225,7 +225,7 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
     let original = queue.reserve(id, first, 4, Slow).unwrap();
     assert_eq!(queue.advance_producer(id, Slow), Ok(false));
-    assert_eq!(queue.peek(id, first, Slow), Ok(QueueStatus::Waiting));
+    assert_eq!(queue.peek(id, first, Slow), Ok(QueueObservation::Waiting));
 
     revoker.revoke().unwrap();
     assert_eq!(
@@ -260,7 +260,7 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     let message = queue.publish(replacement, next, b"next", Slow).unwrap();
     assert_eq!(
         queue.peek(id, next, Slow),
-        Ok(QueueStatus::Ready { message, length: 4 })
+        Ok(QueueObservation::Ready { message, length: 4 })
     );
     queue.delete(id, next, Slow).unwrap();
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
@@ -413,7 +413,7 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
 
     queue.delete(id, permit, Slow).unwrap();
     queue.delete(id, permit, Slow).unwrap();
-    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueStatus::Shutting));
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueObservation::Shutting));
     assert_eq!(queue.reserve(id, permit, 4, Slow), Err(Error::Shutting));
     assert!(matches!(queue.create(limits), Err(Error::Conflict)));
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
@@ -431,7 +431,7 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
         .unwrap();
     assert_eq!(
         queue.peek(replacement.id(), current, Slow),
-        Ok(QueueStatus::Empty)
+        Ok(QueueObservation::Empty)
     );
     release(&owner, funding.supply, &[permit]);
     release(&replacement, funding.supply, &[current]);

@@ -20,8 +20,8 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 
 use super::super::pend::{HOLDING_TURNS, HoldingAccess};
 use super::{
-    Bytes, Error, MessageId, Permit, Queue, ReservationId, Rights,
-    queue::{Entry, Message},
+    Bytes, Error, Message, MessageId, Permit, Queue, ReservationId, Rights,
+    message::MessageState,
 };
 
 /// A trusted, prepaid position that can outlive the Copy queue. The Flat,
@@ -167,7 +167,7 @@ impl PayloadSlot {
     }
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
+impl<const N: usize> Queue<N> {
     /// Fill an exclusive real allocation outside the joint Turn. The
     /// original message, Flat/Cell snapshot and retirement obligation then
     /// become visible together, even when the producer immediately exits.
@@ -189,7 +189,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_TURNS];
             let mut plan = work.plan_with_pins(&mut pins);
-            plan.insert(&self.0).expect("original Copy queue");
+            self.plan(&mut plan);
             plan.insert(&target.state).expect("original Payload slot");
             producer.plan(&mut plan)?;
             target.placement.plan(&mut plan, source)?;
@@ -227,7 +227,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 return Err(Error::Busy);
             }
             match *state.entry(original)? {
-                Entry::Published(Message::Inline(bytes)) => Ok(bytes),
+                MessageState::Published(Message::Inline(bytes)) => Ok(bytes),
                 _ => Err(Error::Conflict),
             }
         });
@@ -243,7 +243,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             let mut work = TurnWorkspace::<{ 7 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_TURNS];
             let mut plan = work.plan_with_pins(&mut pins);
-            plan.insert(&self.0).expect("original Copy queue");
+            self.plan(&mut plan);
             plan.insert(&target.state).expect("original Payload slot");
             consumer.plan(&mut plan)?;
             target.placement.plan(&mut plan, source)?;
@@ -252,7 +252,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 let state = self.locked(held, original.scope())?;
                 state.open()?;
                 if state.front(original.scope()) != Some(original)
-                    || !matches!(*state.entry(original)?, Entry::Published(Message::Inline(found)) if found == bytes)
+                    || !matches!(*state.entry(original)?, MessageState::Published(Message::Inline(found)) if found == bytes)
                 {
                     return Err(Error::Conflict);
                 }

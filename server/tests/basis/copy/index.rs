@@ -1,11 +1,11 @@
-use super::{Entry, Generation, Key, PositionState, Positions, QueueId, Slot};
+use super::{MessageState, Generation, Key, PositionState, Positions, QueueId, Slot};
 use crate::basis::copy::{Bytes, Error, Message};
 use core::num::NonZeroU64;
 
-fn append<const N: usize>(positions: &mut Positions<N, ()>, id: QueueId, byte: u8) -> Key<QueueId> {
+fn append<const N: usize>(positions: &mut Positions<N>, id: QueueId, byte: u8) -> Key<QueueId> {
     let (slot, generation) = positions.candidate().unwrap().unwrap();
     let message = Message::Inline(Bytes::from_slice(&[byte]).unwrap());
-    positions.append(slot, generation, 1, Entry::Published(message));
+    positions.append(slot, generation, 1, MessageState::Published(message));
     Key::new(id, slot, generation)
 }
 
@@ -15,7 +15,7 @@ fn arbitrary_unlink_preserves_order_and_exact_generation() {
         position: 1,
         generation: Generation::FIRST,
     };
-    let mut positions = Positions::<4, ()>::new();
+    let mut positions = Positions::<4>::new();
     positions.initialize();
     let a = append(&mut positions, id, 1);
     let b = append(&mut positions, id, 2);
@@ -41,7 +41,7 @@ fn final_generation_is_not_recycled() {
         position: 1,
         generation: Generation::FIRST,
     };
-    let mut positions = Positions::<1, ()>::new();
+    let mut positions = Positions::<1>::new();
     positions.initialize();
     let previous =
         Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap()).unwrap();
@@ -51,5 +51,5 @@ fn final_generation_is_not_recycled() {
     assert_eq!(last.generation(), Generation::LAST);
     assert_eq!(positions.remove(last), 1);
     assert!(matches!(positions.entries[0].state, PositionState::Retired));
-    assert_eq!(positions.candidate(), Err(Error::Exhausted));
+    assert_eq!(positions.candidate(), Err(Error::IdentityExhausted));
 }

@@ -2,14 +2,14 @@
 
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 
-use super::{Entry, Error, QueueId};
+use super::{MessageState, Error, QueueId};
 
-struct Position<D> {
+struct Position {
     generation: Option<Generation>,
-    state: PositionState<D>,
+    state: PositionState,
 }
 
-enum PositionState<D> {
+enum PositionState {
     Free {
         next: Option<Slot>,
     },
@@ -17,20 +17,20 @@ enum PositionState<D> {
         previous: Option<Slot>,
         next: Option<Slot>,
         bytes: usize,
-        entry: Entry<D>,
+        entry: MessageState,
     },
     Retired,
 }
 
-pub(super) struct Positions<const N: usize, D> {
-    entries: [Position<D>; N],
+pub(super) struct Positions<const N: usize> {
+    entries: [Position; N],
     free: Option<Slot>,
     first: Option<Slot>,
     last: Option<Slot>,
     retired: usize,
 }
 
-impl<const N: usize, D: Copy> Positions<N, D> {
+impl<const N: usize> Positions<N> {
     pub(super) const fn new() -> Self {
         Self {
             entries: [const {
@@ -63,7 +63,7 @@ impl<const N: usize, D: Copy> Positions<N, D> {
     pub(super) fn candidate(&self) -> Result<Option<(Slot, Generation)>, Error> {
         let Some(slot) = self.free else {
             return if self.retired == N {
-                Err(Error::Exhausted)
+                Err(Error::IdentityExhausted)
             } else {
                 Ok(None)
             };
@@ -79,7 +79,7 @@ impl<const N: usize, D: Copy> Positions<N, D> {
         slot: Slot,
         generation: Generation,
         bytes: usize,
-        entry: Entry<D>,
+        entry: MessageState,
     ) {
         assert_eq!(self.candidate(), Ok(Some((slot, generation))));
         let position = &mut self.entries[slot.index()];
@@ -119,7 +119,7 @@ impl<const N: usize, D: Copy> Positions<N, D> {
         )
     }
 
-    pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &Entry<D>)> {
+    pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &MessageState)> {
         let position = self.entries.get(index)?;
         let PositionState::Occupied { entry, .. } = &position.state else {
             return None;
@@ -127,7 +127,7 @@ impl<const N: usize, D: Copy> Positions<N, D> {
         Some((self.key(id, Slot::new(index).expect("admitted capacity")), entry))
     }
 
-    fn original(&self, key: Key<QueueId>) -> Result<&Position<D>, Error> {
+    fn original(&self, key: Key<QueueId>) -> Result<&Position, Error> {
         let position = self.entries.get(key.slot().index()).ok_or(Error::Gone)?;
         if position.generation != Some(key.generation())
             || !matches!(position.state, PositionState::Occupied { .. })
@@ -137,14 +137,14 @@ impl<const N: usize, D: Copy> Positions<N, D> {
         Ok(position)
     }
 
-    pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &Entry<D>), Error> {
+    pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &MessageState), Error> {
         let PositionState::Occupied { bytes, entry, .. } = &self.original(key)?.state else {
             unreachable!("checked occupied position");
         };
         Ok((*bytes, entry))
     }
 
-    pub(super) fn replace(&mut self, key: Key<QueueId>, entry: Entry<D>) {
+    pub(super) fn replace(&mut self, key: Key<QueueId>, entry: MessageState) {
         self.original(key).expect("preflighted original position");
         let PositionState::Occupied { entry: original, .. } =
             &mut self.entries[key.slot().index()].state

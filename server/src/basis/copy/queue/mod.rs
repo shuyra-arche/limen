@@ -6,28 +6,26 @@ mod retirement;
 pub use retirement::CloseProgress;
 pub(crate) use retirement::CloseStep;
 
-use self::index::Positions;
-use core::ptr;
+use core::{num::NonZeroUsize, ptr};
 
 use crate::{
-    basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+    basis::pend::HoldingAccess,
     metal::{
         identity::treaty::{Generation, Key, Slot as Index},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnLock, TurnMode},
     },
 };
 
-use super::{Bytes, Error, Permit, PullKey, QueueId, Rights, receive::Claim};
+use super::{
+    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights,
+    message::MessageState, receive::Claim,
+};
+use index::Positions;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReservationId(pub(super) Key<QueueId>);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MessageId(pub(super) Key<QueueId>);
-impl MessageId {
-    pub(crate) fn queue(self) -> QueueId {
-        self.0.scope()
-    }
+pub struct QueueId {
+    pub(super) position: usize,
+    pub(super) generation: Generation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,74 +34,46 @@ pub struct Limits {
     pub queued_bytes: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueStatus {
-    Empty,
-    Waiting,
-    Ready { message: MessageId, length: usize },
-    Claimed,
-    Shutting,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Message {
-    Inline(Bytes),
-    Payload(super::PayloadRef),
-}
-
-impl Message {
-    pub(crate) fn length(self) -> usize {
-        match self {
-            Self::Inline(bytes) => bytes.as_slice().len(),
-            Self::Payload(payload) => payload.length(),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Entry<D> {
-    Reserved(HoldingAccess<Permit>),
-    Published(Message),
-    Claimed(Message, Claim<D>),
-}
-
 #[derive(Clone, Copy)]
 enum Phase {
     Vacant {
         previous: Option<Generation>,
     },
-    Open {
+    Occupied {
         generation: Generation,
-        limits: Limits,
+        lifecycle: Lifecycle,
     },
-    Closing {
-        generation: Generation,
-    },
-    Exhausted,
+    Retired,
 }
 
-pub(super) struct Observers {
-    pub(super) owner: usize,
-    pub(super) retained: core::num::NonZeroUsize,
+#[derive(Clone, Copy)]
+enum Lifecycle {
+    Open(Limits),
+    Shutting,
 }
 
-pub(super) struct State<const N: usize, D> {
+struct Observers {
+    owner: usize,
+    retained: NonZeroUsize,
+}
+
+pub(super) struct State<const N: usize> {
     phase: Phase,
-    positions: Positions<N, D>,
+    positions: Positions<N>,
     bytes: usize,
     scan: usize,
-    pub(super) observers: Option<Observers>,
+    observers: Option<Observers>,
 }
 
-pub struct Queue<const N: usize, D>(pub(super) TurnLock<State<N, D>>);
+pub struct Queue<const N: usize>(TurnLock<State<N>>);
 
 /// Trusted lifecycle authority for the original resident queue.
-pub struct QueueOwner<const N: usize, D: 'static> {
-    pub(super) queue: &'static Queue<N, D>,
+pub struct QueueOwner<const N: usize> {
+    pub(super) queue: &'static Queue<N>,
     pub(super) id: QueueId,
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
+impl<const N: usize> Queue<N> {
     pub(crate) fn plan<'a>(&'a self, plan: &mut crate::metal::sync::treaty::TurnPlan<'a, '_>) {
         plan.insert(&self.0).expect("original Copy queue");
     }
@@ -118,7 +88,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         }))
     }
 
-    pub fn create(&'static self, limits: Limits) -> Result<QueueOwner<N, D>, Error> {
+    pub fn create(&'static self, limits: Limits) -> Result<QueueOwner<N>, Error> {
         if N == 0
             || Index::new(N - 1).is_none()
             || limits.message_bytes == 0
@@ -129,14 +99,17 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         self.0.acquire(|state| {
             let previous = match state.phase {
                 Phase::Vacant { previous } => previous,
-                Phase::Exhausted => return Err(Error::Exhausted),
-                Phase::Open { .. } | Phase::Closing { .. } => return Err(Error::Conflict),
+                Phase::Retired => return Err(Error::IdentityExhausted),
+                Phase::Occupied { .. } => return Err(Error::Conflict),
             };
-            let generation = Generation::next(previous).ok_or(Error::Exhausted)?;
+            let generation = Generation::next(previous).ok_or(Error::IdentityExhausted)?;
             if previous.is_none() {
                 state.positions.initialize();
             }
-            state.phase = Phase::Open { generation, limits };
+            state.phase = Phase::Occupied {
+                generation,
+                lifecycle: Lifecycle::Open(limits),
+            };
             state.scan = 0;
             Ok(QueueOwner {
                 queue: self,
@@ -152,13 +125,13 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         &'a self,
         held: &'a mut TurnAccess<'_>,
         id: QueueId,
-    ) -> Result<&'a mut State<N, D>, Error> {
+    ) -> Result<&'a mut State<N>, Error> {
         let state = held.access(&self.0).expect("original Copy queue");
         self.check(state, id)?;
         Ok(state)
     }
 
-    pub(super) fn check(&self, state: &State<N, D>, id: QueueId) -> Result<(), Error> {
+    pub(super) fn check(&self, state: &State<N>, id: QueueId) -> Result<(), Error> {
         if !self.owns(id) || state.generation() != Some(id.generation) {
             return Err(Error::Gone);
         }
@@ -167,25 +140,6 @@ impl<const N: usize, D: Copy> Queue<N, D> {
 
     pub(super) fn owns(&self, id: QueueId) -> bool {
         id.position == ptr::from_ref(self).addr()
-    }
-
-    pub(super) fn with_right<R>(
-        &self,
-        id: QueueId,
-        permit: HoldingAccess<Permit>,
-        right: Rights,
-        mode: TurnMode,
-        apply: impl FnOnce(&mut State<N, D>) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_PINS];
-        let mut plan = work.plan_with_pins(&mut pins);
-        plan.insert(&self.0).expect("original Copy queue");
-        permit.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            permit.resolve(held)?.check(id, right)?;
-            apply(self.locked(held, id)?)
-        })?
     }
 
     /// Reserve the original FIFO position and physical slot before copying.
@@ -201,13 +155,9 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 state.reservation(length)?.ok_or(Error::Capacity)?;
             state
                 .positions
-                .append(position, generation, length, Entry::Reserved(producer));
+                .append(position, generation, length, MessageState::Reserved(producer));
             state.bytes = bytes;
-            Ok(ReservationId(Key::new(
-                id,
-                position,
-                generation,
-            )))
+            Ok(ReservationId(Key::new(id, position, generation)))
         })
     }
 
@@ -240,36 +190,12 @@ impl<const N: usize, D: Copy> Queue<N, D> {
         let key = reservation.0;
         self.0.acquire(|state| {
             self.check(state, key.scope())?;
-            if !matches!(*state.entry(key)?, Entry::Reserved(found) if found == producer) {
+            if !matches!(*state.entry(key)?, MessageState::Reserved(found) if found == producer) {
                 return Err(Error::Conflict);
             }
             state.remove(key);
             Ok(())
         })?
-    }
-
-    pub fn peek(
-        &self,
-        id: QueueId,
-        permit: HoldingAccess<Permit>,
-        mode: TurnMode,
-    ) -> Result<QueueStatus, Error> {
-        self.with_right(id, permit, Rights::PEEK, mode, |state| {
-            if state.closing() {
-                return Ok(QueueStatus::Shutting);
-            }
-            let Some(key) = state.front(id) else {
-                return Ok(QueueStatus::Empty);
-            };
-            Ok(match *state.entry(key)? {
-                Entry::Reserved(_) => QueueStatus::Waiting,
-                Entry::Published(message) => QueueStatus::Ready {
-                    message: MessageId(key),
-                    length: message.length(),
-                },
-                Entry::Claimed(..) => QueueStatus::Claimed,
-            })
-        })
     }
 
     pub fn delete(
@@ -285,13 +211,13 @@ impl<const N: usize, D: Copy> Queue<N, D> {
     }
 }
 
-impl<const N: usize, D: Copy> Default for Queue<N, D> {
+impl<const N: usize> Default for Queue<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize, D: Copy> State<N, D> {
+impl<const N: usize> State<N> {
     pub(super) fn reservation(
         &self,
         length: usize,
@@ -315,28 +241,29 @@ impl<const N: usize, D: Copy> State<N, D> {
 
     fn generation(&self) -> Option<Generation> {
         match self.phase {
-            Phase::Open { generation, .. } | Phase::Closing { generation } => Some(generation),
-            Phase::Vacant { .. } | Phase::Exhausted => None,
+            Phase::Occupied { generation, .. } => Some(generation),
+            Phase::Vacant { .. } | Phase::Retired => None,
         }
     }
 
     pub(super) fn open(&self) -> Result<Limits, Error> {
         match self.phase {
-            Phase::Open { limits, .. } => Ok(limits),
-            Phase::Closing { .. } => Err(Error::Shutting),
-            Phase::Vacant { .. } | Phase::Exhausted => Err(Error::Gone),
+            Phase::Occupied { lifecycle: Lifecycle::Open(limits), .. } => Ok(limits),
+            Phase::Occupied { lifecycle: Lifecycle::Shutting, .. } => Err(Error::Shutting),
+            Phase::Vacant { .. } | Phase::Retired => Err(Error::Gone),
         }
     }
 
     pub(super) fn closing(&self) -> bool {
-        matches!(self.phase, Phase::Closing { .. })
+        matches!(self.phase, Phase::Occupied { lifecycle: Lifecycle::Shutting, .. })
     }
 
     fn close(&mut self) {
         match self.phase {
-            Phase::Open { generation, .. } => self.phase = Phase::Closing { generation },
-            Phase::Closing { .. } => {}
-            Phase::Vacant { .. } | Phase::Exhausted => unreachable!("live queue"),
+            Phase::Occupied { generation, .. } => {
+                self.phase = Phase::Occupied { generation, lifecycle: Lifecycle::Shutting };
+            }
+            Phase::Vacant { .. } | Phase::Retired => unreachable!("live queue"),
         }
     }
 
@@ -345,7 +272,7 @@ impl<const N: usize, D: Copy> State<N, D> {
     }
 
     pub(super) fn retire(&mut self) {
-        let Phase::Closing { generation } = self.phase else {
+        let Phase::Occupied { generation, lifecycle: Lifecycle::Shutting } = self.phase else {
             unreachable!("closing queue");
         };
         assert!(self.positions.is_empty() && self.bytes == 0 && !self.has_observations());
@@ -354,7 +281,7 @@ impl<const N: usize, D: Copy> State<N, D> {
                 previous: Some(generation),
             }
         } else {
-            Phase::Exhausted
+            Phase::Retired
         };
     }
 
@@ -362,7 +289,7 @@ impl<const N: usize, D: Copy> State<N, D> {
         self.positions.front(id)
     }
 
-    pub(super) fn entry(&self, key: Key<QueueId>) -> Result<&Entry<D>, Error> {
+    pub(super) fn entry(&self, key: Key<QueueId>) -> Result<&MessageState, Error> {
         self.positions.get(key).map(|(_, entry)| entry)
     }
 
@@ -373,7 +300,7 @@ impl<const N: usize, D: Copy> State<N, D> {
         length: usize,
     ) -> Result<(), Error> {
         let (bytes, entry) = self.positions.get(key)?;
-        if bytes != length || !matches!(*entry, Entry::Reserved(found) if found == producer) {
+        if bytes != length || !matches!(*entry, MessageState::Reserved(found) if found == producer) {
             return Err(Error::Conflict);
         }
         Ok(())
@@ -382,39 +309,77 @@ impl<const N: usize, D: Copy> State<N, D> {
     pub(super) fn publish_reserved(&mut self, key: Key<QueueId>, message: Message) {
         assert!(matches!(
             self.entry(key).expect("preflighted reservation"),
-            Entry::Reserved(_)
+            MessageState::Reserved(_)
         ));
-        self.positions.replace(key, Entry::Published(message));
+        self.positions.replace(key, MessageState::Published(message));
     }
 
     pub(super) fn promote(&mut self, key: Key<QueueId>, message: Message) {
         assert_eq!(self.front(key.scope()), Some(key));
         assert!(matches!(
             self.entry(key).expect("preflighted head"),
-            Entry::Published(Message::Inline(_))
+            MessageState::Published(Message::Inline(_))
         ));
-        self.positions.replace(key, Entry::Published(message));
+        self.positions.replace(key, MessageState::Published(message));
     }
 
-    pub(super) fn claim(&mut self, key: Key<QueueId>, message: Message, claim: Claim<D>) {
+    pub(super) fn claim(&mut self, key: Key<QueueId>, message: Message, claim: Claim) {
         assert_eq!(self.front(key.scope()), Some(key));
         assert!(matches!(
             self.entry(key).expect("preflighted head"),
-            Entry::Published(_)
+            MessageState::Published(_)
         ));
-        self.positions.replace(key, Entry::Claimed(message, claim));
+        self.positions.replace(key, MessageState::Claimed(message, claim));
     }
 
     pub(super) fn restore_claim(&mut self, key: Key<QueueId>, request: PullKey) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let Entry::Claimed(message, claim) = *self.entry(key).expect("original claim") else {
+        let MessageState::Claimed(message, claim) = *self.entry(key).expect("original claim") else {
             unreachable!("preflighted claim");
         };
         assert!(request == claim.request);
-        self.positions.replace(key, Entry::Published(message));
+        self.positions.replace(key, MessageState::Published(message));
     }
 
-    pub(super) fn remove(&mut self, key: Key<QueueId>) {
+    pub(super) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey) {
+        assert_eq!(self.front(key.scope()), Some(key));
+        assert!(matches!(
+            self.entry(key).expect("original claim"),
+            MessageState::Claimed(_, claim) if request == claim.request
+        ));
+        self.remove(key);
+    }
+
+    fn remove(&mut self, key: Key<QueueId>) {
         self.bytes -= self.positions.remove(key);
+    }
+
+    pub(super) fn check_observer(&self, owner: usize) -> Result<(), Error> {
+        if self.observers.as_ref().is_some_and(|observers| observers.owner != owner) {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    pub(super) fn retain_observer(&mut self, owner: usize) {
+        match &mut self.observers {
+            Some(observers) => {
+                assert_eq!(observers.owner, owner);
+                observers.retained = observers.retained.checked_add(1)
+                    .expect("bounded observer positions");
+            }
+            vacant @ None => {
+                *vacant = Some(Observers { owner, retained: NonZeroUsize::MIN });
+            }
+        }
+    }
+
+    pub(super) fn release_observer(&mut self, owner: usize) {
+        let observers = self.observers.as_mut().expect("original observations");
+        assert_eq!(observers.owner, owner);
+        match NonZeroUsize::new(observers.retained.get() - 1) {
+            Some(retained) => observers.retained = retained,
+            None => self.observers = None,
+        }
     }
 }

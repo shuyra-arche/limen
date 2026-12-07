@@ -23,11 +23,11 @@ use super::LocalSign;
 
 static SET: WaitSet<1, 1> = WaitSet::new();
 use limen_server::basis::{
-    cage::{CopyDelivery, ObjectSlot},
+    cage::ObjectSlot,
     copy::QueueOwner,
 };
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
-static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
+static OBJECT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: HoldingSlot<Permit> = HoldingSlot::new();

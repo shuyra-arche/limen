@@ -143,7 +143,7 @@ impl CageReceipts {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct CopyDelivery {
+pub(crate) struct CopyDelivery {
     cage: CageLocator,
     receive: CopyReceive,
 }

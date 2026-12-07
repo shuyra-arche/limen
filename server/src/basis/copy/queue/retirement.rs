@@ -5,9 +5,9 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{Entry, Error, Message, MessageId, PullKey, Queue, QueueId, QueueOwner};
+use super::{MessageState, Error, Message, MessageId, PullKey, Queue, QueueId, QueueOwner};
 
-impl<const N: usize, D: Copy> QueueOwner<N, D> {
+impl<const N: usize> QueueOwner<N> {
     pub fn id(&self) -> QueueId {
         self.id
     }
@@ -29,7 +29,7 @@ pub enum CloseProgress {
     Retired,
 }
 
-impl<const N: usize, D: Copy> Queue<N, D> {
+impl<const N: usize> Queue<N> {
     /// Discover and settle one reservation whose original authority ended.
     /// The fair cursor advances on every probe, including an empty position.
     pub fn advance_producer(&self, id: QueueId, mode: TurnMode) -> Result<bool, Error> {
@@ -38,7 +38,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             let index = state.scan;
             state.scan = (index + 1) % N;
             Ok::<_, Error>(match state.positions.at(id, index) {
-                Some((key, Entry::Reserved(producer))) => Some((key, *producer)),
+                Some((key, MessageState::Reserved(producer))) => Some((key, *producer)),
                 _ => None,
             })
         })??;
@@ -56,7 +56,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             let Ok(original) = state.entry(key) else {
                 return Ok(false);
             };
-            if !matches!(*original, Entry::Reserved(found) if producer == found) {
+            if !matches!(*original, MessageState::Reserved(found) if producer == found) {
                 return Ok(false);
             }
             match authority {
@@ -89,8 +89,8 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 return Ok(Work::Complete);
             };
             match *state.entry(key)? {
-                Entry::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
-                Entry::Published(Message::Payload(payload)) => {
+                MessageState::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
+                MessageState::Published(Message::Payload(payload)) => {
                     Ok(Work::Payload(MessageId(key), payload))
                 }
                 _ => {
@@ -111,7 +111,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 plan.acquire(mode, |held| {
                     let state = self.locked(held, id)?;
                     if state.front(id) != Some(message.0)
-                        || !matches!(*state.entry(message.0)?, Entry::Published(Message::Payload(found)) if found == payload)
+                        || !matches!(*state.entry(message.0)?, MessageState::Published(Message::Payload(found)) if found == payload)
                     {
                         return Ok(CloseStep::Pending);
                     }
