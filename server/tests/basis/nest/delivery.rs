@@ -389,7 +389,7 @@ pub fn check_delivery(
     // entered hardware and therefore does not invent a machine Leave to refund it.
     assert_eq!(
         sample.units.lifecycle(occupancy.unit()),
-        Ok(Lifecycle::Live)
+        Ok(Lifecycle::Living)
     );
     sample
         .room

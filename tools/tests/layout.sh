@@ -25,7 +25,7 @@ mkdir -p server/src/{basis/room,cross/mapping,entry/hook,metal/processor}
 printf '%s\n' '#[cfg(target_arch = "riscv64")]' > server/src/metal/processor/native.rs
 git add server/src/metal
 bash "$checker"
-printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/wait.rs
+printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
 printf '%s\n' 'use crate::metal::memory::{riscv64::context::Context};' > server/src/cross/mapping/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
 printf '%s\n' 'use crate::metal::processor::x86_64;' > server/src/entry/hook/mod.rs
@@ -34,7 +34,7 @@ if bash "$checker" >errors 2>&1; then
     echo 'missed ISA dependency above Metal' >&2; exit 1
 fi
 grep -q 'server/src/basis/room/model.rs' errors
-grep -q 'server/src/basis/room/wait.rs' errors
+grep -q 'server/src/basis/room/park.rs' errors
 grep -q 'server/src/cross/mapping/fault.rs' errors
 grep -q 'server/src/entry/hook/mod.rs' errors
 git rm -qrf server/src/{basis,cross,entry}

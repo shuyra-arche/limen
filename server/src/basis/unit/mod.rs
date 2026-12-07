@@ -1,8 +1,9 @@
 //! Logical Unit identity and lifecycle, with native resident material at its owner.
 
 mod authority;
-mod execution;
-pub mod first_issue;
+mod binding;
+mod continuation;
+pub mod founding;
 mod identity;
 mod inspection;
 mod lifecycle;
@@ -12,10 +13,10 @@ mod supervision;
 
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
-pub(crate) use execution::{
-    ExecutionMemory, FundedWaitOutcome, FundedWaitReply, UnitReservation, Units,
-};
-pub use execution::{KernelBinding, KernelPool, Stacks, UnitRecord, fault};
+pub(crate) use binding::ExecutionMemory;
+pub use binding::KernelBinding;
+pub(crate) use continuation::{FundedWaitOutcome, FundedWaitReply, UnitReservation, Units};
+pub use continuation::{KernelPool, Stacks, UnitRecord, fault};
 pub(crate) use identity::Scope;
 pub use identity::UnitId;
 pub use inspection::{InspectionStorage, ObserverStorage};

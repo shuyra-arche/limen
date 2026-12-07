@@ -48,7 +48,7 @@ pub fn enter(
     };
     let prepared = with_unit_room(units, room, |units, room| {
         let Some(candidate) = room.nominate(id)? else {
-            return Ok(None);
+            return Ok::<_, Error>(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
         Ok(Some((candidate, binding.memory.native())))

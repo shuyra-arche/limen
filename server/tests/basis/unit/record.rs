@@ -60,7 +60,7 @@ fn failed_claim_preserves_identity_and_cancel_consumes_it_and_returns_material()
     let id = units.commit_reserved(preparation, 9, Origin::default());
     assert_eq!(id, next);
     assert_eq!(units.lifecycle(first), Err(Error::Gone));
-    assert_eq!(units.lifecycle(id), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(id), Ok(Lifecycle::Living));
     assert_eq!(
         units.finish_with(id, |_, _| panic!("early return")),
         Err(Error::NotEnding)
@@ -466,7 +466,7 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
         pend,
         unit::{
             UnitRights,
-            first_issue::{IssueError, UnitGrant, UnitIssues, UnitReceivers},
+            founding::{IssueError, UnitGrant, UnitIssues, UnitReceivers},
         },
     };
     use crate::metal::{
@@ -560,7 +560,7 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             pend::{self, RecordCursor, RecordDiscovery},
             unit::{
                 UnitRights,
-                first_issue::{UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
+                founding::{UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
             },
         },
         cross::{

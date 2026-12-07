@@ -327,7 +327,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 stopped.deliver_peer_or_end(slot, &foreign, Fast),
                 Err(handoff::Error::Timing)
             );
-            assert_eq!(exec.units.lifecycle(leave.unit()), Ok(Lifecycle::Live));
+            assert_eq!(exec.units.lifecycle(leave.unit()), Ok(Lifecycle::Living));
             if reason == FaultReason::TimedOut {
                 let deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
                 while clock.sample().unwrap().count() < deadline {

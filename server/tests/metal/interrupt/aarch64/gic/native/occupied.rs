@@ -156,7 +156,7 @@ fn dispatch(_: &'static ()) -> ! {
     assert_eq!(leaving.unit(), unit);
     assert_eq!(leaving.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leaving)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,

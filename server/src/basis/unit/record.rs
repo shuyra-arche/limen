@@ -5,7 +5,7 @@ use core::num::NonZeroU64;
 use crate::metal::{identity::treaty::Slot, sync::treaty::TurnLock};
 
 use super::{
-    End, Error, KernelProfile, Lifecycle, Origin, Scope, State, UnitId, execution::Execution,
+    End, Error, KernelProfile, Lifecycle, Origin, Scope, State, UnitId, continuation::Execution,
     inspection::Inspection, supervision::Members,
 };
 
@@ -218,7 +218,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
             self.records[supervisor.slot()].members.insert(id);
         }
         let record = &mut self.records[id.slot()];
-        record.state = State::Live(Execution { binding, material });
+        record.state = State::Living(Execution { binding, material });
         record.hosted = false;
         record.origin = origin;
         id
@@ -264,7 +264,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &mut self.record(id)?.state {
-            State::Live(bound)
+            State::Living(bound)
             | State::Ending {
                 execution: bound, ..
             } => Some(&bound.binding),
@@ -282,13 +282,13 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 
     pub(crate) fn live_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
         match &mut self.record(id)?.state {
-            State::Live(bound) => Ok(&bound.binding),
+            State::Living(bound) => Ok(&bound.binding),
             _ => Err(Error::NotLive),
         }
     }
 
     pub(crate) fn require_live(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(self.record(id)?.state, State::Live(_)) {
+        if matches!(self.record(id)?.state, State::Living(_)) {
             Ok(())
         } else {
             Err(Error::NotLive)

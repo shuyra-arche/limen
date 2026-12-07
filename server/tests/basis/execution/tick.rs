@@ -128,7 +128,7 @@ fn check_terminal_stop(event_first: bool) {
         unsafe { handoff::stop_wait(units, room, &OTHER, unit, admission) },
         Err(Error::Gone)
     );
-    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     if event_first {
         TICK.raise().unwrap();
         assert_eq!(service(), 0);

@@ -179,14 +179,14 @@ pub(super) fn check(
         next()
     });
     assert_eq!((stopped.unit(), stopped.admission()), (a, a_admission));
-    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(STAGE.load(Ordering::Acquire), 1);
     vacate(stopped);
 
     let yielded = dispatch_with_timer(&next);
     assert_eq!((yielded.unit(), yielded.admission()), (b, b_admission));
     assert_eq!(yielded.processor(), stopped.processor());
-    assert_eq!(execution.units.lifecycle(b), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(b), Ok(Lifecycle::Living));
     assert_eq!(STAGE.load(Ordering::Acquire), 2);
     vacate(yielded);
 

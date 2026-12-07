@@ -167,7 +167,7 @@ fn schedule(
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(
         occupancy_leave::vacate(
             &execution.units,
@@ -210,7 +210,7 @@ fn schedule(
     assert_eq!(second.unit(), unit);
     assert_eq!(second.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert!(
         charge_settlement::vacate_funded(
             &execution.units,

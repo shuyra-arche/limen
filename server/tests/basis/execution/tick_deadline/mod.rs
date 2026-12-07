@@ -230,7 +230,7 @@ pub(super) fn check<T>(
     assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
     let plain_wait = enter().unwrap();
     assert_eq!(plain_wait.unit(), plain);
-    assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Living));
     vacate(plain_wait);
     assert_eq!(enter(), None);
 

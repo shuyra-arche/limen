@@ -164,7 +164,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         Ok((wait, continuation)) => {
             // Only the matching native Leave can make this Park settleable.
             unsafe { running.local.leave(original, continuation) };
-            current.resume_with(|units| units.take_wait_result(current.id(), wait))
+            Ok(current.resume_with(|units| units.take_wait_result(current.id(), wait))?)
         }
     }
 }

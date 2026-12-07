@@ -23,7 +23,7 @@ pub enum Stop {
 
 pub(in crate::cross) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
     match lifecycle {
-        Lifecycle::Live => None,
+        Lifecycle::Living => None,
         Lifecycle::Ending => Some(Stop::Ending),
         Lifecycle::Ended(_) => Some(Stop::Ended),
     }

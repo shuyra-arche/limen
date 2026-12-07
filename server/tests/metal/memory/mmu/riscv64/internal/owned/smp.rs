@@ -400,7 +400,7 @@ fn end_context_unit(grants: UnitGrants) {
     .unwrap()
     .unwrap();
     assert_eq!(occupancy.unit(), unit);
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,

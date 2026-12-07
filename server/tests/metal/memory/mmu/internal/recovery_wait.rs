@@ -126,7 +126,7 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step
             admission::submit(&runtime.units, &runtime.room, unit).unwrap();
             let original = enter();
             assert_eq!(original.unit(), unit);
-            assert_eq!(runtime.units.lifecycle(unit), Ok(Lifecycle::Live));
+            assert_eq!(runtime.units.lifecycle(unit), Ok(Lifecycle::Living));
             PARKED
                 .acquire(|slot| assert!(slot.replace(original).is_none()))
                 .unwrap();

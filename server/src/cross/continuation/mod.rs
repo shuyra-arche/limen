@@ -10,23 +10,54 @@ use crate::{
         room::{self, Occupancy, Room},
         unit,
     },
-    cross::execution::Error,
     metal::{
         processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };
+
+/// Failure to observe or re-admit a particular native continuation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Room(room::Error),
+    Unit(unit::Error),
+    Protection,
+    Gone,
+    Unsupported,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        Self::Room(error)
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}
 
 pub(in crate::cross) type Entry = fn(&mut Current) -> u64;
 
 pub(in crate::cross) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
     2 + has_nest as usize + has_cage as usize
 }
-pub(in crate::cross) fn with_unit_room<B, M, S, R>(
+pub(in crate::cross) fn with_unit_room<B, M, S, R, E>(
     units: &unit::Pool<B, M, S>,
     room: &room::Room,
-    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, Error>,
-) -> Result<R, Error> {
+    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, E>,
+) -> Result<R, E>
+where
+    E: From<TurnAcquireError> + From<room::Error>,
+{
     room.check_scope(units.scope)?;
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();

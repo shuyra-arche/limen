@@ -201,7 +201,7 @@ fn dispatch(
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
@@ -272,7 +272,7 @@ fn dispatch(
     assert_eq!(second.admission(), admission);
     assert_eq!(second.processor(), first.processor());
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(SPAN_ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
@@ -351,7 +351,7 @@ fn dispatch(
         Err(charge::FundError::Execution(Error::Timing))
     ));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    assert_eq!(execution.units.lifecycle(blocked), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(blocked), Ok(Lifecycle::Living));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(comparison(), u64::MAX);
     let last = execution
@@ -425,7 +425,7 @@ fn extension_budget(
     .unwrap();
     assert_eq!(stopped.unit(), unit);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), interrupts + 1);
     let first = settle(execution, owner, stopped);
     assert_eq!(first.period, period);

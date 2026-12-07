@@ -41,7 +41,7 @@ use limen_server::{
         unit::{
             End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
             UnitPermit, UnitRecord, UnitRights,
-            first_issue::{UnitGrant, UnitIssues, UnitReceivers},
+            founding::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
     cross::execution::{self},
@@ -360,7 +360,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     assert_eq!(custody.reap(units), Err(Error::NotEnded));
     assert_eq!(
         units.lifecycle(receipt.unit),
-        Ok(limen_server::basis::unit::Lifecycle::Live)
+        Ok(limen_server::basis::unit::Lifecycle::Living)
     );
     assert!(units.cage(receipt.unit).unwrap() == Some(owner.reference()));
     finish(units, room, receipt.unit);

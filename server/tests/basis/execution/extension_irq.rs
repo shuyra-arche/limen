@@ -254,7 +254,7 @@ fn schedule(
     });
     assert_eq!(stopped.unit(), first);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Living));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(stopped)));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, first),
@@ -403,7 +403,7 @@ fn schedule(
         });
     assert_eq!(stopped_lazy.unit(), lazy);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,
@@ -426,7 +426,7 @@ fn schedule(
     };
     assert_eq!(paused.unit(), lazy);
     assert_ne!(paused, stopped_lazy);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,
@@ -448,7 +448,7 @@ fn schedule(
     };
     assert_eq!(initialized.unit(), lazy);
     assert_ne!(paused, initialized);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,

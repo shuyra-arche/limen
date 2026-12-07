@@ -1,7 +1,6 @@
 //! Kernel placement policy and the bindings retained through execution.
 
-use super::super::{Error, Pool, UnitId};
-use super::fault;
+use super::{Error, Pool, UnitId, continuation::fault};
 use crate::{
     basis::{
         cage::{CageBinding, CageLocator},

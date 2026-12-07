@@ -54,7 +54,7 @@ impl ExecutionFault {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Lifecycle {
-    Live,
+    Living,
     Ending,
     Ended(End),
 }
@@ -63,7 +63,7 @@ pub(super) enum State<Execution> {
     Vacant(Option<Slot>),
     Reserved,
     Retired,
-    Live(Execution),
+    Living(Execution),
     Ending { end: End, execution: Execution },
     Ended(End),
 }
@@ -71,7 +71,7 @@ pub(super) enum State<Execution> {
 impl<Execution> State<Execution> {
     pub(super) fn lifecycle(&self) -> Result<Lifecycle, Error> {
         match self {
-            Self::Live(_) => Ok(Lifecycle::Live),
+            Self::Living(_) => Ok(Lifecycle::Living),
             Self::Ending { .. } => Ok(Lifecycle::Ending),
             Self::Ended(end) => Ok(Lifecycle::Ended(*end)),
             Self::Vacant(_) | Self::Reserved | Self::Retired => Err(Error::Gone),
@@ -80,13 +80,13 @@ impl<Execution> State<Execution> {
 
     pub(super) fn begin_end(&mut self, end: End) -> Result<(), Error> {
         match self {
-            Self::Live(_) => {}
+            Self::Living(_) => {}
             Self::Ending { end: accepted, .. } | Self::Ended(accepted) if *accepted == end => {
                 return Ok(());
             }
             _ => return Err(Error::NotLive),
         }
-        let Self::Live(execution) = core::mem::replace(self, Self::Vacant(None)) else {
+        let Self::Living(execution) = core::mem::replace(self, Self::Vacant(None)) else {
             unreachable!()
         };
         *self = Self::Ending { end, execution };

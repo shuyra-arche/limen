@@ -459,7 +459,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         ending::finish_end(&execution.units, &execution.room, a),
         Err(Error::UnitNotEnding)
     );
-    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(space_ref.counts(), Ok((1, 0)));
     assert_eq!(
         occupancy_entry::enter(
@@ -641,7 +641,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
 
     let initial = dispatch(a);
     assert_eq!(initial.admission(), a_admission);
-    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(
         room_admission::withdraw_ready(&execution.units, &execution.room, a, a_admission),
         Err(Error::Busy)

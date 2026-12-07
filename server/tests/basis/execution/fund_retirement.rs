@@ -184,7 +184,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         unsafe { FundedStackRelease::interrupted(first) }
     };
     assert_eq!(stop(fund, wrong_kind, control), Err(Error::Busy));
-    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     assert!(matches!(
         funded::detach_fund(room, dispatchers, fund, local.sign()),
         Err(FundError::Execution(Error::Busy))

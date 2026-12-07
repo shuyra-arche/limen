@@ -62,7 +62,7 @@ pub(super) fn check() {
     finish(supervisor, leaving, 10);
     assert_eq!(units.reap(supervisor), Err(UnitError::MembersRemaining));
     assert_eq!(units.drained(supervisor), Ok(false));
-    assert_eq!(units.lifecycle(member), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(member), Ok(Lifecycle::Living));
     admission::submit(units, room, member).unwrap();
     let leaving = dispatch(member);
     let grandchild = units.member(member).unwrap().unwrap();

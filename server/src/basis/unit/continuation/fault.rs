@@ -1,6 +1,6 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
 use super::super::{Error, Pool, State, UnitId};
-use super::KernelBinding;
+use crate::basis::unit::KernelBinding;
 use crate::{
     basis::{
         nest::{ContextPermit, FaultNotice, RecoveryAttempt},
@@ -232,7 +232,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         let (units, state) = held
             .access_pair(&self.state, &slot.0)
             .expect("Unit and original fault protection");
-        let State::Live(bound) = &mut units.record(unit)?.state else {
+        let State::Living(bound) = &mut units.record(unit)?.state else {
             return Err(Error::NotLive);
         };
         assert!(bound.binding.fault.is_none(), "validated unbound Unit");

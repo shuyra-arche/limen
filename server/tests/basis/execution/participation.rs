@@ -274,7 +274,7 @@ fn schedule_minor(_: &'static ()) -> ! {
         ),
         Ok(None)
     );
-    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Living));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, first),
         Err(Error::Busy)

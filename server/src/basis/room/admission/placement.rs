@@ -1,6 +1,6 @@
 //! The mutually exclusive execution positions of one exact admission.
 
-use super::super::{Occupancy, OccupancyId, ready::Ready, wait::Park};
+use super::super::{Occupancy, OccupancyId, park::Park, ready::Ready};
 use crate::basis::sign::{DeadlineId, TockId};
 
 #[derive(Clone, Copy)]

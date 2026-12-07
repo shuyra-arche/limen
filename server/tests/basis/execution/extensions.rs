@@ -204,7 +204,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 Err(Error::Busy)
             );
             if round + 1 < rounds {
-                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
             }
             occupancy_leave::vacate(
                 &execution.units,

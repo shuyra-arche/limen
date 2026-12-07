@@ -110,7 +110,7 @@ pub(super) fn check(
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if mode == STOP {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
@@ -437,7 +437,7 @@ fn check_recovery(
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if stage < 2 {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
@@ -464,7 +464,7 @@ fn check_recovery(
             assert_eq!(peer_leave.unit(), peer);
             assert_eq!(peer_leave.admission(), peer_admission);
             assert_eq!(INTERLEAVED.load(Relaxed), 1);
-            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
             occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,

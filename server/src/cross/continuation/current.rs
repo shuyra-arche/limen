@@ -10,8 +10,7 @@ use crate::{
 };
 use core::marker::PhantomData;
 
-use super::{KernelBinding, UnitPool, local, with_unit_room};
-use crate::cross::execution::Error;
+use super::{Error, KernelBinding, UnitPool, local, with_unit_room};
 
 #[derive(Clone, Copy)]
 pub(in crate::cross) struct FundEntry {

@@ -21,7 +21,7 @@ use crate::{
         room::{Occupancy, Room},
         unit::{
             KernelProfile, Origin, UnitId, UnitPermit, UnitReservation, UnitRights,
-            first_issue::{ISSUE_TURNS, UnitIssues},
+            founding::{ISSUE_TURNS, UnitIssues},
         },
     },
     cross::mapping::internal::Binding,
@@ -188,9 +188,9 @@ impl Request {
         held: &mut TurnAccess<'_>,
         grant: &HoldingAccess<UnitPermit>,
     ) -> Result<(), Error> {
-        let permit = grant.resolve(held).map_err(|error| {
-            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
-        })?;
+        let permit = grant
+            .resolve(held)
+            .map_err(|error| Error::Issue(crate::basis::unit::founding::IssueError::Pend(error)))?;
         if self.origin.supervisor != Some(permit.unit())
             || !permit.rights().contains(UnitRights::ADMIT_MEMBER)
         {
@@ -630,9 +630,9 @@ fn with_workspace<const N: usize, const PINS: usize, R>(
 #[inline(never)]
 fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
     if let Some(grant) = &request.supervisor_permit {
-        grant.plan(plan).map_err(|error| {
-            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
-        })?;
+        grant
+            .plan(plan)
+            .map_err(|error| Error::Issue(crate::basis::unit::founding::IssueError::Pend(error)))?;
     }
     if let Some(delegated) = &request.delegated {
         if let Some(grant) = &delegated.cage {

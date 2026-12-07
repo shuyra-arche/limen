@@ -193,7 +193,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         )
         .unwrap();
     };
-    dispatch(limen_server::basis::unit::Lifecycle::Live);
+    dispatch(limen_server::basis::unit::Lifecycle::Living);
     signal(Step::PeerYielded);
 
     wait(Step::CheckBreak);

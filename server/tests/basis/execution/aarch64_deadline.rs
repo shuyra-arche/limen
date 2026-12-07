@@ -298,7 +298,7 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     Parked {
         unit,
         admission,

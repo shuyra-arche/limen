@@ -29,7 +29,7 @@ impl Current {
         let context = with_unit_room(self.units, self.room, |units, room| {
             if let Some(context) = units.stopping_stack(self.id())? {
                 room.request_leave(occupancy, LeaveDestination::Release)?;
-                return Ok(context);
+                return Ok::<_, Error>(context);
             }
             let (_, context) = units.live(self.id())?;
             let destination = if end.is_some() {
@@ -48,7 +48,7 @@ impl Current {
         // The returning continuation does not use the previous local
         // execution handle or occupancy after the actual machine transfer.
         unsafe { local.leave(occupancy, context) };
-        self.admit_resumed()
+        Ok(self.admit_resumed()?)
     }
 }
 

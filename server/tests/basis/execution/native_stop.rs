@@ -107,7 +107,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if mode == STOP {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })

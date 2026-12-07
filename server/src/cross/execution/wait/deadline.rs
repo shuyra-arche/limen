@@ -62,7 +62,7 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     timer: &mut T,
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
-    check_dispatchers(room, dispatchers).map_err(DeadlineError::Execution)?;
+    check_dispatchers(room, dispatchers).map_err(|error| DeadlineError::Execution(error.into()))?;
     let processor = dispatchers
         .current_processor()
         .map_err(|error| DeadlineError::Execution(error.into()))?;

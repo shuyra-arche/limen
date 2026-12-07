@@ -84,7 +84,7 @@ pub(super) fn check(
                 Error::Busy
             })
         );
-        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
         assert_eq!(
             dispatchers.pending_leave(),
             Ok((!settle_first).then_some(second))

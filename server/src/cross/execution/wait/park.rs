@@ -49,7 +49,7 @@ pub(super) fn deliver_result(
     let pool = held.access(&units.state).expect("Unit");
     let unit = original.unit();
     let live = match pool.lifecycle(unit)? {
-        Lifecycle::Live => {
+        Lifecycle::Living => {
             pool.check_wait_result_slot(unit)?;
             true
         }

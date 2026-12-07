@@ -42,10 +42,24 @@ pub enum Error {
     Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
-    Issue(unit::first_issue::IssueError),
+    Issue(unit::founding::IssueError),
     Nest(nest::Error),
     Flat(flat::Error),
     Budget,
+}
+
+impl From<crate::cross::continuation::Error> for Error {
+    fn from(error: crate::cross::continuation::Error) -> Self {
+        use crate::cross::continuation::Error as Continuation;
+        match error {
+            Continuation::Acquire(error) => error.into(),
+            Continuation::Room(error) => error.into(),
+            Continuation::Unit(error) => error.into(),
+            Continuation::Protection => Self::Protection,
+            Continuation::Gone => Self::Gone,
+            Continuation::Unsupported => Self::Unsupported,
+        }
+    }
 }
 
 impl From<crate::basis::copy::Error> for Error {
