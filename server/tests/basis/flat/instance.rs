@@ -144,9 +144,8 @@ impl FlatIssuer {
             if self.flat != flat.id || permit.flat != flat.id {
                 return Err(Error::Scope);
             }
-            let proof =
-                crate::basis::pend::Derivation::fixture(held, source, permit, |_, _| {});
-            Ok(proof.commit(pool, receiver)?.1)
+            let proof = crate::basis::pend::Derivation::fixture(held, source, permit, |_, _| {});
+            Ok(proof.commit(pool, receiver)?)
         })?
     }
 }

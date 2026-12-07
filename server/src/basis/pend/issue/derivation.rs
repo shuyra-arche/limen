@@ -69,8 +69,7 @@ where
         receive: impl FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>) -> R,
     ) -> Result<(R, BranchRevoker), Error> {
         let held = self.held;
-        let (holding, revoker) =
-            branch::derive(self.source, held, receiver, self.narrowed, pool)?;
+        let (holding, revoker) = branch::derive(self.source, held, receiver, self.narrowed, pool)?;
         (self.finish)(held, holding);
         Ok((receive(held, holding), revoker))
     }

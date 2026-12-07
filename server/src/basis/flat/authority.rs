@@ -147,7 +147,7 @@ impl FlatIssuer {
                 DeriveSeal(()),
                 |_, _| {},
             );
-            Ok(proof.commit(pool, receiver)?.1)
+            Ok(proof.commit(pool, receiver)?)
         })?
     }
 

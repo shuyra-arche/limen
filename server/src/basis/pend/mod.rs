@@ -2,8 +2,8 @@
 
 mod branch;
 mod holding;
-mod issue;
 pub mod initial;
+mod issue;
 mod location;
 mod record;
 mod reference;
@@ -14,7 +14,6 @@ pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
 pub(super) use branch::DeriveSeal;
-pub(super) use issue::Derivation;
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
@@ -31,6 +30,7 @@ pub(super) use holding::{
     ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, RootReceipt,
 };
 pub use holding::{HoldingAccess, HoldingSlot};
+pub(super) use issue::Derivation;
 pub use location::{PendId, PendPool};
 pub use record::Pend;
 pub(super) use reference::HoldingIdentity;

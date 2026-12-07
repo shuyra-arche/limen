@@ -50,7 +50,7 @@ impl CageLocator {
             }
             self.locked(held)?.check_open()?;
             let proof = Derivation::new(held, source, grant, DeriveSeal(()), |_, _| {});
-            Ok(proof.commit(pool, receiver)?.1)
+            Ok(proof.commit(pool, receiver)?)
         })?
     }
 }

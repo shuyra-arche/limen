@@ -123,7 +123,7 @@ pub fn derive_access(
     plan.acquire(mode, |held| {
         let child = narrow_access(held, source, cell, range, request)?;
         let proof = Derivation::new(held, source, child, DeriveSeal(()), |_, _| {});
-        Ok(proof.commit(pool, receiver)?.1)
+        Ok(proof.commit(pool, receiver)?)
     })?
 }
 

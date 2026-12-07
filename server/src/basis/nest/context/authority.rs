@@ -1,8 +1,8 @@
 //! The first management holding and its narrower, revocable descendants.
 
 use super::{ContextId, ContextObservation, Nest, Phase};
-use crate::basis::pend::Derivation;
 use crate::basis::nest::Error;
+use crate::basis::pend::Derivation;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
     HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
