@@ -4,7 +4,9 @@ use crate::{
         cage::{CageStorage, ObjectSlot},
         pend::RootSupply,
     },
-    metal::{memory::allocator::fund_pend_pool, processor::executor::local, sync::treaty::TurnMode},
+    metal::{
+        memory::allocator::fund_pend_pool, processor::executor::local, sync::treaty::TurnMode,
+    },
 };
 use std::boxed::Box;
 
