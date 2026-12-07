@@ -7,9 +7,14 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use guest::execution::Resident;
-use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineError, DeadlineProgress, Error,
-};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{self as handoff, DeadlineError, DeadlineProgress};
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 
 use limen_server::{
     basis::{
@@ -30,6 +35,8 @@ use limen_server::{
     },
 };
 
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "native_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/riscv64/internal/timer/reception.rs"]
@@ -60,7 +67,13 @@ struct Parked {
 
 pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn() -> !) -> ! {
     wait_material::prepare(&boot);
-    setup::run(boot, firmware_timer, schedule, complete)
+    setup::run(
+        boot,
+        Some(deadline_stack::supply),
+        firmware_timer,
+        schedule,
+        complete,
+    )
 }
 
 fn tick_sources() -> (
@@ -84,18 +97,19 @@ fn schedule(
     reception::install();
 
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).expect("actual Room participation");
+    participation::attach(&execution.room, &execution.dispatchers)
+        .expect("actual Room participation");
     let mut software = unsafe { Receiver::admit(clock.processor()) }.unwrap();
     software.open().unwrap();
     assert_eq!(software.pending(), Ok(false));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     // The timer-only Hook covers no software IRQ, and no software notification
     // was issued while this line was open with global IRQ delivery masked.
@@ -104,7 +118,7 @@ fn schedule(
     let later = clock.sample().unwrap().count() + 2 * hertz;
     LATE.store(later, Relaxed);
     let late = park(execution, wait_late);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -112,7 +126,7 @@ fn schedule(
     )
     .expect("late machine leave");
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -152,15 +166,15 @@ fn schedule(
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(early.leave)));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -174,7 +188,7 @@ fn schedule(
     check_comparison(&timer, Some(later), direct);
     finish(execution, early, EARLY_END);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -190,7 +204,7 @@ fn schedule(
     assert_eq!(timer.pending(), Ok(false));
     finish(execution, late, LATE_END);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -254,6 +268,7 @@ fn schedule(
         native_stop::check(execution, &mut timer);
     }
     wait_material::finish();
+    deadline_stack::report();
     complete()
 }
 
@@ -298,8 +313,8 @@ fn service_once(
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }
         .expect("fixed-local Kernel Unit");
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let leave = handoff::enter(
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let leave = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -310,7 +325,7 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     Parked {
         unit,
         admission,
@@ -319,7 +334,7 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
 }
 
 fn finish(execution: &'static Resident, parked: Parked, value: u64) {
-    let returned = handoff::enter(
+    let returned = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -332,23 +347,23 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
     assert_eq!(returned.processor(), parked.leave.processor());
     assert_ne!(returned, parked.leave);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             parked.leave
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         returned,
     )
     .expect("native return leave");
-    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
         execution.units.reap(parked.unit),
         Ok(End::Returned { value })

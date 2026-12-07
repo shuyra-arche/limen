@@ -5,7 +5,13 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
@@ -15,7 +21,6 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::execution::{self as handoff, Current},
     metal::{
         memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
         platform::description::treaty::devicetree::DeviceTree,
@@ -168,9 +173,9 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let dispatch = |phase| {
-        let occupied = handoff::enter(
+        let occupied = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -180,7 +185,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         .unwrap();
         assert_eq!(occupied.unit(), unit);
         assert_eq!(execution.units.lifecycle(unit), Ok(phase));
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -188,18 +193,18 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         )
         .unwrap();
     };
-    dispatch(limen_server::basis::unit::Lifecycle::Live);
+    dispatch(limen_server::basis::unit::Lifecycle::Living);
     signal(Step::PeerYielded);
 
     wait(Step::CheckBreak);
     assert!(matches!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(handoff::Error::Nest(nest::Error::Busy))
+        Err(OccupancyError::Nest(nest::Error::Busy))
     ));
     assert!(installation.synchronize().unwrap());
     signal(Step::BreakFenced);
@@ -209,7 +214,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     wait(Step::ResumeUnit);
     read_only();
     dispatch(limen_server::basis::unit::Lifecycle::Ending);
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: WORD })

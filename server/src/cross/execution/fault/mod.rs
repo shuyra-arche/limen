@@ -6,7 +6,9 @@ use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
 pub use end::end_page_fault;
 pub use parked::Parked;
 
-use super::{Current, Error, UnitPool, check_dispatchers};
+use super::Error;
+use crate::cross::continuation::{Current, UnitPool, check_dispatchers, with_unit_room};
+use crate::metal::processor::treaty;
 use crate::{
     basis::{
         flat::BoundSource,
@@ -23,6 +25,7 @@ use crate::{
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
+use core::ops::Range;
 
 impl Current {
     /// Pay for the original fault and fix its absolute deadline before executing
@@ -49,7 +52,7 @@ impl Current {
         let native = self
             .units
             .state
-            .acquire(|units| units.live(self.unit)?.0.memory.native().ok_or(Error::State))??;
+            .acquire(|units| units.live(self.id())?.0.memory.native().ok_or(Error::State))??;
         let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
@@ -64,7 +67,7 @@ impl Current {
             let binding = held
                 .access(&self.units.state)
                 .expect("Unit")
-                .live_binding(self.unit)?;
+                .live_binding(self.id())?;
             if binding.memory.context() != Some(native.context())
                 || binding.memory.native().map(|origin| origin.original.id)
                     != Some(native.original.id)
@@ -74,7 +77,7 @@ impl Current {
             }
             self.units.bind_fault(
                 held,
-                self.unit,
+                self.id(),
                 slot,
                 span,
                 permit,
@@ -365,19 +368,52 @@ impl<'a> Stopped<'a> {
     }
 }
 
-pub(super) fn settle_ending(
+/// An original fault was not ready to retire; all outstanding ownership
+/// remains at its original request and Unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementError {
+    State,
+    Busy,
+    Acquire(crate::metal::sync::treaty::TurnAcquireError),
+    Unit(crate::basis::unit::Error),
+    Nest(crate::basis::nest::Error),
+}
+
+impl From<crate::metal::sync::treaty::TurnAcquireError> for RetirementError {
+    fn from(error: crate::metal::sync::treaty::TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<crate::basis::unit::Error> for RetirementError {
+    fn from(error: crate::basis::unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}
+
+impl From<crate::basis::nest::Error> for RetirementError {
+    fn from(error: crate::basis::nest::Error) -> Self {
+        Self::Nest(error)
+    }
+}
+
+pub(in crate::cross) fn settle_ending(
     units: &UnitPool,
     room: &Room,
     unit: crate::basis::unit::UnitId,
-) -> Result<(), Error> {
+) -> Result<(), RetirementError> {
     let source = units.state.acquire(|u| {
         let Some(b) = u.binding(unit)? else {
-            return Ok::<_, Error>(None);
+            return Ok::<_, RetirementError>(None);
         };
         let Some(slot) = b.fault() else {
             return Ok(None);
         };
-        let memory = b.memory.reference().ok_or(Error::State)?.binding();
+        let memory = b
+            .memory
+            .reference()
+            .ok_or(RetirementError::State)?
+            .binding();
         u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
@@ -385,7 +421,7 @@ pub(super) fn settle_ending(
         return Ok(());
     };
     if room.state.acquire(|r| r.admitted(unit))? {
-        return Err(Error::Busy);
+        return Err(RetirementError::Busy);
     }
     if let Some(request) = slot.request_for(unit)? {
         memory.owner().cancel_original_request(request.request)?;
@@ -395,6 +431,44 @@ pub(super) fn settle_ending(
     plan.insert(&units.state).expect("original Unit");
     slot.plan(&mut plan).expect("original fault");
     plan.acquire(TurnMode::Slow, |held| {
-        units.retire_fault(held, unit, slot).map_err(Error::from)
+        units
+            .retire_fault(held, unit, slot)
+            .map_err(RetirementError::from)
     })?
+}
+
+impl Current {
+    /// Admit synchronous page-fault capture for a live, paged Kernel Unit.
+    /// Its original Occupancy remains accountable until the dispatcher handles
+    /// the exact captured fault and settles the native Leave receipt.
+    ///
+    /// # Safety
+    /// Every instruction in the range must permit suspension with the Unit's
+    /// complete integer state and stable stack, or terminal departure if the
+    /// fault is denied. No live lock, outstanding cleanup or borrowed machine
+    /// control may cross that boundary. Keep the native Hook resident.
+    pub unsafe fn allow_page_fault_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
+        if !treaty::page_fault_supported()
+            || self.is_funded()
+            || self.has_segment()
+            || !self.has_native_root()
+        {
+            return Err(Error::Unsupported);
+        }
+        self.check_wait_context()?;
+        let running = self.running()?;
+        let continuation = with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(running.occupancy)?;
+            let (binding, continuation) = units.live(self.id())?;
+            if binding.memory.reference().is_none() || binding.extension.is_some() {
+                return Err(Error::Unsupported);
+            }
+            Ok(continuation)
+        })?;
+        running
+            .local
+            .allow_page_fault_in(span, continuation)
+            .then_some(running.occupancy)
+            .ok_or(Error::State)
+    }
 }

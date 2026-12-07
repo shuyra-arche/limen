@@ -2,6 +2,11 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::{ContextId, ContextPermit, Nest, ProjectionId, RecoveryAttempt},
@@ -11,7 +16,7 @@ use limen_server::{
         unit::{End, Lifecycle},
     },
     cross::{
-        execution::{self, Current, WaitProgress, WaitSet, WaitSource},
+        execution::{self, WaitProgress, WaitSet, WaitSource},
         mapping::internal::ContextSlot,
     },
     metal::sync::treaty::TurnLock,
@@ -82,7 +87,7 @@ fn service(runtime: &Resident) -> WaitProgress {
 }
 
 fn vacate(runtime: &Resident, original: Occupancy) {
-    execution::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -93,7 +98,7 @@ fn vacate(runtime: &Resident, original: Occupancy) {
 
 pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step) {
     let enter = || {
-        execution::enter(
+        occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
@@ -118,10 +123,10 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step
                 )
             }
             .unwrap();
-            execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+            admission::submit(&runtime.units, &runtime.room, unit).unwrap();
             let original = enter();
             assert_eq!(original.unit(), unit);
-            assert_eq!(runtime.units.lifecycle(unit), Ok(Lifecycle::Live));
+            assert_eq!(runtime.units.lifecycle(unit), Ok(Lifecycle::Living));
             PARKED
                 .acquire(|slot| assert!(slot.replace(original).is_none()))
                 .unwrap();
@@ -154,7 +159,7 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step
             let returned = enter();
             assert_eq!(returned.unit(), unit);
             vacate(runtime, returned);
-            execution::finish_end(&runtime.units, &runtime.room, unit).unwrap();
+            ending::finish_end(&runtime.units, &runtime.room, unit).unwrap();
             assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value: 81 }));
         }
     }

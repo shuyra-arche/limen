@@ -7,13 +7,19 @@ use super::{dispatch, service, vacate};
 use core::mem::MaybeUninit;
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
         pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, Error, Stop, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
@@ -83,7 +89,7 @@ fn run(
         )
         .unwrap();
     SOURCE.acquire(|slot| *slot = Some(source)).unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let original = dispatch(runtime, unit);
     assert_eq!(original.admission(), admission);
     // Losing the installing holding does not cancel the already accepted use.
@@ -113,7 +119,10 @@ fn run(
             execution::stop_wait_with_permit(units, room, &SET, admission, controller, Slow),
             Ok(Stop::Ending)
         );
-        assert_eq!(execution::finish_end(units, room, unit), Err(Error::Busy));
+        assert_eq!(
+            ending::finish_end(units, room, unit),
+            Err(EndingError::Busy)
+        );
     } else {
         assert_eq!(
             execution::withdraw_wait(units, room, &WRONG, unit, admission),
@@ -121,7 +130,10 @@ fn run(
         );
         execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
         execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
-        assert_eq!(execution::submit(units, room, unit), Err(Error::Busy));
+        assert_eq!(
+            admission::submit(units, room, unit),
+            Err(AdmissionError::Busy)
+        );
     }
     if !already_left {
         assert_eq!(service(runtime, &SET), 0);
@@ -135,16 +147,19 @@ fn run(
         .reclaim(Slow)
         .unwrap();
     if stop {
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     } else {
-        assert_eq!(execution::stop_dormant(units, room, unit), Err(Error::Busy));
-        let next = execution::submit(units, room, unit).unwrap();
+        assert_eq!(
+            ending::stop_dormant(units, room, unit),
+            Err(EndingError::Busy)
+        );
+        let next = admission::submit(units, room, unit).unwrap();
         assert_ne!(next, admission);
         let expected = if already_left { 1 } else { 2 };
         let occupancy = dispatch(runtime, unit);
         vacate(runtime, occupancy);
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(
             unit_object.reap(units, Slow),
             Ok(End::Returned { value: expected })

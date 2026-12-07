@@ -7,13 +7,19 @@ use core::{
 };
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
+use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
         room::Occupancy,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{self as handoff, Current, Error, Stop},
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -48,22 +54,22 @@ pub(super) fn check(
                 Slow,
             )
             .unwrap();
-        handoff::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         let original = dispatch_with_timer(&|| enter(execution));
         assert_eq!(original.unit(), unit);
-        handoff::vacate(units, room, dispatchers, original).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, original).unwrap();
         let second = dispatch_with_timer(&|| enter(execution));
         assert_ne!(second, original);
         if settle_first {
-            handoff::vacate(units, room, dispatchers, second).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, second).unwrap();
         }
         assert_eq!(
-            handoff::stop_with_permit(units, room, control, Slow),
-            Err(Error::Busy)
+            execution_stop::stop_with_permit(units, room, control, Slow),
+            Err(StopError::Busy)
         );
         assert_eq!(
             unsafe {
-                handoff::stop_preempted_with_permit(
+                execution_stop::stop_preempted_with_permit(
                     units,
                     room,
                     dispatchers,
@@ -73,28 +79,35 @@ pub(super) fn check(
                 )
             },
             Err(if settle_first {
-                Error::Gone
+                StopError::Gone
             } else {
-                Error::Busy
+                StopError::Busy
             })
         );
-        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
         assert_eq!(
             dispatchers.pending_leave(),
             Ok((!settle_first).then_some(second))
         );
         assert_eq!(
             unsafe {
-                handoff::stop_preempted_with_permit(units, room, dispatchers, second, control, Slow)
+                execution_stop::stop_preempted_with_permit(
+                    units,
+                    room,
+                    dispatchers,
+                    second,
+                    control,
+                    Slow,
+                )
             },
             Ok(Stop::Selected)
         );
         assert_eq!(dispatchers.pending_leave(), Ok(None));
         assert_eq!(
-            handoff::stop_with_permit(units, room, control, Slow),
+            execution_stop::stop_with_permit(units, room, control, Slow),
             Ok(Stop::Ending)
         );
-        handoff::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         control.release().unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         super::super::super::wait_material::unit_roots::discover(
@@ -121,17 +134,17 @@ pub(super) fn check(
         )
         .unwrap();
     WAIT.store(0, Ordering::Release);
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let yielded = enter(execution);
     let stop = || unsafe {
-        handoff::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
+        execution_stop::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
     };
-    assert_eq!(stop(), Err(Error::Busy));
-    handoff::vacate(units, room, dispatchers, yielded).unwrap();
-    assert_eq!(stop(), Err(Error::Busy));
+    assert_eq!(stop(), Err(StopError::Busy));
+    occupancy_leave::vacate(units, room, dispatchers, yielded).unwrap();
+    assert_eq!(stop(), Err(StopError::Busy));
     let returned = enter(execution);
-    handoff::vacate(units, room, dispatchers, returned).unwrap();
-    handoff::finish_end(units, room, unit).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(
         unit_object.reap(units, Slow),

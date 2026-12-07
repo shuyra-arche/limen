@@ -2,13 +2,21 @@
 
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
+use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::{self, AdmissionId, Occupancy},
         sign::{Tick, TickError, WaitOutcome},
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error, WaitSet, WaitSource},
+    cross::execution::{self as handoff, Error, WaitSet, WaitSource},
 };
 
 static SET: WaitSet<1, 1> = WaitSet::new();
@@ -75,7 +83,7 @@ fn service() -> usize {
 fn vacate(occupancy: Occupancy) {
     let runtime = execution();
     assert_eq!(runtime.dispatchers.pending_leave(), Ok(Some(occupancy)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -84,9 +92,9 @@ fn vacate(occupancy: Occupancy) {
     .unwrap();
 }
 
-fn enter() -> Result<Option<Occupancy>, Error> {
+fn enter() -> Result<Option<Occupancy>, limen_server::cross::occupancy::Error> {
     let runtime = execution();
-    handoff::enter(
+    occupancy_entry::enter(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -117,13 +125,13 @@ fn check_terminal_stop(event_first: bool) {
     // The suspended call has no cleanup or resources owned by its stack.
     let unit =
         unsafe { limen_server::cross::founding::create(units, abandonable_listener) }.unwrap();
-    let admission = handoff::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let original = dispatch(unit);
     assert_eq!(
         unsafe { handoff::stop_wait(units, room, &OTHER, unit, admission) },
         Err(Error::Gone)
     );
-    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     if event_first {
         TICK.raise().unwrap();
         assert_eq!(service(), 0);
@@ -136,20 +144,29 @@ fn check_terminal_stop(event_first: bool) {
     unsafe { handoff::stop_wait(units, room, &SET, unit, admission) }.unwrap();
     unsafe { handoff::stop_wait(units, room, &SET, unit, admission) }.unwrap();
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ending));
-    assert_eq!(handoff::submit(units, room, unit), Err(Error::UnitNotLive));
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        admission::submit(units, room, unit),
+        Err(AdmissionError::UnitNotLive)
+    );
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
     if event_first {
         // The original Event won, but the still Occupied Room cannot settle.
         assert_eq!(service(), 0);
-        assert_eq!(enter(), Err(Error::Busy));
+        assert_eq!(enter(), Err(OccupancyError::Busy));
         vacate(original);
     }
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
     assert_eq!(service(), 1);
     assert_eq!(service(), 0);
     assert_eq!(enter(), Ok(None));
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 }
 
@@ -160,9 +177,9 @@ pub(super) fn check() {
     let units = &runtime.units;
     let room = &runtime.room;
     let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-    let initial = handoff::submit(units, room, unit).unwrap();
+    let initial = admission::submit(units, room, unit).unwrap();
     room.withdraw_unstarted(unit, initial).unwrap();
-    let admitted = handoff::submit(units, room, unit).unwrap();
+    let admitted = admission::submit(units, room, unit).unwrap();
     assert_ne!(admitted, initial);
     assert_eq!(
         room.withdraw_unstarted(unit, initial),
@@ -181,7 +198,7 @@ pub(super) fn check() {
     assert_eq!(enter(), Ok(None));
 
     let excess = unsafe { limen_server::cross::founding::create(units, excess_waiter) }.unwrap();
-    handoff::submit(units, room, excess).unwrap();
+    admission::submit(units, room, excess).unwrap();
     finish(excess, dispatch(excess), 2);
     assert_eq!(units.reap(excess), Ok(End::Returned { value: 2 }));
 
@@ -197,13 +214,16 @@ pub(super) fn check() {
     assert_eq!(service(), 0);
     withdraw(&SET, leaving, admitted).unwrap();
     assert_eq!(TICK.lower(), Ok(true));
-    assert_eq!(enter(), Err(Error::Busy));
+    assert_eq!(enter(), Err(OccupancyError::Busy));
     vacate(leaving);
     assert_eq!(service(), 1);
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        ending::stop_dormant(units, room, unit),
+        Err(EndingError::Busy)
+    );
 
-    let readmitted = handoff::submit(units, room, unit).unwrap();
+    let readmitted = admission::submit(units, room, unit).unwrap();
     assert_ne!(readmitted, admitted);
     let cancelled = dispatch(unit);
     assert_eq!(cancelled.admission(), readmitted);
@@ -211,13 +231,19 @@ pub(super) fn check() {
     assert_eq!(withdraw(&SET, cancelled, admitted), Err(Error::Gone));
     withdraw(&SET, cancelled, readmitted).unwrap();
     withdraw(&SET, cancelled, readmitted).unwrap();
-    assert_eq!(handoff::submit(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        admission::submit(units, room, unit),
+        Err(AdmissionError::Busy)
+    );
     vacate(cancelled);
     assert_eq!(service(), 1);
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        ending::stop_dormant(units, room, unit),
+        Err(EndingError::Busy)
+    );
 
-    let replacement = handoff::submit(units, room, unit).unwrap();
+    let replacement = admission::submit(units, room, unit).unwrap();
     assert_ne!(replacement, readmitted);
     let last = dispatch(unit);
     assert_eq!(last.admission(), replacement);

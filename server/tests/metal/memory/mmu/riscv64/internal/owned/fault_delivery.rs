@@ -3,7 +3,12 @@
 use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::ContextSlot;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -12,7 +17,7 @@ use limen_server::{
             End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId, fault::FaultSlot,
         },
     },
-    cross::execution::{self as handoff, Current, fault::Stopped},
+    cross::execution::{self as handoff, fault::Stopped},
     metal::sync::treaty::TurnLock,
 };
 
@@ -137,8 +142,8 @@ fn start(
         )
     }
     .unwrap();
-    handoff::submit(&exec.units, &exec.room, unit).unwrap();
-    let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+    admission::submit(&exec.units, &exec.room, unit).unwrap();
+    let leave = occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
         .unwrap()
         .unwrap();
     assert_eq!(leave.unit(), unit);
@@ -157,9 +162,9 @@ fn fault(reason: FaultReason) -> End {
 
 fn finish(exec: &Resident, unit: UnitId, end: End) {
     assert_eq!(exec.units.lifecycle(unit), Ok(Lifecycle::Ending));
-    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    ending::finish_end(&exec.units, &exec.room, unit).unwrap();
     assert_eq!(exec.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
-    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    ending::finish_end(&exec.units, &exec.room, unit).unwrap();
     assert_eq!(exec.units.reap(unit), Ok(end));
 }
 
@@ -174,13 +179,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 .unwrap();
             start(exec, slot, nest, context, permit, span, address);
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
-            handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
         }
         Step::Refault => {
             let prior = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
-            let next = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
-                .unwrap()
-                .unwrap();
+            let next =
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(next.unit(), prior.unit());
             assert_ne!(next, prior);
             assert!(exec.dispatchers.pending_page_fault(next).unwrap().is_some());
@@ -255,8 +261,8 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 let next = next.expect("original frame re-entered");
                 assert_eq!(next.unit(), original.unit());
                 assert_ne!(next, original);
-                handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
-                handoff::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
+                occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
+                ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
             } else {
@@ -292,7 +298,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                     .is_none()
             );
             assert!(
-                handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
                     .unwrap()
                     .is_none()
             );
@@ -321,7 +327,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 stopped.deliver_peer_or_end(slot, &foreign, Fast),
                 Err(handoff::Error::Timing)
             );
-            assert_eq!(exec.units.lifecycle(leave.unit()), Ok(Lifecycle::Live));
+            assert_eq!(exec.units.lifecycle(leave.unit()), Ok(Lifecycle::Living));
             if reason == FaultReason::TimedOut {
                 let deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
                 while clock.sample().unwrap().count() < deadline {

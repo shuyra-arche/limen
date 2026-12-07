@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess},
-        room::Room,
+        room::{self, Room},
         unit::{Pool, UnitId, UnitPermit, UnitRights},
     },
     cross::{
@@ -12,7 +12,7 @@ use crate::{
         holding::SourceError,
         holding::{Admission, CAGE_AUTHORITY_TURNS},
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 impl From<SourceError> for Error {
@@ -27,27 +27,38 @@ impl From<pend::Error> for Error {
     }
 }
 
+/// Failure to resolve the exact existing Unit holding for one operation.
+pub(in crate::cross) enum AuthorizationError {
+    Source(SourceError),
+    Denied,
+}
+
 pub(in crate::cross) fn authorize(
     source: &Admission<UnitPermit>,
     held: &mut TurnAccess<'_>,
     rights: UnitRights,
-) -> Result<(UnitId, HoldingAccess<UnitPermit>), Error> {
-    let holding = source.holding(held)?;
-    let permit = holding.resolve(held)?;
+) -> Result<(UnitId, HoldingAccess<UnitPermit>), AuthorizationError> {
+    let holding = source.holding(held).map_err(AuthorizationError::Source)?;
+    let permit = holding
+        .resolve(held)
+        .map_err(|error| AuthorizationError::Source(error.into()))?;
     if !permit.rights().contains(rights) {
-        return Err(Error::Denied);
+        return Err(AuthorizationError::Denied);
     }
     Ok((permit.unit(), holding))
 }
 
-pub(in crate::cross) fn with_permit<'a, Binding, Material, Supply, R>(
+pub(in crate::cross) fn with_permit<'a, Binding, Material, Supply, R, E>(
     units: &Pool<Binding, Material, Supply>,
     room: Option<&Room>,
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     rights: UnitRights,
     mode: TurnMode,
-    operation: impl FnOnce(UnitId, &mut TurnAccess<'_>) -> Result<R, Error>,
-) -> Result<R, Error> {
+    operation: impl FnOnce(UnitId, &mut TurnAccess<'_>) -> Result<R, E>,
+) -> Result<R, E>
+where
+    E: From<SourceError> + From<AuthorizationError> + From<TurnAcquireError> + From<room::Error>,
+{
     let source = source.into().discover()?;
     let mut work = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];

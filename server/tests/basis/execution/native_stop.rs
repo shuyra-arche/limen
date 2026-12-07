@@ -7,7 +7,14 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -44,7 +51,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         MODE.store(mode, Relaxed);
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         let target = counter()
             .clock()
             .sample()
@@ -57,7 +64,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             Some(|_, receipt| after_receipt(receipt)),
             |captured| {
                 CAPTURED.store(captured.as_ptr(), Relaxed);
-                handoff::enter(
+                occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -72,13 +79,13 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         assert_eq!(leave.admission(), admission);
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 execution.terminal
             ),
-            Err(Error::Busy)
+            Err(OccupancyError::Busy)
         );
         let status: usize;
         unsafe { asm!("csrr {}, sstatus", out(reg) status, options(nostack, nomem)) }
@@ -88,13 +95,13 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             assert_ne!(leave, previous);
             assert_ne!(leave.unit(), previous.unit());
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         previous = Some(leave);
@@ -102,16 +109,16 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if mode == STOP {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
         );
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            ending::finish_end(&execution.units, &execution.room, unit),
+            Err(EndingError::Busy)
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -119,7 +126,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         )
         .unwrap();
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
             execution.units.reap(unit),
             Ok(if mode == STOP {
@@ -129,19 +136,19 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             })
         );
         assert_eq!(
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 leave
             ),
-            Err(Error::Gone)
+            Err(OccupancyError::Gone)
         );
         clear_inherited(counter(), timer);
         check_comparison(timer, None, true);
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

@@ -4,9 +4,9 @@ mod admission;
 mod fund;
 mod identity;
 mod occupancy;
+mod park;
 mod participation;
 mod ready;
-mod wait;
 
 pub use admission::Admissions;
 use admission::{AdmissionStore, LeaveRequest, Placement};

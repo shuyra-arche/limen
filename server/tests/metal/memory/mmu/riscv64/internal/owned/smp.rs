@@ -11,9 +11,15 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -340,7 +346,7 @@ pub(super) fn deny_new_unit(context: ContextId, expected: limen_server::basis::n
             None,
         )
     };
-    assert_eq!(result, Err(handoff::Error::Nest(expected)));
+    assert_eq!(result, Err(FoundingError::Nest(expected)));
 }
 
 fn read_context(current: &mut Current) -> u64 {
@@ -372,20 +378,20 @@ fn end_context_unit(grants: UnitGrants) {
     use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
     assert_eq!(
         publish(native, grants.inspect),
-        Err(handoff::Error::Nest(NestError::Scope))
+        Err(FoundingError::Nest(NestError::Scope))
     );
     assert_eq!(
         publish(grants.other, grants.bind),
-        Err(handoff::Error::Nest(NestError::Scope))
+        Err(FoundingError::Nest(NestError::Scope))
     );
     assert_eq!(
         publish(native, grants.revoked),
-        Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
+        Err(FoundingError::Nest(NestError::Pend(PendError::Revoked)))
     );
     let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupancy = handoff::enter(
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -394,15 +400,15 @@ fn end_context_unit(grants: UnitGrants) {
     .unwrap()
     .unwrap();
     assert_eq!(occupancy.unit(), unit);
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-    handoff::vacate(
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupancy,
     )
     .unwrap();
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -420,7 +426,7 @@ fn end_context_unit(grants: UnitGrants) {
     assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
     assert_eq!(
         publish(native, grants.bind),
-        Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
+        Err(FoundingError::Nest(NestError::Pend(PendError::Revoked)))
     );
     assert_eq!(
         unsafe {
@@ -432,16 +438,16 @@ fn end_context_unit(grants: UnitGrants) {
                 None,
             )
         },
-        Err(handoff::Error::Nest(limen_server::basis::nest::Error::Shut))
+        Err(FoundingError::Nest(limen_server::basis::nest::Error::Shut))
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupancy,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned {
@@ -597,7 +603,7 @@ fn issue(work: Work) {
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
         if !REQUEST.swap(false, Acquire) {
             spin_loop();
@@ -709,8 +715,8 @@ fn dispatch(_: &'static ()) -> ! {
                     )
                 }
                 .unwrap();
-                handoff::submit(&execution.units, &execution.room, unit).unwrap();
-                let occupancy = handoff::enter(
+                admission::submit(&execution.units, &execution.room, unit).unwrap();
+                let occupancy = occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -722,14 +728,14 @@ fn dispatch(_: &'static ()) -> ! {
                 assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
                 ENDING.store(true, Release);
                 await_flag(&FINALIZE, "verify Ending before binding settlement");
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     occupancy,
                 )
                 .unwrap();
-                handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+                ending::finish_end(&execution.units, &execution.room, unit).unwrap();
                 assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 67 }));
             }
         }

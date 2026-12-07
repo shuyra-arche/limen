@@ -2,6 +2,9 @@
 
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{
@@ -22,7 +25,7 @@ use limen_server::{
         sign::{WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
         memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         platform::boot::treaty::write,
@@ -96,7 +99,7 @@ fn enter(runtime: &Resident, interest: Interest, expected: Result<WaitResult, Er
         .acquire(|input| assert!(input.replace((interest, expected)).is_none()))
         .unwrap();
     let unit = unsafe { limen_server::cross::founding::create(&runtime.units, wait) }.unwrap();
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     dispatch(unit)
 }
 
@@ -147,7 +150,7 @@ fn reap(runtime: &Resident, ended: Occupancy) {
 }
 
 fn depart(runtime: &Resident, leaving: Occupancy) {
-    execution::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, leaving).unwrap();
+    occupancy_leave::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, leaving).unwrap();
     assert_eq!(
         step(runtime),
         WaitProgress {

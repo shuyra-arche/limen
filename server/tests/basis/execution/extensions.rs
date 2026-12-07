@@ -6,7 +6,15 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::occupancy::Error as OccupancyError;
+
+use limen_server::cross::founding::Error as FoundingError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -130,7 +138,7 @@ fn ordinary_extensions_off() {
 
 fn schedule(initial: &'static Initial) -> ! {
     let execution = initial.execution;
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let first = unsafe {
         limen_server::cross::founding::create_segment(&execution.units, work, initial.first, None)
     }
@@ -144,7 +152,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 None,
             )
         },
-        Err(Error::Busy)
+        Err(FoundingError::Busy)
     );
 
     // Failed Unit construction must release the original supply claim.
@@ -159,23 +167,23 @@ fn schedule(initial: &'static Initial) -> ! {
                 None,
             )
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
-    handoff::stop_dormant(&execution.units, &execution.room, filler).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, filler).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, filler).unwrap();
+    ending::finish_end(&execution.units, &execution.room, filler).unwrap();
     assert_eq!(execution.units.reap(filler), Ok(End::Cancelled));
 
     let second = unsafe {
         limen_server::cross::founding::create_segment(&execution.units, work, initial.second, None)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, first).unwrap();
-    handoff::submit(&execution.units, &execution.room, second).unwrap();
+    admission::submit(&execution.units, &execution.room, first).unwrap();
+    admission::submit(&execution.units, &execution.room, second).unwrap();
 
     let rounds = if initial.vector { 5 } else { 3 };
     for round in 0..rounds {
         for (unit, supply) in [(first, initial.first), (second, initial.second)] {
-            let occupancy = handoff::enter(
+            let occupancy = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -195,12 +203,12 @@ fn schedule(initial: &'static Initial) -> ! {
                         None,
                     )
                 },
-                Err(Error::Busy)
+                Err(FoundingError::Busy)
             );
             if round + 1 < rounds {
-                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
             }
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -215,13 +223,13 @@ fn schedule(initial: &'static Initial) -> ! {
             unsafe {
                 limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
             },
-            Err(Error::Busy)
+            Err(FoundingError::Busy)
         );
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     }
     assert!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -238,9 +246,9 @@ fn schedule(initial: &'static Initial) -> ! {
     }
     .unwrap();
     assert_ne!(first, reused);
-    handoff::submit(&execution.units, &execution.room, reused).unwrap();
+    admission::submit(&execution.units, &execution.room, reused).unwrap();
     for _ in 0..rounds {
-        let occupancy = handoff::enter(
+        let occupancy = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -250,7 +258,7 @@ fn schedule(initial: &'static Initial) -> ! {
         .unwrap();
         assert_eq!(occupancy.unit(), reused);
         ordinary_extensions_off();
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -258,13 +266,13 @@ fn schedule(initial: &'static Initial) -> ! {
         )
         .unwrap();
     }
-    handoff::finish_end(&execution.units, &execution.room, reused).unwrap();
+    ending::finish_end(&execution.units, &execution.room, reused).unwrap();
     assert_eq!(
         execution.units.reap(reused),
         Ok(End::Returned { value: 11 })
     );
     assert!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -283,7 +291,7 @@ fn unused(_: &mut Current) -> u64 {
 fn work(current: &mut Current) -> u64 {
     assert_eq!(
         unsafe { current.allow_stop_in(1..2) },
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     let value = unsafe { current.run_segment() }.unwrap();
     ordinary_extensions_off();

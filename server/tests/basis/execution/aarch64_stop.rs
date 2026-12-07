@@ -7,7 +7,14 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -52,7 +59,7 @@ pub(super) fn check(
         MODE.store(mode, Relaxed);
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         let start = clock.sample().unwrap();
         LIMIT.store(start.count() + clock.frequency().get(), Relaxed);
         timer
@@ -61,7 +68,7 @@ pub(super) fn check(
         let before = ordinary_state();
         let leave = reception::capture(timer, Some(after_receipt), |captured| {
             CAPTURED.store(captured.as_ptr(), Relaxed);
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -77,13 +84,13 @@ pub(super) fn check(
         assert_eq!(leave.admission(), admission);
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 execution.terminal
             ),
-            Err(Error::Busy)
+            Err(OccupancyError::Busy)
         );
         assert!(timer.confirmed_deadline().unwrap().is_none());
         assert!(timer.pending_effect().unwrap().is_none());
@@ -91,13 +98,13 @@ pub(super) fn check(
         if let Some(previous) = previous {
             assert_ne!(leave, previous);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         previous = Some(leave);
@@ -105,23 +112,23 @@ pub(super) fn check(
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if mode == STOP {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
         );
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            ending::finish_end(&execution.units, &execution.room, unit),
+            Err(EndingError::Busy)
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             leave,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
             execution.units.reap(unit),
             Ok(if mode == STOP {
@@ -132,17 +139,17 @@ pub(super) fn check(
         );
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         assert_eq!(
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 leave
             ),
-            Err(Error::Gone)
+            Err(OccupancyError::Gone)
         );
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -322,10 +329,10 @@ fn check_recovery(
     MODE.store(STOP, Relaxed);
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
         .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let peer =
         unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
-    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
+    let peer_admission = admission::submit(&execution.units, &execution.room, peer).unwrap();
     LIMIT.store(
         clock.sample().unwrap().count() + 5 * clock.frequency().get(),
         Relaxed,
@@ -345,19 +352,19 @@ fn check_recovery(
             // A retained frame cannot be entered by the ordinary ABI path,
             // or by a newly supplied interval excluding its actual PC.
             assert_eq!(
-                handoff::enter(
+                occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     execution.terminal
                 ),
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             let wrong = (&raw const limen_test_arm_discard_begin).addr()
                 ..(&raw const limen_test_arm_discard_end).addr();
             assert_eq!(
                 unsafe {
-                    handoff::enter_recoverable(
+                    occupancy_entry::enter_recoverable(
                         &execution.units,
                         &execution.room,
                         &execution.dispatchers,
@@ -365,17 +372,17 @@ fn check_recovery(
                         wrong,
                     )
                 },
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     prior
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         RESUME.store(stage, Relaxed);
@@ -387,7 +394,7 @@ fn check_recovery(
         };
         let leave = reception::capture(timer, after, |returned| {
             let leave = unsafe {
-                handoff::enter_recoverable(
+                occupancy_entry::enter_recoverable(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -416,28 +423,28 @@ fn check_recovery(
         if let Some(prior) = previous {
             assert_ne!(prior, leave);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     prior
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            ending::finish_end(&execution.units, &execution.room, unit),
+            Err(EndingError::Busy)
         );
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if stage < 2 {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -448,7 +455,7 @@ fn check_recovery(
         if stage == 0 {
             // A's native frame remains suspended while Room runs the next
             // FIFO Ready Unit. A must resume only after B has actually left.
-            let peer_leave = handoff::enter(
+            let peer_leave = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -459,26 +466,26 @@ fn check_recovery(
             assert_eq!(peer_leave.unit(), peer);
             assert_eq!(peer_leave.admission(), peer_admission);
             assert_eq!(INTERLEAVED.load(Relaxed), 1);
-            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-            handoff::vacate(
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 peer_leave,
             )
             .unwrap();
-            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            ending::finish_end(&execution.units, &execution.room, peer).unwrap();
             assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
         }
         previous = Some(leave);
     }
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

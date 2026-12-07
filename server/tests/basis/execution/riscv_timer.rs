@@ -3,7 +3,9 @@
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::cross::continuation::KernelBinding;
+use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -62,6 +64,7 @@ pub(super) struct Prepared {
 
 pub(super) fn run(
     mut boot: Boot<'_>,
+    supply: Option<fn(&mut Stacks)>,
     firmware_timer: Option<TimerService>,
     schedule: fn(Prepared) -> !,
     complete: fn() -> !,
@@ -79,11 +82,15 @@ pub(super) fn run(
     let major = boot.take_major().expect("original major relation");
     let timer_line = Supervisor::take().expect("original supervisor lines").timer;
     assert_eq!(timer_line.hart(), boot.processor() as u64);
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    if let Some(supply) = supply {
+        supply(stacks);
+    }
     let execution = Resident::new(
         major,
         boot.terminal(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -93,8 +100,8 @@ pub(super) fn run(
     .expect("resident execution supplies");
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        participation::attach(&execution.room, &execution.dispatchers),
+        Err(ParticipationError::Unsupported)
     );
     let initial = Initial {
         major_stack: boot.stack_range(),

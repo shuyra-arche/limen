@@ -1,20 +1,92 @@
 //! Native Room admission and exact cancellation of an executing Unit.
 
-use super::{Error, UnitPool};
-use crate::cross::holding::unit::{authorize, with_permit};
+use crate::cross::continuation::with_unit_room;
+use crate::cross::continuation::{UnitPool, check_dispatchers};
+use crate::cross::holding::{
+    SourceError,
+    unit::{AuthorizationError, with_permit},
+};
 use crate::{
     basis::{
-        pend::HOLDING_PINS,
-        room::{Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
-        sign::Sign,
-        unit::{End, Lifecycle, UnitPermit, UnitRights},
+        room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
+        unit::{self, End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
+    cross::HoldingSource,
     metal::{
-        processor::treaty::DispatchSet,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        processor::treaty::{DispatchError, DispatchSet},
+        sync::treaty::{TurnAcquireError, TurnMode},
     },
 };
+use core::ops::Range;
+
+/// A stop request did not qualify for the original Unit or native departure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Source(SourceError),
+    Denied,
+    Busy,
+    Gone,
+    State,
+    Unsupported,
+    Occupancy(super::Error),
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<AuthorizationError> for Error {
+    fn from(error: AuthorizationError) -> Self {
+        match error {
+            AuthorizationError::Source(error) => Self::Source(error),
+            AuthorizationError::Denied => Self::Denied,
+        }
+    }
+}
+
+impl From<super::Error> for Error {
+    fn from(error: super::Error) -> Self {
+        match error {
+            super::Error::Busy => Self::Busy,
+            super::Error::Gone => Self::Gone,
+            super::Error::State => Self::State,
+            super::Error::Unsupported => Self::Unsupported,
+            other => Self::Occupancy(other),
+        }
+    }
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<DispatchError> for Error {
+    fn from(error: DispatchError) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
+
+impl From<crate::cross::continuation::Error> for Error {
+    fn from(error: crate::cross::continuation::Error) -> Self {
+        super::Error::from(error).into()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -23,9 +95,9 @@ pub enum Stop {
     Ended,
 }
 
-pub(super) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
+pub(in crate::cross) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
     match lifecycle {
-        Lifecycle::Live => None,
+        Lifecycle::Living => None,
         Lifecycle::Ending => Some(Stop::Ending),
         Lifecycle::Ended(_) => Some(Stop::Ended),
     }
@@ -83,7 +155,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     mode: TurnMode,
 ) -> Result<Stop, Error> {
-    super::check_dispatchers(room, dispatchers)?;
+    check_dispatchers(room, dispatchers)?;
     let (processor, local) = dispatchers.resident_dispatcher()?;
     if original.processor() != processor.get() {
         return Err(Error::Gone);
@@ -189,7 +261,7 @@ pub fn stop_funded_ready_with_permit<'a>(
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     mode: TurnMode,
 ) -> Result<Stop, Error> {
-    super::check_dispatchers(room, dispatchers)?;
+    check_dispatchers(room, dispatchers)?;
     let (processor, local) = dispatchers.resident_dispatcher()?;
     let original = release.original;
     if original.processor() != processor.get() {
@@ -233,45 +305,41 @@ pub fn stop_funded_ready_with_permit<'a>(
     )
 }
 
-/// Cancel a direct pure deadline and select Stop in the same transition.
-pub fn stop_deadline_with_permit<'a, const N: usize>(
-    units: &UnitPool,
-    room: &Room,
-    source: impl Into<HoldingSource<'a, UnitPermit>>,
-    sign: &Sign<'_, N, Occupancy>,
-    mode: TurnMode,
-) -> Result<Stop, Error> {
-    room.check_scope(units.scope)?;
-    let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    plan.insert(&units.state).expect("Unit");
-    plan.insert(&room.state).expect("Room");
-    plan.insert(&sign.deadlines).expect("original clock");
-    source.plan(&mut plan)?;
-    plan.acquire(mode, |held| {
-        let (unit, _) = authorize(&source, held, UnitRights::STOP)?;
-        let state = held.access(&units.state).expect("Unit");
-        if let Some(prior) = prior_stop(state.lifecycle(unit)?) {
-            return Ok(prior);
+impl crate::cross::continuation::Current {
+    /// Allow an accepted local stop interrupt to stop this dispatch while
+    /// executing in the half-open native instruction span. A native return
+    /// outside the span preserves the current Unit; the caller still owns
+    /// ordinary progress and any unsettled timer effects.
+    ///
+    /// # Safety
+    /// Every execution at these resident instruction addresses during the
+    /// original occupancy must allow abandoning its whole Unit stack without
+    /// leaving guards, live external borrows or owed cleanup. The original
+    /// installed handler, native execution profile and processor-local
+    /// controls must remain valid while the permission is live. The native
+    /// unmask must order this publication before an IRQ can be delivered, for
+    /// example by using an assembly unmask with a compiler memory clobber.
+    /// A switch or terminal return closes this permission.
+    pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, super::Error> {
+        if self.is_funded() {
+            return Err(super::Error::Unsupported);
         }
-        if !state.live(unit)?.0.stoppable {
-            return Err(Error::Unsupported);
+        self.check_wait_context()?;
+        // The integer-only stop contract cannot abandon a native segment.
+        if self.has_segment() {
+            return Err(super::Error::Unsupported);
         }
-        let (room, deadlines) = held
-            .access_pair(&room.state, &sign.deadlines)
-            .expect("Room and Sign");
-        let (occupancy, tock) = room.pure_wait(unit)?;
-        if deadlines.observation(tock, occupancy) != Ok(None) {
-            return Err(Error::Gone);
-        }
-        deadlines.withdraw(tock, occupancy).expect("exact deadline");
-        room.release_pure_wait(occupancy, tock);
-        held.access(&units.state)
-            .expect("Unit")
-            .begin_end(unit, End::Cancelled)
-            .expect("validated live Unit");
-        Ok(Stop::Selected)
-    })?
+        let running = self.running()?;
+        with_unit_room(self.units, self.room, |units, room| {
+            if units.live(self.id())?.0.stoppable {
+                return Err(super::Error::Unsupported);
+            }
+            Ok(room.check_occupied(running.occupancy)?)
+        })?;
+        running
+            .local
+            .allow_stop_in(span)
+            .then_some(running.occupancy)
+            .ok_or(super::Error::State)
+    }
 }

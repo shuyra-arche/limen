@@ -35,7 +35,7 @@ pub fn inspect_with_permit<'a, Binding, Material, Supply>(
         |unit, held| {
             Ok(
                 match held.access(&units.state).expect("Unit").lifecycle(unit)? {
-                    Lifecycle::Live => Inspection::Live,
+                    Lifecycle::Living => Inspection::Live,
                     Lifecycle::Ending => Inspection::Ending,
                     Lifecycle::Ended(end) => Inspection::Ended(match end {
                         End::Returned { value } => ObservedEnd::Returned { value },

@@ -2,6 +2,13 @@
 
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
+use limen_server::cross::participation::establishment;
 use limen_server::{
     self,
     basis::{
@@ -16,7 +23,7 @@ use limen_server::{
     },
     cross::{
         HoldingSource,
-        execution::{self, Current, Error, KernelBinding, WaitSet, WaitSource},
+        execution::{self, Error, WaitSet, WaitSource},
         holding::CageSource,
         holding::tick::Error as SignError,
     },
@@ -66,7 +73,7 @@ pub fn check(mut boot: Boot<'_>) {
     for (index, stack) in wait_stacks.iter_mut().enumerate() {
         assert!(stacks.supply(index, stack).is_ok());
     }
-    let (units, room, dispatchers) = execution::establish_with_stacks(
+    let (units, room, dispatchers) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         stacks,
@@ -91,7 +98,7 @@ pub fn check(mut boot: Boot<'_>) {
 }
 
 fn dispatch(runtime: &'static Resident, unit: UnitId) -> Occupancy {
-    let occupancy = execution::enter(
+    let occupancy = occupancy_entry::enter(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -105,7 +112,7 @@ fn dispatch(runtime: &'static Resident, unit: UnitId) -> Occupancy {
 }
 
 fn vacate(runtime: &'static Resident, occupancy: Occupancy) {
-    execution::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -118,7 +125,7 @@ fn vacate(runtime: &'static Resident, occupancy: Occupancy) {
 fn finish(runtime: &'static Resident, unit: UnitId, value: u64) {
     let occupancy = dispatch(runtime, unit);
     vacate(runtime, occupancy);
-    execution::finish_end(&runtime.units, &runtime.room, unit).unwrap();
+    ending::finish_end(&runtime.units, &runtime.room, unit).unwrap();
     assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value }));
 }
 
@@ -135,7 +142,7 @@ fn service<const N: usize>(runtime: &'static Resident, set: &WaitSet<N, 1>) -> u
 }
 
 fn run(runtime: &'static &'static Resident) -> ! {
-    execution::attach(&runtime.room, &runtime.dispatchers).unwrap();
+    participation::attach(&runtime.room, &runtime.dispatchers).unwrap();
     independent_listeners(runtime);
     stop::check(runtime);
     cage::check();
@@ -263,7 +270,7 @@ fn final_listener(current: &mut Current) -> u64 {
 }
 
 fn park(runtime: &'static Resident, unit: UnitId) -> Occupancy {
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     let left = dispatch(runtime, unit);
     vacate(runtime, left);
     left
@@ -271,7 +278,7 @@ fn park(runtime: &'static Resident, unit: UnitId) -> Occupancy {
 
 fn empty(runtime: &'static Resident) {
     assert_eq!(
-        execution::enter(
+        occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
@@ -373,13 +380,13 @@ fn independent_listeners(runtime: &'static Resident) {
     empty(runtime);
     revoke_first.revoke().unwrap();
     // The producer raises before Sign has advanced either listener's Tock.
-    execution::submit(&runtime.units, &runtime.room, sender).unwrap();
+    admission::submit(&runtime.units, &runtime.room, sender).unwrap();
     finish(runtime, sender, 3);
     assert_eq!(service(runtime, &SET), 2);
     assert_eq!(service(runtime, &SET), 0);
     let mut seen = [false; 2];
     for _ in 0..2 {
-        let resumed = execution::enter(
+        let resumed = occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
@@ -396,7 +403,7 @@ fn independent_listeners(runtime: &'static Resident) {
         assert!(!seen[index]);
         seen[index] = true;
         vacate(runtime, resumed);
-        execution::finish_end(&runtime.units, &runtime.room, resumed.unit()).unwrap();
+        ending::finish_end(&runtime.units, &runtime.room, resumed.unit()).unwrap();
         assert_eq!(
             runtime.units.reap(resumed.unit()),
             Ok(End::Returned {

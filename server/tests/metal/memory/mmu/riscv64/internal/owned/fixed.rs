@@ -6,6 +6,12 @@ use guest::execution::Resident;
 use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Published};
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cell::{
@@ -15,10 +21,7 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::{
-        execution::{self as handoff, Current},
-        mapping::{fixed as fixed_path, internal::Source},
-    },
+    cross::mapping::{fixed as fixed_path, internal::Source},
     metal::{platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };
 use limen_treaty::model::ByteOffset;
@@ -288,9 +291,9 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         )
     };
     let unit = bind().unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let enter = || {
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -302,18 +305,18 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
     // Even a yielded Unit retains the original Room occupancy up to Vacate.
     assert!(
         unsafe {
-            handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit)
+            ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit)
         }
         .is_err()
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupied,
     )
     .unwrap();
-    handoff::withdraw_ready(
+    admission::withdraw_ready(
         &execution.units,
         &execution.room,
         unit,
@@ -322,7 +325,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
     .unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(fixed.context)));
     // The new admission must still honor this projection's subsequent revocation.
-    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, occupied.admission());
     assert_eq!(unsafe { (BYTE as *const u8).read_volatile() }, 0x4a);
     unit
@@ -349,7 +352,7 @@ fn withdraw(
         )
     };
     let enter = || {
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -370,7 +373,7 @@ fn withdraw(
     let physical_sweep = physical.revoke().unwrap();
     assert!(matches!(
         enter(),
-        Err(handoff::Error::Nest(nest::Error::Shut))
+        Err(OccupancyError::Nest(nest::Error::Shut))
     ));
     assert_ne!(
         nest.advance_revoke(fixed.owner, &physical_sweep, Fast),
@@ -398,10 +401,10 @@ fn withdraw(
         Err(cell::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
-    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
+    unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
@@ -494,8 +497,8 @@ fn retire(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupied = handoff::enter(
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -504,7 +507,7 @@ fn retire(
     .unwrap()
     .unwrap();
     assert_eq!(occupied.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -536,7 +539,7 @@ fn retire(
         nest.observe_context(context).unwrap().phase,
         nest::Phase::Shutting
     );
-    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
+    unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     // Room is no longer running this Unit, but Ended must consume the Seat.
     assert_eq!(
@@ -547,7 +550,7 @@ fn retire(
         nest.observe_context(context).unwrap().phase,
         nest::Phase::Shutting
     );
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(next, Fast),
@@ -688,8 +691,8 @@ fn settle_neighbor(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupied = handoff::enter(
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -698,14 +701,14 @@ fn settle_neighbor(
     .unwrap()
     .unwrap();
     assert_eq!(occupied.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupied,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     // Private Cell construction initialized the whole original Cell to zero. Only BYTE
     // was granted to the old Unit for its single volatile write.
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 0 }));

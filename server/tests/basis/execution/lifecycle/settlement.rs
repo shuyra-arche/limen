@@ -1,12 +1,16 @@
 //! Permanent node supply at execution establishment and before Attach.
 
+use limen_server::cross::continuation::KernelBinding;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
+use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
         cage::CageStorage,
         room::{Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitRecord},
     },
-    cross::execution::{self, EstablishError, EstablishFailure, KernelBinding},
     entry::boot::Boot,
     metal::processor::treaty::Dispatchers,
     metal::sync::treaty::turn_capacity,
@@ -29,17 +33,20 @@ static CAGE: CageStorage = CageStorage::new();
 fn rejected(
     result: Result<
         (
-            execution::UnitPool,
+            limen_server::cross::continuation::UnitPool,
             limen_server::basis::room::Room,
             limen_server::metal::processor::treaty::DispatchSet<Occupancy>,
         ),
-        EstablishFailure<1, 1>,
+        establishment::EstablishFailure<1, 1>,
     >,
-) -> EstablishFailure<1, 1> {
+) -> establishment::EstablishFailure<1, 1> {
     let Err(failure) = result else {
         panic!("under-supplied execution published");
     };
-    assert_eq!(failure.reason, EstablishError::SettlementSupply);
+    assert_eq!(
+        failure.reason,
+        establishment::EstablishError::SettlementSupply
+    );
     failure
 }
 
@@ -47,7 +54,7 @@ pub fn check(mut boot: Boot<'_>) {
     assert_eq!(turn_capacity(), Some(NODES));
     // The image supplies each of these locations exclusively once. After
     // rejection the original locations are still owned by the caller.
-    let nested = execution::establish(
+    let nested = establishment::establish(
         boot.take_major().expect("original major"),
         KernelProfile::Context,
         unsafe { &mut *(&raw mut STACKS) },
@@ -59,13 +66,13 @@ pub fn check(mut boot: Boot<'_>) {
     if NODES == 4 {
         let (_units, room, dispatchers) = nested.map_err(|failure| failure.reason).unwrap();
         assert_eq!(
-            execution::attach(&room, &dispatchers),
-            Err(execution::Error::Unsupported),
+            participation::attach(&room, &dispatchers),
+            Err(ParticipationError::Unsupported),
         );
         return;
     }
     let failure = rejected(nested);
-    let direct = execution::establish(
+    let direct = establishment::establish(
         failure.major,
         KernelProfile::Direct,
         failure.stacks,
@@ -100,12 +107,12 @@ pub fn check(mut boot: Boot<'_>) {
     .unwrap();
     assert_eq!(reference.counts(), Ok((1, 0)));
     assert_eq!(
-        execution::attach(&room, &dispatchers),
-        Err(execution::Error::Unsupported),
+        participation::attach(&room, &dispatchers),
+        Err(ParticipationError::Unsupported),
     );
-    execution::stop_dormant(&units, &room, unit).unwrap();
-    execution::finish_end(&units, &room, unit).unwrap();
-    execution::finish_end(&units, &room, unit).unwrap();
+    ending::stop_dormant(&units, &room, unit).unwrap();
+    ending::finish_end(&units, &room, unit).unwrap();
+    ending::finish_end(&units, &room, unit).unwrap();
     assert_eq!(reference.counts(), Ok((0, 0)));
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 }

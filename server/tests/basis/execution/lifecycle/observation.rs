@@ -3,6 +3,12 @@
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
@@ -11,9 +17,7 @@ use limen_server::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
         },
     },
-    cross::execution::{
-        self as handoff, Current, Error, KernelBinding, WaitProgress, WaitSet, WaitSource,
-    },
+    cross::execution::{self as handoff, Error, WaitProgress, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Fast},
 };
 
@@ -122,7 +126,7 @@ fn close_observer(terminal: bool) {
             Fast,
         )
         .unwrap();
-    let admission = handoff::submit(units, room, observer).unwrap();
+    let admission = admission::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let stop_wait =
         |source| handoff::stop_wait_with_permit(units, room, &SOURCE, admission, source, Fast);
@@ -132,26 +136,41 @@ fn close_observer(terminal: bool) {
             handoff::stop_wait_with_permit(units, room, &PEER, admission, stop, Fast),
             Err(Error::Gone)
         );
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Selected));
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
-        assert_eq!(handoff::finish_end(units, room, observer), Err(Error::Busy));
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Selected)
+        );
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ending)
+        );
+        assert_eq!(
+            ending::finish_end(units, room, observer),
+            Err(EndingError::Busy)
+        );
     } else {
         handoff::withdraw_wait(units, room, &SOURCE, observer, admission).unwrap();
     }
     assert_eq!(service(&SOURCE), AWAIT_LEAVE);
-    handoff::vacate(units, room, dispatchers, parked).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(service(&SOURCE), SETTLED);
     assert_eq!(
-        handoff::enter(units, room, dispatchers, runtime.terminal),
+        occupancy_entry::enter(units, room, dispatchers, runtime.terminal),
         Ok(None)
     );
     if terminal {
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
-        handoff::finish_end(units, room, observer).unwrap();
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ended));
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ending)
+        );
+        ending::finish_end(units, room, observer).unwrap();
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ended)
+        );
         assert_eq!(observer_object.reap(units, Fast), Ok(End::Cancelled));
     } else {
-        handoff::submit(units, room, observer).unwrap();
+        admission::submit(units, room, observer).unwrap();
         finish(observer, dispatch(observer), 2);
         assert_eq!(
             observer_object.reap(units, Fast),
@@ -160,8 +179,8 @@ fn close_observer(terminal: bool) {
     }
     stop.release().unwrap();
     inspect.release().unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
     super::unit_roots::discover(
         &subject_object,
@@ -217,8 +236,8 @@ fn simultaneous_observers() {
         .unwrap();
     for (unit, inspect) in [(subject, own), (peer, other)] {
         supply_source(subject, inspect);
-        handoff::submit(units, room, unit).unwrap();
-        handoff::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
+        admission::submit(units, room, unit).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
     }
     assert_eq!(service(&PEER), QUIET);
     assert_eq!(service(&SOURCE), QUIET);
@@ -264,12 +283,12 @@ fn already_ended() {
             Fast,
         )
         .unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     supply_source(subject, grant);
 
     let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-    handoff::submit(units, room, observer).unwrap();
+    admission::submit(units, room, observer).unwrap();
     finish(observer, dispatch(observer), 1);
     assert_eq!(service(&SOURCE), QUIET);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 1 }));
@@ -340,7 +359,7 @@ pub(super) fn check() {
             supply_source(subject, no_inspect);
             let refused =
                 unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-            handoff::submit(units, room, refused).unwrap();
+            admission::submit(units, room, refused).unwrap();
             finish(refused, dispatch(refused), 3);
             units.reap(refused).unwrap();
             no_inspect.release().unwrap();
@@ -355,11 +374,11 @@ pub(super) fn check() {
 
         supply_source(subject, child);
         let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-        handoff::submit(units, room, observer).unwrap();
+        admission::submit(units, room, observer).unwrap();
         let parked = dispatch(observer);
         assert_eq!(service(&PEER), QUIET);
         assert_eq!(service(&SOURCE), QUIET);
-        handoff::stop_dormant(units, room, subject).unwrap();
+        ending::stop_dormant(units, room, subject).unwrap();
         assert_eq!(service(&SOURCE), QUIET); // Ending is not yet observable.
 
         root.release().unwrap();
@@ -368,7 +387,7 @@ pub(super) fn check() {
             // The registered child must recheck the revoked ancestor.
             revoker.revoke().unwrap();
         }
-        handoff::finish_end(units, room, subject).unwrap();
+        ending::finish_end(units, room, subject).unwrap();
         assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
         if expected == WaitOutcome::Event {
@@ -381,7 +400,7 @@ pub(super) fn check() {
         let replacement = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
         assert_ne!(replacement, subject);
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
-        handoff::vacate(units, room, dispatchers, parked).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
         assert_eq!(service(&SOURCE), SETTLED);
         assert_eq!(service(&SOURCE), QUIET);
 
@@ -399,8 +418,8 @@ pub(super) fn check() {
         )
         .reclaim(Fast)
         .unwrap();
-        handoff::stop_dormant(units, room, replacement).unwrap();
-        handoff::finish_end(units, room, replacement).unwrap();
+        ending::stop_dormant(units, room, replacement).unwrap();
+        ending::finish_end(units, room, replacement).unwrap();
         assert_eq!(units.reap(replacement), Ok(End::Cancelled));
     }
     losing_completion();
@@ -437,7 +456,7 @@ fn losing_completion() {
         .unwrap();
     supply_source(subject, grant);
     let observer = unsafe { limen_server::cross::founding::create(units, wait_for_tick) }.unwrap();
-    handoff::submit(units, room, observer).unwrap();
+    admission::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let progress =
         || handoff::service_waits(units, room, dispatchers, &MIXED, NonZeroUsize::MIN).unwrap();
@@ -445,12 +464,12 @@ fn losing_completion() {
     assert_eq!(progress(), QUIET);
     assert_eq!(progress(), AWAIT_LEAVE);
     grant.release().unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
     assert_eq!(progress(), AWAIT_LEAVE);
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
-    handoff::vacate(units, room, dispatchers, parked).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(progress(), SETTLED);
     finish(observer, dispatch(observer), 23);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 23 }));

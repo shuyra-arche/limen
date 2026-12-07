@@ -2,6 +2,9 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::{
     basis::{
         pend::{
@@ -11,7 +14,7 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},
@@ -93,7 +96,7 @@ fn service<const M: usize>(runtime: &'static Resident, set: &WaitSet<1, M>) -> W
 
 fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId {
     let unit = unsafe { limen_server::cross::founding::create(&runtime.units, entry) }.unwrap();
-    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
     unit
 }
 
@@ -305,8 +308,8 @@ pub(super) fn check(runtime: &'static Resident) {
     inherited_close(runtime, &object);
     observer_revocation(runtime, &object);
     losing_branch(runtime, &object);
-    execution::stop_dormant(&runtime.units, &runtime.room, subject).unwrap();
-    execution::finish_end(&runtime.units, &runtime.room, subject).unwrap();
+    ending::stop_dormant(&runtime.units, &runtime.room, subject).unwrap();
+    ending::finish_end(&runtime.units, &runtime.room, subject).unwrap();
     assert_eq!(object.reap(&runtime.units, Slow), Ok(End::Cancelled));
     write("PASS sign-pend inherited=1 independent=1 immediate=1 loser=1 reuse=1\n");
 }

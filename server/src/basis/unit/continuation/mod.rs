@@ -5,17 +5,14 @@ use crate::{
     metal::processor::treaty::Continuation,
 };
 
-mod binding;
 pub mod fault;
 mod stack;
 
-pub(crate) use binding::ExecutionMemory;
-pub use binding::KernelBinding;
 pub use stack::Stacks;
 pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 
 use super::{
-    End, Error, Origin, State, UnitId,
+    End, Error, KernelBinding, Origin, State, UnitId,
     record::{Pool, Record, Records, Reservation},
 };
 use stack::{StackLease, StackPool};
@@ -102,7 +99,7 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
     ) -> Result<&'static FundedWaitReply, Error> {
         match &self.record(id)?.state {
-            State::Live(bound) => Ok(bound.material.stack.funded_wait_reply()),
+            State::Living(bound) => Ok(bound.material.stack.funded_wait_reply()),
             _ => Err(Error::NotLive),
         }
     }
@@ -117,7 +114,7 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.record(id)?.state {
-            State::Live(bound)
+            State::Living(bound)
             | State::Ending {
                 execution: bound, ..
             } => Ok(bound.material.stack.range()),
@@ -127,14 +124,14 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match &mut self.record(id)?.state {
-            State::Live(bound) => Ok((&bound.binding, bound.material.stack.context())),
+            State::Living(bound) => Ok((&bound.binding, bound.material.stack.context())),
             _ => Err(Error::NotLive),
         }
     }
 
     fn resume(&mut self, id: UnitId) -> Result<&mut Option<Resume>, Error> {
         match &mut self.record(id)?.state {
-            State::Live(bound) => Ok(&mut bound.material.resume),
+            State::Living(bound) => Ok(&mut bound.material.resume),
             _ => Err(Error::NotLive),
         }
     }
@@ -147,7 +144,9 @@ impl<Binding: 'static> Units<Binding> {
     /// A retained stack or an undelivered wait result belongs to this Unit
     /// across withdrawal and any subsequent admission.
     pub(crate) fn has_continuation(&mut self, id: UnitId) -> Result<bool, Error> {
-        Ok(matches!(&self.record(id)?.state, State::Live(bound) if bound.material.resume.is_some()))
+        Ok(
+            matches!(&self.record(id)?.state, State::Living(bound) if bound.material.resume.is_some()),
+        )
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {

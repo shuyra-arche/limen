@@ -2,12 +2,12 @@
 
 use super::execution;
 use guest::execution::UnitHome;
+use limen_server::cross::continuation::ending;
 use limen_server::{
     basis::{
         pend::{self, HoldingSlot, RootSupply},
         unit::{End, Error, Lifecycle, PermitError, UnitId, UnitPermit, UnitRights},
     },
-    cross::execution as handoff,
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -28,8 +28,8 @@ fn dormant() -> UnitId {
 
 fn end(unit: UnitId) {
     let execution = execution();
-    handoff::stop_dormant(&execution.units, &execution.room, unit).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
 }
 
 pub(super) fn check() {

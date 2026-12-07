@@ -12,7 +12,12 @@ use core::{
     },
 };
 use guest::execution::Resident;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::IdleObservation,
@@ -140,7 +145,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
         .unwrap()
         .expect("compatible queue empty");
     await_ready(processor, idle);
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -151,17 +156,17 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
     assert_eq!(occupancy.processor(), processor);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, occupancy.unit()),
-        Err(Error::Busy)
+        ending::finish_end(&execution.units, &execution.room, occupancy.unit()),
+        Err(EndingError::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupancy,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
+    ending::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     SETTLED.store(true, Release);
 }
@@ -202,7 +207,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
     }
     .unwrap();
     await_flag(&WAITING, "minor fixed idle observation");
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     let mut route = unsafe { sender.bind_ipi(&target) }.unwrap();
     assert!(matches!(route.notify(), Ok(Issuance::Confirmed(_))));
     assert_eq!(route.pending(), Ok(None));

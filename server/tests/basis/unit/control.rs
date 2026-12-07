@@ -3,7 +3,16 @@
 use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
+use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -12,7 +21,7 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        execution::{self as handoff, Current, Error, Stop, WaitSet, WaitSource},
+        execution::{self as handoff, Error, WaitSet, WaitSource},
         holding::{CageSource, SourceError},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
@@ -29,12 +38,12 @@ fn stopped(current: &mut Current) -> u64 {
     let execution = execution();
     let source = STOP.acquire(Option::take).unwrap().unwrap();
     assert_eq!(
-        handoff::stop_with_permit(&execution.units, &execution.room, source, Slow),
+        execution_stop::stop_with_permit(&execution.units, &execution.room, source, Slow),
         Ok(Stop::Selected)
     );
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, current.id()),
-        Err(Error::Busy)
+        ending::finish_end(&execution.units, &execution.room, current.id()),
+        Err(EndingError::Busy)
     );
     current.yield_now().expect("actual terminal leave");
     panic!("cancelled stack resumed");
@@ -87,12 +96,12 @@ pub(super) fn check() {
         )
         .unwrap();
     assert_eq!(
-        handoff::submit_with_permit(units, room, view, Slow),
-        Err(Error::Denied)
+        admission::submit_with_permit(units, room, view, Slow),
+        Err(AdmissionError::Denied)
     );
     assert_eq!(
-        handoff::stop_with_permit(units, room, view, Slow),
-        Err(Error::Denied)
+        execution_stop::stop_with_permit(units, room, view, Slow),
+        Err(StopError::Denied)
     );
     let mut page = [None; 1];
     assert_eq!(
@@ -125,7 +134,7 @@ pub(super) fn check() {
     )
     .unwrap();
     let submitter = (CageSource::from_owner(&cage), controller);
-    handoff::submit_with_permit(units, room, submitter, Slow).unwrap();
+    admission::submit_with_permit(units, room, submitter, Slow).unwrap();
     STOP.acquire(|slot| *slot = Some(root)).unwrap();
     let occupancy = dispatch(unit);
     assert_eq!(
@@ -133,18 +142,21 @@ pub(super) fn check() {
         Ok(Inspection::Ending)
     );
     assert_eq!(
-        handoff::stop_with_permit(units, room, submitter, Slow),
+        execution_stop::stop_with_permit(units, room, submitter, Slow),
         Ok(Stop::Ending)
     );
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
-    handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
-    handoff::finish_end(units, room, unit).unwrap();
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
+    occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(
         limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
         Ok(Inspection::Ended(ObservedEnd::Stopped))
     );
     assert_eq!(
-        handoff::stop_with_permit(units, room, submitter, Slow),
+        execution_stop::stop_with_permit(units, room, submitter, Slow),
         Ok(Stop::Ended)
     );
     assert_eq!(unit_object.reap(units, Slow), Err(UnitError::Inspected));
@@ -178,18 +190,21 @@ pub(super) fn check() {
             Slow,
         )
         .unwrap();
-    handoff::submit_with_permit(units, room, root, Slow).unwrap();
+    admission::submit_with_permit(units, room, root, Slow).unwrap();
     let occupancy = dispatch(unit);
     assert_eq!(
-        handoff::stop_with_permit(units, room, root, Slow),
-        Err(Error::Busy)
+        execution_stop::stop_with_permit(units, room, root, Slow),
+        Err(StopError::Busy)
     );
     assert_eq!(
         handoff::stop_wait_with_permit(units, room, &SET, occupancy.admission(), root, Slow),
         Ok(Stop::Selected)
     );
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
-    handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
+    occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::service_waits(
         units,
         room,
@@ -198,7 +213,7 @@ pub(super) fn check() {
         core::num::NonZeroUsize::MIN,
     )
     .unwrap();
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     root.release().unwrap();
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     super::unit_roots::discover(&unit_object, super::unit_material::supply(), role.pend_id())
@@ -229,25 +244,28 @@ fn check_withdrawn() {
                 Slow,
             )
             .unwrap();
-        let admission = handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+        let admission = admission::submit_with_permit(units, room, controller, Slow).unwrap();
         let occupancy = dispatch(unit);
-        handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
-        handoff::withdraw_ready(units, room, unit, admission).unwrap();
-        assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+        occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+        admission::withdraw_ready(units, room, unit, admission).unwrap();
+        assert_eq!(
+            ending::stop_dormant(units, room, unit),
+            Err(EndingError::Busy)
+        );
         let end = if stoppable {
             assert_eq!(
-                handoff::stop_with_permit(units, room, controller, Slow),
+                execution_stop::stop_with_permit(units, room, controller, Slow),
                 Ok(Stop::Selected)
             );
-            handoff::finish_end(units, room, unit).unwrap();
+            ending::finish_end(units, room, unit).unwrap();
             End::Cancelled
         } else {
             assert!(!CLEANED.load(Ordering::Acquire));
             assert_eq!(
-                handoff::stop_with_permit(units, room, controller, Slow),
-                Err(Error::Busy)
+                execution_stop::stop_with_permit(units, room, controller, Slow),
+                Err(StopError::Busy)
             );
-            handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+            admission::submit_with_permit(units, room, controller, Slow).unwrap();
             super::finish(unit, dispatch(unit), 73);
             assert!(CLEANED.load(Ordering::Acquire));
             assert_eq!(

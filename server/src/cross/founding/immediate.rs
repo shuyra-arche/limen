@@ -1,8 +1,9 @@
 //! Trusted construction completed in one joint Turn, without retained request history.
 
+use crate::cross::continuation::{Current, Entry, KernelBinding, UnitPool, with_unit_room};
 use core::ops::Range;
 
-use super::{UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
+use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
         cage::{CageLocator, CageOwner, CageTarget},
@@ -11,10 +12,7 @@ use crate::{
         room::{Occupancy, Room},
         unit::{KernelProfile, Origin, UnitId},
     },
-    cross::{
-        execution::{Current, Entry, Error, KernelBinding, UnitPool, with_unit_room},
-        mapping::internal::{Binding, ContextSlot, Custody},
-    },
+    cross::mapping::internal::{Binding, ContextSlot, Custody},
     metal::{
         processor::treaty::{self, ProcessorId, extension::Supply},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},

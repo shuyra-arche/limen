@@ -1,5 +1,6 @@
 //! Select one Unit End from the original stopped fault or its accepted wait.
-use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped, UnitPool, check_dispatchers};
+use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
+use crate::cross::continuation::{UnitPool, check_dispatchers};
 use crate::{
     basis::{
         nest::{self, ContextRef, RecoveryAddress, SpanId, SpanPhase},

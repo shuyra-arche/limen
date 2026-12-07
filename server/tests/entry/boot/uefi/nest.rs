@@ -1,5 +1,14 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
+use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 
 use core::{
     arch::asm,
@@ -15,7 +24,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::execution::Error;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
@@ -291,8 +300,8 @@ fn check_open_receipt_retirement(
             )
         }
         .unwrap();
-        handoff::submit(&execution.units, &execution.room, unit).unwrap();
-        let yielded = handoff::enter(
+        admission::submit(&execution.units, &execution.room, unit).unwrap();
+        let yielded = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -301,7 +310,7 @@ fn check_open_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(yielded.unit(), unit);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -314,7 +323,7 @@ fn check_open_receipt_retirement(
         let before_reuse = ReserveDelivery::prepare(holding, &space, pending).unwrap();
         assert_eq!(cage.advance_receive_retirement(), Ok(false));
         assert_eq!(owner.forget(delivered), Err(cage::Error::WrongAudience));
-        let ended = handoff::enter(
+        let ended = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -323,14 +332,14 @@ fn check_open_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(ended.unit(), unit);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             ended,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 20 }));
         assert_eq!(cage.counts(), Ok((0, 0)));
         assert_eq!(
@@ -414,8 +423,8 @@ fn check_receipt_retirement(
             )
         }
         .unwrap();
-        handoff::submit(&execution.units, &execution.room, observer).unwrap();
-        let yielded = handoff::enter(
+        admission::submit(&execution.units, &execution.room, observer).unwrap();
+        let yielded = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -424,7 +433,7 @@ fn check_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(yielded.unit(), observer);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -456,7 +465,7 @@ fn check_receipt_retirement(
             assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
         }
         assert_eq!(space.reference().counts(), Ok((1, 0)));
-        let ended = handoff::enter(
+        let ended = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -465,14 +474,14 @@ fn check_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(ended.unit(), observer);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             ended,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, observer).unwrap();
+        ending::finish_end(&execution.units, &execution.room, observer).unwrap();
         assert_eq!(
             execution.units.reap(observer),
             Ok(End::Returned { value: 18 })
@@ -503,8 +512,8 @@ fn check_receipt_retirement(
         )
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let ended = handoff::enter(
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -513,14 +522,14 @@ fn check_receipt_retirement(
     .unwrap()
     .unwrap();
     assert_eq!(ended.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         ended,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 19 }));
     next.begin_close().unwrap();
     for _ in 0..8 {
@@ -1026,7 +1035,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     space.begin_close().unwrap();
     assert_eq!(space.reserve(), Err(cage::Error::Shutting));
@@ -1039,7 +1048,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
                 Some(space.reference()),
             )
         },
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(FoundingError::Cage(cage::Error::Shutting))
     );
     assert_eq!(
         share_reserve_to_cage(&issuer, holding, &space, pending, Fast),
@@ -1068,7 +1077,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
             branch: revoker.pend_id(),
         })
     };
-    handoff::submit(&execution.units, &execution.room, probe).unwrap();
+    admission::submit(&execution.units, &execution.room, probe).unwrap();
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let initial = Initial {
         processor: ProcessorId::new(boot.processor()),
@@ -1169,9 +1178,9 @@ fn schedule(initial: &'static Initial) -> ! {
 
 fn finish_probe(initial: &Initial) {
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
-    let left = handoff::enter(
+    let left = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1180,14 +1189,14 @@ fn finish_probe(initial: &Initial) {
     .unwrap()
     .unwrap();
     assert_eq!(left.unit(), initial.probe);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         left,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, initial.probe).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.probe).unwrap();
     assert_eq!(
         execution.units.reap(initial.probe),
         Ok(End::Returned { value: 17 })
@@ -1272,11 +1281,11 @@ fn exercise_members(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     assert_eq!(
         unsafe { limen_server::cross::founding::create(&execution.units, never) },
-        Err(Error::Unsupported)
+        Err(FoundingError::Unsupported)
     );
     // Failed Unit publication must return its exact prepaid membership slot.
     assert_eq!(
@@ -1289,7 +1298,7 @@ fn exercise_members(initial: &Initial) {
     // This local root cannot provide a migratable execution profile.
     assert_eq!(
         unsafe { limen_server::cross::founding::create_migratable(&execution.units, never) },
-        Err(Error::Unsupported)
+        Err(FoundingError::Unsupported)
     );
     check_refs(id, Phase::Open, 2);
 
@@ -1308,13 +1317,13 @@ fn exercise_members(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Nest(nest::Error::Shut))
+        Err(FoundingError::Nest(nest::Error::Shut))
     );
-    handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     check_refs(id, Phase::Shutting, 2);
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(None));
     assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
@@ -1328,8 +1337,8 @@ fn exercise_members(initial: &Initial) {
         "PASS nest-members original-units=2 rollback=1 ended-removed=1 other-retained=1\n",
     );
     // Existing Dormant references can still Submit after closure.
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let yielded = handoff::enter(
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let yielded = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1338,14 +1347,17 @@ fn exercise_members(initial: &Initial) {
     .unwrap()
     .unwrap();
     assert_eq!(yielded.unit(), initial.unit);
-    assert_eq!(execution.units.lifecycle(initial.unit), Ok(Lifecycle::Live));
+    assert_eq!(
+        execution.units.lifecycle(initial.unit),
+        Ok(Lifecycle::Living)
+    );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     let withdraw =
-        || handoff::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
-    assert_eq!(withdraw(), Err(Error::Busy));
+        || admission::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
+    assert_eq!(withdraw(), Err(AdmissionError::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
     assert_eq!(execution.dispatchers.pending_page_fault(yielded), Ok(None));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1358,13 +1370,13 @@ fn exercise_members(initial: &Initial) {
     assert!(execution.units.cage(unit).unwrap() == Some(fixture.space.reference()));
     assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
     assert_eq!(
-        handoff::stop_dormant(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        ending::stop_dormant(&execution.units, &execution.room, unit),
+        Err(EndingError::Busy)
     );
-    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, yielded.admission());
-    assert_eq!(withdraw(), Err(Error::Gone));
-    let ended = handoff::enter(
+    assert_eq!(withdraw(), Err(AdmissionError::Gone));
+    let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1379,12 +1391,12 @@ fn exercise_members(initial: &Initial) {
         Ok(Lifecycle::Ending)
     );
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, initial.unit),
-        Err(Error::Busy)
+        ending::finish_end(&execution.units, &execution.room, initial.unit),
+        Err(EndingError::Busy)
     );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     check_refs(initial.id, Phase::Shutting, 1);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1393,8 +1405,8 @@ fn exercise_members(initial: &Initial) {
     .unwrap();
     check_refs(initial.id, Phase::Shutting, 1);
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
-    handoff::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
     assert_eq!(execution.units.nest(initial.unit), Ok(None));
     assert_eq!(
         execution.units.reap(initial.unit),
@@ -1462,7 +1474,7 @@ fn drain_nest(initial: &Initial) {
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -1532,7 +1544,7 @@ fn drain_nest(initial: &Initial) {
             unsafe {
                 limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
             },
-            Err(Error::Nest(nest::Error::Shut))
+            Err(FoundingError::Nest(nest::Error::Shut))
         );
     }
     assert!(complete);
@@ -1544,7 +1556,7 @@ fn drain_nest(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Nest(nest::Error::Gone))
+        Err(FoundingError::Nest(nest::Error::Gone))
     );
     tree.settle();
     uefi_fixture::check_major_guard();

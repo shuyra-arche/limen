@@ -233,7 +233,7 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
         self.state.acquire(|units| {
             let record = units.record(supervisor)?;
-            Ok(!matches!(record.state, State::Live(_)) && record.members.is_empty())
+            Ok(!matches!(record.state, State::Living(_)) && record.members.is_empty())
         })?
     }
 }
@@ -245,7 +245,7 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         }
         if let Some(supervisor) = origin.supervisor {
             let parent = self.record(supervisor)?;
-            if !matches!(parent.state, State::Live(_)) {
+            if !matches!(parent.state, State::Living(_)) {
                 return Err(Error::NotLive);
             }
             if !parent.members.has_capacity() {

@@ -8,9 +8,11 @@ use core::{
     },
 };
 use guest::execution::Resident;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 use limen_server::{
     basis::room::{Error, Occupancy},
-    cross::execution::{self, Current},
+    cross::continuation::Current,
     metal::sync::treaty::TurnLock,
 };
 
@@ -54,10 +56,10 @@ pub(super) fn vacate_and_reattach(execution: &Resident, original: Occupancy) {
     assert_eq!(room.local_participation(dispatchers), Ok(round));
     assert_eq!(room.detach(dispatchers, round), Err(Error::Busy));
     assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
-    execution::vacate(&execution.units, room, dispatchers, original).unwrap();
+    occupancy_leave::vacate(&execution.units, room, dispatchers, original).unwrap();
     assert_eq!(room.begin_detach(round), Ok(None));
     room.detach(dispatchers, round).unwrap();
-    execution::attach(room, dispatchers).unwrap();
+    participation::attach(room, dispatchers).unwrap();
     assert_ne!(room.local_participation(dispatchers).unwrap(), round);
     assert_eq!(room.begin_detach(round), Err(Error::Gone));
 }

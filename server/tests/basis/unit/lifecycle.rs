@@ -2,9 +2,9 @@ use super::*;
 
 #[test]
 fn terminal_decision_retains_original_material_until_finish() {
-    let mut state = State::Live(17u8);
+    let mut state = State::Living(17u8);
     let end = End::Returned { value: 41 };
-    assert_eq!(state.lifecycle(), Ok(Lifecycle::Live));
+    assert_eq!(state.lifecycle(), Ok(Lifecycle::Living));
     assert_eq!(state.finish_end(), Err(Error::NotEnding));
     assert_eq!(state.begin_end(end), Ok(()));
     assert_eq!(state.begin_end(end), Ok(()));

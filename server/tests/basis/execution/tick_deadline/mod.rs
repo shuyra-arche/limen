@@ -3,6 +3,15 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
+use limen_server::cross::park::retirement as park_retirement;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -10,9 +19,7 @@ use limen_server::{
         sign::{Sign, Tick, WaitOutcome},
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{
-        self, Current, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
-    },
+    cross::execution::{self, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource},
     metal::{
         chrono::treaty::{Clock, Deadline},
         interrupt::treaty::Reminder,
@@ -145,10 +152,10 @@ pub(super) fn check<T>(
     let units = &runtime.units;
     let room = &runtime.room;
     let dispatchers = &runtime.dispatchers;
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
-    let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let vacate = |occupancy| occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let event = enter().unwrap();
     assert_eq!(event.unit(), unit);
     assert_eq!(event.admission(), admission);
@@ -172,11 +179,11 @@ pub(super) fn check<T>(
     // The deadline has been removed, but A still needs its original service
     // to deliver the result. A different Tick cannot take over the Sign yet.
     let competing = unsafe { limen_server::cross::founding::create(units, contender) }.unwrap();
-    execution::submit(units, room, competing).unwrap();
+    admission::submit(units, room, competing).unwrap();
     let rejected = enter().unwrap();
     assert_eq!(rejected.unit(), competing);
     vacate(rejected);
-    execution::finish_end(units, room, competing).unwrap();
+    ending::finish_end(units, room, competing).unwrap();
     assert_eq!(units.reap(competing), Ok(End::Returned { value: 72 }));
 
     let mut progress = |timer: &mut T, set: &SingleWait| {
@@ -198,7 +205,7 @@ pub(super) fn check<T>(
     vacate(cancelled);
     assert_eq!(progress(timer, &SET), DeadlineProgress::Idle);
     assert_eq!(enter(), None);
-    let replacement = execution::submit(units, room, unit).unwrap();
+    let replacement = admission::submit(units, room, unit).unwrap();
     let timeout = enter().unwrap();
     assert_eq!(timeout.admission(), replacement);
     assert_ne!(replacement, admission);
@@ -207,7 +214,7 @@ pub(super) fn check<T>(
     // A plain deadline and a finite Tick now share this Sign's two prepaid
     // slots. The same comparator and bounded service must deliver both.
     let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
-    let plain_admission = execution::submit(units, room, plain).unwrap();
+    let plain_admission = admission::submit(units, room, plain).unwrap();
     // An expired dispatch appointment wins over the future Tock. With a
     // later appointment instead, that same Tock must wake the actual
     // comparator before the service is called again.
@@ -225,7 +232,7 @@ pub(super) fn check<T>(
     assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
     let plain_wait = enter().unwrap();
     assert_eq!(plain_wait.unit(), plain);
-    assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Live));
+    assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Living));
     vacate(plain_wait);
     assert_eq!(enter(), None);
 
@@ -251,7 +258,7 @@ pub(super) fn check<T>(
         assert_eq!(returned.admission(), admission);
         assert_ne!(returned, original);
         vacate(returned);
-        execution::finish_end(units, room, returned.unit()).unwrap();
+        ending::finish_end(units, room, returned.unit()).unwrap();
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     }
     assert_eq!(enter(), None);
@@ -299,33 +306,33 @@ fn stop_pure(runtime: &'static Resident) {
                 Slow,
             )
             .unwrap();
-        execution::submit(units, room, unit).unwrap();
-        let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
+        admission::submit(units, room, unit).unwrap();
+        let occupancy = occupancy_entry::enter(units, room, dispatchers, runtime.terminal)
             .unwrap()
             .unwrap();
         if already_left {
-            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         assert_eq!(
-            execution::stop_deadline_with_permit(units, room, grant, &other, Slow),
+            park_retirement::stop_deadline_with_permit(units, room, grant, &other, Slow),
             Err(execution::Error::Gone)
         );
         assert_eq!(
-            execution::stop_with_permit(units, room, grant, Slow),
-            Err(execution::Error::Busy)
+            execution_stop::stop_with_permit(units, room, grant, Slow),
+            Err(StopError::Busy)
         );
         assert_eq!(
-            execution::stop_deadline_with_permit(units, room, grant, sign, Slow),
-            Ok(execution::Stop::Selected)
+            park_retirement::stop_deadline_with_permit(units, room, grant, sign, Slow),
+            Ok(limen_server::cross::occupancy::stop::Stop::Selected)
         );
         if !already_left {
             assert_eq!(
-                execution::finish_end(units, room, unit),
-                Err(execution::Error::Busy)
+                ending::finish_end(units, room, unit),
+                Err(EndingError::Busy)
             );
-            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         grant.release().unwrap();
         super::wait_material::unit_roots::discover(&unit_object, records, role.pend_id())

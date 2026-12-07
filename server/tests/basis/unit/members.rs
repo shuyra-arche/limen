@@ -1,6 +1,10 @@
 //! Resident capacity, cursor ordering and teardown while direct members outlive a supervisor.
 
 use guest::execution::UnitHome;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::founding::Error as FoundingError;
+use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -10,10 +14,7 @@ use limen_server::{
             UnitRights,
         },
     },
-    cross::{
-        execution::{self, Current, KernelBinding},
-        inspection::{Inspection, ObservedEnd},
-    },
+    cross::inspection::{Inspection, ObservedEnd},
     entry::boot::Boot,
     metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
 };
@@ -44,7 +45,7 @@ pub fn check(mut boot: Boot<'_>) {
             .supply_members(unsafe { &mut *(&raw mut MEMBERS) })
             .is_ok()
     );
-    let (units, room, _) = execution::establish_with_stacks(
+    let (units, room, _) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
@@ -72,7 +73,7 @@ pub fn check(mut boot: Boot<'_>) {
     let first = child().unwrap();
     let second = child().unwrap();
     let third = child().unwrap();
-    assert_eq!(child(), Err(execution::Error::Capacity));
+    assert_eq!(child(), Err(FoundingError::Capacity));
     let outsider = unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     assert_eq!(units.members(parent, None, &mut []), Err(Error::PageSize));
     assert_eq!(
@@ -90,8 +91,8 @@ pub fn check(mut boot: Boot<'_>) {
     );
     assert_eq!(page, [Some(first), Some(second)]);
     let finish = |id| {
-        execution::stop_dormant(&units, &room, id).unwrap();
-        execution::finish_end(&units, &room, id).unwrap();
+        ending::stop_dormant(&units, &room, id).unwrap();
+        ending::finish_end(&units, &room, id).unwrap();
     };
     finish(second);
     assert_eq!(units.reap(second), Ok(End::Cancelled));
@@ -120,7 +121,7 @@ pub fn check(mut boot: Boot<'_>) {
         parent_object.reap(&units, Slow),
         Err(Error::MembersRemaining)
     );
-    assert_eq!(child(), Err(execution::Error::UnitNotLive));
+    assert_eq!(child(), Err(FoundingError::UnitNotLive));
     // Every other stack still belongs to a live Unit. Only the original
     // supervisor stack can run this successor, despite its retained End.
     let stack_successor =

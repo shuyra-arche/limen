@@ -3,7 +3,12 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -12,7 +17,7 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
+    cross::execution::{self, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
         interrupt::treaty::Reminder,
@@ -128,15 +133,15 @@ pub(super) fn check<T>(
     mut receive: impl FnMut(&mut T),
 ) {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
-    let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let vacate = |occupancy| occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
     let finish = |original: Occupancy, value| {
         let returned = enter().unwrap();
         assert_eq!(returned.unit(), original.unit());
         assert_eq!(returned.admission(), original.admission());
         assert_ne!(returned, original);
         vacate(returned);
-        execution::finish_end(units, room, returned.unit()).unwrap();
+        ending::finish_end(units, room, returned.unit()).unwrap();
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     };
 
@@ -192,7 +197,7 @@ pub(super) fn check<T>(
         .unwrap();
 
     let unit = unsafe { limen_server::cross::founding::create(units, due) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     vacate(original);
     assert_eq!(enter(), None);
@@ -216,7 +221,7 @@ pub(super) fn check<T>(
     finish(original, 50);
 
     let unit = unsafe { limen_server::cross::founding::create(units, event) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Armed);
     let record = super::super::wait_material::unit_roots::discover(
@@ -225,14 +230,14 @@ pub(super) fn check<T>(
         inspect.pend_id(),
     );
     inspect.release().unwrap();
-    execution::stop_dormant(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     record.reclaim(Slow).unwrap();
     watch.release().unwrap();
     super::super::wait_material::shut::reclaim_root(subject_object.publication(), watch.pend_id());
-    execution::finish_end(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));

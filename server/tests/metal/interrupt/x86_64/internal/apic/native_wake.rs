@@ -14,7 +14,13 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -160,8 +166,8 @@ fn minor(processor: usize, argument: usize) -> ! {
     ));
 
     assert!(matches!(
-        handoff::attach(&execution().room, &execution().dispatchers),
-        Err(Error::Unsupported)
+        participation::attach(&execution().room, &execution().dispatchers),
+        Err(ParticipationError::Unsupported)
     ));
     unsafe { execution().dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")
 }
@@ -174,7 +180,7 @@ fn schedule(_: &'static ()) -> ! {
             .contains(&ptr::from_ref(black_box(&mark)).addr())
     );
     let execution = execution();
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach from resident dispatcher");
     let receiver = HOOK.owner();
     let endpoint = unsafe { (&*receiver.endpoint.get()).assume_init_ref() };
@@ -245,7 +251,7 @@ fn schedule(_: &'static ()) -> ! {
     assert_eq!(RECEIVED.load(Acquire), 3);
     let controller = unsafe { (&*receiver.controller.get()).as_ref().unwrap() };
     assert_eq!(controller.reception(), Reception::Idle);
-    let occupied = handoff::enter(
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -255,7 +261,7 @@ fn schedule(_: &'static ()) -> ! {
     .expect("original Ready Unit");
     assert_eq!(occupied.processor(), fixture::q35::processor());
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupied)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -263,7 +269,7 @@ fn schedule(_: &'static ()) -> ! {
     )
     .expect("matching native leave");
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
+    ending::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
     assert_eq!(
         execution.units.reap(occupied.unit()),
         Ok(End::Returned { value: RESULT })
@@ -359,7 +365,7 @@ pub fn check(mut boot: Boot<'_>) {
     await_phase(&RECHECKED, 3);
     write("PASS x86 native idle: final-check=2 receive=2 eoi=2 if-masked=2 ready=2 recheck=1\n");
     await_phase(&WINDOW, ROOM_ROUND);
-    handoff::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
+    admission::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
     issue(&mut sender);
     await_phase(&RECHECKED, ROOM_ROUND);
     assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));

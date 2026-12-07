@@ -2,12 +2,21 @@
 
 use super::*;
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::charge::FundError;
+use limen_server::cross::occupancy::charge::Reason as FundReason;
+use limen_server::cross::occupancy::charge::entry as charge_entry;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Error as StopError;
+use limen_server::cross::occupancy::stop::{FundedStackRelease, Stop};
+use limen_server::cross::park::deadline as funded_deadlines;
+use limen_server::cross::participation::funded;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{FundedStackRelease, Stop},
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -55,7 +64,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         limen_server::cross::founding::create_funded(units, room, fund, entry, span.clone())
     }
     .unwrap();
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     static FUNDED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = FUNDED_HOME[index].publish(units, unit);
     let (control, role) = unit_object
@@ -70,7 +79,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         let other =
             unsafe { limen_server::cross::founding::create_funded(units, room, fund, wait, span) }
                 .unwrap();
-        handoff::submit(units, room, other).unwrap();
+        admission::submit(units, room, other).unwrap();
         static CONTENDER_HOME: UnitHome = UnitHome::new();
         let (_home, other_object) = CONTENDER_HOME.publish(units, other);
         let (control, role) = other_object
@@ -85,7 +94,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     });
     let period = room.funded_period(dispatchers, fund).unwrap();
     let enter = || {
-        handoff::enter_funded(
+        charge_entry::enter_funded(
             units,
             room,
             dispatchers,
@@ -95,7 +104,15 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         )
     };
     let stop = |id, release, permit: HoldingAccess<UnitPermit>| {
-        handoff::stop_funded_ready_with_permit(units, room, dispatchers, id, release, permit, Slow)
+        execution_stop::stop_funded_ready_with_permit(
+            units,
+            room,
+            dispatchers,
+            id,
+            release,
+            permit,
+            Slow,
+        )
     };
     let proof = |original| {
         if index == 0 {
@@ -106,26 +123,26 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     };
     let first = enter().unwrap().unwrap();
     assert_eq!(first.unit(), unit);
-    handoff::begin_fund_detach(room, fund).unwrap();
-    assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+    funded::begin_fund_detach(room, fund).unwrap();
+    assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
     assert_eq!(dispatchers.pending_leave(), Ok(Some(first)));
     let paid = settle(execution, fund, first, counter);
     let denied = contender.as_ref().map(|(other, other_control, _, _)| {
         // The first deadline still owns the only registration.
-        assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+        assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
         let next = enter().unwrap().unwrap();
         assert_eq!(next.unit(), *other);
         let last = settle(execution, fund, next, counter);
         assert_eq!(last.spent, paid.spent + last.evidence.maximum);
-        assert_eq!(stop(fund, proof(next), control), Err(Error::Gone));
+        assert_eq!(stop(fund, proof(next), control), Err(StopError::Gone));
         assert_eq!(
             stop(fund, FundedStackRelease::unentered(next), *other_control),
-            Err(Error::Busy)
+            Err(StopError::Busy)
         );
         (next, last.spent)
     });
     if index == 0 {
-        assert_eq!(enter(), Err(FundError::Execution(Error::Budget)));
+        assert_eq!(enter(), Err(FundError::Execution(FundReason::Budget)));
         let (submit, branch) = unit_object
             .issue_permit(
                 units,
@@ -134,7 +151,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
                 Slow,
             )
             .unwrap();
-        assert_eq!(stop(fund, proof(first), submit), Err(Error::Denied));
+        assert_eq!(stop(fund, proof(first), submit), Err(StopError::Denied));
         submit.release().unwrap();
         unit_material::roots::discover(&unit_object, unit_material::supply(), branch.pend_id())
             .reclaim(Slow)
@@ -143,39 +160,42 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     while clock.sample().unwrap().count() <= shuts {
         spin_loop();
     }
-    let closed = handoff::advance_funded_period(room, dispatchers, fund, period).unwrap();
+    let closed = funded::advance_funded_period(room, dispatchers, fund, period).unwrap();
     let spent = denied.map_or(paid.spent, |(_, spent)| spent);
     assert_eq!(closed.spent, spent);
     assert!(room.funded_period(dispatchers, fund).is_err());
     if index == 1 {
         // The accepted wait becomes Ready only when Sign actually settles
         // it after final close. The Capacity continuation is already Ready.
-        assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
+        assert_eq!(stop(fund, proof(first), control), Err(StopError::Busy));
         drain(local, fund);
     }
-    assert_eq!(stop(old, proof(first), control), Err(Error::Gone));
+    assert_eq!(stop(old, proof(first), control), Err(StopError::Gone));
     assert_eq!(
         stop(fund, proof(LOCALS[1 - index].first()), control),
-        Err(Error::Gone)
+        Err(StopError::Gone)
     );
-    assert_eq!(stop(fund, proof(local.first()), control), Err(Error::Gone));
     assert_eq!(
-        handoff::stop_with_permit(units, room, control, Slow),
-        Err(Error::Busy)
+        stop(fund, proof(local.first()), control),
+        Err(StopError::Gone)
+    );
+    assert_eq!(
+        execution_stop::stop_with_permit(units, room, control, Slow),
+        Err(StopError::Busy)
     );
     let wrong_kind = if index == 0 {
         unsafe { FundedStackRelease::deadline(first) }
     } else {
         unsafe { FundedStackRelease::interrupted(first) }
     };
-    assert_eq!(stop(fund, wrong_kind, control), Err(Error::Busy));
-    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(stop(fund, wrong_kind, control), Err(StopError::Busy));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     assert!(matches!(
-        handoff::detach_fund(room, dispatchers, fund, local.sign()),
-        Err(FundError::Execution(Error::Busy))
+        funded::detach_fund(room, dispatchers, fund, local.sign()),
+        Err(FundError::Execution(FundReason::Busy))
     ));
     assert_eq!(stop(fund, proof(first), control), Ok(Stop::Selected));
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id())
@@ -184,7 +204,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     if let Some((other, other_control, role, other_object)) = contender {
         let next = denied.unwrap().0;
         assert_eq!(stop(fund, proof(next), other_control), Ok(Stop::Selected));
-        handoff::finish_end(units, room, other).unwrap();
+        ending::finish_end(units, room, other).unwrap();
         other_control.release().unwrap();
         assert_eq!(other_object.reap(units, Slow), Ok(End::Cancelled));
         unit_material::roots::discover(&other_object, unit_material::supply(), role.pend_id())
@@ -220,10 +240,10 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
             Slow,
         )
         .unwrap();
-    handoff::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     for id in [old, fund] {
         assert_eq!(
-            handoff::stop_funded_ready_with_permit(
+            execution_stop::stop_funded_ready_with_permit(
                 units,
                 room,
                 dispatchers,
@@ -232,11 +252,11 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
                 control,
                 Slow
             ),
-            Err(Error::Gone)
+            Err(StopError::Gone)
         );
     }
-    handoff::begin_fund_detach(room, fund).unwrap();
-    let next = handoff::enter_funded(
+    funded::begin_fund_detach(room, fund).unwrap();
+    let next = charge_entry::enter_funded(
         units,
         room,
         dispatchers,
@@ -248,7 +268,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     .unwrap();
     assert_eq!(next.unit(), unit);
     let paid = settle(execution, fund, next, local.counter());
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(
         unit_object.reap(units, Slow),
@@ -260,7 +280,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     // This short entry returned while its original stop comparison was still
     // armed. The owner must settle that effect before releasing the timer.
     drain(local, fund);
-    let detached = handoff::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
+    let detached = funded::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
     assert_eq!(detached.periods[0].settlement().unwrap().spent, paid.spent);
 }
 
@@ -268,7 +288,7 @@ fn drain(local: &'static Local, fund: FundId) {
     let execution = execution();
     let (room, dispatchers) = (&execution.room, &execution.dispatchers);
     loop {
-        match handoff::service_funded_deadlines(
+        match funded_deadlines::service_funded_deadlines(
             room,
             dispatchers,
             fund,

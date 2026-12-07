@@ -1,19 +1,83 @@
 //! Finish the exact Unit after Room has released the admission.
 
+use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
         cage::CageBinding,
-        nest::Seat,
-        room::Room,
+        nest::{self, Seat},
+        room::{self, Room},
         unit::{self, End, ExecutionMemory, UnitId},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
-use super::{Error, UnitPool, with_unit_room};
+use super::settlement_nodes;
+use crate::cross::execution::fault::{RetirementError, settle_ending};
 
-pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
-    2 + has_nest as usize + has_cage as usize
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Busy,
+    Gone,
+    UnitNotLive,
+    UnitNotEnding,
+    Protection,
+    State,
+    Unit(unit::Error),
+    Room(room::Error),
+    Nest(nest::Error),
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Capacity => Self::Acquire(error),
+            TurnAcquireError::Context | TurnAcquireError::Empty => Self::Protection,
+        }
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        match error {
+            unit::Error::Acquire(error) => error.into(),
+            unit::Error::Gone => Self::Gone,
+            unit::Error::NotLive => Self::UnitNotLive,
+            unit::Error::NotEnding => Self::UnitNotEnding,
+            other => Self::Unit(other),
+        }
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        match error {
+            room::Error::Acquire(error) => error.into(),
+            room::Error::Busy => Self::Busy,
+            room::Error::Gone => Self::Gone,
+            room::Error::State => Self::State,
+            other => Self::Room(other),
+        }
+    }
+}
+
+impl From<nest::Error> for Error {
+    fn from(error: nest::Error) -> Self {
+        Self::Nest(error)
+    }
+}
+
+impl From<RetirementError> for Error {
+    fn from(error: RetirementError) -> Self {
+        match error {
+            RetirementError::State => Self::State,
+            RetirementError::Busy => Self::Busy,
+            RetirementError::Acquire(error) => error.into(),
+            RetirementError::Unit(error) => error.into(),
+            RetirementError::Nest(error) => error.into(),
+        }
+    }
 }
 
 /// Select cancellation for a dormant Unit with an abandonable continuation.
@@ -69,7 +133,7 @@ pub unsafe fn stop_ready_fixed(
 
 pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    super::fault::settle_ending(units, room, unit)?;
+    settle_ending(units, room, unit)?;
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (

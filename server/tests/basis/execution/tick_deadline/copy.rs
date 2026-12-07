@@ -2,7 +2,12 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -10,7 +15,7 @@ use limen_server::{
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
+    cross::execution::{self, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
         interrupt::treaty::Reminder,
@@ -91,8 +96,8 @@ pub(super) fn check<T>(
     mut receive: impl FnMut(&mut T),
 ) {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
-    let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let vacate = |occupancy| occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
     let owner = QUEUE
         .create(Limits {
             message_bytes: 1,
@@ -118,7 +123,7 @@ pub(super) fn check<T>(
     let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
     let mut parked = [None; 2];
     for (index, unit) in [unit, plain].into_iter().enumerate() {
-        execution::submit(units, room, unit).unwrap();
+        admission::submit(units, room, unit).unwrap();
         let original = enter().unwrap();
         assert_eq!(original.unit(), unit);
         vacate(original);
@@ -136,7 +141,7 @@ pub(super) fn check<T>(
             assert_eq!(returned.admission(), original.admission());
             assert_ne!(returned, original);
             vacate(returned);
-            execution::finish_end(units, room, returned.unit()).unwrap();
+            ending::finish_end(units, room, returned.unit()).unwrap();
             let value = if index == 0 { 31 } else { pure.1 };
             assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
         }
@@ -152,7 +157,7 @@ pub(super) fn check<T>(
 
     let slot = QUEUE.reserve(id, grant, 1, Slow).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, available) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(original.unit(), unit);
     QUEUE.publish(slot, grant, b"a", Slow).unwrap();
@@ -163,7 +168,7 @@ pub(super) fn check<T>(
     assert_eq!(returned.unit(), unit);
     assert_ne!(returned, original);
     vacate(returned);
-    execution::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 29 }));
 
     QUEUE.delete(id, grant, Slow).unwrap();

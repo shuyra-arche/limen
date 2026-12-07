@@ -1,14 +1,15 @@
 //! Trusted staged construction of cooperative Units. The request retains its
 //! unpublished materials and historical receipt separately from Unit lifetime.
 
+mod error;
 mod funded;
 pub(super) mod immediate;
 mod materials;
 mod request;
 
+use crate::cross::continuation::{Current, UnitPool};
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::execution::{Current, Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
@@ -20,7 +21,7 @@ use crate::{
         room::{Occupancy, Room},
         unit::{
             KernelProfile, Origin, UnitId, UnitPermit, UnitReservation, UnitRights,
-            first_issue::{ISSUE_TURNS, UnitIssues},
+            founding::{ISSUE_TURNS, UnitIssues},
         },
     },
     cross::mapping::internal::Binding,
@@ -29,6 +30,7 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+pub use error::Error;
 pub use funded::{create_funded, create_funded_segment};
 use immediate::ordinary_binding;
 pub use immediate::{
@@ -187,9 +189,9 @@ impl Request {
         held: &mut TurnAccess<'_>,
         grant: &HoldingAccess<UnitPermit>,
     ) -> Result<(), Error> {
-        let permit = grant.resolve(held).map_err(|error| {
-            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
-        })?;
+        let permit = grant
+            .resolve(held)
+            .map_err(|error| Error::Issue(crate::basis::unit::founding::IssueError::Pend(error)))?;
         if self.origin.supervisor != Some(permit.unit())
             || !permit.rights().contains(UnitRights::ADMIT_MEMBER)
         {
@@ -629,9 +631,9 @@ fn with_workspace<const N: usize, const PINS: usize, R>(
 #[inline(never)]
 fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
     if let Some(grant) = &request.supervisor_permit {
-        grant.plan(plan).map_err(|error| {
-            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
-        })?;
+        grant
+            .plan(plan)
+            .map_err(|error| Error::Issue(crate::basis::unit::founding::IssueError::Pend(error)))?;
     }
     if let Some(delegated) = &request.delegated {
         if let Some(grant) = &delegated.cage {

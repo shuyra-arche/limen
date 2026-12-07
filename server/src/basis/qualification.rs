@@ -76,7 +76,7 @@ impl sealed::Founding<super::nest::NestOwner, super::nest::ContextPermit>
 {
 }
 impl sealed::Founding<super::unit::UnitCustody, super::unit::UnitPermit>
-    for super::unit::first_issue::FoundingSeal
+    for super::unit::founding::FoundingSeal
 {
 }
 impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermit>

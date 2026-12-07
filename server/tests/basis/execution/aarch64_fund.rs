@@ -9,9 +9,16 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::room::PeriodRecord;
-use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineProgress, Error, FundConfig, PreparedFund,
-};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::DeadlineProgress;
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::charge::entry as charge_entry;
+use limen_server::cross::occupancy::charge::settlement as charge_settlement;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::park::deadline as funded_deadlines;
+use limen_server::cross::participation::funded;
 
 use limen_server::{
     basis::{
@@ -72,7 +79,7 @@ fn interrupt(_: &(), capture: Interrupt<'_>) {
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    setup::run(boot, schedule, complete)
+    setup::run(boot, None, schedule, complete)
 }
 
 fn schedule(
@@ -116,7 +123,7 @@ fn schedule(
         )
     }
     .unwrap();
-    let config = FundConfig {
+    let config = funded::FundConfig {
         opens: clock.deadline(start),
         shuts: clock.deadline(start + 4 * frequency.get()),
         quota: QUOTA,
@@ -125,11 +132,11 @@ fn schedule(
     };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     let records = unsafe { &mut *(&raw mut PERIODS) };
-    let owner = unsafe { PreparedFund::new(timer, timing, config, sign, records) }.unwrap();
+    let owner = unsafe { funded::PreparedFund::new(timer, timing, config, sign, records) }.unwrap();
     unsafe { (&raw mut EXECUTION).write(Some(execution)) };
     unsafe { VECTORS.install() }.unwrap();
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
-    let owner = handoff::attach_fund(&execution.room, &execution.dispatchers, owner).unwrap();
+    let owner = funded::attach_fund(&execution.room, &execution.dispatchers, owner).unwrap();
 
     let period = execution
         .room
@@ -147,8 +154,8 @@ fn schedule(
         )
     }
     .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let first = handoff::enter_funded(
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let first = charge_entry::enter_funded(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -161,20 +168,20 @@ fn schedule(
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             first
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(INTERRUPTS.load(Ordering::Acquire), 1);
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
-    let charged = handoff::vacate_funded(
+    let charged = charge_settlement::vacate_funded(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -190,7 +197,7 @@ fn schedule(
     assert_eq!(charged.excess, Duration::ZERO);
 
     FINISH.store(1, Ordering::Release);
-    let second = handoff::enter_funded(
+    let second = charge_entry::enter_funded(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -204,9 +211,9 @@ fn schedule(
     assert_eq!(second.unit(), unit);
     assert_eq!(second.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert!(
-        handoff::vacate_funded(
+        charge_settlement::vacate_funded(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -216,7 +223,7 @@ fn schedule(
         .is_err()
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
-    let charged_again = handoff::vacate_funded(
+    let charged_again = charge_settlement::vacate_funded(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -235,7 +242,7 @@ fn schedule(
     assert_eq!(charged_again.excess, Duration::ZERO);
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
@@ -244,7 +251,7 @@ fn schedule(
     // Normal return does not erase the original live Arm comparison. Wait
     // for its actual receipt while the Fund is Idle, then settle recheck.
     loop {
-        let progress = handoff::service_funded_deadlines(
+        let progress = funded_deadlines::service_funded_deadlines(
             &execution.room,
             &execution.dispatchers,
             owner,
@@ -263,7 +270,7 @@ fn schedule(
     }
     assert_eq!(INTERRUPTS.load(Ordering::Acquire), 2);
     assert_eq!(
-        handoff::enter_funded(
+        charge_entry::enter_funded(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

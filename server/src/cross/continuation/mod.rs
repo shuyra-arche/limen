@@ -1,0 +1,105 @@
+//! The Unit's original continuation and terminal settlement.
+pub(in crate::cross) mod current;
+pub mod ending;
+#[cfg(limen_target)]
+mod segment;
+pub use current::Current;
+
+use crate::{
+    basis::{
+        room::{self, Occupancy, Room},
+        unit,
+    },
+    metal::{
+        processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
+        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    },
+};
+
+/// Failure to observe or re-admit a particular native continuation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Room(room::Error),
+    Unit(unit::Error),
+    Protection,
+    Gone,
+    Unsupported,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        Self::Room(error)
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}
+
+pub(in crate::cross) type Entry = fn(&mut Current) -> u64;
+
+pub(in crate::cross) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
+    2 + has_nest as usize + has_cage as usize
+}
+pub(in crate::cross) fn with_unit_room<B, M, S, R, E>(
+    units: &unit::Pool<B, M, S>,
+    room: &room::Room,
+    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, E>,
+) -> Result<R, E>
+where
+    E: From<TurnAcquireError> + From<room::Error>,
+{
+    room.check_scope(units.scope)?;
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("Unit owner");
+    plan.insert(&room.state).expect("Room owner");
+    // Returning from a Unit must be able to commit its terminal leave
+    // under contention. Queue in canonical order before changing either owner.
+    plan.acquire(TurnMode::Slow, |held| {
+        let (units, room) = held
+            .access_pair(&units.state, &room.state)
+            .expect("complete Unit and Room plan");
+        operation(units, room)
+    })?
+}
+
+/// The Unit's native cooperative entry and placement.
+pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
+
+/// The Unit owner for trusted cooperative entries.
+pub type UnitPool = unit::KernelPool<KernelBinding>;
+
+pub(in crate::cross) fn check_dispatchers(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+) -> Result<(), Error> {
+    if room.dispatchers != dispatchers.identity() {
+        return Err(Error::Protection);
+    }
+    Ok(())
+}
+
+pub(in crate::cross) fn local(
+    records: &'static [Dispatcher<Occupancy>],
+) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
+    treaty::try_current_processor().ok_or(Error::Protection)?;
+    treaty::current(records).ok_or(Error::Unsupported)
+}
+
+/// A local native stopped-window path is available on the current Processor.
+pub(in crate::cross) fn check_funded_local() -> Result<ProcessorId, Error> {
+    if !treaty::stop_ready() {
+        return Err(Error::Protection);
+    }
+    treaty::try_current_processor().ok_or(Error::Protection)
+}

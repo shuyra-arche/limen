@@ -1,35 +1,10 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
-mod admission;
-mod current;
-mod dispatch;
-mod establishment;
 pub mod fault;
-mod fund;
 mod schedule;
-#[cfg(limen_target)]
-mod segment;
-mod stop;
-mod termination;
-mod wait;
-pub use admission::{submit, submit_with_permit, withdraw_ready};
-pub use current::Current;
-pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
-pub use establishment::attach;
-#[cfg(limen_target)]
-pub use establishment::{EstablishError, EstablishFailure, establish, establish_with_stacks};
+pub(in crate::cross) mod wait;
 pub use fault::end_page_fault;
-pub use fund::{
-    DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
-    advance_funded_period, attach_fund, begin_fund_detach, detach_fund, enter_funded,
-    service_funded_deadlines, vacate_funded, vacate_funded_with_sign,
-};
 pub use schedule::{Schedule, schedule};
-pub use stop::{
-    FundedStackRelease, Stop, stop_deadline_with_permit, stop_funded_ready_with_permit,
-    stop_preempted_with_permit, stop_with_permit,
-};
-pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
 pub use wait::{
     DeadlineError, DeadlineProgress, QueueRegistrations, QueueSource, TickSource, WaitProgress,
     WaitSet, WaitSource, service_deadlines, service_wait_deadlines, service_waits, stop_wait,
@@ -39,18 +14,12 @@ pub use wait::{
 use crate::{
     basis::{
         cage::Error as CageError,
-        flat, nest,
-        room::{self, Occupancy, Room},
+        flat, nest, room,
         sign::{GrantError, TickError},
         unit,
     },
-    metal::{
-        processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
-        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
-    },
+    metal::{processor::treaty, sync::treaty::TurnAcquireError},
 };
-
-pub(in crate::cross) type Entry = fn(&mut Current) -> u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -70,10 +39,33 @@ pub enum Error {
     Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
-    Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
     Flat(flat::Error),
     Budget,
+}
+
+impl From<crate::cross::holding::unit::AuthorizationError> for Error {
+    fn from(error: crate::cross::holding::unit::AuthorizationError) -> Self {
+        use crate::cross::holding::unit::AuthorizationError;
+        match error {
+            AuthorizationError::Source(error) => Self::Source(error),
+            AuthorizationError::Denied => Self::Denied,
+        }
+    }
+}
+
+impl From<crate::cross::continuation::Error> for Error {
+    fn from(error: crate::cross::continuation::Error) -> Self {
+        use crate::cross::continuation::Error as Continuation;
+        match error {
+            Continuation::Acquire(error) => error.into(),
+            Continuation::Room(error) => error.into(),
+            Continuation::Unit(error) => error.into(),
+            Continuation::Protection => Self::Protection,
+            Continuation::Gone => Self::Gone,
+            Continuation::Unsupported => Self::Unsupported,
+        }
+    }
 }
 
 impl From<crate::basis::copy::Error> for Error {
@@ -189,51 +181,4 @@ impl From<treaty::DispatchError> for Error {
             treaty::DispatchError::Unsupported => Self::Unsupported,
         }
     }
-}
-
-pub(in crate::cross) fn with_unit_room<B, M, S, R>(
-    units: &unit::Pool<B, M, S>,
-    room: &room::Room,
-    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, Error>,
-) -> Result<R, Error> {
-    room.check_scope(units.scope)?;
-    let mut workspace = TurnWorkspace::<2>::new();
-    let mut plan = workspace.plan();
-    plan.insert(&units.state).expect("Unit owner");
-    plan.insert(&room.state).expect("Room owner");
-    // Returning from a Unit must be able to commit its terminal leave
-    // under contention. Queue in canonical order before changing either owner.
-    plan.acquire(TurnMode::Slow, |held| {
-        let (units, room) = held
-            .access_pair(&units.state, &room.state)
-            .expect("complete Unit and Room plan");
-        operation(units, room)
-    })?
-}
-
-/// The Unit's native cooperative entry and placement.
-pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
-
-/// The Unit owner for trusted cooperative entries.
-pub type UnitPool = unit::KernelPool<KernelBinding>;
-
-fn check_dispatchers(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
-    if room.dispatchers != dispatchers.identity() {
-        return Err(Error::Protection);
-    }
-    Ok(())
-}
-
-fn local(
-    records: &'static [Dispatcher<Occupancy>],
-) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
-    treaty::try_current_processor().ok_or(Error::Protection)?;
-    treaty::current(records).ok_or(Error::Unsupported)
-}
-
-pub(in crate::cross) fn check_funded_local() -> Result<ProcessorId, Error> {
-    if !treaty::stop_ready() {
-        return Err(Error::Protection);
-    }
-    treaty::try_current_processor().ok_or(Error::Protection)
 }

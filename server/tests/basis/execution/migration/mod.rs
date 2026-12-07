@@ -23,7 +23,17 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::occupancy::Error as OccupancyError;
+
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation as room_participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
@@ -141,7 +151,7 @@ fn replacement(_: &mut Current) -> u64 {
 
 fn dispatch(execution: &'static Resident) -> Occupancy {
     loop {
-        if let Some(occupancy) = handoff::enter(
+        if let Some(occupancy) = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -166,17 +176,17 @@ fn minor(processor: usize, argument: usize) -> ! {
     let launch = unsafe { &*ptr::with_exposed_provenance::<Launch>(argument) };
     let execution = launch.execution;
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        room_participation::attach(&execution.room, &execution.dispatchers),
+        Err(ParticipationError::Unsupported)
     );
     assert_eq!(processor, PEER.load(Relaxed));
     (launch.observe)(&MINOR, processor);
@@ -192,19 +202,19 @@ fn schedule_minor(_: &'static ()) -> ! {
     let address = ptr::from_ref(black_box(&mark)).addr();
     assert!(!MINOR.stack_range().contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers)
+    room_participation::attach(&execution.room, &execution.dispatchers)
         .expect("attach actual minor processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        room_participation::attach(&execution.room, &execution.dispatchers),
+        Err(ParticipationError::Busy)
     );
     OBSERVED.store(PEER.load(Relaxed), Release);
 
@@ -215,7 +225,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     wait(1);
     // The original processor has not returned its occupation yet.
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -229,7 +239,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     let receipt = dispatch(execution);
     assert_eq!(receipt.processor(), PEER.load(Relaxed));
     assert_eq!(registers::control(), control);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -243,7 +253,7 @@ fn schedule_minor(_: &'static ()) -> ! {
         let receipt = dispatch(execution);
         assert_eq!(receipt.processor(), PEER.load(Relaxed));
         assert_eq!(registers::control(), control);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -261,17 +271,17 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
     assert_eq!(receipt.unit(), unit);
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        ending::finish_end(&execution.units, &execution.room, unit),
+        Err(EndingError::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         receipt,
     )
     .expect("matching terminal departure");
-    handoff::finish_end(&execution.units, &execution.room, unit).expect("closed admission");
+    ending::finish_end(&execution.units, &execution.room, unit).expect("closed admission");
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));
 }
@@ -345,18 +355,19 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let address = ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Unsupported)
+        Err(OccupancyError::Unsupported)
     );
-    handoff::attach(&execution.room, &execution.dispatchers).expect("attach actual boot processor");
+    room_participation::attach(&execution.room, &execution.dispatchers)
+        .expect("attach actual boot processor");
     assert_eq!(
-        handoff::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        room_participation::attach(&execution.room, &execution.dispatchers),
+        Err(ParticipationError::Busy)
     );
     let major = initial.major;
 
@@ -370,15 +381,15 @@ fn schedule_major(initial: &'static Initial) -> ! {
             .expect("migratable Unit");
     let dormant = unsafe { limen_server::cross::founding::create(&execution.units, never) }
         .expect("dormant Unit");
-    handoff::stop_dormant(&execution.units, &execution.room, dormant)
+    ending::stop_dormant(&execution.units, &execution.room, dormant)
         .expect("cancel before admission");
     assert_eq!(
-        handoff::submit(&execution.units, &execution.room, dormant),
-        Err(Error::UnitNotLive)
+        admission::submit(&execution.units, &execution.room, dormant),
+        Err(AdmissionError::UnitNotLive)
     );
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
-    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert!(idle.changed());
     assert!(
         execution
@@ -406,13 +417,13 @@ fn schedule_major(initial: &'static Initial) -> ! {
     assert_eq!(last.processor(), major);
     assert_eq!(registers::control(), control);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             first
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(last)));
     finish(execution, unit, last, 0x1234_5678);
@@ -421,17 +432,17 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let reused = unsafe { limen_server::cross::founding::create(&execution.units, replacement) }
         .expect("returned stack");
     assert_ne!(reused, unit);
-    handoff::submit(&execution.units, &execution.room, reused).unwrap();
+    admission::submit(&execution.units, &execution.room, reused).unwrap();
     let receipt = dispatch(execution);
     finish(execution, reused, receipt, 41);
     #[cfg(target_arch = "riscv64")]
     {
         let extended = sbi::extension_unit(execution);
-        let admission = handoff::submit(&execution.units, &execution.room, extended).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, extended).unwrap();
         let original = dispatch(execution);
         assert_eq!(original.unit(), extended);
         assert_eq!(original.processor(), major);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -448,7 +459,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         boot_diagnostic::write("PASS rv64-floating-migration harts=2 original-image=1 fcsr=1\n");
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

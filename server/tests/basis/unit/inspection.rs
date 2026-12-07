@@ -1,9 +1,13 @@
 //! Independent result quotas survive branch collection and Unit reuse.
 
 use core::mem::MaybeUninit;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding, UnitPool};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
 };
+use limen_server::cross::participation::establishment;
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
@@ -38,10 +42,9 @@ use limen_server::{
         unit::{
             End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
             UnitPermit, UnitRecord, UnitRights,
-            first_issue::{UnitGrant, UnitIssues, UnitReceivers},
+            founding::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
-    cross::execution::{self, Current, KernelBinding, UnitPool},
     entry::boot::Boot,
     metal::{
         processor::treaty::{Dispatchers, ProcessorId},
@@ -72,8 +75,8 @@ fn never_entered(_: &mut Current) -> u64 {
 }
 
 fn finish(units: &UnitPool, room: &Room, unit: UnitId) {
-    execution::stop_dormant(units, room, unit).unwrap();
-    execution::finish_end(units, room, unit).unwrap();
+    ending::stop_dormant(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
 }
 
 pub fn check(mut boot: Boot<'_>) {
@@ -104,7 +107,7 @@ pub fn check(mut boot: Boot<'_>) {
     // A record cannot silently replace capacity it already owns.
     let small = records[0].supply_inspection(small).unwrap_err();
     assert!(records[1].supply_inspection(small).is_ok());
-    let (units, room, _) = execution::establish_with_stacks(
+    let (units, room, _) = establishment::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
@@ -284,7 +287,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     };
     assert!(matches!(
         unsafe { creation::prepare_unit(key, request) },
-        Err(execution::Error::Capacity)
+        Err(FoundingError::Capacity)
     ));
     assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
     for receiver in receivers {
@@ -357,7 +360,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     assert_eq!(custody.reap(units), Err(Error::NotEnded));
     assert_eq!(
         units.lifecycle(receipt.unit),
-        Ok(limen_server::basis::unit::Lifecycle::Live)
+        Ok(limen_server::basis::unit::Lifecycle::Living)
     );
     assert!(units.cage(receipt.unit).unwrap() == Some(owner.reference()));
     finish(units, room, receipt.unit);

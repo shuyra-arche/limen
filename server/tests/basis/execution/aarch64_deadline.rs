@@ -2,7 +2,14 @@
 
 use core::{arch::asm, hint::black_box, mem::MaybeUninit, num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
-use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{self as handoff, DeadlineProgress};
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::participation;
 use limen_server::{
     basis::{
         room::{AdmissionId, Occupancy},
@@ -22,6 +29,8 @@ use limen_server::{
     },
 };
 
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "aarch64_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]
@@ -53,7 +62,7 @@ pub(crate) use wait_material::prepare_uefi;
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     wait_material::prepare(&boot);
-    setup::run(boot, schedule, complete)
+    setup::run(boot, Some(deadline_stack::supply), schedule, complete)
 }
 
 fn tick_sources() -> (
@@ -86,11 +95,11 @@ fn schedule(
         unsafe { stack::Watermark::paint(execution.dispatchers.resident_stack_range().unwrap()) };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
     reception::install();
-    handoff::attach(&execution.room, &execution.dispatchers)
+    participation::attach(&execution.room, &execution.dispatchers)
         .expect("Room participation on resident stack");
 
     let late = park(execution, wait_late);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -122,6 +131,7 @@ fn schedule(
     );
     native_stop::check(execution, clock, &mut timer);
     wait_material::finish();
+    deadline_stack::report();
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);
@@ -190,15 +200,15 @@ fn check_pure(
     assert!(timer.pending_effect().unwrap().is_none());
     assert_eq!(service(execution, sign, timer), DeadlineProgress::Recheck);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(Error::Busy)
+        Err(OccupancyError::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -212,7 +222,7 @@ fn check_pure(
     assert_eq!(comparison(), later);
     finish(execution, early, EARLY_END);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -233,7 +243,7 @@ fn check_pure(
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     finish(execution, late, LATE_END);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -280,8 +290,8 @@ fn service(
 
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }.unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let leave = handoff::enter(
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let leave = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -292,7 +302,7 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     Parked {
         unit,
         admission,
@@ -301,7 +311,7 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
 }
 
 fn finish(execution: &'static Resident, parked: Parked, value: u64) {
-    let returned = handoff::enter(
+    let returned = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -314,23 +324,23 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
     assert_eq!(returned.processor(), parked.leave.processor());
     assert_ne!(returned, parked.leave);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             parked.leave
         ),
-        Err(Error::Gone)
+        Err(OccupancyError::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         returned,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
         execution.units.reap(parked.unit),
         Ok(End::Returned { value })

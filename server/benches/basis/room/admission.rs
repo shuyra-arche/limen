@@ -2,6 +2,9 @@
 //! The other admissions remain Ready; no Unit executes or owns a machine use.
 
 use core::hint::black_box;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 
 use guest::{Boot, bench, execution::Resident};
 use limen_server::{
@@ -9,7 +12,6 @@ use limen_server::{
         room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
     },
-    cross::execution::{self as handoff, Current, KernelBinding},
     metal::{chrono::treaty::Clock, processor::treaty::Dispatchers},
 };
 
@@ -59,7 +61,7 @@ impl Workload {
         let mut held: [Option<AdmissionId>; CAPACITY - 1] = [None; CAPACITY - 1];
         let target = self.units[CAPACITY - 1];
         let resident = &self.resident;
-        let submit = |unit| handoff::submit(&resident.units, &resident.room, unit).unwrap();
+        let submit = |unit| admission::submit(&resident.units, &resident.room, unit).unwrap();
         let withdraw = |unit, admission| {
             resident.room.withdraw_unstarted(unit, admission).unwrap();
         };
@@ -94,8 +96,8 @@ impl Workload {
             withdraw(unit, slot.expect("final fill retains admission"));
         }
         for unit in self.units {
-            handoff::stop_dormant(&resident.units, &resident.room, unit).unwrap();
-            handoff::finish_end(&resident.units, &resident.room, unit).unwrap();
+            ending::stop_dormant(&resident.units, &resident.room, unit).unwrap();
+            ending::finish_end(&resident.units, &resident.room, unit).unwrap();
             assert_eq!(resident.units.reap(unit), Ok(End::Cancelled));
         }
 

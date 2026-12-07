@@ -2,16 +2,19 @@
 
 use super::{dispatch, execution, finish};
 use guest::execution::UnitHome;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreatePermits, CreateSlot, CreateStatus, Creation, KernelStart,
 };
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageLocator, CageStorage, CageTarget},
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
-    cross::execution::{self as handoff, Current, Error},
     metal::{
         processor::treaty::ProcessorId,
         sync::treaty::{TurnLock, TurnMode::Fast},
@@ -118,10 +121,10 @@ pub(super) fn check() {
             })
         })
         .unwrap();
-    handoff::submit(units, &resident.room, creator).unwrap();
+    admission::submit(units, &resident.room, creator).unwrap();
     let yield_creator = || {
         let leave = dispatch(creator);
-        handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
+        occupancy_leave::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
     };
 
     super::trace_stack("delegated Cage first dispatch");
@@ -136,7 +139,7 @@ pub(super) fn check() {
     };
     assert!(matches!(
         error,
-        Error::Cage(cage::Error::Pend(limen_server::basis::pend::Error::Revoked))
+        FoundingError::Cage(cage::Error::Pend(limen_server::basis::pend::Error::Revoked))
     ));
     assert!(matches!(key.recall(), Ok(CreateStatus::InProgress)));
     creation::cancel_unit(token)
@@ -162,7 +165,7 @@ pub(super) fn check() {
     assert_eq!(units.member(creator), Ok(Some(child)));
     key.acknowledge().unwrap();
     finish(creator, dispatch(creator), 83);
-    handoff::submit(units, &resident.room, child).unwrap();
+    admission::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 84);
     assert_eq!(space.counts(), Ok((0, 0)));
     assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));

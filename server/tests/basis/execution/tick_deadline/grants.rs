@@ -6,6 +6,11 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     self,
     basis::{
@@ -14,7 +19,7 @@ use limen_server::{
         sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication, WaitOutcome},
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineProgress, WaitSet, WaitSource},
+    cross::execution::{self, DeadlineProgress, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
@@ -79,7 +84,7 @@ pub(super) fn check<T>(
     let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let (clock, _) = super::super::tick_sources();
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
 
     let home = HOME.create().unwrap();
     for case in [Case::Withdraw, Case::Revoked, Case::Due] {
@@ -101,14 +106,14 @@ pub(super) fn check<T>(
             .acquire(|input| *input = Some((source, case)))
             .unwrap();
         let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
-        let admission = execution::submit(units, room, unit).unwrap();
+        let admission = admission::submit(units, room, unit).unwrap();
         let original = enter().unwrap();
         assert_eq!(original.unit(), unit);
         if case == Case::Withdraw {
             execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
             assert_eq!(service(timer, &SET), DeadlineProgress::Recheck);
         }
-        execution::vacate(units, room, dispatchers, original).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, original).unwrap();
         if case == Case::Due {
             assert_eq!(service(timer, &SET), DeadlineProgress::Armed);
         }
@@ -164,12 +169,12 @@ pub(super) fn check<T>(
         returned.retire(Slow).unwrap();
         if case == Case::Withdraw {
             assert_eq!(enter(), None);
-            assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
+            assert_ne!(admission::submit(units, room, unit).unwrap(), admission);
         }
         let returned = enter().unwrap();
         assert_eq!(returned.unit(), unit);
-        execution::vacate(units, room, dispatchers, returned).unwrap();
-        execution::finish_end(units, room, unit).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 19 }));
     }
 }

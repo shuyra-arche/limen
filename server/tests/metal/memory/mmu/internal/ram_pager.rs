@@ -9,7 +9,12 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -19,7 +24,7 @@ use limen_server::{
         },
         sign::WaitOutcome,
     },
-    cross::execution::{self, Current},
+    cross::execution::{self},
     metal::sync::treaty::TurnLock,
 };
 use limen_treaty::model::InternalRange;
@@ -531,13 +536,13 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         )
     }
     .unwrap();
-    execution::submit(&exec.units, &exec.room, pager).unwrap();
-    let leave = execution::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+    admission::submit(&exec.units, &exec.room, pager).unwrap();
+    let leave = occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
         .unwrap()
         .unwrap();
     assert_eq!(leave.unit(), pager);
-    execution::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
-    execution::finish_end(&exec.units, &exec.room, pager).unwrap();
+    occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+    ending::finish_end(&exec.units, &exec.room, pager).unwrap();
     assert_eq!(
         exec.units.reap(pager),
         Ok(limen_server::basis::unit::End::Returned {

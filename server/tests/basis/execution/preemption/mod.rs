@@ -8,12 +8,18 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::Error as OccupancyError;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::Occupancy,
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error, Schedule},
+    cross::execution::Schedule,
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, TimerReceipt},
@@ -122,7 +128,7 @@ pub(super) fn check(
 ) {
     let vacate = |leave| {
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -136,12 +142,12 @@ pub(super) fn check(
         limen_server::cross::founding::create_preemptible(&execution.units, outside, prefix)
     }
     .unwrap();
-    handoff::submit(&execution.units, &execution.room, outside).unwrap();
+    admission::submit(&execution.units, &execution.room, outside).unwrap();
     let next = || enter(execution);
     let returned = dispatch_with_timer(&next);
     assert_eq!(returned.unit(), outside);
     vacate(returned);
-    handoff::finish_end(&execution.units, &execution.room, outside).unwrap();
+    ending::finish_end(&execution.units, &execution.room, outside).unwrap();
     assert_eq!(
         execution.units.reap(outside),
         Ok(End::Returned { value: 0 })
@@ -153,14 +159,14 @@ pub(super) fn check(
     }
     .unwrap();
     let b = unsafe { limen_server::cross::founding::create(&execution.units, peer) }.unwrap();
-    let a_admission = handoff::submit(&execution.units, &execution.room, a).unwrap();
-    let b_admission = handoff::submit(&execution.units, &execution.room, b).unwrap();
+    let a_admission = admission::submit(&execution.units, &execution.room, a).unwrap();
+    let b_admission = admission::submit(&execution.units, &execution.room, b).unwrap();
 
     let stopped = dispatch_with_timer(&|| {
         // Even the exact range cannot replace A's registered timer contract.
         assert_eq!(
             unsafe {
-                handoff::enter_recoverable(
+                occupancy_entry::enter_recoverable(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -168,20 +174,20 @@ pub(super) fn check(
                     span.clone(),
                 )
             },
-            Err(Error::Unsupported)
+            Err(OccupancyError::Unsupported)
         );
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         next()
     });
     assert_eq!((stopped.unit(), stopped.admission()), (a, a_admission));
-    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(STAGE.load(Ordering::Acquire), 1);
     vacate(stopped);
 
     let yielded = dispatch_with_timer(&next);
     assert_eq!((yielded.unit(), yielded.admission()), (b, b_admission));
     assert_eq!(yielded.processor(), stopped.processor());
-    assert_eq!(execution.units.lifecycle(b), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(b), Ok(Lifecycle::Living));
     assert_eq!(STAGE.load(Ordering::Acquire), 2);
     vacate(yielded);
 
@@ -199,7 +205,7 @@ pub(super) fn check(
         assert_eq!(returned.processor(), prior.processor());
         assert_ne!(returned, prior);
         vacate(returned);
-        handoff::finish_end(&execution.units, &execution.room, returned.unit()).unwrap();
+        ending::finish_end(&execution.units, &execution.room, returned.unit()).unwrap();
         assert_eq!(
             execution.units.reap(returned.unit()),
             Ok(End::Returned { value })
@@ -218,7 +224,7 @@ pub(super) fn check(
 }
 
 fn enter(execution: &'static Resident) -> Occupancy {
-    handoff::enter(
+    occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

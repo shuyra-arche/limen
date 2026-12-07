@@ -7,7 +7,14 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
+use limen_server::cross::occupancy::Error as OccupancyError;
+
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -97,10 +104,10 @@ pub(super) fn check(execution: &'static Resident) {
         let unit =
             unsafe { limen_server::cross::founding::create(&execution.units, terminal_work) }
                 .unwrap();
-        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+        let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
         arm();
         let before = ordinary_state();
-        let leave = handoff::enter(
+        let leave = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -116,37 +123,37 @@ pub(super) fn check(execution: &'static Resident) {
         if let Some(previous) = prior {
             assert_ne!(leave, previous);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            ending::finish_end(&execution.units, &execution.room, unit),
+            Err(EndingError::Busy)
         );
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if mode == STOP {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
         );
         drain();
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
             leave,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
             execution.units.reap(unit),
             Ok(if mode == STOP {
@@ -157,13 +164,13 @@ pub(super) fn check(execution: &'static Resident) {
         );
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         assert_eq!(
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 leave
             ),
-            Err(Error::Gone)
+            Err(OccupancyError::Gone)
         );
         prior = Some(leave);
     }
@@ -299,25 +306,25 @@ fn ordinary_state() -> (usize, u16, u32) {
 fn check_recovery(execution: &'static Resident) {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
         .unwrap();
-    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
     let peer =
         unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
-    let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
+    let peer_admission = admission::submit(&execution.units, &execution.room, peer).unwrap();
     let mut prior = None;
     for stage in 0..3 {
         if let Some(previous) = prior {
             assert_eq!(
-                handoff::enter(
+                occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     execution.terminal
                 ),
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             assert_eq!(
                 unsafe {
-                    handoff::enter_recoverable(
+                    occupancy_entry::enter_recoverable(
                         &execution.units,
                         &execution.room,
                         &execution.dispatchers,
@@ -325,17 +332,17 @@ fn check_recovery(execution: &'static Resident) {
                         discard_span(),
                     )
                 },
-                Err(Error::Unsupported)
+                Err(OccupancyError::Unsupported)
             );
             assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
             GATES[stage - 1].store(0, Ordering::Release);
         }
@@ -344,7 +351,7 @@ fn check_recovery(execution: &'static Resident) {
         let captured = RECEPTION.owner().captured.load(Ordering::Acquire);
         let before = ordinary_state();
         let leave = unsafe {
-            handoff::enter_recoverable(
+            occupancy_entry::enter_recoverable(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -367,29 +374,29 @@ fn check_recovery(execution: &'static Resident) {
         if let Some(previous) = prior {
             assert_ne!(leave, previous);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
                     previous
                 ),
-                Err(Error::Gone)
+                Err(OccupancyError::Gone)
             );
         }
         assert_eq!(
             execution.units.lifecycle(unit),
             Ok(if stage < 2 {
-                Lifecycle::Live
+                Lifecycle::Living
             } else {
                 Lifecycle::Ending
             })
         );
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            ending::finish_end(&execution.units, &execution.room, unit),
+            Err(EndingError::Busy)
         );
         drain();
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -400,7 +407,7 @@ fn check_recovery(execution: &'static Resident) {
         if stage == 0 {
             // A's native frame remains suspended while Room runs the next
             // FIFO Ready Unit. A must resume only after B has actually left.
-            let peer_leave = handoff::enter(
+            let peer_leave = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -411,26 +418,26 @@ fn check_recovery(execution: &'static Resident) {
             assert_eq!(peer_leave.unit(), peer);
             assert_eq!(peer_leave.admission(), peer_admission);
             assert_eq!(INTERLEAVED.load(Ordering::Relaxed), 1);
-            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-            handoff::vacate(
+            assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
                 peer_leave,
             )
             .unwrap();
-            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            ending::finish_end(&execution.units, &execution.room, peer).unwrap();
             assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
         }
         prior = Some(leave);
     }
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

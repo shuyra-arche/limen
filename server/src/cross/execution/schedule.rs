@@ -12,9 +12,8 @@ use crate::{
     },
 };
 
-use super::{
-    DeadlineError, DeadlineProgress, Error, UnitPool, WaitSet, wait::settle_wait_deadlines,
-};
+use super::{DeadlineError, DeadlineProgress, Error, WaitSet, wait::settle_wait_deadlines};
+use crate::cross::continuation::UnitPool;
 
 pub enum Schedule<'clock> {
     /// Call ordinary enter after releasing the comparator borrow. The nominee

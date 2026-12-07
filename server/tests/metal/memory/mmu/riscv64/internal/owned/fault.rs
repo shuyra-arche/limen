@@ -2,9 +2,14 @@
 use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    cross::execution::{self as handoff, Current},
+    cross::execution::{self as handoff},
     metal::processor::treaty::PageFaultCause,
 };
 unsafe extern "C" {
@@ -82,10 +87,11 @@ pub(super) fn check(
             )
         }
         .unwrap();
-        handoff::submit(&exec.units, &exec.room, unit).unwrap();
-        let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
-            .unwrap()
-            .unwrap();
+        admission::submit(&exec.units, &exec.room, unit).unwrap();
+        let leave =
+            occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                .unwrap()
+                .unwrap();
         assert_eq!(leave.unit(), unit);
         let failure = exec.dispatchers.pending_page_fault(leave).unwrap().unwrap();
         assert_eq!(failure.cause, cause);
@@ -94,9 +100,11 @@ pub(super) fn check(
         assert_eq!(failure.satp, Context::current().unwrap().bits());
         assert_eq!(failure.processor.get(), leave.processor());
         assert_eq!(exec.units.context(unit), Ok(Some(context)));
-        assert!(handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err());
+        assert!(
+            occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err()
+        );
         handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
-        handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+        ending::finish_end(&exec.units, &exec.room, unit).unwrap();
         assert_eq!(
             exec.units.reap(unit),
             Ok(End::Faulted(ExecutionFault {

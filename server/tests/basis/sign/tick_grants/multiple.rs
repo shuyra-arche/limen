@@ -2,6 +2,9 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -10,7 +13,7 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Current, Error, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitSet, WaitSource},
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},
@@ -294,7 +297,7 @@ pub(super) fn check(runtime: &'static Resident) {
     let slot = QUEUE.reserve(queue, send, 1, Slow).unwrap();
     QUEUE.publish(slot, send, b"x", Slow).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, immediate) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     finish(runtime, unit, 40);
     QUIET.lower().unwrap();
     QUEUE.delete(queue, send, Slow).unwrap();
@@ -309,7 +312,7 @@ pub(super) fn check(runtime: &'static Resident) {
     let held = unsafe { limen_server::cross::founding::create(units, blocked) }.unwrap();
     park(runtime, held);
     let unit = unsafe { limen_server::cross::founding::create(units, rollback) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     finish(runtime, unit, 42);
     OTHER.raise().unwrap();
     assert_eq!(super::service(runtime, &BLOCKED), 1);
@@ -342,25 +345,25 @@ pub(super) fn check(runtime: &'static Resident) {
         || execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN).unwrap();
 
     let unit = unsafe { limen_server::cross::founding::create(units, withdrawn) }.unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
     assert_eq!(progress().settled, 0);
     vacate(runtime, departure);
     assert_eq!(progress().settled, 1);
     empty(runtime);
-    assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
+    assert_ne!(admission::submit(units, room, unit).unwrap(), admission);
     finish(runtime, unit, 45);
 
     let unit = unsafe { limen_server::cross::founding::create(units, stopped) }.unwrap();
-    let admission = execution::submit(units, room, unit).unwrap();
+    let admission = admission::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     unsafe { execution::stop_wait(units, room, &SET, unit, admission) }.unwrap();
     assert_eq!(progress().settled, 0);
     vacate(runtime, departure);
     assert_eq!(progress().settled, 1);
     empty(runtime);
-    execution::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 
     let unit = unsafe { limen_server::cross::founding::create(units, revoked) }.unwrap();
@@ -406,7 +409,7 @@ pub(super) fn check(runtime: &'static Resident) {
         .acquire(|input| *input = Some(Input { queue, pull, send }))
         .unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, event) }.unwrap();
-    execution::submit(units, room, unit).unwrap();
+    admission::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     QUIET.raise().unwrap();
     let selected = progress();

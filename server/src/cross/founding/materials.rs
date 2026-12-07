@@ -8,7 +8,7 @@ use crate::{
         nest::{ContextRef, PreparedSeat},
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
-    cross::{execution::KernelBinding, mapping::internal::Binding},
+    cross::{continuation::KernelBinding, mapping::internal::Binding},
     metal::sync::treaty::TurnAccess,
 };
 

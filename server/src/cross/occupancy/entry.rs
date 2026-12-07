@@ -1,10 +1,13 @@
-//! Joint entry, occupancy, and settlement of actual machine departure.
+//! Joint entry and actual native occupation of a Room opportunity.
 
+use crate::cross::continuation::{
+    Entry, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
+};
 use crate::cross::mapping::internal::Binding;
 use crate::{
     basis::{
-        room::{LeaveDestination, Occupancy, Room},
-        unit::{End, KernelProfile, UnitId},
+        room::{Occupancy, Room},
+        unit::{KernelProfile, UnitId},
     },
     metal::{
         processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
@@ -13,9 +16,14 @@ use crate::{
 };
 use core::ops::Range;
 
-use super::{Error, UnitPool, check_dispatchers, current::Start, local, with_unit_room};
+use super::Error;
+#[cfg(limen_target)]
+use super::charge::entry::end;
+#[cfg(limen_target)]
+use crate::cross::continuation::{Current, local};
+use crate::metal::processor::treaty::Dispatcher;
 
-pub(super) fn dispatcher(
+pub(in crate::cross) fn dispatcher(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
@@ -40,7 +48,7 @@ pub fn enter(
     };
     let prepared = with_unit_room(units, room, |units, room| {
         let Some(candidate) = room.nominate(id)? else {
-            return Ok(None);
+            return Ok::<_, Error>(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
         Ok(Some((candidate, binding.memory.native())))
@@ -270,48 +278,56 @@ unsafe fn enter_with_stop(
     Ok(Some(occupancy))
 }
 
-pub fn vacate(
-    units: &UnitPool,
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-    occupancy: Occupancy,
-) -> Result<(), Error> {
-    check_dispatchers(room, dispatchers)?;
-    room.check_scope(occupancy.unit().scope())?;
-    let (_, local) = local(dispatchers.records)?;
-    if let Some(receipt) = local
-        .stopped()
-        .filter(|receipt| receipt.occupancy() == occupancy && receipt.discarded())
-    {
-        return with_unit_room(units, room, |units, room| {
-            room.check_unfunded(occupancy)?;
-            units.live(occupancy.unit())?;
-            // The terminal machine return has already left the discarded
-            // stack. In the same Turn, close the Unit and its original
-            // admission so there is no later entry to that continuation.
-            room.request_leave(occupancy, LeaveDestination::Release)?;
-            units
-                .begin_end(occupancy.unit(), End::Cancelled)
-                .expect("original live Unit");
-            room.vacate(receipt).expect("original terminal departure");
-            local.settle(receipt);
-            Ok(())
-        });
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "the native first-entry trampoline consumes this exact dispatch record"
+    )
+)]
+pub(in crate::cross) struct Start {
+    pub(in crate::cross) native: Option<crate::metal::memory::mmu::treaty::Context>,
+    pub(in crate::cross) terminal: Terminal,
+    pub(in crate::cross) units: &'static UnitPool,
+    pub(in crate::cross) room: &'static Room,
+    pub(in crate::cross) dispatchers: &'static [Dispatcher<Occupancy>],
+    pub(in crate::cross) entry: Entry,
+    pub(in crate::cross) funded: Option<FundEntry>,
+    pub(in crate::cross) segment: bool,
+    pub(in crate::cross) stoppable: bool,
+}
+
+#[cfg(limen_target)]
+pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
+    // On first entry this points to the suspended dispatcher's live Start.
+    let start = unsafe { argument.cast::<Start>().read() };
+    let (_, local) = local(start.dispatchers).expect("attached processor");
+    let unit = local.running().expect("authorized Kernel Unit").unit();
+    let mut current = Current::entered(
+        start.native,
+        start.units,
+        start.room,
+        start.dispatchers,
+        unit,
+        start.stoppable,
+        start.funded,
+        start.segment.then_some(start.terminal),
+    );
+    if let Err(error) = current.admit_resumed() {
+        start.terminal.reject(format_args!(
+            "FAIL Limen execution: initial entry {error:?}\n"
+        ));
     }
-    room.state.acquire(|room| {
-        room.check_unfunded(occupancy)?;
-        let receipt = local
-            .stopped()
-            .filter(|receipt| receipt.occupancy() == occupancy)
-            .ok_or(Error::Busy)?;
-        if receipt.page_fault().is_some() {
-            return Err(Error::Busy);
-        }
-        if receipt.suspended() {
-            room.request_leave(occupancy, LeaveDestination::Ready)?;
-        }
-        room.vacate(receipt)?;
-        local.settle(receipt);
-        Ok(())
-    })?
+    let value = (start.entry)(&mut current);
+    if start.funded.is_some() {
+        end(&current, start.terminal, value);
+    }
+    if let Err(error) = current.leave(Some(value)) {
+        start.terminal.reject(format_args!(
+            "FAIL Limen execution: terminal leave {error:?}\n"
+        ));
+    }
+    start.terminal.reject(format_args!(
+        "FAIL Limen execution: terminal continuation resumed\n"
+    ))
 }
