@@ -19,8 +19,7 @@ const ITERATIONS: usize = 2048;
 const SAMPLES: usize = 9;
 
 static mut STACKS: Stacks<CAPACITY> = Stacks::new();
-static mut RECORDS: [UnitRecord<KernelBinding>; CAPACITY] =
-    [const { UnitRecord::EMPTY }; CAPACITY];
+static mut RECORDS: [UnitRecord<KernelBinding>; CAPACITY] = [const { UnitRecord::EMPTY }; CAPACITY];
 static mut ADMISSIONS: Admissions<CAPACITY> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
@@ -50,8 +49,9 @@ impl Workload {
         )
         .map_err(|failure| failure.reason)
         .expect("resident admission supply");
-        let units =
-            core::array::from_fn(|_| unsafe { handoff::create(&resident.units, unentered) }.unwrap());
+        let units = core::array::from_fn(|_| {
+            unsafe { handoff::create(&resident.units, unentered) }.unwrap()
+        });
         Self { resident, units }
     }
 
