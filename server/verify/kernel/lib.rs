@@ -24,3 +24,8 @@ pub mod metal;
 #[cfg(limen_target)]
 #[path = "../../tests/basis/nest/mod.rs"]
 pub mod verification;
+
+// Evidence only; expose the real local Sign index without changing its production API.
+#[cfg(limen_target)]
+#[path = "../../benches/basis/sign/deadline.rs"]
+pub mod sign_cost;
