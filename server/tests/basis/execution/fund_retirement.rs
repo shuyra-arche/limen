@@ -51,7 +51,10 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     let span = (&raw const limen_test_shared_fund_begin).addr()
         ..(&raw const limen_test_shared_fund_end).addr();
     let entry = if index == 0 { interrupted } else { wait };
-    let unit = unsafe { handoff::create_funded(units, room, fund, entry, span.clone()) }.unwrap();
+    let unit = unsafe {
+        limen_server::cross::founding::create_funded(units, room, fund, entry, span.clone())
+    }
+    .unwrap();
     handoff::submit(units, room, unit).unwrap();
     static FUNDED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = FUNDED_HOME[index].publish(units, unit);
@@ -64,7 +67,9 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         )
         .unwrap();
     let contender = (index == 1).then(|| {
-        let other = unsafe { handoff::create_funded(units, room, fund, wait, span) }.unwrap();
+        let other =
+            unsafe { limen_server::cross::founding::create_funded(units, room, fund, wait, span) }
+                .unwrap();
         handoff::submit(units, room, other).unwrap();
         static CONTENDER_HOME: UnitHome = UnitHome::new();
         let (_home, other_object) = CONTENDER_HOME.publish(units, other);
@@ -200,7 +205,10 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     let local = &LOCALS[index];
     let span = (&raw const limen_test_shared_fund_begin).addr()
         ..(&raw const limen_test_shared_fund_end).addr();
-    let unit = unsafe { handoff::create_funded(units, room, fund, |_| RETURNED, span) }.unwrap();
+    let unit = unsafe {
+        limen_server::cross::founding::create_funded(units, room, fund, |_| RETURNED, span)
+    }
+    .unwrap();
     assert_ne!(unit, original.unit());
     static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, unit_object) = UNIT_HOME[index].publish(units, unit);

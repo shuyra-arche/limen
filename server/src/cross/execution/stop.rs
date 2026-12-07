@@ -1,9 +1,7 @@
 //! Native Room admission and exact cancellation of an executing Unit.
 
-use super::{
-    Error, UnitPool,
-    control::{authorize, with_permit},
-};
+use super::{Error, UnitPool};
+use crate::cross::holding::unit::{authorize, with_permit};
 use crate::{
     basis::{
         pend::HOLDING_PINS,

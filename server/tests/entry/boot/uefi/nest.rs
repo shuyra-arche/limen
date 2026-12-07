@@ -283,7 +283,7 @@ fn check_open_receipt_retirement(
     // owner-audience receipt stay open.
     for round in 0..5 {
         let unit = unsafe {
-            handoff::create_local(
+            limen_server::cross::founding::create_local(
                 &execution.units,
                 leave_open_receipts,
                 nest_owner,
@@ -406,7 +406,7 @@ fn check_receipt_retirement(
         let space = RECEIPT_SPACE.create().unwrap();
         let kept = space.reserve().unwrap();
         let observer = unsafe {
-            handoff::create_local(
+            limen_server::cross::founding::create_local(
                 &execution.units,
                 observe_receipts,
                 owner,
@@ -495,7 +495,7 @@ fn check_receipt_retirement(
     let next = RECEIPT_SPACE.create().unwrap();
     assert_eq!(next.receipts().result(kept), Err(cage::Error::StaleReceive));
     let unit = unsafe {
-        handoff::create_local(
+        limen_server::cross::founding::create_local(
             &execution.units,
             reject_old_receipts,
             owner,
@@ -1005,7 +1005,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         .map(|receive| share_reserve_to_cage(&issuer, holding, &space, receive, Fast).unwrap());
     let pending = space.reserve().unwrap();
     let probe = unsafe {
-        handoff::create_local(
+        limen_server::cross::founding::create_local(
             &execution.units,
             use_closing_space,
             &owner,
@@ -1014,7 +1014,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     }
     .unwrap();
     let unit = unsafe {
-        handoff::create_local(
+        limen_server::cross::founding::create_local(
             &execution.units,
             continuation,
             &owner,
@@ -1023,13 +1023,22 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     }
     .unwrap();
     assert_eq!(
-        unsafe { handoff::create_local(&execution.units, never, &owner, None) },
+        unsafe {
+            limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
+        },
         Err(Error::Capacity)
     );
     space.begin_close().unwrap();
     assert_eq!(space.reserve(), Err(cage::Error::Shutting));
     assert_eq!(
-        unsafe { handoff::create_local(&execution.units, never, &owner, Some(space.reference())) },
+        unsafe {
+            limen_server::cross::founding::create_local(
+                &execution.units,
+                never,
+                &owner,
+                Some(space.reference()),
+            )
+        },
         Err(Error::Cage(cage::Error::Shutting))
     );
     assert_eq!(
@@ -1081,7 +1090,9 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
 /// A reservation retains the original native Context without publishing the
 /// candidate Unit into the member directory used by projection and recovery.
 fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) -> UnitId {
-    use handoff::creation::{self, CreateInput, CreateSlot, Creation, KernelStart};
+    use limen_server::cross::founding::{
+        self as creation, CreateInput, CreateSlot, Creation, KernelStart,
+    };
 
     static REQUEST: CreateSlot = CreateSlot::new();
     static ENTRY: KernelStart = KernelStart::new(never);
@@ -1258,11 +1269,13 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
     check_refs(id, Phase::Open, 2);
     assert_eq!(
-        unsafe { handoff::create_local(&execution.units, never, &owner, None) },
+        unsafe {
+            limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
+        },
         Err(Error::Capacity)
     );
     assert_eq!(
-        unsafe { handoff::create(&execution.units, never) },
+        unsafe { limen_server::cross::founding::create(&execution.units, never) },
         Err(Error::Unsupported)
     );
     // Failed Unit publication must return its exact prepaid membership slot.
@@ -1275,7 +1288,7 @@ fn exercise_members(initial: &Initial) {
     );
     // This local root cannot provide a migratable execution profile.
     assert_eq!(
-        unsafe { handoff::create_migratable(&execution.units, never) },
+        unsafe { limen_server::cross::founding::create_migratable(&execution.units, never) },
         Err(Error::Unsupported)
     );
     check_refs(id, Phase::Open, 2);
@@ -1292,7 +1305,9 @@ fn exercise_members(initial: &Initial) {
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        unsafe { handoff::create_local(&execution.units, never, &owner, None) },
+        unsafe {
+            limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
+        },
         Err(Error::Nest(nest::Error::Shut))
     );
     handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
@@ -1514,7 +1529,9 @@ fn drain_nest(initial: &Initial) {
         }
         check_refs(initial.id, Phase::Draining, 0);
         assert_eq!(
-            unsafe { handoff::create_local(&execution.units, never, &owner, None) },
+            unsafe {
+                limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
+            },
             Err(Error::Nest(nest::Error::Shut))
         );
     }
@@ -1524,7 +1541,9 @@ fn drain_nest(initial: &Initial) {
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
     assert_eq!(owner.begin_delete(), Err(nest::Error::Gone));
     assert_eq!(
-        unsafe { handoff::create_local(&execution.units, never, &owner, None) },
+        unsafe {
+            limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
+        },
         Err(Error::Nest(nest::Error::Gone))
     );
     tree.settle();

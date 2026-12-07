@@ -131,25 +131,44 @@ fn ordinary_extensions_off() {
 fn schedule(initial: &'static Initial) -> ! {
     let execution = initial.execution;
     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
-    let first =
-        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) }.unwrap();
+    let first = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, initial.first, None)
+    }
+    .unwrap();
     assert_eq!(
-        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) },
+        unsafe {
+            limen_server::cross::founding::create_segment(
+                &execution.units,
+                work,
+                initial.first,
+                None,
+            )
+        },
         Err(Error::Busy)
     );
 
     // Failed Unit construction must release the original supply claim.
-    let filler = unsafe { handoff::create(&execution.units, unused) }.unwrap();
+    let filler =
+        unsafe { limen_server::cross::founding::create(&execution.units, unused) }.unwrap();
     assert_eq!(
-        unsafe { handoff::create_segment(&execution.units, work, initial.second, None) },
+        unsafe {
+            limen_server::cross::founding::create_segment(
+                &execution.units,
+                work,
+                initial.second,
+                None,
+            )
+        },
         Err(Error::Capacity)
     );
     handoff::stop_dormant(&execution.units, &execution.room, filler).unwrap();
     handoff::finish_end(&execution.units, &execution.room, filler).unwrap();
     assert_eq!(execution.units.reap(filler), Ok(End::Cancelled));
 
-    let second =
-        unsafe { handoff::create_segment(&execution.units, work, initial.second, None) }.unwrap();
+    let second = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, initial.second, None)
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, first).unwrap();
     handoff::submit(&execution.units, &execution.room, second).unwrap();
 
@@ -168,7 +187,14 @@ fn schedule(initial: &'static Initial) -> ! {
             ordinary_extensions_off();
             assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
             assert_eq!(
-                unsafe { handoff::create_segment(&execution.units, work, supply, None) },
+                unsafe {
+                    limen_server::cross::founding::create_segment(
+                        &execution.units,
+                        work,
+                        supply,
+                        None,
+                    )
+                },
                 Err(Error::Busy)
             );
             if round + 1 < rounds {
@@ -186,7 +212,9 @@ fn schedule(initial: &'static Initial) -> ! {
 
     for (unit, value, supply) in [(first, 11, initial.first), (second, 29, initial.second)] {
         assert_eq!(
-            unsafe { handoff::create_segment(&execution.units, work, supply, None) },
+            unsafe {
+                limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+            },
             Err(Error::Busy)
         );
         handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -205,8 +233,10 @@ fn schedule(initial: &'static Initial) -> ! {
 
     // A new generation takes the exact old supply only after settled End.
     // The native body checks the initial values before its first write.
-    let reused =
-        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) }.unwrap();
+    let reused = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, initial.first, None)
+    }
+    .unwrap();
     assert_ne!(first, reused);
     handoff::submit(&execution.units, &execution.room, reused).unwrap();
     for _ in 0..rounds {

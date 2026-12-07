@@ -1,11 +1,11 @@
 //! Unit inspection and grant delivery through the original installed Pend.
-use super::Error;
+use crate::cross::execution::Error;
 use crate::{
     basis::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess},
         room::Room,
-        unit::{End, Lifecycle, MemberPage, Pool, UnitId, UnitPermit, UnitRights},
+        unit::{Pool, UnitId, UnitPermit, UnitRights},
     },
     cross::{
         HoldingSource,
@@ -27,7 +27,7 @@ impl From<pend::Error> for Error {
     }
 }
 
-pub(super) fn authorize(
+pub(in crate::cross) fn authorize(
     source: &Admission<UnitPermit>,
     held: &mut TurnAccess<'_>,
     rights: UnitRights,
@@ -40,7 +40,7 @@ pub(super) fn authorize(
     Ok((permit.unit(), holding))
 }
 
-pub(super) fn with_permit<'a, Binding, Material, Supply, R>(
+pub(in crate::cross) fn with_permit<'a, Binding, Material, Supply, R>(
     units: &Pool<Binding, Material, Supply>,
     room: Option<&Room>,
     source: impl Into<HoldingSource<'a, UnitPermit>>,
@@ -62,75 +62,6 @@ pub(super) fn with_permit<'a, Binding, Material, Supply, R>(
         let (unit, _) = authorize(&source, held, rights)?;
         operation(unit, held)
     })?
-}
-
-/// The external result contains no privileged trap frame, page-table root,
-/// fault address or Kernel instruction address.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObservedEnd {
-    Returned { value: u64 },
-    Stopped,
-    Faulted(crate::basis::unit::ExecutionFault),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Inspection {
-    Live,
-    Ending,
-    Ended(ObservedEnd),
-}
-
-pub fn inspect_with_permit<'a, Binding, Material, Supply>(
-    units: &Pool<Binding, Material, Supply>,
-    source: impl Into<HoldingSource<'a, UnitPermit>>,
-    mode: TurnMode,
-) -> Result<Inspection, Error> {
-    with_permit(
-        units,
-        None,
-        source,
-        UnitRights::INSPECT,
-        mode,
-        |unit, held| {
-            Ok(
-                match held.access(&units.state).expect("Unit").lifecycle(unit)? {
-                    Lifecycle::Live => Inspection::Live,
-                    Lifecycle::Ending => Inspection::Ending,
-                    Lifecycle::Ended(end) => Inspection::Ended(match end {
-                        End::Returned { value } => ObservedEnd::Returned { value },
-                        End::Cancelled => ObservedEnd::Stopped,
-                        End::Faulted(fault) => ObservedEnd::Faulted(fault),
-                    }),
-                },
-            )
-        },
-    )
-}
-
-pub fn inspect_members_with_permit<'a, Binding, Material, Supply>(
-    units: &Pool<Binding, Material, Supply>,
-    source: impl Into<HoldingSource<'a, UnitPermit>>,
-    supervisor: UnitId,
-    after: Option<UnitId>,
-    output: &mut [Option<UnitId>],
-    mode: TurnMode,
-) -> Result<MemberPage, Error> {
-    with_permit(
-        units,
-        None,
-        source,
-        UnitRights::MEMBERS,
-        mode,
-        |unit, held| {
-            if supervisor != unit {
-                return Err(Error::Denied);
-            }
-            Ok(held
-                .access(&units.state)
-                .expect("Unit")
-                .members(unit, after, output)?)
-        },
-    )
 }
 
 /// Deliver an additional holding of the same branch to an exact Cage receiver.

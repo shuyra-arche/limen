@@ -1,6 +1,9 @@
 //! Independent result quotas survive branch collection and Unit reuse.
 
 use core::mem::MaybeUninit;
+use limen_server::cross::founding::{
+    self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
+};
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
@@ -38,10 +41,7 @@ use limen_server::{
             first_issue::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
-    cross::execution::{
-        self, Current, KernelBinding, UnitPool,
-        creation::{self, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart},
-    },
+    cross::execution::{self, Current, KernelBinding, UnitPool},
     entry::boot::Boot,
     metal::{
         processor::treaty::{Dispatchers, ProcessorId},
@@ -116,9 +116,10 @@ pub fn check(mut boot: Boot<'_>) {
     .map_err(|failure| failure.reason)
     .unwrap();
     let units = unsafe { (&mut *(&raw mut UNITS)).write(units) };
-    let first = unsafe { execution::create(units, never_entered) }.unwrap();
+    let first = unsafe { limen_server::cross::founding::create(units, never_entered) }.unwrap();
     branches(units, &room, first);
-    let replacement = unsafe { execution::create(units, never_entered) }.unwrap();
+    let replacement =
+        unsafe { limen_server::cross::founding::create(units, never_entered) }.unwrap();
     assert_ne!(replacement, first);
     // Keep the first record occupied without retaining the branch exercise's
     // stack frame across an independent creation transaction.

@@ -228,8 +228,12 @@ fn pair(current: &Current, start: usize, expected: u8) -> u64 {
 
 fn concurrent(runtime: &'static Resident) {
     let (units, room) = (&runtime.units, &runtime.room);
-    let first = unsafe { execution::create(units, |current| pair(current, 0, 0)) }.unwrap();
-    let second = unsafe { execution::create(units, |current| pair(current, 2, 1)) }.unwrap();
+    let first =
+        unsafe { limen_server::cross::founding::create(units, |current| pair(current, 0, 0)) }
+            .unwrap();
+    let second =
+        unsafe { limen_server::cross::founding::create(units, |current| pair(current, 2, 1)) }
+            .unwrap();
     park(runtime, first);
     park(runtime, second);
     TICKS[3].raise().unwrap();
@@ -289,7 +293,7 @@ pub(super) fn check(runtime: &'static Resident) {
     QUIET.raise().unwrap();
     let slot = QUEUE.reserve(queue, send, 1, Slow).unwrap();
     QUEUE.publish(slot, send, b"x", Slow).unwrap();
-    let unit = unsafe { execution::create(units, immediate) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, immediate) }.unwrap();
     execution::submit(units, room, unit).unwrap();
     finish(runtime, unit, 40);
     QUIET.lower().unwrap();
@@ -302,9 +306,9 @@ pub(super) fn check(runtime: &'static Resident) {
     send.release().unwrap();
     super::copy_material::reclaim(owner.publication(), send.pend_id(), Slow);
 
-    let held = unsafe { execution::create(units, blocked) }.unwrap();
+    let held = unsafe { limen_server::cross::founding::create(units, blocked) }.unwrap();
     park(runtime, held);
-    let unit = unsafe { execution::create(units, rollback) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, rollback) }.unwrap();
     execution::submit(units, room, unit).unwrap();
     finish(runtime, unit, 42);
     OTHER.raise().unwrap();
@@ -337,7 +341,7 @@ pub(super) fn check(runtime: &'static Resident) {
     let progress =
         || execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN).unwrap();
 
-    let unit = unsafe { execution::create(units, withdrawn) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, withdrawn) }.unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
@@ -348,7 +352,7 @@ pub(super) fn check(runtime: &'static Resident) {
     assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
     finish(runtime, unit, 45);
 
-    let unit = unsafe { execution::create(units, stopped) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, stopped) }.unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     unsafe { execution::stop_wait(units, room, &SET, unit, admission) }.unwrap();
@@ -359,7 +363,7 @@ pub(super) fn check(runtime: &'static Resident) {
     execution::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 
-    let unit = unsafe { execution::create(units, revoked) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, revoked) }.unwrap();
     park(runtime, unit);
     revoke.revoke().unwrap();
     QUIET.raise().unwrap();
@@ -401,7 +405,7 @@ pub(super) fn check(runtime: &'static Resident) {
     INPUT
         .acquire(|input| *input = Some(Input { queue, pull, send }))
         .unwrap();
-    let unit = unsafe { execution::create(units, event) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, event) }.unwrap();
     execution::submit(units, room, unit).unwrap();
     let departure = dispatch(runtime, unit);
     QUIET.raise().unwrap();
@@ -421,7 +425,7 @@ pub(super) fn check(runtime: &'static Resident) {
     send.release().unwrap();
     super::copy_material::reclaim(owner.publication(), send.pend_id(), Slow);
 
-    let unit = unsafe { execution::create(units, wide) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, wide) }.unwrap();
     park(runtime, unit);
     TICKS[31].raise().unwrap();
     let wide = || {

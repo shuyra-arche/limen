@@ -422,11 +422,16 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let space_ref = space.reference();
     assert_ne!(space_ref.id(), old.id());
     assert_eq!(old.counts(), Err(cage::Error::Gone));
-    let a =
-        unsafe { handoff::create_in_cage(&execution.units, first, space_ref) }.expect("first unit");
-    let dormant = unsafe { handoff::create(&execution.units, abandoned) }.expect("dormant unit");
+    let a = unsafe {
+        limen_server::cross::founding::create_in_cage(&execution.units, first, space_ref)
+    }
+    .expect("first unit");
+    let dormant = unsafe { limen_server::cross::founding::create(&execution.units, abandoned) }
+        .expect("dormant unit");
     assert_eq!(
-        unsafe { handoff::create_in_cage(&execution.units, second, space_ref) },
+        unsafe {
+            limen_server::cross::founding::create_in_cage(&execution.units, second, space_ref)
+        },
         Err(Error::Capacity)
     );
     assert_eq!(space_ref.counts(), Ok((1, 0)));
@@ -459,7 +464,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     );
     assert_eq!(execution.units.reap(dormant), Err(UnitError::NotEnded));
     assert_eq!(
-        unsafe { handoff::create(&execution.units, second) },
+        unsafe { limen_server::cross::founding::create(&execution.units, second) },
         Err(Error::Capacity)
     );
     assert_eq!(
@@ -478,8 +483,10 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Ok(Lifecycle::Ended(End::Cancelled))
     );
     // The original result remains live, but its stack is already reusable.
-    let b = unsafe { handoff::create_in_cage(&execution.units, second, space_ref) }
-        .expect("reuse stack before Reap");
+    let b = unsafe {
+        limen_server::cross::founding::create_in_cage(&execution.units, second, space_ref)
+    }
+    .expect("reuse stack before Reap");
     assert_eq!(space_ref.counts(), Ok((2, 0)));
     assert_eq!(
         execution.units.lifecycle(dormant),
@@ -643,7 +650,13 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
                 assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
             }
             assert_eq!(
-                unsafe { handoff::create_in_cage(&execution.units, run_replacement, space_ref) },
+                unsafe {
+                    limen_server::cross::founding::create_in_cage(
+                        &execution.units,
+                        run_replacement,
+                        space_ref,
+                    )
+                },
                 Err(Error::Cage(cage::Error::Shutting)),
             );
 
@@ -680,8 +693,9 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
 
     // Only b's Unit slot is vacant. a's End remains observable while its
     // returned stack is selected for the replacement.
-    let replacement = unsafe { handoff::create(&execution.units, run_replacement) }
-        .expect("reuse returned stack");
+    let replacement =
+        unsafe { limen_server::cross::founding::create(&execution.units, run_replacement) }
+            .expect("reuse returned stack");
     assert_ne!(replacement, b);
     let replacement_admission = handoff::submit(&execution.units, &execution.room, replacement)
         .expect("submit replacement");

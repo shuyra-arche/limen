@@ -3,6 +3,7 @@
 use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
+use limen_server::cross::inspection::{Inspection, ObservedEnd};
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -11,9 +12,7 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        execution::{
-            self as handoff, Current, Error, Inspection, ObservedEnd, Stop, WaitSet, WaitSource,
-        },
+        execution::{self as handoff, Current, Error, Stop, WaitSet, WaitSource},
         holding::{CageSource, SourceError},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
@@ -67,7 +66,7 @@ fn yielded(current: &mut Current) -> u64 {
 pub(super) fn check() {
     let execution = execution();
     let (units, room) = (&execution.units, &execution.room);
-    let unit = unsafe { handoff::create_stoppable(units, stopped) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create_stoppable(units, stopped) }.unwrap();
     static RUNNING_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = RUNNING_HOME.publish(units, unit);
     let (root, role) = unit_object
@@ -97,30 +96,40 @@ pub(super) fn check() {
     );
     let mut page = [None; 1];
     assert_eq!(
-        handoff::inspect_members_with_permit(units, view, unit, None, &mut page, Slow),
+        limen_server::cross::inspection::inspect_members_with_permit(
+            units, view, unit, None, &mut page, Slow
+        ),
         Err(Error::Denied)
     );
-    let members =
-        handoff::inspect_members_with_permit(units, root, unit, None, &mut page, Slow).unwrap();
+    let members = limen_server::cross::inspection::inspect_members_with_permit(
+        units, root, unit, None, &mut page, Slow,
+    )
+    .unwrap();
     assert_eq!((members.count, members.has_more), (0, false));
 
     let cage = CAGE.create().unwrap();
     let incoming = cage.reserve().unwrap();
-    let handle = handoff::transfer_permit_to_cage(units, view, &cage, incoming, Slow).unwrap();
+    let handle = limen_server::cross::holding::unit::transfer_permit_to_cage(
+        units, view, &cage, incoming, Slow,
+    )
+    .unwrap();
     let observer = (CageSource::from_owner(&cage), handle);
-    assert!(handoff::inspect_with_permit(units, view, Slow).is_err());
+    assert!(limen_server::cross::inspection::inspect_with_permit(units, view, Slow).is_err());
     assert_eq!(
-        handoff::inspect_with_permit(units, observer, Slow),
+        limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
         Ok(Inspection::Live)
     );
     let incoming = cage.reserve().unwrap();
-    let controller = handoff::share_permit_to_cage(units, root, &cage, incoming, Slow).unwrap();
+    let controller = limen_server::cross::holding::unit::share_permit_to_cage(
+        units, root, &cage, incoming, Slow,
+    )
+    .unwrap();
     let submitter = (CageSource::from_owner(&cage), controller);
     handoff::submit_with_permit(units, room, submitter, Slow).unwrap();
     STOP.acquire(|slot| *slot = Some(root)).unwrap();
     let occupancy = dispatch(unit);
     assert_eq!(
-        handoff::inspect_with_permit(units, observer, Slow),
+        limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
         Ok(Inspection::Ending)
     );
     assert_eq!(
@@ -131,7 +140,7 @@ pub(super) fn check() {
     handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     assert_eq!(
-        handoff::inspect_with_permit(units, observer, Slow),
+        limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
         Ok(Inspection::Ended(ObservedEnd::Stopped))
     );
     assert_eq!(
@@ -141,13 +150,13 @@ pub(super) fn check() {
     assert_eq!(unit_object.reap(units, Slow), Err(UnitError::Inspected));
     role.revoke().unwrap();
     assert_eq!(
-        handoff::inspect_with_permit(units, observer, Slow),
+        limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
         Err(Error::Source(SourceError::Pend(pend::Error::Revoked)))
     );
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     submitter.0.release(submitter.1, Slow).unwrap();
     observer.0.release(observer.1, Slow).unwrap();
-    assert!(handoff::inspect_with_permit(units, observer, Slow).is_err());
+    assert!(limen_server::cross::inspection::inspect_with_permit(units, observer, Slow).is_err());
     root.release().unwrap();
     super::unit_derived::discover(super::unit_material::supply(), view_role.pend_id())
         .reclaim(Slow)
@@ -158,7 +167,7 @@ pub(super) fn check() {
 
     // Stop may select an already parked stack only with the original wait
     // owner. Its dispatcher receipt is still required to release the Room.
-    let unit = unsafe { handoff::create_stoppable(units, parked) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create_stoppable(units, parked) }.unwrap();
     static PARKED_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = PARKED_HOME.publish(units, unit);
     let (root, role) = unit_object
@@ -205,9 +214,9 @@ fn check_withdrawn() {
     let (units, room) = (&execution.units, &execution.room);
     for stoppable in [false, true] {
         let unit = if stoppable {
-            unsafe { handoff::create_stoppable(units, yielded) }
+            unsafe { limen_server::cross::founding::create_stoppable(units, yielded) }
         } else {
-            unsafe { handoff::create(units, owes_cleanup) }
+            unsafe { limen_server::cross::founding::create(units, owes_cleanup) }
         }
         .unwrap();
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
@@ -242,7 +251,7 @@ fn check_withdrawn() {
             super::finish(unit, dispatch(unit), 73);
             assert!(CLEANED.load(Ordering::Acquire));
             assert_eq!(
-                handoff::inspect_with_permit(units, controller, Slow),
+                limen_server::cross::inspection::inspect_with_permit(units, controller, Slow),
                 Ok(Inspection::Ended(ObservedEnd::Returned { value: 73 }))
             );
             End::Returned { value: 73 }

@@ -10,7 +10,10 @@ use limen_server::{
             UnitRights,
         },
     },
-    cross::execution::{self, Current, Inspection, KernelBinding, ObservedEnd},
+    cross::{
+        execution::{self, Current, KernelBinding},
+        inspection::{Inspection, ObservedEnd},
+    },
     entry::boot::Boot,
     metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
 };
@@ -52,7 +55,7 @@ pub fn check(mut boot: Boot<'_>) {
     )
     .map_err(|failure| failure.reason)
     .unwrap();
-    let parent = unsafe { execution::create(&units, never_entered) }.unwrap();
+    let parent = unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, parent_object) = UNIT_HOME.publish(&units, parent);
     let (inspect, _) = parent_object
@@ -63,12 +66,14 @@ pub fn check(mut boot: Boot<'_>) {
             Slow,
         )
         .unwrap();
-    let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
+    let child = || unsafe {
+        limen_server::cross::founding::create_supervised(&units, never_entered, parent)
+    };
     let first = child().unwrap();
     let second = child().unwrap();
     let third = child().unwrap();
     assert_eq!(child(), Err(execution::Error::Capacity));
-    let outsider = unsafe { execution::create(&units, never_entered) }.unwrap();
+    let outsider = unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     assert_eq!(units.members(parent, None, &mut []), Err(Error::PageSize));
     assert_eq!(
         units.members(parent, None, &mut [None; 33]),
@@ -118,9 +123,10 @@ pub fn check(mut boot: Boot<'_>) {
     assert_eq!(child(), Err(execution::Error::UnitNotLive));
     // Every other stack still belongs to a live Unit. Only the original
     // supervisor stack can run this successor, despite its retained End.
-    let stack_successor = unsafe { execution::create(&units, never_entered) }.unwrap();
+    let stack_successor =
+        unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     assert_eq!(
-        execution::inspect_with_permit(&units, inspect, Slow),
+        limen_server::cross::inspection::inspect_with_permit(&units, inspect, Slow),
         Ok(Inspection::Ended(ObservedEnd::Stopped))
     );
     for unit in [first, third, replacement, outsider, stack_successor] {
@@ -130,7 +136,7 @@ pub fn check(mut boot: Boot<'_>) {
     assert_eq!(units.drained(parent), Ok(true));
     assert_eq!(parent_object.reap(&units, Slow), Err(Error::Inspected));
     assert_eq!(
-        execution::inspect_with_permit(&units, inspect, Slow),
+        limen_server::cross::inspection::inspect_with_permit(&units, inspect, Slow),
         Ok(Inspection::Ended(ObservedEnd::Stopped))
     );
     inspect.release().unwrap();
@@ -138,7 +144,8 @@ pub fn check(mut boot: Boot<'_>) {
     unit_material::roots::discover(&parent_object, unit_material::supply(), inspect.pend_id())
         .reclaim(Slow)
         .unwrap();
-    let successor = unsafe { execution::create(&units, never_entered) }.unwrap();
+    let successor =
+        unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     assert_ne!(successor, parent);
     assert_eq!(units.members(parent, None, &mut page), Err(Error::Gone));
     assert_eq!(

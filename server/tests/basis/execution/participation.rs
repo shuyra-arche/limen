@@ -278,7 +278,8 @@ fn schedule_minor(_: &'static ()) -> ! {
         Err(Error::Busy)
     );
 
-    let other = unsafe { handoff::create(&execution.units, second) }.expect("create on minor");
+    let other = unsafe { limen_server::cross::founding::create(&execution.units, second) }
+        .expect("create on minor");
     handoff::submit(&execution.units, &execution.room, other).expect("admit on minor");
     finish(execution, dispatch(execution, other, minor), 41);
     // The original Unit left its stack. Its exact receipt remains unconsumed.
@@ -364,8 +365,12 @@ fn schedule_third(&processor: &'static usize) -> ! {
         Err(Error::Busy)
     );
 
-    let unit = unsafe { handoff::create(&execution.units, |current| current.processor() as u64) }
-        .expect("create on third processor");
+    let unit = unsafe {
+        limen_server::cross::founding::create(&execution.units, |current| {
+            current.processor() as u64
+        })
+    }
+    .expect("create on third processor");
     handoff::submit(&execution.units, &execution.room, unit).expect("admit on third processor");
     finish(
         execution,
@@ -509,9 +514,10 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let argument = core::ptr::from_ref(execution).expose_provenance();
     // The continuation holds scalar locals, the Unit stack and shared fixture
     // state across Yield. It holds no processor-local resource.
-    let a =
-        unsafe { handoff::create_migratable(&execution.units, first) }.expect("migratable Unit");
-    let pinned = unsafe { handoff::create(&execution.units, pinned) }.expect("create on major");
+    let a = unsafe { limen_server::cross::founding::create_migratable(&execution.units, first) }
+        .expect("migratable Unit");
+    let pinned = unsafe { limen_server::cross::founding::create(&execution.units, pinned) }
+        .expect("create on major");
     handoff::submit(&execution.units, &execution.room, pinned).expect("admit pinned Unit");
     assert!(matches!(
         unsafe { MINOR.start(8, run_minor, argument, &mut Startup::Sbi(service)) },

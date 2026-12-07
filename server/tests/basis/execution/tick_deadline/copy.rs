@@ -114,8 +114,8 @@ pub(super) fn check<T>(
     let id = owner.id();
     INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
 
-    let unit = unsafe { execution::create(units, due) }.unwrap();
-    let plain = unsafe { execution::create(units, pure.0) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, due) }.unwrap();
+    let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
     let mut parked = [None; 2];
     for (index, unit) in [unit, plain].into_iter().enumerate() {
         execution::submit(units, room, unit).unwrap();
@@ -151,7 +151,7 @@ pub(super) fn check<T>(
     assert!(parked.iter().all(Option::is_none));
 
     let slot = QUEUE.reserve(id, grant, 1, Slow).unwrap();
-    let unit = unsafe { execution::create(units, available) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, available) }.unwrap();
     execution::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(original.unit(), unit);

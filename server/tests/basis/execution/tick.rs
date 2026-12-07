@@ -115,7 +115,8 @@ fn check_terminal_stop(event_first: bool) {
     let units = &runtime.units;
     let room = &runtime.room;
     // The suspended call has no cleanup or resources owned by its stack.
-    let unit = unsafe { handoff::create(units, abandonable_listener) }.unwrap();
+    let unit =
+        unsafe { limen_server::cross::founding::create(units, abandonable_listener) }.unwrap();
     let admission = handoff::submit(units, room, unit).unwrap();
     let original = dispatch(unit);
     assert_eq!(
@@ -158,7 +159,7 @@ pub(super) fn check() {
     let runtime = execution();
     let units = &runtime.units;
     let room = &runtime.room;
-    let unit = unsafe { handoff::create(units, listener) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
     let initial = handoff::submit(units, room, unit).unwrap();
     room.withdraw_unstarted(unit, initial).unwrap();
     let admitted = handoff::submit(units, room, unit).unwrap();
@@ -179,7 +180,7 @@ pub(super) fn check() {
     assert_eq!(service(), 0);
     assert_eq!(enter(), Ok(None));
 
-    let excess = unsafe { handoff::create(units, excess_waiter) }.unwrap();
+    let excess = unsafe { limen_server::cross::founding::create(units, excess_waiter) }.unwrap();
     handoff::submit(units, room, excess).unwrap();
     finish(excess, dispatch(excess), 2);
     assert_eq!(units.reap(excess), Ok(End::Returned { value: 2 }));

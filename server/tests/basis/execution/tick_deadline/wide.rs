@@ -143,7 +143,7 @@ pub(super) fn check<T>(
         other => panic!("unexpected Wait fixture Turn supply: {other:?}"),
     };
     let full_supply = turn_capacity() == Some(36);
-    let unit = unsafe { execution::create(units, entry) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, entry) }.unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
     let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
     let vacate = |original| execution::vacate(units, room, dispatchers, original).unwrap();

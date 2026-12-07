@@ -1,5 +1,6 @@
 //! Admit the exact live Unit to its Room under both owners' Turns.
-use super::{Error, UnitPool, control::with_permit, with_unit_room};
+use super::{Error, UnitPool, with_unit_room};
+use crate::cross::holding::unit::with_permit;
 use crate::{
     basis::{
         room::{AdmissionId, Class, Processors, Room, RoomState},

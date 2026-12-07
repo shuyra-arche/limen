@@ -95,7 +95,7 @@ fn enter(runtime: &Resident, interest: Interest, expected: Result<WaitResult, Er
     INPUT
         .acquire(|input| assert!(input.replace((interest, expected)).is_none()))
         .unwrap();
-    let unit = unsafe { execution::create(&runtime.units, wait) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(&runtime.units, wait) }.unwrap();
     execution::submit(&runtime.units, &runtime.room, unit).unwrap();
     dispatch(unit)
 }

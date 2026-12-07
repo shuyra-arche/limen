@@ -400,7 +400,13 @@ fn schedule(index: usize) {
     let span = (&raw const limen_test_shared_fund_begin).addr()
         ..(&raw const limen_test_shared_fund_end).addr();
     let unit = unsafe {
-        handoff::create_funded(&execution.units, &execution.room, fund, work, span.clone())
+        limen_server::cross::founding::create_funded(
+            &execution.units,
+            &execution.room,
+            fund,
+            work,
+            span.clone(),
+        )
     }
     .unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
@@ -504,9 +510,16 @@ fn schedule(index: usize) {
         ),
         Err(FundError::Execution(Error::Timing))
     );
-    let contender =
-        unsafe { handoff::create_funded(&execution.units, &execution.room, fund, full_wait, span) }
-            .unwrap();
+    let contender = unsafe {
+        limen_server::cross::founding::create_funded(
+            &execution.units,
+            &execution.room,
+            fund,
+            full_wait,
+            span,
+        )
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, contender).unwrap();
     handoff::begin_fund_detach(&execution.room, fund).unwrap();
     assert!(matches!(

@@ -1,41 +1,7 @@
-//! Unit-owned native segment material and its cooperative handoff.
+//! Retain and execute the original Unit's native segment.
+use super::Error;
+use crate::metal::processor::treaty;
 
-use crate::cross::mapping::internal::Custody;
-use crate::{
-    basis::unit::UnitId,
-    metal::processor::treaty::{self, extension::Supply},
-};
-
-use super::{Entry, Error, KernelBinding, UnitPool, creation::immediate::publish_unit_with_space};
-
-/// Construct an ordinary Unit with one exclusive native
-/// component supply. The supply is returned on failure or settled End.
-///
-/// # Safety
-/// The entry satisfies `create`. The original native segment, material
-/// and described hardware stay valid. A local profile requires the actual
-/// installed Nest and a fixed-local supply. Recoverable or discardable
-/// entry requires its exact native span and additional safety contract.
-pub unsafe fn create_segment(
-    units: &UnitPool,
-    entry: Entry,
-    supply: &'static Supply,
-    nest: Option<&Custody<'_, '_>>,
-) -> Result<UnitId, Error> {
-    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-    if !treaty::cooperative_ready() || !treaty::can_switch() {
-        return Err(Error::Unsupported);
-    }
-    let lease = supply.claim(processor).map_err(|error| match error {
-        treaty::extension::ClaimError::Busy => Error::Busy,
-        treaty::extension::ClaimError::Processor => Error::Unsupported,
-    })?;
-    let mut binding = KernelBinding::new(entry, supply.affinity());
-    binding.extension = Some(lease);
-    publish_unit_with_space(units, binding, None, nest.map(Custody::execution_binding))
-}
-
-#[cfg(limen_target)]
 impl super::Current {
     /// Execute the native segment supplied at this Unit's creation. The
     /// resident material remains owned by its exact Unit across Yield.

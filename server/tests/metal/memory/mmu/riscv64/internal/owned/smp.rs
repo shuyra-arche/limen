@@ -332,7 +332,7 @@ pub(super) fn finish_ending_unit() {
 
 pub(super) fn deny_new_unit(context: ContextId, expected: limen_server::basis::nest::Error) {
     let result = unsafe {
-        handoff::create_in_cpu_context(
+        limen_server::cross::founding::create_in_cpu_context(
             &execution().units,
             read_context,
             resident_context(),
@@ -361,7 +361,13 @@ fn end_context_unit(grants: UnitGrants) {
     let slot = resident_context();
     let native = slot.execution_binding(id).unwrap();
     let publish = |binding, permit| unsafe {
-        handoff::create_with_context_permit(&execution.units, read_context, binding, permit, None)
+        limen_server::cross::founding::create_with_context_permit(
+            &execution.units,
+            read_context,
+            binding,
+            permit,
+            None,
+        )
     };
     use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
     assert_eq!(
@@ -417,7 +423,15 @@ fn end_context_unit(grants: UnitGrants) {
         Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
     );
     assert_eq!(
-        unsafe { handoff::create_in_cpu_context(&execution.units, read_context, slot, id, None) },
+        unsafe {
+            limen_server::cross::founding::create_in_cpu_context(
+                &execution.units,
+                read_context,
+                slot,
+                id,
+                None,
+            )
+        },
         Err(handoff::Error::Nest(limen_server::basis::nest::Error::Shut))
     );
     handoff::vacate(
@@ -686,7 +700,7 @@ fn dispatch(_: &'static ()) -> ! {
                 UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
                     .unwrap();
                 let unit = unsafe {
-                    handoff::create_in_cpu_context(
+                    limen_server::cross::founding::create_in_cpu_context(
                         &execution.units,
                         prepare_on_peer,
                         resident_context(),

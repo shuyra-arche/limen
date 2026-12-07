@@ -132,8 +132,10 @@ pub(super) fn check(
     };
     let prefix = span.start..irq_enabled;
     assert!(prefix.start < prefix.end && prefix.end < span.end);
-    let outside =
-        unsafe { handoff::create_preemptible(&execution.units, outside, prefix) }.unwrap();
+    let outside = unsafe {
+        limen_server::cross::founding::create_preemptible(&execution.units, outside, prefix)
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, outside).unwrap();
     let next = || enter(execution);
     let returned = dispatch_with_timer(&next);
@@ -146,8 +148,11 @@ pub(super) fn check(
     );
 
     let sender = delivery::open();
-    let a = unsafe { handoff::create_preemptible(&execution.units, first, span.clone()) }.unwrap();
-    let b = unsafe { handoff::create(&execution.units, peer) }.unwrap();
+    let a = unsafe {
+        limen_server::cross::founding::create_preemptible(&execution.units, first, span.clone())
+    }
+    .unwrap();
+    let b = unsafe { limen_server::cross::founding::create(&execution.units, peer) }.unwrap();
     let a_admission = handoff::submit(&execution.units, &execution.room, a).unwrap();
     let b_admission = handoff::submit(&execution.units, &execution.room, b).unwrap();
 

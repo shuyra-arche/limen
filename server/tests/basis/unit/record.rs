@@ -383,8 +383,9 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
             unit::{ExecutionFault, FaultReason, UnitRights},
         },
         cross::{
-            execution::{self, Inspection, ObservedEnd, inspect_with_permit},
+            execution,
             holding::SourceError,
+            inspection::{Inspection, ObservedEnd, inspect_with_permit},
         },
         metal::sync::treaty::TurnMode::Slow,
     };
@@ -563,8 +564,10 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             },
         },
         cross::{
-            execution::{self, Inspection, inspect_with_permit, share_permit_to_cage},
+            execution,
+            holding::unit::share_permit_to_cage,
             holding::{CageSource, SourceError},
+            inspection::{Inspection, inspect_with_permit},
         },
         metal::{
             memory::allocator::with_pend_pool,

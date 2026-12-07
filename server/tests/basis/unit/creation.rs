@@ -1,6 +1,10 @@
 //! Original request history, exclusive takeover, private preparation and first delivery.
 
 use super::{dispatch, execution, finish};
+use limen_server::cross::founding::{
+    self as creation, CreateInput, CreateKey, CreateReceipt, CreateSlot, CreateStatus, Creation,
+    KernelStart, PreparedUnit,
+};
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress, LocalHandle},
@@ -12,13 +16,7 @@ use limen_server::{
             },
         },
     },
-    cross::execution::{
-        self as handoff, Error,
-        creation::{
-            self, CreateInput, CreateKey, CreateReceipt, CreateSlot, CreateStatus, Creation,
-            KernelStart, PreparedUnit,
-        },
-    },
+    cross::execution::{self as handoff, Error},
     metal::{
         platform::boot::treaty::write, processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow,
     },
@@ -75,7 +73,13 @@ fn reject_preparation(input: &CreateInput) {
     for _ in 0..5 {
         assert!(matches!(
             unsafe {
-                handoff::create_bound(input.units, |_| 21, None, CageTarget::Fresh(&FRESH), None)
+                limen_server::cross::founding::create_bound(
+                    input.units,
+                    |_| 21,
+                    None,
+                    CageTarget::Fresh(&FRESH),
+                    None,
+                )
             },
             Err(Error::Cage(cage::Error::Installed))
         ));
@@ -520,7 +524,8 @@ fn prepare_and_return(current: &mut handoff::Current) -> u64 {
 fn ended_creator() {
     let resident = execution();
     let units = &resident.units;
-    let creator = unsafe { handoff::create(units, prepare_and_return) }.unwrap();
+    let creator =
+        unsafe { limen_server::cross::founding::create(units, prepare_and_return) }.unwrap();
     write("TRACE ended creator created\n");
     handoff::submit(units, &resident.room, creator).unwrap();
     write("TRACE ended creator submitted\n");

@@ -6,6 +6,7 @@ pub mod queue;
 mod receive;
 mod source;
 pub mod tick;
+pub mod unit;
 
 use crate::basis::{
     cage::LocalHandle,

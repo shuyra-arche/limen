@@ -23,8 +23,8 @@ use super::{
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
     native: Option<crate::metal::memory::mmu::treaty::Context>,
-    pub(super) units: &'static UnitPool,
-    pub(super) room: &'static Room,
+    pub(in crate::cross) units: &'static UnitPool,
+    pub(in crate::cross) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,

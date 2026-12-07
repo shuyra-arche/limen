@@ -137,9 +137,16 @@ fn schedule(
         .unwrap();
     let span =
         (&raw const limen_test_arm_fund_begin).addr()..(&raw const limen_test_arm_fund_end).addr();
-    let unit =
-        unsafe { handoff::create_funded(&execution.units, &execution.room, owner, work, span) }
-            .unwrap();
+    let unit = unsafe {
+        limen_server::cross::founding::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            work,
+            span,
+        )
+    }
+    .unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let first = handoff::enter_funded(
         &execution.units,
