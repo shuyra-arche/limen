@@ -96,9 +96,8 @@ impl<const N: usize> Queue<N> {
             // The Unit may have ended even while its Cage handle remains
             // valid. Both facts are observed under the original Turns.
             let live = producer.require_live(held);
-            let authority = live.and_then(|()| {
-                discovered.and_then(|()| producer.check_authority(held, id))
-            });
+            let authority =
+                live.and_then(|()| discovered.and_then(|()| producer.check_authority(held, id)));
             let state = self.locked(held, id)?;
             let Ok(original) = state.entry(key) else {
                 return Ok(false);
@@ -114,7 +113,9 @@ impl<const N: usize> Queue<N> {
                         | crate::basis::pend::Error::Receiver
                         | crate::basis::pend::Error::Exhausted,
                     )
-                    | Error::Unit(crate::basis::unit::Error::NotLive | crate::basis::unit::Error::Gone),
+                    | Error::Unit(
+                        crate::basis::unit::Error::NotLive | crate::basis::unit::Error::Gone,
+                    ),
                 ) => {
                     state.remove(key);
                     Ok(true)

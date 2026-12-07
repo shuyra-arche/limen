@@ -19,10 +19,10 @@ mod cage_material;
 #[path = "../../unit/control.rs"]
 mod control;
 mod copy;
-#[path = "../../copy/bound_producer.rs"]
-mod copy_producer;
 #[path = "../../copy/material.rs"]
 mod copy_material;
+#[path = "../../copy/bound_producer.rs"]
+mod copy_producer;
 #[path = "../../unit/creation.rs"]
 mod creation;
 #[cfg(target_arch = "riscv64")]

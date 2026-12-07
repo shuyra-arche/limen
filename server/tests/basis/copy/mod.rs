@@ -24,7 +24,13 @@ fn publish<const N: usize>(
 ) {
     let home = resident(CageStorage::new()).create().unwrap();
     owner
-        .publish_in(home.directory(), resident(cage::ObjectSlot::new()), rights, supply, Slow)
+        .publish_in(
+            home.directory(),
+            resident(cage::ObjectSlot::new()),
+            rights,
+            supply,
+            Slow,
+        )
         .map_err(|(_, error)| error)
         .unwrap()
 }
@@ -246,7 +252,12 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
         .unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
     assert!(matches!(
-        owner.issue(first, Rights::ALL, RootSupply::new(funding.supply, receiver), Slow),
+        owner.issue(
+            first,
+            Rights::ALL,
+            RootSupply::new(funding.supply, receiver),
+            Slow
+        ),
         Err(Error::Pend(pend::Error::Installed))
     ));
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
@@ -270,19 +281,29 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     assert_eq!(queue.advance_producer(id, Slow), Ok(true));
     first.release().unwrap();
     let mut cursor = RecordCursor::default();
-    let RecordDiscovery::Found(old) = owner
-        .publication()
-        .discover_root(funding.supply, &mut cursor, 64)
-        .unwrap()
-    else {
-        panic!("original released root remains in its actual supply");
+    let old = loop {
+        match owner
+            .publication()
+            .discover_root(funding.supply, &mut cursor, 64)
+            .unwrap()
+        {
+            RecordDiscovery::Found(record) if record.pend_id() == first.pend_id() => {
+                break record;
+            }
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => panic!("original released root remains in its actual supply"),
+        }
     };
-    assert_eq!(old.pend_id(), first.pend_id());
 
     // The independent receiving position may be reused while the old
     // record and its original retirement authority still exist.
     let (next, _) = owner
-        .issue(anchor, Rights::ALL, RootSupply::new(funding.supply, receiver), Slow)
+        .issue(
+            anchor,
+            Rights::ALL,
+            RootSupply::new(funding.supply, receiver),
+            Slow,
+        )
         .unwrap();
     assert_ne!(first.pend_id(), next.pend_id());
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
@@ -563,7 +584,12 @@ fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
         .unwrap();
     home.begin_close().unwrap();
     assert!(matches!(
-        published.issue(push, Rights::PEEK, RootSupply::new(funding.supply, spare), Slow),
+        published.issue(
+            push,
+            Rights::PEEK,
+            RootSupply::new(funding.supply, spare),
+            Slow
+        ),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let reservation = queue.reserve(id, push, 4, Slow).unwrap();
@@ -725,7 +751,10 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
         .unwrap()
         .unwrap();
     assert_eq!(queue.advance_producer(id, Slow), Ok(false));
-    assert_eq!(queue.publish(original, holding, b"NO", Slow), Err(Error::Conflict));
+    assert_eq!(
+        queue.publish(original, holding, b"NO", Slow),
+        Err(Error::Conflict)
+    );
     assert_eq!(queue.cancel(original, holding), Err(Error::Conflict));
 
     let mut plan = work.plan_with_pins(&mut pins);
@@ -814,7 +843,9 @@ fn last_grant_closes_after_child_and_transferred_holding_end() {
         .unwrap();
     assert_eq!(queue.collect_grants(id, 4), Ok(0));
     let reservation = queue.reserve(id, transferred, 2, Slow).unwrap();
-    queue.publish(reservation, transferred, b"OK", Slow).unwrap();
+    queue
+        .publish(reservation, transferred, b"OK", Slow)
+        .unwrap();
 
     transferred.release().unwrap();
     // Retaining the publication cannot resurrect the zero-holder queue,

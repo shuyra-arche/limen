@@ -16,10 +16,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-fn capture(
-    current: &Current,
-    handle: LocalHandle,
-) -> Result<(Admission<Permit>, Producer), Error> {
+fn capture(current: &Current, handle: LocalHandle) -> Result<(Admission<Permit>, Producer), Error> {
     let cage = current.cage_source()?.ok_or(SourceError::Protection)?;
     let source = HoldingSource::from((cage, handle)).discover()?;
     let (units, unit) = current.source_unit();
