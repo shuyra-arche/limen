@@ -1,0 +1,63 @@
+# Evidence-only diagnosis; never merge.
+name: Sign AArch64 mixed deadline diagnosis
+on:
+  pull_request:
+    paths: ['.github/workflows/sign-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sign-diagnostic-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    env:
+      LIMEN_TEST_ARCH: aarch64
+      LIMEN_TEST_PROFILE: debug
+    steps:
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential jq
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e466cd78d81c8b360f959d4754bfa8326fcd7dfd
+          persist-credentials: false
+      - name: Prepare emulator
+        shell: bash
+        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+      - name: Prepare toolchain
+        shell: bash
+        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+      - name: Build original verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .integration/stages
+          git -c safe.directory="$PWD" rev-parse HEAD > .integration/source.txt
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
+            -p kernel-verification --target x86_64-unknown-linux-gnu \
+            2>&1 | tee .integration/stages/runner.log
+      - name: Run exact failing guest with error-only attribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          runner="$PWD/server/verify/target/x86_64-unknown-linux-gnu/debug/verify"
+          evidence="$PWD/.integration/guests"
+          config="target.$LIMEN_TEST_TARGET.runner=['$runner','native','--evidence-root','$evidence']"
+          cargo -Z panic-abort-tests --config "$config" test --locked \
+            --manifest-path server/verify/Cargo.toml -p aarch64-guest \
+            --target "$LIMEN_TEST_TARGET" --test sign-deadline \
+            2>&1 | tee .integration/stages/guest.log
+      - name: Preserve diagnostic result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sign-aarch64-debug-diagnostic
+          path: .integration/
+          include-hidden-files: true
+          if-no-files-found: warn
