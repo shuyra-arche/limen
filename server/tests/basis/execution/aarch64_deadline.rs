@@ -151,7 +151,7 @@ fn check_pure(
     execution: &'static Resident,
     sign: &Sign<'_, 2, Occupancy>,
     clock: &limen_server::metal::chrono::treaty::Clock,
-    timer: &mut LocalTimer<'_, '_, '_>,
+    timer: &mut LocalTimer<'_, '_, 'static>,
     late: Parked,
 ) {
     // The actual prepared PPI remains the original input when priority
