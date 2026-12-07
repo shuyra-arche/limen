@@ -1,7 +1,7 @@
 use super::{ProjectionPhase, ProjectionStage};
 use crate::basis::nest::{
     Error,
-    address::mapping::{MappingViews, MemoPhase},
+    address::memo::{MappingViews, MemoPhase},
 };
 use std::boxed::Box;
 

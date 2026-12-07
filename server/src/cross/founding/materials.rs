@@ -5,7 +5,7 @@ use super::{Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
-        nest::{ContextRef, PreparedExecution},
+        nest::{ContextRef, PreparedSeat},
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
     cross::{execution::KernelBinding, mapping::internal::Binding},
@@ -16,7 +16,7 @@ use crate::{
 pub(super) struct Materials {
     pub unit: UnitReservation,
     cage: Option<PreparedCage>,
-    memory: Option<PreparedExecution>,
+    memory: Option<PreparedSeat>,
 }
 
 impl Materials {

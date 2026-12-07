@@ -14,19 +14,30 @@ use crate::metal::{
 mod authority;
 mod construction;
 pub use construction::{FlatObject, FlatObjectSlot};
-mod content;
+mod care;
 mod conversion;
-mod holding;
-mod maintenance;
-pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
+mod data;
+mod slot;
+pub(crate) use care::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
-pub(crate) use content::BoundSource;
-use content::RecoveryContract;
-pub use content::{
+pub(crate) use care::maintenance_successor;
+#[cfg(test)]
+pub(crate) use care::while_copy_executing;
+pub use care::{
+    MaintenanceControl, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
+    MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+    MaintenanceResult, MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
+};
+#[cfg(test)]
+pub(crate) use conversion::tests::{interleave_merge, interleave_split};
+pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
+pub(crate) use data::BoundSource;
+use data::RecoveryContract;
+pub use data::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
     ContentDecision, ContentDecisionId, ContentDisposition, ContentError, ContentEvidence,
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
@@ -36,30 +47,20 @@ pub use content::{
     RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
     RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
-pub(super) use content::{EvidenceIssueSeal, FoundingSeal};
-pub use content::{RecoveryWindow, ResidentPage};
-#[cfg(test)]
-pub(crate) use conversion::tests::{interleave_merge, interleave_split};
-pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
-use holding::Holding;
-pub use holding::index::HoldingStorage;
-use holding::index::{HoldingIndex, HoldingInsertion};
-pub use holding::request::{
-    HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
-};
-pub use holding::{HeldAt, HoldingId, HoldingObservation};
-pub(crate) use maintenance::maintenance_successor;
-#[cfg(test)]
-pub(crate) use maintenance::while_copy_executing;
-pub use maintenance::{
-    MaintenanceControl, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
-    MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult, MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
-};
+pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
+pub use data::{RecoveryWindow, ResidentPage};
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
     RetirementMaintenance, RetirementProgress,
 };
+pub use slot::SlotId as HoldingId;
+use slot::SlotRecord;
+pub use slot::index::HoldingStorage;
+use slot::index::{HoldingIndex, HoldingInsertion};
+pub use slot::request::{
+    HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
+};
+pub use slot::{HeldAt, HoldingObservation, SlotId};
 
 mod identity;
 pub use identity::FlatId;
@@ -169,7 +170,7 @@ struct State {
     holdings: HoldingIndex,
 }
 
-/// Prepaid resident instance and sparse Holding storage. Only a fully
+/// Prepaid resident instance and sparse SlotRecord storage. Only a fully
 /// retired generation releases the slot for another publication.
 pub struct FlatSlot {
     identity: usize,
@@ -177,7 +178,7 @@ pub struct FlatSlot {
 }
 
 /// A trusted kernel binding to one exact Ordinary Flat generation. It
-/// contains no borrow of mutable instance or Holding storage.
+/// contains no borrow of mutable instance or SlotRecord storage.
 pub struct Flat {
     id: FlatId,
     pages: PageCount,
@@ -221,12 +222,12 @@ impl State {
         Ok(())
     }
 
-    fn original(&self, expected: HeldAt) -> Result<&Holding, Error> {
+    fn original(&self, expected: HeldAt) -> Result<&SlotRecord, Error> {
         self.check_holding_scope(expected)?;
         self.holdings.original(expected)
     }
 
-    fn original_mut(&mut self, expected: HeldAt) -> Result<&mut Holding, Error> {
+    fn original_mut(&mut self, expected: HeldAt) -> Result<&mut SlotRecord, Error> {
         self.check_holding_scope(expected)?;
         self.holdings.original_mut(expected)
     }
@@ -263,7 +264,7 @@ impl State {
         cell: Cell,
     ) -> HeldAt {
         self.check_ordinary().expect("preflighted ordinary Flat");
-        let holding = Holding::ordinary(&insertion, cell);
+        let holding = SlotRecord::ordinary(&insertion, cell);
         self.holdings.publish(turn, insertion, holding)
     }
 
@@ -276,7 +277,7 @@ impl State {
     ) -> HeldAt {
         self.recovery_contract()
             .expect("preflighted Recoverable Flat");
-        let holding = Holding::candidate(&insertion, cell, request);
+        let holding = SlotRecord::candidate(&insertion, cell, request);
         self.holdings.publish(turn, insertion, holding)
     }
 

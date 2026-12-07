@@ -1,5 +1,5 @@
 //! Sole logical settlement of an original view and its physical access obligations.
-use super::{Projection, ProjectionId, ProjectionPhase, ProjectionProgress};
+use super::{ProjectionId, ProjectionPhase, ProjectionProgress, View};
 use crate::{
     basis::{
         cell::{self, Rights},
@@ -49,7 +49,7 @@ impl NestLocator {
         id: ProjectionId,
         range: NestRange,
         mode: TurnMode,
-        finish: impl FnOnce(&Projection, &mut cell::CellTurn<'_>) -> Result<(), Error>,
+        finish: impl FnOnce(&View, &mut cell::CellTurn<'_>) -> Result<(), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let binding = self;
         let mapping_id = id.mapping();
@@ -142,9 +142,7 @@ impl NestLocator {
             finish(view.projection, &mut cell)?;
             // Keep the original accepted registrations until their edges settle.
             for grant in grants.into_iter().flatten() {
-                grant
-                    .unregister(held)
-                    .expect("original Projection registration");
+                grant.unregister(held).expect("original View registration");
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.unlink_projection(id);
@@ -240,7 +238,7 @@ impl Nest {
             held.access(binding.state())
                 .expect("original Nest")
                 .refresh_view(id)
-                .expect("validated original Projection")
+                .expect("validated original View")
                 .projection
                 .retirement = Some(receiver);
             Ok(())

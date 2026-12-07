@@ -352,7 +352,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
-        let mut holding = ContentHolding::candidate();
+        let mut holding = Data::candidate();
         let stable = |boundary: ContentBoundary| MaintenancePhase::Quiescent {
             after: boundary.after,
         };
@@ -692,7 +692,7 @@ fn with_turn<R>(f: impl for<'turn> FnOnce(FlatTurn<'turn>) -> R) -> R {
 
 fn publish_prepared(
     index: &mut ContentIndex,
-    holding: &mut ContentHolding,
+    holding: &mut Data,
     phase: Phase,
     spec: ContentSpec,
 ) -> (

@@ -26,7 +26,7 @@ pub enum ContentHistoryDiscovery {
 impl ContentIndex {
     /// Observe the original history with the caller's independently
     /// validated same-source authority. Current Holding lookup is unnecessary.
-    pub(in crate::basis::flat::content) fn inspect(
+    pub(in crate::basis::flat::data) fn inspect(
         &self,
         id: ContentDecisionId,
         phase: Phase,
@@ -34,7 +34,7 @@ impl ContentIndex {
         Ok(self.original(id)?.observed(id, phase))
     }
 
-    pub(in crate::basis::flat::content) fn discover(
+    pub(in crate::basis::flat::data) fn discover(
         &self,
         cursor: Option<ContentHistoryCursor>,
         budget: NonZeroUsize,
@@ -77,7 +77,7 @@ impl ContentIndex {
     /// Read the result of the exact request whose retained outcome supplied
     /// this id. Replaying the result does not reissue evidence or act again.
     #[cfg(test)]
-    pub(in crate::basis::flat::content) fn replay(
+    pub(in crate::basis::flat::data) fn replay(
         &self,
         id: ContentDecisionId,
         spec: ContentSpec,
@@ -90,7 +90,7 @@ impl ContentIndex {
         Ok(decision)
     }
 
-    pub(in crate::basis::flat::content) fn acknowledge(
+    pub(in crate::basis::flat::data) fn acknowledge(
         &mut self,
         expected: ContentDecision,
         phase: Phase,

@@ -6,7 +6,7 @@ use super::super::{
     Contract, Error, Flat, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
     TurnLock, TurnMode, TurnWorkspace,
 };
-use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
+use super::{ContentDisposition, ContentStorage, Data, index::ContentIndex};
 use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 use crate::basis::{
     cage::{Directory, DirectoryAppointment, ObjectSlot},
@@ -389,7 +389,7 @@ impl State {
     pub(in crate::basis::flat) fn content_and_holding(
         &self,
         expected: HeldAt,
-    ) -> Result<(&ContentIndex, &ContentHolding), Error> {
+    ) -> Result<(&ContentIndex, &Data), Error> {
         let content = self.content_index()?;
         let holding = self.original(expected)?.data().ok_or(Error::Scope)?;
         Ok((content, holding))
@@ -398,7 +398,7 @@ impl State {
     pub(super) fn content_and_holding_mut(
         &mut self,
         expected: HeldAt,
-    ) -> Result<(&mut ContentIndex, &mut ContentHolding), Error> {
+    ) -> Result<(&mut ContentIndex, &mut Data), Error> {
         self.check_holding_scope(expected)?;
         let instance = self.instance.as_mut().ok_or(Error::Gone)?;
         let Contract::Recoverable(contract) = &mut instance.contract else {

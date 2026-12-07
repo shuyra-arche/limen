@@ -19,9 +19,7 @@ use crate::{
         cell::MaintenanceObservation,
         copy::{Permit, QueueId, Rights},
         flat::{HoldingRequestId, MaintenanceRequestId},
-        nest::{
-            ContextPermit, Nest, ProjectionId, RecoveryAttempt, projection::ProjectionAdmission,
-        },
+        nest::{ContextPermit, Nest, ProjectionId, RecoveryAttempt, view::ProjectionAdmission},
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},

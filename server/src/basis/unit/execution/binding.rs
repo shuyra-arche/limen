@@ -5,7 +5,7 @@ use super::fault;
 use crate::{
     basis::{
         cage::{CageBinding, CageLocator},
-        nest::{ContextId, ExecutionRef, NestId},
+        nest::{ContextId, NestId, Seat},
         room::Class,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
@@ -17,14 +17,11 @@ use crate::{
 /// half can be published or replaced independently during the Unit's lifetime.
 pub(crate) enum ExecutionMemory<Native> {
     Direct,
-    Context {
-        reference: ExecutionRef,
-        native: Native,
-    },
+    Context { reference: Seat, native: Native },
 }
 
 impl<Native> ExecutionMemory<Native> {
-    pub(crate) fn reference(&self) -> Option<&ExecutionRef> {
+    pub(crate) fn reference(&self) -> Option<&Seat> {
         match self {
             Self::Direct => None,
             Self::Context { reference, .. } => Some(reference),
@@ -32,7 +29,7 @@ impl<Native> ExecutionMemory<Native> {
     }
 
     pub(crate) fn context(&self) -> Option<ContextId> {
-        self.reference().map(ExecutionRef::context)
+        self.reference().map(Seat::context)
     }
 }
 

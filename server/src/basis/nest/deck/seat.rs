@@ -197,7 +197,7 @@ impl State {
         &mut self,
         binding: ContextRef,
         unit: UnitId,
-    ) -> Result<PreparedExecution, Error> {
+    ) -> Result<PreparedSeat, Error> {
         let record = self.record(binding.id())?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
@@ -222,7 +222,7 @@ impl State {
             .expect("original Context")
             .gate
             .prepare();
-        Ok(PreparedExecution {
+        Ok(PreparedSeat {
             binding,
             unit,
             position,
@@ -231,8 +231,8 @@ impl State {
 
     /// The caller jointly rechecked native admission, projections and the
     /// original Unit reservation. Make its exact member visible with the Unit.
-    pub(crate) fn publish_execution(&mut self, prepared: PreparedExecution) -> ExecutionRef {
-        let PreparedExecution {
+    pub(crate) fn publish_execution(&mut self, prepared: PreparedSeat) -> Seat {
+        let PreparedSeat {
             binding,
             unit,
             position,
@@ -248,11 +248,11 @@ impl State {
                 .expect("prepared member directory")
                 .publish(reservation, binding.context(), unit)
         });
-        ExecutionRef { binding, position }
+        Seat { binding, position }
     }
 
-    pub(crate) fn cancel_execution(&mut self, prepared: PreparedExecution) {
-        let PreparedExecution {
+    pub(crate) fn cancel_execution(&mut self, prepared: PreparedSeat) {
+        let PreparedSeat {
             binding, position, ..
         } = prepared;
         if let Some(position) = position {
@@ -271,11 +271,7 @@ impl State {
             .recoverable_refs -= 1;
     }
 
-    pub(crate) fn release_execution(
-        &mut self,
-        reference: ExecutionRef,
-        unit: UnitId,
-    ) -> Result<(), Error> {
+    pub(crate) fn release_execution(&mut self, reference: Seat, unit: UnitId) -> Result<(), Error> {
         let id = reference.context();
         let position = reference.position;
         let count = self
@@ -304,7 +300,7 @@ impl State {
 
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
-pub(crate) struct ExecutionRef {
+pub(crate) struct Seat {
     binding: ContextRef,
     position: Option<Key<usize>>,
 }
@@ -312,13 +308,13 @@ pub(crate) struct ExecutionRef {
 /// Owns a private member slot (if supplied) and one Nest/Context retention.
 /// The reservation stays outside the live member index until publication.
 #[must_use]
-pub(crate) struct PreparedExecution {
+pub(crate) struct PreparedSeat {
     binding: ContextRef,
     unit: UnitId,
     position: Option<Reservation<usize>>,
 }
 
-impl ExecutionRef {
+impl Seat {
     pub(crate) fn context(&self) -> ContextId {
         self.binding.context()
     }

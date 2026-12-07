@@ -413,7 +413,7 @@ impl Association {
                 return Ok(Gate::DrainProjection(id));
             }
             let position = state.association_position(original.id)?;
-            state.close_association(position);
+            state.close_association(position, original.id)?;
             original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
             control.claim_step(false);
             Ok(Gate::Closed)
@@ -427,13 +427,7 @@ fn shared_associations(
     state: &mut crate::basis::nest::State,
     context: ContextId,
     qualification: &'static Qualification,
-) -> Result<
-    [Option<(
-        AssociationId,
-        crate::basis::nest::context::association::Stage,
-    )>; 3],
-    Error,
-> {
+) -> Result<[Option<(AssociationId, crate::basis::nest::deck::link::Stage)>; 3], Error> {
     let count = state.context_association_count(context)?;
     let mut snapshot = [None; 3];
     let mut entries = state.context_associations(context)?;
@@ -456,11 +450,8 @@ fn shared_associations(
 #[must_use]
 pub struct PreparedSharedOffer<const P: usize, const U: usize> {
     context: ContextId,
-    views: crate::basis::nest::projection::ContextViews<P>,
-    associations: [Option<(
-        AssociationId,
-        crate::basis::nest::context::association::Stage,
-    )>; 3],
+    views: crate::basis::nest::view::ContextViews<P>,
+    associations: [Option<(AssociationId, crate::basis::nest::deck::link::Stage)>; 3],
     members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
 }
 
@@ -468,7 +459,7 @@ impl<const P: usize, const U: usize> PreparedSharedOffer<P, U> {
     /// Prepaid workspace bound for independent projection and access paths.
     /// Physical overlap can reduce the executor nodes used by the final plan.
     pub const fn turn_bound() -> Option<usize> {
-        let Some(paths) = P.checked_mul(crate::basis::nest::projection::ACTIVE_VIEW_TURNS) else {
+        let Some(paths) = P.checked_mul(crate::basis::nest::view::ACTIVE_VIEW_TURNS) else {
             return None;
         };
         paths.checked_add(3)
@@ -528,8 +519,7 @@ impl super::Custody<'_, '_> {
             ..
         } = offer;
         let mut space = TurnWorkspace::<TURNS>::new();
-        let mut pins =
-            [const { [const { None }; crate::basis::nest::projection::ACTIVE_VIEW_PINS] }; P];
+        let mut pins = [const { [const { None }; crate::basis::nest::view::ACTIVE_VIEW_PINS] }; P];
         let mut plan = space.plan_with_pins(pins.as_flattened_mut());
         plan.insert(binding.state()).expect("original Nest");
         views.plan(&mut plan)?;

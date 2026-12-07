@@ -9,10 +9,10 @@ use crate::metal::{
 };
 
 use super::super::{Error, FlatId, FlatTurn};
-use super::{Cell, HeldAt, Holding, HoldingId, HoldingObservation};
+use super::{Cell, HeldAt, HoldingObservation, SlotId, SlotRecord};
 
 pub struct HoldingStorage<const CAPACITY: usize> {
-    entries: [Entry<Holding>; CAPACITY],
+    entries: [Entry<SlotRecord>; CAPACITY],
     links: [Link; CAPACITY],
 }
 
@@ -46,7 +46,7 @@ impl HoldingInsertion<'_> {
 }
 
 pub(in crate::basis::flat) struct HoldingIndex {
-    entries: GenerationTable<'static, FlatId, Holding>,
+    entries: GenerationTable<'static, FlatId, SlotRecord>,
     tree: Tree,
     last: Option<Generation>,
 }
@@ -73,11 +73,11 @@ impl HoldingIndex {
         assert!(self.is_empty());
         self.entries
             .advance_empty_scope(id)
-            .expect("fully retired Holding storage");
+            .expect("fully retired SlotRecord storage");
         self.last = None;
     }
 
-    pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&Holding, Error> {
+    pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&SlotRecord, Error> {
         self.entries
             .get(at.holding.0)
             .filter(|holding| Self::matches(at, holding))
@@ -87,22 +87,22 @@ impl HoldingIndex {
     pub(in crate::basis::flat) fn original_mut(
         &mut self,
         at: HeldAt,
-    ) -> Result<&mut Holding, Error> {
+    ) -> Result<&mut SlotRecord, Error> {
         self.entries
             .get_mut(at.holding.0)
             .filter(|holding| Self::matches(at, holding))
             .ok_or(Error::Gone)
     }
 
-    fn matches(at: HeldAt, holding: &Holding) -> bool {
+    fn matches(at: HeldAt, holding: &SlotRecord) -> bool {
         at.in_scope(at.flat) && at.start == holding.range.start() && at.holding.1 == holding.serial
     }
 
-    fn held_at(key: Key<FlatId>, holding: &Holding) -> HeldAt {
+    fn held_at(key: Key<FlatId>, holding: &SlotRecord) -> HeldAt {
         HeldAt {
             flat: key.scope(),
             start: holding.range.start(),
-            holding: HoldingId(key, holding.serial),
+            holding: SlotId(key, holding.serial),
         }
     }
 
@@ -114,7 +114,7 @@ impl HoldingIndex {
             let range = self
                 .entries
                 .published_at(slot.index())
-                .expect("indexed Holding")
+                .expect("indexed SlotRecord")
                 .1
                 .range;
             if offset < range.start() {
@@ -128,7 +128,7 @@ impl HoldingIndex {
         let (key, holding) = self
             .entries
             .published_at(slot.index())
-            .expect("indexed Holding");
+            .expect("indexed SlotRecord");
         Some(HoldingObservation {
             held: Self::held_at(key, holding),
             range: holding.range,
@@ -140,18 +140,18 @@ impl HoldingIndex {
     pub(in crate::basis::flat) fn lower_bound(
         &self,
         offset: PageOffset,
-    ) -> Option<(HeldAt, &Holding)> {
+    ) -> Option<(HeldAt, &SlotRecord)> {
         let slot = self.tree.lower_bound(|slot| {
             let (_, holding) = self
                 .entries
                 .published_at(slot.index())
-                .expect("indexed Holding");
+                .expect("indexed SlotRecord");
             offset.cmp(&holding.range.start())
         })?;
         let (key, holding) = self
             .entries
             .published_at(slot.index())
-            .expect("indexed Holding");
+            .expect("indexed SlotRecord");
         Some((Self::held_at(key, holding), holding))
     }
 
@@ -161,7 +161,7 @@ impl HoldingIndex {
                 let existing = self
                     .entries
                     .published_at(slot.index())
-                    .expect("indexed Holding")
+                    .expect("indexed SlotRecord")
                     .1
                     .range;
                 if range.end() <= existing.start() {
@@ -186,7 +186,7 @@ impl HoldingIndex {
         let at = HeldAt {
             flat: key.scope(),
             start: range.start(),
-            holding: HoldingId(key, serial),
+            holding: SlotId(key, serial),
         };
         Ok(HoldingInsertion {
             at,
@@ -199,10 +199,10 @@ impl HoldingIndex {
         &mut self,
         _turn: FlatTurn<'held>,
         insertion: HoldingInsertion<'held>,
-        holding: Holding,
+        holding: SlotRecord,
     ) -> HeldAt {
         let at = insertion.at;
-        let HoldingId(key, serial) = at.holding;
+        let SlotId(key, serial) = at.holding;
         assert_eq!(holding.range, insertion.range);
         assert_eq!(holding.serial, serial);
         assert_eq!(self.entries.next_key(), Ok(key));
@@ -210,8 +210,8 @@ impl HoldingIndex {
         // A prior deletion can rotate the tree without advancing its issue serial.
         let position = self
             .position(holding.range)
-            .expect("preflighted Holding interval");
-        let reservation = self.entries.reserve().expect("preflighted Holding slot");
+            .expect("preflighted SlotRecord interval");
+        let reservation = self.entries.reserve().expect("preflighted SlotRecord slot");
         assert!(self.entries.publish(reservation, holding).is_ok());
         self.tree.insert(key.slot(), position);
         self.last = Some(serial);
@@ -257,20 +257,22 @@ impl HoldingIndex {
     }
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
-        let original = self.original(expected).expect("original Holding");
+        let original = self.original(expected).expect("original SlotRecord");
         assert!(
             original.care().is_none(),
-            "settle original maintenance before removing its Holding"
+            "settle original maintenance before removing its SlotRecord"
         );
         assert!(
             original.residence().is_none(),
-            "settle original content before removing its Holding"
+            "settle original content before removing its SlotRecord"
         );
         let key = expected.holding.0;
         self.tree.remove(key.slot());
-        self.entries.detach(key).expect("original Holding");
-        let (reclamation, holding) = self.entries.reclaim(key).expect("detached Holding");
-        self.entries.release(reclamation).expect("settled Holding");
+        self.entries.detach(key).expect("original SlotRecord");
+        let (reclamation, holding) = self.entries.reclaim(key).expect("detached SlotRecord");
+        self.entries
+            .release(reclamation)
+            .expect("settled SlotRecord");
         holding.cell
     }
 }

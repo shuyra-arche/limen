@@ -7,8 +7,8 @@ use crate::{
 
 use super::{
     ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
-    ContentError, ContentEvidenceBinding, ContentExit, ContentHolding, ContentPublication,
-    ContentSpec, ContentState, FlatId, HeldAt, Phase, ResolvedContentEvidence, admit_action,
+    ContentError, ContentEvidenceBinding, ContentExit, ContentPublication, ContentSpec,
+    ContentState, Data, FlatId, HeldAt, Phase, ResolvedContentEvidence, admit_action,
 };
 
 use crate::basis::flat::FlatTurn;
@@ -153,7 +153,7 @@ impl ContentIndex {
     }
 
     // The supplied identity comes from lookup of the exact original Holding
-    // under the Flat Turn. ContentHolding need not store a second HeldAt.
+    // under the Flat Turn. Data need not store a second HeldAt.
     fn check_boundary(&self, held: HeldAt, boundary: ContentBoundary) -> Result<(), ContentError> {
         if held != boundary.held || !held.in_scope(self.flat) {
             return Err(ContentError::Scope);
@@ -194,7 +194,7 @@ impl ContentIndex {
         &self,
         turn: FlatTurn<'turn>,
         held: HeldAt,
-        holding: &ContentHolding,
+        holding: &Data,
         phase: Phase,
         stable: MaintenancePhase,
         spec: ContentSpec,
@@ -236,7 +236,7 @@ impl ContentIndex {
         &mut self,
         _turn: FlatTurn<'turn>,
         held: HeldAt,
-        holding: &mut ContentHolding,
+        holding: &mut Data,
         plan: ContentPreparation<'turn>,
         issue: IssueId,
     ) -> ContentDecisionId {
@@ -267,7 +267,7 @@ impl ContentIndex {
     pub(super) fn plan_commit<'held>(
         &self,
         held: HeldAt,
-        holding: &ContentHolding,
+        holding: &Data,
         phase: Phase,
         stable: MaintenancePhase,
         boundary: ContentBoundary,
@@ -305,7 +305,7 @@ impl ContentIndex {
         &mut self,
         _turn: FlatTurn<'turn>,
         held: HeldAt,
-        holding: &mut ContentHolding,
+        holding: &mut Data,
         plan: ContentCommit<'turn>,
     ) {
         let decision = plan.decision;
@@ -331,7 +331,7 @@ impl ContentIndex {
         &self,
         turn: FlatTurn<'turn>,
         held: HeldAt,
-        holding: &ContentHolding,
+        holding: &Data,
         boundary: ContentBoundary,
     ) -> Result<Option<ContentCancellation<'turn>>, ContentError> {
         self.check_boundary(held, boundary)?;
@@ -352,7 +352,7 @@ impl ContentIndex {
         &mut self,
         _turn: FlatTurn<'turn>,
         held: HeldAt,
-        holding: &mut ContentHolding,
+        holding: &mut Data,
         plan: ContentCancellation<'turn>,
     ) {
         let ContentCancellation(id, boundary, _) = plan;

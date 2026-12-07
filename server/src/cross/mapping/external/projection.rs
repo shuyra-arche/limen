@@ -8,7 +8,7 @@ use crate::basis::{
         AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId,
         NestManagement, Placement, ProjectRequest, ProjectionId, ProjectionPhase,
         ProjectionProgress, Qualification, RequesterSlotId, State,
-        projection::{Installation, ProjectPosition, RequesterAudience},
+        view::{Installation, ProjectPosition, RequesterAudience},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };

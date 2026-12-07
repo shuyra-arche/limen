@@ -1,7 +1,6 @@
 //! Sole admission and completion of an original logical protection revision.
 use super::{
-    EffectPosition, Projection, ProjectionId, ProjectionPhase, ProtectRequest, Protection,
-    TargetAccess,
+    EffectPosition, ProjectionId, ProjectionPhase, ProtectRequest, Protection, TargetAccess, View,
 };
 use crate::{
     basis::{
@@ -251,7 +250,7 @@ impl NestLocator {
             held.access(self.state())
                 .expect("original Nest")
                 .refresh_view(id)
-                .expect("validated Projection")
+                .expect("validated View")
                 .projection
                 .begin_protection(Protection {
                     completion,
@@ -264,7 +263,7 @@ impl NestLocator {
     }
 }
 
-impl Projection {
+impl View {
     /// Commit the fully effective target only after the original provider has
     /// established matching physical rights and completed the old revision.
     pub(super) fn apply_protection(

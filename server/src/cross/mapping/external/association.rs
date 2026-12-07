@@ -643,11 +643,11 @@ impl Custody {
             association.withdrawing |= !scope_open
                 || !projected
                 || !open
-                || member.stage == crate::basis::nest::context::association::Stage::Closing
+                || member.stage == crate::basis::nest::deck::link::Stage::Closing
                 || parent != Phase::Open
                 || !context_open;
             if association.withdrawing {
-                state.close_association(relation_slot);
+                state.close_association(relation_slot, original.id())?;
             }
             let controller = &mut local.control.controller;
             let phase = usage.observe(controller)?;
@@ -661,7 +661,7 @@ impl Custody {
                     }
                     Err(error) => {
                         association.withdrawing = true;
-                        state.close_association(relation_slot);
+                        state.close_association(relation_slot, original.id())?;
                         return Err(error.into());
                     }
                 }

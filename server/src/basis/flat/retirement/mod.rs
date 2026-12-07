@@ -3,9 +3,9 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, HeldAt, Holding, MaintenanceReceiver, State, TurnMode, TurnWorkspace,
-    content::{ContentBoundary, ContentDisposition},
-    holding::reference::{HoldingPlan, HoldingRef},
+    Error, Flat, HeldAt, MaintenanceReceiver, SlotRecord, State, TurnMode, TurnWorkspace,
+    data::{ContentBoundary, ContentDisposition},
+    slot::reference::{SlotLocator, SlotPlan},
 };
 use crate::basis::cell::{CellId, CellReturn, MaintenanceId, MaintenancePhase};
 
@@ -18,7 +18,7 @@ pub use returning::FlatReturn;
 struct Candidate {
     range: PageRange,
     next: PageOffset,
-    holding: HoldingPlan,
+    holding: SlotPlan,
     recoverable: bool,
     returning: Option<&'static CellReturn>,
 }
@@ -30,11 +30,11 @@ pub enum RetirementProgress {
     LocalReturn(CellId),
     /// The exact Cell was received by its independently prepaid CellReturn.
     OriginalReturn(CellId),
-    /// No Holding remains to be withdrawn; original source refunds may continue.
+    /// No SlotRecord remains to be withdrawn; original source refunds may continue.
     Retired,
 }
 
-/// Maintenance still owed by the Holding at the accepted DELETE cursor.
+/// Maintenance still owed by the SlotRecord at the accepted DELETE cursor.
 /// Observing an accepted receiver does not prove its effect has completed.
 pub struct RetirementMaintenance {
     pub held: HeldAt,
@@ -88,7 +88,7 @@ impl State {
         cell
     }
 
-    fn retirement_holding(&self) -> Option<(HeldAt, &Holding)> {
+    fn retirement_holding(&self) -> Option<(HeldAt, &SlotRecord)> {
         self.holdings.lower_bound(self.retirement_cursor()?)
     }
 
@@ -106,7 +106,7 @@ impl State {
 
 impl Flat {
     /// Rediscover maintenance from the accepted DELETE record without a
-    /// caller's request, controller or saved copy of either Holding.
+    /// caller's request, controller or saved copy of either SlotRecord.
     pub fn retirement_maintenance(
         &self,
         delete: FlatDelete,
@@ -254,7 +254,7 @@ impl Flat {
             Ok(Some(Candidate {
                 range: holding.range,
                 next,
-                holding: HoldingRef::new(self, at).candidate(holding.cell.reference()),
+                holding: SlotLocator::new(self, at).candidate(holding.cell.reference()),
                 recoverable,
                 returning,
             }))
@@ -330,7 +330,7 @@ impl Flat {
                     round,
                     after,
                     ticket,
-                    super::maintenance::Settlement::Delete(delete),
+                    super::care::Settlement::Delete(delete),
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 if let Some((boundary, cancellation)) = content {

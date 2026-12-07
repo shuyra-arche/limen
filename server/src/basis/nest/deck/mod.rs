@@ -1,15 +1,15 @@
 //! Logical Context identities, custody positions, relationships and retirement.
 
-pub(crate) mod association;
 mod authority;
+pub(crate) mod link;
 pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
-pub(crate) mod members;
-pub use association::AssociationStorage;
+pub(crate) mod seat;
 pub use authority::{
     ContextClose, ContextOperation, ContextPermit, ContextPublication, ContextRights,
 };
-pub use members::MemberStorage;
-pub(crate) use members::{ExecutionRef, PreparedExecution};
+pub use link::AssociationStorage;
+pub use seat::MemberStorage;
+pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{ContextId, Error, Nest, NestId, NestLocator, Phase, State};
 use crate::metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
@@ -176,8 +176,8 @@ impl ContextRecord {
 
 pub(super) struct Contexts {
     index: ContextIndex,
-    associations: association::Associations,
-    members: Option<members::Members>,
+    associations: link::Associations,
+    members: Option<seat::Members>,
 }
 
 impl Contexts {
@@ -187,7 +187,7 @@ impl Contexts {
     ) -> Result<Self, Error> {
         Ok(Self {
             index: ContextIndex::new(contexts)?,
-            associations: association::Associations::new(associations)?,
+            associations: link::Associations::new(associations)?,
             members: None,
         })
     }

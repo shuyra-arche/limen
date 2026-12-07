@@ -1,4 +1,4 @@
-//! Original Holding lookup, joint protection and ordinary disposition.
+//! Original SlotRecord lookup, joint protection and ordinary disposition.
 
 use core::ptr;
 
@@ -7,8 +7,8 @@ use limen_treaty::model::{ByteRange, PageOffset, PageRange, PhysicalRange};
 use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
-    content::{ContentDisposition, ContentHolding, ContentPublication},
-    maintenance::MaintenanceBinding,
+    care::CareBinding,
+    data::{ContentDisposition, ContentPublication, Data},
 };
 use crate::basis::{
     cage::Published,
@@ -24,16 +24,16 @@ use crate::metal::identity::treaty::{Generation, Key};
 pub(super) mod index;
 pub(super) mod reference;
 pub(super) mod request;
-use reference::{HoldingPlan, HoldingRef};
+use reference::{SlotLocator, SlotPlan};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingId(Key<FlatId>, Generation);
+pub struct SlotId(Key<FlatId>, Generation);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
     pub flat: FlatId,
     pub start: PageOffset,
-    pub holding: HoldingId,
+    pub holding: SlotId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,22 +54,19 @@ impl HeldAt {
 /// residence. Candidate and pending decisions are representable only in
 /// the slot together with their original Care.
 enum Disposition {
-    Plain(Option<MaintenanceBinding>),
+    Plain(Option<CareBinding>),
     Resident(ContentPublication),
-    MaintainedData {
-        care: MaintenanceBinding,
-        data: ContentHolding,
-    },
+    MaintainedData { care: CareBinding, data: Data },
 }
 
-pub(super) struct Holding {
+pub(super) struct SlotRecord {
     pub(super) serial: Generation,
     pub(super) range: PageRange,
     pub(super) cell: Cell,
     disposition: Disposition,
 }
 
-impl Holding {
+impl SlotRecord {
     pub(super) fn ordinary(insertion: &index::HoldingInsertion<'_>, cell: Cell) -> Self {
         Self {
             serial: insertion.at().holding.1,
@@ -86,14 +83,14 @@ impl Holding {
     ) -> Self {
         Self {
             disposition: Disposition::MaintainedData {
-                care: MaintenanceBinding::new(request),
-                data: ContentHolding::candidate(),
+                care: CareBinding::new(request),
+                data: Data::candidate(),
             },
             ..Self::ordinary(insertion, cell)
         }
     }
 
-    pub(super) fn care(&self) -> Option<MaintenanceBinding> {
+    pub(super) fn care(&self) -> Option<CareBinding> {
         match self.disposition {
             Disposition::Plain(care) => care,
             Disposition::Resident(_) => None,
@@ -101,7 +98,7 @@ impl Holding {
         }
     }
 
-    pub(super) fn care_mut(&mut self) -> Option<&mut MaintenanceBinding> {
+    pub(super) fn care_mut(&mut self) -> Option<&mut CareBinding> {
         match &mut self.disposition {
             Disposition::Plain(care) => care.as_mut(),
             Disposition::Resident(_) => None,
@@ -109,14 +106,14 @@ impl Holding {
         }
     }
 
-    pub(super) fn data(&self) -> Option<&ContentHolding> {
+    pub(super) fn data(&self) -> Option<&Data> {
         match &self.disposition {
             Disposition::MaintainedData { data, .. } => Some(data),
             _ => None,
         }
     }
 
-    pub(super) fn data_mut(&mut self) -> Option<&mut ContentHolding> {
+    pub(super) fn data_mut(&mut self) -> Option<&mut Data> {
         match &mut self.disposition {
             Disposition::MaintainedData { data, .. } => Some(data),
             _ => None,
@@ -132,18 +129,18 @@ impl Holding {
     }
 
     pub(super) fn bind_care(&mut self, request: super::MaintenanceRequestId) {
-        let care = MaintenanceBinding::new(request);
+        let care = CareBinding::new(request);
         self.disposition = match self.disposition {
             Disposition::Plain(None) => Disposition::Plain(Some(care)),
             Disposition::Resident(publication) => Disposition::MaintainedData {
                 care,
-                data: ContentHolding::resident(publication),
+                data: Data::resident(publication),
             },
             _ => unreachable!("preflighted Slot without Care"),
         };
     }
 
-    pub(super) fn finish_care(&mut self) -> MaintenanceBinding {
+    pub(super) fn finish_care(&mut self) -> CareBinding {
         let care = self.care().expect("preflighted original Care");
         self.disposition = match &self.disposition {
             Disposition::Plain(Some(_)) => Disposition::Plain(None),
@@ -202,11 +199,11 @@ fn holding_request(
 }
 
 impl Flat {
-    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingPlan, Error> {
+    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        HoldingRef::new(self, expected).discover()
+        SlotLocator::new(self, expected).discover()
     }
 
     pub(in crate::basis::flat) fn range(
@@ -236,7 +233,7 @@ impl Flat {
         })?
     }
 
-    /// Move a private Cell into a real Holding, without installing a byte
+    /// Move a private Cell into a real SlotRecord, without installing a byte
     /// grant or acquiring another owner. Failure retains the original input;
     /// replay uses the historical receipt and does not need the consumed Cell.
     pub fn hold_private(
@@ -346,7 +343,7 @@ impl Flat {
     }
 
     /// Verify full source TRANSFER and destination HOLD windows before
-    /// jointly moving the original Cell and recording its new Holding.
+    /// jointly moving the original Cell and recording its new SlotRecord.
     pub fn transfer(
         &self,
         expected: HeldAt,
@@ -410,7 +407,7 @@ impl Flat {
         Ok(held)
     }
 
-    /// Select a physical range of the exact logical Holding using the
+    /// Select a physical range of the exact logical SlotRecord using the
     /// independently installed Cell permit. Neither grant substitutes for
     /// the other, and a later Transfer cannot redirect the preparation.
     pub fn select_shared(
@@ -526,7 +523,7 @@ impl Flat {
         Ok(())
     }
 
-    // Keep the original Holding identity and the actual Cell protected
+    // Keep the original SlotRecord identity and the actual Cell protected
     // together for each bounded joint decision.
     pub(in crate::basis::flat) fn with_holding<R>(
         &self,

@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::super::{MappingId, Placement};
 use crate::basis::{
-    nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+    nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
 };
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};

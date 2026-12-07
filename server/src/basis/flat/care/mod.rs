@@ -37,12 +37,12 @@ pub use request::{
 pub use zero::MaintenanceZero;
 
 #[derive(Clone, Copy)]
-pub(super) struct MaintenanceBinding {
+pub(super) struct CareBinding {
     request: MaintenanceRequestId,
     receiver: Option<MaintenanceReceiver>,
 }
 
-impl MaintenanceBinding {
+impl CareBinding {
     pub(super) fn new(request: MaintenanceRequestId) -> Self {
         Self {
             request,

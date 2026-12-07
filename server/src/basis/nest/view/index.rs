@@ -1,5 +1,5 @@
 //! One generation namespace and one pair of endpoint links per retained view.
-use super::{Error, MappingId, Projection, ProjectionId};
+use super::{Error, MappingId, ProjectionId, View};
 use crate::{
     basis::{
         nest::{ContextId, NestId, State},
@@ -10,7 +10,7 @@ use crate::{
 
 pub(super) struct ProjectionRecord {
     pub(super) id: ProjectionId,
-    pub(super) projection: Projection,
+    pub(super) projection: View,
     span: Option<RegisteredUse>,
     previous: Option<ProjectionId>,
     pub(super) next: Option<ProjectionId>,
@@ -143,7 +143,7 @@ impl State {
     pub(crate) fn link_projection(
         &mut self,
         id: ProjectionId,
-        projection: Projection,
+        projection: View,
         span: Option<RegisteredUse>,
     ) {
         self.address
@@ -159,7 +159,7 @@ impl State {
     pub(in crate::basis::nest) fn link_first_projection(
         &mut self,
         id: ProjectionId,
-        projection: Projection,
+        projection: View,
         span: Option<RegisteredUse>,
     ) {
         let mapping = self
@@ -182,7 +182,7 @@ impl State {
     fn link_projection_record(
         &mut self,
         id: ProjectionId,
-        projection: Projection,
+        projection: View,
         span: Option<RegisteredUse>,
     ) {
         let mapping = self

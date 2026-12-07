@@ -1,17 +1,17 @@
-//! Stable lookup of the exact original Holding and its planned Cell.
+//! Stable lookup of the exact original SlotRecord and its planned Cell.
 
 use super::super::{Error, Flat, FlatSlot, TurnAccess, TurnPlan};
-use super::{HeldAt, Holding};
+use super::{HeldAt, SlotRecord};
 use crate::basis::cell::CellRef;
 
-/// A locator with no grant or retention of the original Holding.
+/// A locator with no grant or retention of the original SlotRecord.
 #[derive(Clone, Copy)]
-pub(in crate::basis::flat) struct HoldingRef {
+pub(in crate::basis::flat) struct SlotLocator {
     slot: &'static FlatSlot,
     pub(in crate::basis::flat) at: HeldAt,
 }
 
-impl HoldingRef {
+impl SlotLocator {
     pub(in crate::basis::flat) fn new(flat: &Flat, at: HeldAt) -> Self {
         Self {
             slot: flat.slot,
@@ -19,15 +19,15 @@ impl HoldingRef {
         }
     }
 
-    pub(in crate::basis::flat) fn discover(self) -> Result<HoldingPlan, Error> {
+    pub(in crate::basis::flat) fn discover(self) -> Result<SlotPlan, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.at.flat)?;
             Ok(self.candidate(state.original(self.at)?.cell.reference()))
         })?
     }
 
-    pub(in crate::basis::flat) fn candidate(self, cell: CellRef) -> HoldingPlan {
-        HoldingPlan {
+    pub(in crate::basis::flat) fn candidate(self, cell: CellRef) -> SlotPlan {
+        SlotPlan {
             holding: self,
             cell,
         }
@@ -36,7 +36,7 @@ impl HoldingRef {
     pub(in crate::basis::flat) fn locked<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Holding, Error> {
+    ) -> Result<&'a mut SlotRecord, Error> {
         let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
         state.check_instance(self.at.flat)?;
         state.original_mut(self.at)
@@ -45,12 +45,12 @@ impl HoldingRef {
 
 /// The proposed original Flat and Cell positions for a joint operation.
 #[derive(Clone, Copy)]
-pub(crate) struct HoldingPlan {
-    holding: HoldingRef,
+pub(crate) struct SlotPlan {
+    holding: SlotLocator,
     cell: CellRef,
 }
 
-impl HoldingPlan {
+impl SlotPlan {
     pub(in crate::basis::flat) fn at(self) -> HeldAt {
         self.holding.at
     }

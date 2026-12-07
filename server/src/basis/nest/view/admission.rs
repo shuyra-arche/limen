@@ -1,5 +1,5 @@
 //! Exact live projection admission and complete bounded Context discovery.
-use super::{ProjectionId, ProjectionPhase, ProjectionProgress, View};
+use super::{ProjectionId, ProjectionPhase, ProjectionProgress, ViewEdit};
 use crate::{
     basis::{
         cell::{self, AcceptedAccess, AccessId, Rights},
@@ -117,7 +117,7 @@ impl NestLocator {
         id: ProjectionId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        check: impl FnOnce(&View<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
+        check: impl FnOnce(&ViewEdit<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
         let completion = self.state().acquire(|state| {
@@ -173,7 +173,7 @@ impl NestLocator {
         id: ProjectionId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
@@ -330,7 +330,7 @@ impl ProjectionAdmission {
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.join(binding, held, qualification, |mut view, cell, open| {
             if !open {
@@ -345,7 +345,7 @@ impl ProjectionAdmission {
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let Self {
             id,

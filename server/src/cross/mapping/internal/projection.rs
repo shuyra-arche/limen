@@ -12,7 +12,7 @@ use crate::{
             ProjectRequest, ProjectionId, ProjectionPhase, ProjectionProgress, ProtectCompletion,
             ProtectId, ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision,
             RecoveryInput, SpanId,
-            projection::{Installation, PROJECTION_PINS, PROJECTION_TURNS, Projection},
+            view::{Installation, PROJECTION_PINS, PROJECTION_TURNS, View},
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
@@ -173,7 +173,7 @@ impl Work {
     }
 }
 
-fn effect_ticket(projection: &Projection, id: ProjectionId) -> Result<EffectTicket, Error> {
+fn effect_ticket(projection: &View, id: ProjectionId) -> Result<EffectTicket, Error> {
     Ok(EffectTicket {
         slot: projection.effect_slot().ok_or(Error::Scope)?,
         projection: id,

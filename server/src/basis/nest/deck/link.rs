@@ -76,6 +76,18 @@ impl Associations {
         })
     }
 
+    /// A physical directory position alone does not identify an association.
+    fn close(&mut self, slot: Slot, id: AssociationId) -> Result<(), Error> {
+        let Some(Entry::Retained(original)) = self.records.get_mut(slot.index()) else {
+            return Err(Error::Gone);
+        };
+        if original.id != id {
+            return Err(Error::Gone);
+        }
+        original.stage = Stage::Closing;
+        Ok(())
+    }
+
     fn original(&self, slot: Slot) -> &Association<RegisteredUse> {
         let Entry::Retained(original) = &self.records[slot.index()] else {
             unreachable!("linked original association");
@@ -146,8 +158,8 @@ impl State {
         }
     }
 
-    pub(crate) fn close_association(&mut self, slot: Slot) {
-        self.contexts.associations.original_mut(slot).stage = Stage::Closing;
+    pub(crate) fn close_association(&mut self, slot: Slot, id: AssociationId) -> Result<(), Error> {
+        self.contexts.associations.close(slot, id)
     }
 
     pub(crate) fn close_context_associations(&mut self, context: ContextId) -> Result<(), Error> {
@@ -166,9 +178,13 @@ impl State {
             .ok_or(Error::Gone)
     }
 
+    /// Only the native owner can settle the exact returned Link. A native
+    /// offer can return before it was explicitly closed; depart through
+    /// Closing in the same Turn, without dropping a live source obligation.
     pub(crate) fn detach_association(&mut self, slot: Slot, id: AssociationId) {
+        self.close_association(slot, id)
+            .expect("original returned Link");
         let original = self.contexts.associations.original(slot).locator();
-        assert_eq!(original.id, id);
         let context = self.context_record(id.context()).expect("original Context");
         context.associations -= 1;
         if original.previous.is_none() {
@@ -201,11 +217,15 @@ impl State {
             key.scope(),
             crate::metal::identity::treaty::Key::new((), key.slot(), key.generation()),
         );
-        let slot = self
+        let (slot, id) = self
             .context_associations(context)?
-            .find_map(|(slot, member)| (member.grant == Some(grant)).then_some(slot))
+            .find_map(|(slot, member)| (member.grant == Some(grant)).then_some((slot, member.id)))
             .ok_or(Error::Scope)?;
-        self.close_association(slot);
+        self.close_association(slot, id)?;
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/link.rs"]
+mod tests;

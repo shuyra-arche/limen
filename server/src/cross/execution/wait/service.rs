@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
+        nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
         pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
         sign::{Member, Sign, TockId, WaitOutcome},

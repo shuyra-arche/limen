@@ -8,7 +8,7 @@ use core::{
     },
 };
 
-use super::super::{Error, Flat, HeldAt, holding::reference::HoldingRef};
+use super::super::{Error, Flat, HeldAt, slot::reference::SlotLocator};
 use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
 use crate::{
     basis::{
@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-impl HoldingRef {
+impl SlotLocator {
     fn check_receiver(
         self,
         held: &mut TurnAccess<'_>,
@@ -62,14 +62,14 @@ impl HoldingRef {
 
 #[derive(Clone, Copy)]
 pub(super) struct Side {
-    holding: HoldingRef,
+    holding: SlotLocator,
     physical: AccessSpec,
 }
 
 impl Side {
     pub(super) fn new(flat: &Flat, slice: ObservedSlice) -> Self {
         Self {
-            holding: HoldingRef::new(flat, slice.held),
+            holding: SlotLocator::new(flat, slice.held),
             physical: slice.physical(),
         }
     }
@@ -197,7 +197,7 @@ impl PartialEq for MaintenanceReceiver {
 impl Eq for MaintenanceReceiver {}
 
 struct Work<T, const N: usize> {
-    holdings: [HoldingRef; N],
+    holdings: [SlotLocator; N],
     accesses: [T; N],
 }
 
@@ -219,7 +219,7 @@ struct Receipt<const N: usize> {
 // of them. The final Turn still revalidates every original side.
 #[derive(Clone, Copy)]
 struct SettlementSide {
-    holding: HoldingRef,
+    holding: SlotLocator,
     round: MaintenanceId,
     access: AccessId,
 }

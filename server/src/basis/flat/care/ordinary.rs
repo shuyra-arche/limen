@@ -5,7 +5,7 @@ use super::{
 };
 use crate::basis::{
     cell::{AccessId, CellReturn},
-    flat::holding::reference::HoldingPlan,
+    flat::slot::reference::SlotPlan,
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
@@ -34,7 +34,7 @@ impl Flat {
 
     pub(crate) fn offer_maintenance_held(
         &self,
-        original: HoldingPlan,
+        original: SlotPlan,
         held: &mut TurnAccess<'_>,
         maintenance: MaintenanceMode,
         current: HoldingAccess<FlatPermit>,
@@ -49,7 +49,7 @@ impl Flat {
 
     pub(crate) fn begin_maintenance_held(
         &self,
-        original: HoldingPlan,
+        original: SlotPlan,
         held: &mut TurnAccess<'_>,
         ticket: MaintenanceRequestId,
         current: HoldingAccess<FlatPermit>,

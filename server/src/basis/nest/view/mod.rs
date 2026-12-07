@@ -1,4 +1,4 @@
-//! Independent Mapping–Context projections, access changes and native withdrawal.
+//! Independent Memo–Context projections, access changes and native withdrawal.
 
 mod admission;
 mod index;
@@ -8,7 +8,7 @@ mod retirement;
 use super::{
     AssociationId, ContextId, ContextPermit, CustodyPosition, Error, MappingId, Nest, NestId,
     NestLocator, Placement, ProjectionRetirement, ProtectCompletion, ProtectId, Qualification,
-    QualificationId, RequesterSlotId, State, address::mapping::Mapping,
+    QualificationId, RequesterSlotId, State, address::memo::Memo,
 };
 use crate::{
     basis::{
@@ -98,7 +98,7 @@ impl<Target> ProjectionStage<Target> {
         target
     }
 
-    /// True exactly once, so the original Mapping's K decreases once.
+    /// True exactly once, so the original Memo's K decreases once.
     fn remove(&mut self) -> bool {
         if matches!(self, Self::Removing(_)) {
             return false;
@@ -136,7 +136,7 @@ impl ProtectRequest {
     }
 }
 
-/// One independently identified Projection between the exact endpoints.
+/// One independently identified View between the exact endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionId {
     mapping: MappingId,
@@ -243,17 +243,17 @@ pub(crate) enum Installation {
     Complete,
 }
 
-pub(crate) struct Projection {
+pub(crate) struct View {
     current: RevisionAccess,
     stage: ProjectionStage<Protection>,
     retirement: Option<&'static ProjectionRetirement>,
     authorization: Option<RegisteredUse>,
     qualification: &'static Qualification,
-    // The owning Context supplies the custody position and the Projection supplies the generation.
+    // The owning Context supplies the custody position and the View supplies the generation.
     effect: EffectPosition,
 }
 
-impl Projection {
+impl View {
     fn installing(
         rights: Rights,
         access: AcceptedAccess,
@@ -321,7 +321,7 @@ impl Projection {
             None => (span, None),
         };
         // All fallible admission is complete. The native owner transfers its
-        // original effect, not a mutable logical Projection.
+        // original effect, not a mutable logical View.
         let installation = install(held);
         let mut projection = Self::installing(
             input.rights(),
@@ -391,15 +391,15 @@ impl Projection {
     }
 }
 
-pub(crate) struct View<'a> {
-    mapping: &'a mut Mapping,
+pub(crate) struct ViewEdit<'a> {
+    mapping: &'a mut Memo,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
-    projection: &'a mut Projection,
+    projection: &'a mut View,
 }
 
-impl View<'_> {
-    pub(crate) fn projection(&self) -> &Projection {
+impl ViewEdit<'_> {
+    pub(crate) fn projection(&self) -> &View {
         self.projection
     }
 
@@ -420,7 +420,7 @@ impl View<'_> {
     }
 }
 
-impl Projection {
+impl View {
     fn observation(&self, placement: Placement, range: NestRange) -> ProjectionObservation {
         ProjectionObservation {
             placement,
@@ -485,12 +485,12 @@ impl State {
             .ok_or(Error::Gone)
     }
 
-    /// Borrow the original view and propagate its Mapping's explicit closure.
+    /// Borrow the original view and propagate its Memo's explicit closure.
     /// This can enter Removing and update K; it is not a read-only lookup.
     pub(in crate::basis::nest) fn refresh_view(
         &mut self,
         id: ProjectionId,
-    ) -> Result<View<'_>, Error> {
+    ) -> Result<ViewEdit<'_>, Error> {
         let mut view = self.original_view(id)?;
         if !view.mapping_open() {
             view.remove();
@@ -498,11 +498,11 @@ impl State {
         Ok(view)
     }
 
-    pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<ViewEdit<'_>, Error> {
         let mapping = self.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
-        Ok(View {
+        Ok(ViewEdit {
             mapping,
             placement,
             range,
@@ -536,8 +536,8 @@ impl Nest {
     /// Snapshot of the stored revision, accesses and last recorded phase.
     /// An ancestor can already be closed while discovery is pending. Even
     /// Active is only diagnostic: a native step checks the live gates with
-    /// the Cell and the original Nest, and a Unit enters via its ExecutionRef.
-    /// Observation also propagates an explicitly closed Mapping to this view.
+    /// the Cell and the original Nest, and a Unit enters via its Seat.
+    /// Observation also propagates an explicitly closed Memo to this view.
     pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
         self.state
             .acquire(|state| state.projection_observation(id))?
@@ -553,7 +553,7 @@ impl Nest {
         })?
     }
 
-    /// Read one live or withdrawing identity from the original Mapping. Start
+    /// Read one live or withdrawing identity from the original Memo. Start
     /// with None. If a previously returned position retires, restart at the head.
     pub fn next_mapping_projection(
         &self,
@@ -615,7 +615,7 @@ impl Nest {
 
 impl Nest {
     /// Accept one discovered use of an exactly closed Cell into the same
-    /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
+    /// monotonic Memo retirement as Unmap for the sole projection. An in-flight Protect may
     /// have two uses, both of which remain owned until native settlement.
     /// This is a trusted discovery handoff, not ordinary DELETE authority.
     pub fn accept_closed_access(
@@ -642,7 +642,7 @@ impl Nest {
                 .check_consumer(&mut cell, consumer, access)
                 .map_err(Error::Cell)?
             {
-                // A live original AccessRecord with no matching Mapping
+                // A live original AccessRecord with no matching Memo
                 // is an invariant failure, not a Gone completion receipt.
                 let projection = state
                     .projection_target(binding.id(), consumer.0)
