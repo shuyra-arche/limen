@@ -152,8 +152,8 @@ pub enum Cancel {
 
 impl State {
     pub(super) fn receive_positions(&mut self) -> impl Iterator<Item = &mut ReceivePosition> {
-        self.resident.receives.iter_mut().chain(
-            self.supplied
+        self.positions.resident.receives.iter_mut().chain(
+            self.positions.supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.receives.iter_mut()),
         )
@@ -339,11 +339,12 @@ impl State {
     /// after reuse. Owner-held receipts have no automatic expiry proof.
     pub(super) fn retire_abandoned_receive(&mut self) -> bool {
         let retired = self
+            .positions
             .resident
             .receives
             .iter()
             .chain(
-                self.supplied
+                self.positions.supplied
                     .iter()
                     .flat_map(|segment| segment.get().0.receives.iter()),
             )

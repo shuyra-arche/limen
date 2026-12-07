@@ -4,13 +4,13 @@
 pub(in crate::basis) struct IssueSeal(());
 pub(in crate::basis) struct PublicationSeal(());
 
-use super::{CageLocator, CageOwner, CageStorage, Error, Phase};
+use super::{CageLocator, CageOwner, CageStorage, Error};
 use crate::{
     basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef, RootSupply, Sweep},
     metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-pub(super) const OBJECTS: usize = 3;
+const OBJECTS: usize = 3;
 
 enum Custody<T> {
     Vacant,
@@ -67,8 +67,8 @@ impl<T: Send> ReturnCustody for ObjectSlot<T> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Entry {
-    pub(super) origin: RootRef,
+struct Entry {
+    origin: RootRef,
     custody: &'static dyn ReturnCustody,
 }
 
@@ -78,6 +78,31 @@ impl PartialEq for Entry {
     }
 }
 impl Eq for Entry {}
+
+/// Directory entries and their own round-robin retirement position.
+pub(super) struct Objects {
+    entries: [Option<Entry>; OBJECTS],
+    next: usize,
+}
+
+impl Objects {
+    pub(super) const EMPTY: Self = Self {
+        entries: [None; OBJECTS],
+        next: 0,
+    };
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.iter().all(Option::is_none)
+    }
+
+    fn next(&mut self) -> Option<Entry> {
+        let index = (0..OBJECTS)
+            .map(|n| (self.next + n) % OBJECTS)
+            .find(|&n| self.entries[n].is_some())?;
+        self.next = (index + 1) % OBJECTS;
+        self.entries[index]
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObjectProgress {
@@ -307,6 +332,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
         directory.check_open()?;
         let index = directory
             .objects
+            .entries
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
@@ -408,7 +434,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
         object: T,
     ) -> Published<T> {
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
-        home.locked(held).expect("protected directory").objects[index] = Some(Entry {
+        home.locked(held).expect("protected directory").objects.entries[index] = Some(Entry {
             origin,
             custody: self,
         });
@@ -453,14 +479,14 @@ impl Entry {
         self.custody.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = home.locked(held)?;
-            let Some(index) = state.objects.iter().position(|e| *e == Some(self)) else {
+            let Some(index) = state.objects.entries.iter().position(|e| *e == Some(self)) else {
                 return Ok(ObjectProgress::Detached);
             };
             if !self.origin.drained(held)? {
                 return Ok(ObjectProgress::Pending);
             }
             self.custody.detach(held, self.origin)?;
-            home.locked(held).expect("protected directory").objects[index] = None;
+            home.locked(held).expect("protected directory").objects.entries[index] = None;
             Ok(ObjectProgress::Detached)
         })?
     }
@@ -508,7 +534,7 @@ impl Directory<'_> {
         plan.acquire(mode, |held| {
             slot.publish_with(self, held, |held| {
                 let child = held.access(&storage.state).ok_or(Error::Protection)?;
-                storage.initialize(child, Phase::Open).map(CageOwner)
+                storage.initialize_open(child).map(CageOwner)
             })
         })?
     }
@@ -520,7 +546,7 @@ impl CageOwner {
         home.storage.state.acquire(|state| {
             home.check(state)?;
             home.storage.distribution.shut();
-            state.phase = Phase::Shutting;
+            state.lifecycle.shut();
             Ok(())
         })?
     }
@@ -530,16 +556,8 @@ impl CageLocator {
     pub(super) fn advance_object(self, mode: TurnMode) -> Result<Option<Sweep>, Error> {
         let entry = self.storage.state.acquire(|s| {
             self.check(s)?;
-            if s.phase != Phase::Shutting {
-                return Err(Error::NotShutting);
-            }
-            let index = (0..OBJECTS)
-                .map(|n| (s.next_object + n) % OBJECTS)
-                .find(|&n| s.objects[n].is_some());
-            Ok(index.map(|n| {
-                s.next_object = (n + 1) % OBJECTS;
-                s.objects[n].unwrap()
-            }))
+            s.lifecycle.cursor()?;
+            Ok(s.objects.next())
         })??;
         if let Some(entry) = entry {
             let mut work = TurnWorkspace::<2>::new();
@@ -547,7 +565,7 @@ impl CageLocator {
             self.plan(&mut plan);
             entry.origin.plan(&mut plan);
             let present = plan.acquire(mode, |held| {
-                if !self.locked(held)?.objects.contains(&Some(entry)) {
+                if !self.locked(held)?.objects.entries.contains(&Some(entry)) {
                     return Ok(false);
                 }
                 entry.origin.revoke(held)?;
