@@ -1,7 +1,7 @@
 //! Range-scoped reservation authority and exact logical commits.
 
-use limen_treaty::model::NestRange;
 use crate::basis::derivation::Derivation;
+use limen_treaty::model::NestRange;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

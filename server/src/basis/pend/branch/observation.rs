@@ -1,12 +1,12 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
 use super::{AUTHORITY_TURNS, BranchRevoker, Error, PendLocator, RegisteredUse, Registration};
+use crate::basis::derivation::Derivation;
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use crate::basis::derivation::Derivation;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

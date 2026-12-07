@@ -12,6 +12,7 @@ pub(super) use location::PendLocator;
 pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
+pub(super) use branch::DeriveSeal;
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
@@ -22,7 +23,6 @@ pub(crate) use branch::{
 };
 pub(crate) use branch::{RegisteredUse, Registration};
 pub use branch::{ShutPermit, SweepProgress};
-pub(super) use branch::DeriveSeal;
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{

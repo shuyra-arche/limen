@@ -3,10 +3,10 @@ use super::super::{
     AccessRequest, Audience, ByteRange, CellId, CellRef, CellSlot, Error, TurnAccess, TurnMode,
     TurnWorkspace,
 };
+use crate::basis::derivation::Derivation;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
 };
-use crate::basis::derivation::Derivation;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

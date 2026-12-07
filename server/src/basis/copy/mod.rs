@@ -8,8 +8,8 @@ mod producer;
 mod queue;
 mod receive;
 
-pub use authority::{Permit, PublishedQueue, Rights};
 pub(super) use authority::DeriveSeal;
+pub use authority::{Permit, PublishedQueue, Rights};
 pub(crate) use message::Message;
 pub use message::{Bytes, INLINE_BYTES, MessageId, ReservationId};
 pub use observation::{CopyWaits, QueueObservation};

@@ -1,7 +1,7 @@
 //! Held authority and bounded external-grant discovery for a reusable Tick.
 
-use core::{mem::MaybeUninit, num::NonZeroU64};
 use crate::basis::derivation::Derivation;
+use core::{mem::MaybeUninit, num::NonZeroU64};
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

@@ -4,8 +4,8 @@
 //! composition boundary. Neither Pend nor Cage interprets domain rights,
 //! and no other owner can construct the private qualification of a domain.
 
-use crate::metal::sync::treaty::TurnAccess;
 use super::pend::HoldingAccess;
+use crate::metal::sync::treaty::TurnAccess;
 
 mod sealed {
     pub trait Seal<Permit> {}
@@ -43,7 +43,11 @@ impl<'a, 'turn, Permit: 'static> Derivation<'a, 'turn, Permit> {
         narrowed: Permit,
         _seal: impl Seal<Permit>,
     ) -> Self {
-        Self { held, source, narrowed }
+        Self {
+            held,
+            source,
+            narrowed,
+        }
     }
 
     pub(super) fn held(&mut self) -> &mut TurnAccess<'turn> {
@@ -62,6 +66,10 @@ impl<'a, 'turn, Permit: 'static> Derivation<'a, 'turn, Permit> {
         source: HoldingAccess<Permit>,
         narrowed: Permit,
     ) -> Self {
-        Self { held, source, narrowed }
+        Self {
+            held,
+            source,
+            narrowed,
+        }
     }
 }

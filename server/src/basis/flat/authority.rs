@@ -1,6 +1,7 @@
 //! Real Pend authority on the original Flat and logical range.
 
 use super::{Error, Flat, FlatId, HeldAt};
+use crate::basis::derivation::Derivation;
 use crate::{
     basis::pend::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
@@ -9,7 +10,6 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 use limen_treaty::model::{PageCount, PageRange};
-use crate::basis::derivation::Derivation;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
@@ -141,7 +141,8 @@ impl FlatIssuer {
             let permit = self.check_maintenance_delivery(flat, held, source)?;
             permit.verify_range(flat.id, range, FlatRight::Maintain)?;
             let receiver = receiver.prepare(held)?;
-            let proof = Derivation::new(held, source, FlatPermit { range, ..permit }, DeriveSeal(()));
+            let proof =
+                Derivation::new(held, source, FlatPermit { range, ..permit }, DeriveSeal(()));
             Ok(pool.derive(proof, receiver)?.1)
         })?
     }

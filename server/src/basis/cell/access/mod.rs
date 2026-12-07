@@ -18,6 +18,6 @@ pub(in crate::basis::cell) use store::OrdinaryAccesses;
 mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
 mod authority;
-pub use authority::{CellPermit, Rights, derive_access};
 pub(in crate::basis) use authority::DeriveSeal;
+pub use authority::{CellPermit, Rights, derive_access};
 mod snapshot;

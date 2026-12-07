@@ -1,6 +1,7 @@
 //! Unit custody, authority issuance and external completion retention.
 
 use super::{End, Error, Pool, Records, UnitCustody, UnitId};
+use crate::basis::derivation::Derivation;
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -11,7 +12,6 @@ use crate::{
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
-use crate::basis::derivation::Derivation;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

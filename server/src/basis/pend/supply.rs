@@ -123,7 +123,13 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         &'static self,
         proof: Derivation<'a, 'turn, Permit>,
         receiver: PreparedPosition,
-    ) -> Result<(&'a mut TurnAccess<'turn>, (HoldingAccess<Permit>, BranchRevoker)), Error> {
+    ) -> Result<
+        (
+            &'a mut TurnAccess<'turn>,
+            (HoldingAccess<Permit>, BranchRevoker),
+        ),
+        Error,
+    > {
         let (held, source, narrowed) = proof.into_parts();
         let child = branch::derive(source, held, receiver, narrowed, self)?;
         // The original domain or receiving owner still owns its remaining
