@@ -921,7 +921,7 @@ pub(super) fn check_pool(boot: &Boot<'_>) {
     await_flag(&STARTED, "peer holds original Pool");
     assert_eq!(
         cage.supply(pool, Fast),
-        Err(cage::Error::Turn(TurnAcquireError::Busy))
+        Err(cage::Error::Acquire(TurnAcquireError::Busy))
     );
     let mut receipts = [None; 4];
     for entry in &mut receipts {
@@ -961,7 +961,7 @@ pub(super) fn check_pool(boot: &Boot<'_>) {
     await_flag(&STARTED, "peer blocks return of supplied segment");
     assert_eq!(
         close.advance_close(Fast),
-        Err(cage::Error::Turn(TurnAcquireError::Busy))
+        Err(cage::Error::Acquire(TurnAcquireError::Busy))
     );
     assert_eq!(exact.counts(), Ok((0, 0)));
     PROCEED.store(true, Release);
