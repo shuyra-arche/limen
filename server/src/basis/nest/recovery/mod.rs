@@ -170,8 +170,8 @@ impl SpanLocator {
         self.span
     }
 
-    pub(crate) fn matches(self, other: Self) -> bool {
-        core::ptr::eq(self.nest, other.nest) && self.span == other.span
+    pub(crate) fn matches(self, nest: &Nest, span: SpanId) -> bool {
+        core::ptr::eq(self.nest, nest) && self.span == span
     }
 }
 
@@ -285,7 +285,9 @@ impl SpanLocator {
                 .as_ref()
                 .expect("original source")
                 .draining;
-            original.check_bound(held, self).map_err(Error::Flat)?;
+            original
+                .check_bound(held, self.nest, id)
+                .map_err(Error::Flat)?;
             if open && !draining && original.open(held).map_err(Error::Flat)? {
                 return Err(Error::Busy);
             }
@@ -310,7 +312,7 @@ impl SpanLocator {
                 .each_ref()
                 .map(pend::RegisteredUse::locator);
             original
-                .unregister(held, self, grants)
+                .unregister(held, self.nest, id, grants)
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.address.spans.withdraw_source(id, at);
@@ -421,6 +423,9 @@ impl super::State {
             return Err(Error::Shut);
         }
         let source = self.recovery_for(terms.span)?;
+        if source.draining {
+            return Err(Error::Shut);
+        }
         if !source.ceiling.covers(terms.access) {
             return Err(Error::Scope);
         }

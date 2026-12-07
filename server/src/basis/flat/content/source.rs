@@ -270,11 +270,12 @@ impl BoundSource {
     pub(in crate::basis) fn check_bound(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanLocator,
+        nest: &crate::basis::nest::Nest,
+        span: crate::basis::nest::SpanId,
     ) -> Result<(), Error> {
         if self
             .original(held)?
-            .is_none_or(|original| !original.matches(span))
+            .is_none_or(|original| !original.matches(nest, span))
         {
             return Err(Error::Gone);
         }
@@ -284,10 +285,11 @@ impl BoundSource {
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanLocator,
+        nest: &crate::basis::nest::Nest,
+        span: crate::basis::nest::SpanId,
         registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {
-        self.check_bound(held, span)?;
+        self.check_bound(held, nest, span)?;
         for original in registrations {
             if !original.registered(held)? {
                 return Err(Error::Gone);

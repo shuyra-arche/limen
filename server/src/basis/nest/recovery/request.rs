@@ -513,6 +513,9 @@ impl<'nest> RequestAdmission<'nest> {
             return Err(Error::Scope);
         }
         source.validate(held).map_err(Error::Flat)?;
+        source
+            .check_bound(held, nest, terms.span)
+            .map_err(Error::Flat)?;
         reservation.check_admission(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
         state.check_recovery_address(terms)?;
@@ -579,6 +582,9 @@ impl<'a> Retry<'a> {
         delivered: bool,
     ) -> Result<RecoveryAttempt, Error> {
         self.source.validate(held).map_err(Error::Flat)?;
+        self.source
+            .check_bound(held, self.nest, self.original.terms.span)
+            .map_err(Error::Flat)?;
         self.grant.check_admission(held).map_err(Error::Pend)?;
         self.reservation
             .check_admission(held)

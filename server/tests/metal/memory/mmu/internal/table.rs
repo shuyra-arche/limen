@@ -36,6 +36,8 @@ type TableStore = OwnedTable<CellPage>;
 
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static OTHER: InitialSpend = InitialSpend::for_page_tables();
+static METADATA_SPENDING: InitialSpend = InitialSpend::new();
+static METADATA: AllocationConstruction = AllocationConstruction::new();
 static FIRST: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellSlot = CellSlot::for_table();
@@ -47,6 +49,8 @@ static mut SPEND: Option<pend::initial::Handle> = None;
 static mut CLOSE: Option<Revoker> = None;
 static mut OTHER_SPEND: Option<pend::initial::Handle> = None;
 static mut OTHER_CLOSE: Option<Revoker> = None;
+static mut METADATA_SPEND: Option<pend::initial::Handle> = None;
+static mut METADATA_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]
 fn format(boot: &Boot<'_>) -> InternalFormat {
@@ -102,9 +106,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
     let closing = unsafe { &mut *(&raw mut CLOSE) };
     let other_spending = unsafe { &mut *(&raw mut OTHER_SPEND) };
     let other_closing = unsafe { &mut *(&raw mut OTHER_CLOSE) };
+    let metadata_spending = unsafe { &mut *(&raw mut METADATA_SPEND) };
+    let metadata_closing = unsafe { &mut *(&raw mut METADATA_CLOSE) };
     for (space, spending, closing) in [
         (&SPENDING, &mut *spending, &mut *closing),
         (&OTHER, &mut *other_spending, &mut *other_closing),
+        (&METADATA_SPENDING, &mut *metadata_spending, &mut *metadata_closing),
     ] {
         unsafe {
             space.publish_initial(
@@ -124,13 +131,17 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
     let retired = unsafe { &mut *(&raw mut RETIRED) };
     let receipt = unsafe { &mut *(&raw mut RECEIPT) };
     let mut previous = None;
-    for (construction, handle) in [(&FIRST, spending), (&SECOND, other_spending)] {
+    for (construction, handle, purpose) in [
+        (&METADATA, metadata_spending.unwrap(), RamPurpose::Metadata),
+        (&FIRST, spending, RamPurpose::PageTable),
+        (&SECOND, other_spending, RamPurpose::PageTable),
+    ] {
         let request = Request::new(
             ByteLength::new(4096),
             Alignment::new(4096).unwrap(),
             range,
             None,
-            RamPurpose::PageTable,
+            purpose,
         )
         .unwrap();
         let mut observations = [LookupObservation::EMPTY; 1];
@@ -157,6 +168,32 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
         let material = unsafe { MappedStorage::prepare(allocation.take().unwrap(), mapping) }
             .ok()
             .unwrap();
+        if purpose == RamPurpose::Metadata {
+            let (material, error) = publish_table_cell(table, &CELL, handle, material, Fast)
+                .err()
+                .expect("metadata-only spending cannot publish a table");
+            assert_eq!(
+                error,
+                TableError::Material(MaterialError::Pend(pend::Error::Source(Error::PermitLimit)))
+            );
+            assert_eq!(table.locate(id), Ok(None));
+            assert_eq!(material.id(), id);
+            assert_eq!(material.physical(), range);
+            let original_allocation = {
+                let (allocation, _private_mapping) = material.into_parts();
+                allocation
+            };
+            metadata_closing.as_ref().unwrap().revoke().unwrap();
+            handle.release().unwrap();
+            // No table was installed or made reachable; the exclusive local
+            // mapping ended above, so this material can return directly.
+            unsafe { original_allocation.retire().begin_return(receipt) }.ok().unwrap();
+            let original_receipt = receipt.take().unwrap();
+            assert_eq!(original_receipt.finish(Fast).unwrap().allocation, id);
+            original_receipt.acknowledge().unwrap();
+            assert_eq!(allowance.balance(), Ok(original));
+            continue;
+        }
         let node = if previous.is_none() {
             let (material, error) =
                 publish_table_cell(table, &CELL, other_spending, material, Fast)
