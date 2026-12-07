@@ -13,12 +13,12 @@ pub(super) use location::PendLocator;
 pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
-pub(super) use branch::{DeriveSeal, IssueSeal};
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
 pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
 pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
+pub(super) use branch::{DeriveSeal, IssueSeal};
 pub(crate) use branch::{
     PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
 };

@@ -1,10 +1,10 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
+use crate::basis::qualification::Issue;
 use crate::metal::{
     memory::allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use crate::basis::qualification::Issue;
 
 use super::{
     BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,

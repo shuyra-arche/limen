@@ -33,12 +33,12 @@ pub use completion::{
 };
 pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
 use context::Contexts;
-pub(super) use context::{DeriveSeal as ContextDeriveSeal, IssueSeal as ContextIssueSeal};
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
 pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
+pub(super) use context::{DeriveSeal as ContextDeriveSeal, IssueSeal as ContextIssueSeal};
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};

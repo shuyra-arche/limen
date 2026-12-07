@@ -41,3 +41,6 @@ impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
 impl sealed::Issue<super::nest::ContextPermit> for super::nest::ContextIssueSeal {}
 impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
 impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
+
+impl sealed::Issue<super::nest::delivery::Push> for super::nest::delivery::IssueSeal {}
+impl sealed::Issue<super::nest::delivery::Pull> for super::nest::delivery::IssueSeal {}

@@ -10,8 +10,8 @@ pub(crate) use revocation::Discovery;
 pub(crate) use revocation::UseTarget;
 pub(crate) use revocation::{PreparedUse, RegisteredUse, Registration};
 mod observation;
-pub(in crate::basis) use observation::{DeriveSeal, IssueSeal};
 pub use observation::ShutPermit;
+pub(in crate::basis) use observation::{DeriveSeal, IssueSeal};
 pub(crate) use observation::{
     PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
 };

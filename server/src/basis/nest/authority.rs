@@ -40,7 +40,13 @@ impl NestReserve {
         let nest = binding.id();
         let origin = binding.owner().origin_held(held, nest)?;
         supply
-            .issue(held, origin, Self { nest, window }, IssueSeal(()), |_, _| {})
+            .issue(
+                held,
+                origin,
+                Self { nest, window },
+                IssueSeal(()),
+                |_, _| {},
+            )
             .map_err(Error::Pend)
     }
 
