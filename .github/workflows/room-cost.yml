@@ -27,6 +27,7 @@ jobs:
       LIMEN_TEST_ARCH: ${{ matrix.architecture }}
     steps:
       - name: Install base tools
+        id: base_tools
         shell: bash
         run: |
           set -euo pipefail
@@ -48,16 +49,19 @@ jobs:
           persist-credentials: false
 
       - name: Install common QEMU and firmware
+        id: tools
         working-directory: baseline
         shell: bash
         run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
 
       - name: Install common pinned toolchain
+        id: toolchain
         working-directory: baseline
         shell: bash
         run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
 
       - name: Build both exact measurements
+        id: build
         shell: bash
         run: |
           set -euo pipefail
@@ -82,6 +86,7 @@ jobs:
           cmp baseline/.integration/benchmark-context.json candidate/.integration/benchmark-context.json
 
       - name: Run both sets on this same host
+        id: bench
         shell: bash
         run: |
           set -euo pipefail
@@ -93,6 +98,27 @@ jobs:
                 --evidence-root .integration \
                 2>&1 | tee .integration/stages/bench.log
             )
+          done
+
+      # The combined build step is successful only if source, runner, context
+      # and image build succeeded on BOTH sides. Preserve its real outcome
+      # conservatively for every one of those stages; never promote failure.
+      - name: Record actual stage outcomes for each artifact
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          BASE_TOOLS: ${{ steps.base_tools.outcome }}
+          TOOLS: ${{ steps.tools.outcome }}
+          TOOLCHAIN: ${{ steps.toolchain.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          BENCH: ${{ steps.bench.outcome }}
+        run: |
+          set -euo pipefail
+          for side in baseline candidate; do
+            mkdir -p "$side/.integration/stages"
+            printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","context":"%s","build":"%s","bench":"%s"}\n' \
+              "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$BUILD" "$BUILD" "$BUILD" "$BUILD" "$BENCH" \
+              > "$side/.integration/stages/outcomes.json"
           done
 
       - name: Compare with the repository's real comparison contract
