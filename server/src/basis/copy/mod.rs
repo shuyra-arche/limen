@@ -1,26 +1,22 @@
 //! Bounded message ownership and cooperative delivery between Cages.
 
-mod authority;
-mod claim;
-mod history;
 mod message;
-mod observation;
 mod payload;
-mod producer;
+mod pull;
 mod queue;
 
-pub(super) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
-pub use authority::{Permit, PublishedQueue, Rights};
-pub(crate) use claim::{Claim, PullState};
-pub use history::{PullKey, PullOutcome, PullSlot, Receipt};
 pub(crate) use message::Payload;
+pub(crate) use message::claim::{Claim, PullState};
+pub(crate) use message::producer::Producer;
 pub use message::{Bytes, INLINE_BYTES, MessageId, ReservationId};
-pub use observation::{CopyWaits, QueueObservation};
 pub(in crate::basis) use payload::PayloadRef;
 pub use payload::PayloadSlot;
 pub(super) use payload::PrivateSeal;
-pub(crate) use producer::Producer;
+pub use pull::{PullKey, PullOutcome, PullSlot, Receipt};
 pub(crate) use queue::CloseStep;
+pub(super) use queue::authority::{DeriveSeal, FoundingSeal, IssueSeal};
+pub use queue::authority::{Permit, PublishedQueue, Rights};
+pub use queue::observation::{CopyWaits, QueueObservation};
 pub use queue::{CloseProgress, Limits, Queue, QueueGrants, QueueId, QueueOwner};
 
 use crate::{basis::pend, metal::sync::treaty::TurnAcquireError};

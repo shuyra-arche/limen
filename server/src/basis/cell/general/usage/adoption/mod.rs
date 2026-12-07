@@ -1,0 +1,370 @@
+//! Ordinary access preparation, acceptance and settlement.
+
+use core::ptr;
+
+use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
+
+use crate::basis::cell::usage::audience::ConsumerKey;
+use crate::basis::cell::{
+    Admission, Audience, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnAccess,
+    TurnPlan, Use, UseConsumer, UseId, UseReceiver, UseRequest,
+};
+use crate::basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration};
+
+fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
+    let start = base
+        .advance(ByteLength::new(range.start().get()))
+        .ok_or(Error::Scope)?;
+    start.range(range.length()).ok_or(Error::Scope)
+}
+
+/// Discovery snapshot of a real preparation. None of these copied values
+/// authorizes acceptance after dropping protection.
+pub(crate) struct UseCandidate {
+    receiver: &'static UseReceiver,
+    source: HoldingAccess<CellPermit>,
+    slot: &'static CellStorage,
+    id: UseId,
+    range: ByteRange,
+    rights: Rights,
+    physical: PhysicalRange,
+    pub(crate) audience: Audience,
+}
+
+impl UseReceiver {
+    pub(crate) fn discover_access(&'static self, id: UseId) -> Result<UseCandidate, Error> {
+        let (slot, original_source, audience) = self.0.acquire(|state| {
+            state
+                .as_ref()
+                .filter(|original| original.access.id == id)
+                .map(|original| (original.slot, original.source, original.audience))
+                .ok_or(Error::Scope)
+        })??;
+        slot.0.acquire(|state| {
+            if state.generation != Some(id.0.scope().generation) {
+                return Err(Error::Scope);
+            }
+            let ordinary = state.ordinary_mut()?;
+            let base = ordinary.record()?.allocation.physical().start();
+            let record = ordinary.accesses.prepared(id, self, original_source)?;
+            let physical = physical(base, record.range)?;
+            Ok(UseCandidate {
+                receiver: self,
+                audience,
+                source: original_source,
+                slot,
+                id,
+                range: record.range,
+                rights: record.rights,
+                physical,
+            })
+        })?
+    }
+}
+
+impl UseCandidate {
+    /// Exclusively accept a retained ordinary Cell for the original direct consumer.
+    /// The original access record releases the direct gate when it settles.
+    pub(crate) fn accept_direct<T: 'static>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        consumer: UseConsumer,
+        owner: &'static T,
+        control: &PreparedUse,
+    ) -> Result<AdoptedUse, Error> {
+        self.accept_for(
+            held,
+            consumer,
+            Audience::Direct(ConsumerKey::of(owner)),
+            true,
+            &[Some(control)],
+        )
+    }
+
+    pub(crate) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let cell = held
+            .access(&self.slot.0)
+            .ok_or(Error::Scope)?
+            .ordinary()?
+            .record()?;
+        let GeneralMaterial::Retained(ram) = &cell.storage else {
+            return Err(Error::Access);
+        };
+        if ram
+            .bytes_in(self.range)
+            .is_some_and(|bytes| bytes.is_bare_range(self.physical))
+        {
+            Ok(())
+        } else {
+            Err(Error::Scope)
+        }
+    }
+    pub(crate) fn region(&self) -> crate::basis::cell::Slice {
+        crate::basis::cell::Slice {
+            cell: self.id.0.scope(),
+            bytes: self.range,
+        }
+    }
+
+    pub(crate) fn physical(&self) -> PhysicalRange {
+        self.physical
+    }
+
+    pub(crate) fn rights(&self) -> Rights {
+        self.rights
+    }
+
+    pub(crate) fn slot(&self) -> &'static CellStorage {
+        self.slot
+    }
+
+    pub(crate) fn plan_access<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
+        self.slot.plan(plan);
+        plan.insert(&self.receiver.0)
+            .expect("original access receiver");
+        Ok(self.source.plan(plan)?)
+    }
+
+    pub(crate) fn check_prepared(
+        &self,
+        held: &mut TurnAccess<'_>,
+        target: Audience,
+    ) -> Result<Audience, Error> {
+        self.resolve_preparation(held, target, None)
+    }
+
+    fn resolve_preparation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        target: Audience,
+        consumer: Option<(UseConsumer, bool)>,
+    ) -> Result<Audience, Error> {
+        let cell_id = self.id.0.scope();
+        self.source.check_access(
+            held,
+            cell_id,
+            self.slot,
+            self.range,
+            UseRequest {
+                rights: self.rights,
+                audience: Some(self.audience),
+            },
+        )?;
+        let (receiver, locked) = self.slot.together(held, &self.receiver.0);
+        let original = receiver
+            .as_ref()
+            .filter(|p| p.access.id == self.id)
+            .ok_or(Error::Scope)?;
+        let audience = original.audience;
+        if !audience.covers(target) {
+            return Err(Error::Scope);
+        }
+        if !ptr::eq(original.slot, self.slot)
+            || original.source != self.source
+            || original.audience != self.audience
+        {
+            return Err(Error::Scope);
+        }
+        let state = locked.state;
+        if state.generation != Some(cell_id.generation)
+            || cell_id.slot != ptr::from_ref(self.slot).addr()
+        {
+            return Err(Error::Scope);
+        }
+        let slot = state.ordinary_mut()?;
+        let cell = slot.record()?;
+        if cell.admission != Admission::Open {
+            return Err(Error::Shut);
+        }
+        if physical(cell.allocation.physical().start(), self.range)? != self.physical {
+            return Err(Error::Scope);
+        }
+        if let Some((owner, exclusive)) = consumer {
+            if exclusive && !matches!(cell.storage, GeneralMaterial::Retained(_)) {
+                return Err(Error::Access);
+            }
+            slot.accesses.accept(
+                &original.access,
+                self.receiver,
+                self.source,
+                self.range,
+                self.rights,
+                owner,
+                exclusive,
+            )?;
+        } else {
+            slot.accesses.check_prepared(
+                &original.access,
+                self.receiver,
+                self.source,
+                self.range,
+                self.rights,
+            )?;
+        }
+        Ok(audience)
+    }
+
+    /// Accept the exact discovered preparation under the complete plan.
+    /// The caller must first check the target descriptor plan, exact
+    /// original consumer and extent under this same protection.
+    pub(crate) fn accept(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: UseConsumer,
+        target: Audience,
+    ) -> Result<AdoptedUse, Error> {
+        self.accept_for(held, owner, target, false, &[])
+    }
+
+    /// Accept a physical use with other exact uses still prepared in this
+    /// Turn. Their independent branches may consume the same edge supply.
+    pub(crate) fn accept_after(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: UseConsumer,
+        target: Audience,
+        earlier: &[Option<&PreparedUse>],
+    ) -> Result<AdoptedUse, Error> {
+        self.accept_for(held, owner, target, false, earlier)
+    }
+
+    fn accept_for(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: UseConsumer,
+        target: Audience,
+        exclusive: bool,
+        earlier: &[Option<&PreparedUse>],
+    ) -> Result<AdoptedUse, Error> {
+        let physical = self.source.prepare_use(held, owner.0)?;
+        // The physical edge commits before these outer roles. They must
+        // name distinct branches so their per-index ordinals cannot alias.
+        if earlier
+            .iter()
+            .flatten()
+            .any(|other| other.pend_id() == physical.pend_id())
+        {
+            return Err(Error::Scope);
+        }
+        PreparedUse::check_group(
+            held,
+            earlier
+                .iter()
+                .copied()
+                .flatten()
+                .chain(core::iter::once(&physical)),
+        )?;
+        let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
+        let receiver = held.access(&self.receiver.0).expect("original receiver");
+        let original = receiver.take().expect("validated prepared access");
+        Ok(AdoptedUse {
+            slot: self.slot,
+            access: original.access,
+            audience,
+            target,
+            physical: physical.publish(held),
+        })
+    }
+}
+
+/// Linear credential retained by the exact accepted consumer until settlement.
+#[must_use]
+pub(crate) struct AdoptedUse {
+    slot: &'static CellStorage,
+    access: Use,
+    // Selected by the physical issuer and checked at the joint commit.
+    audience: Audience,
+    target: Audience,
+    physical: RegisteredUse,
+}
+
+impl AdoptedUse {
+    pub(in crate::basis::cell) fn direct(
+        slot: &'static CellStorage,
+        access: Use,
+        audience: Audience,
+        physical: RegisteredUse,
+    ) -> Self {
+        Self {
+            slot,
+            access,
+            audience,
+            target: audience,
+            physical,
+        }
+    }
+
+    /// The original physical use belongs to this accepted access revision.
+    /// A consumer must settle it only after the actual effect has ended.
+    pub(crate) fn registration(&self) -> Registration {
+        self.physical.locator()
+    }
+
+    pub(crate) fn audiences(&self) -> [Audience; 2] {
+        [self.audience, self.target]
+    }
+
+    pub(crate) fn matches_scope(
+        &self,
+        context: crate::basis::nest::DeckId,
+        qualification: crate::basis::nest::QualificationId,
+    ) -> bool {
+        self.audience.matches_scope(context, qualification)
+            && self.target.matches_scope(context, qualification)
+    }
+
+    pub(crate) fn admits_unit(
+        &self,
+        context: crate::basis::nest::DeckId,
+        qualification: crate::basis::nest::QualificationId,
+        unit: crate::basis::unit::UnitId,
+    ) -> bool {
+        self.audience.allows_unit(context, qualification, unit)
+            && self.target.allows_unit(context, qualification, unit)
+    }
+
+    pub(crate) fn requester(
+        &self,
+        context: crate::basis::nest::identity::DeckId,
+    ) -> Option<crate::basis::nest::identity::PierId> {
+        self.target.requester(context)
+    }
+
+    pub(crate) fn admits_requester(
+        &self,
+        context: crate::basis::nest::identity::DeckId,
+        source: crate::basis::nest::identity::PierId,
+        reservation: Option<crate::basis::nest::identity::LinkId>,
+    ) -> bool {
+        let member = match reservation {
+            Some(id) if id.context == context && id.source == source => {
+                Audience::reserved_source(id)
+            }
+            Some(_) => return false,
+            None => Audience::selected_source(context, source),
+        };
+        self.audience.covers(member) && self.target.covers(member)
+    }
+
+    pub(crate) fn id(&self) -> UseId {
+        self.access.id
+    }
+
+    pub(crate) fn slot(&self) -> &'static CellStorage {
+        self.slot
+    }
+
+    pub(crate) fn admission_open(
+        &self,
+        held: &crate::basis::cell::CellTurn<'_>,
+    ) -> Result<bool, Error> {
+        if !ptr::eq(held.slot, self.slot)
+            || held.state.generation != Some(self.id().0.scope().generation)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(held.state.ordinary()?.record()?.admission == Admission::Open)
+    }
+}
+
+mod settlement;

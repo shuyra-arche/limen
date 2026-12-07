@@ -1,5 +1,10 @@
 //! Exact live projection admission and complete bounded Context discovery.
+use super::{EffectPosition, Installation, View};
 use super::{ViewEdit, ViewId, ViewPhase, ViewProgress};
+use crate::{
+    basis::{cell::UseCandidate, nest::CustodyPosition, pend::RegisteredUse},
+    metal::identity::treaty::Slot,
+};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseId},
@@ -644,5 +649,72 @@ impl<const N: usize> DeckViews<N> {
             })?;
         }
         Ok(())
+    }
+}
+
+impl View {
+    pub(crate) fn adopt<'turn>(
+        input: &UseCandidate,
+        id: ViewId,
+        audience: cell::Audience,
+        qualification: &'static Qualification,
+        permit: Option<HoldingAccess<DeckPermit>>,
+        span: Option<Registration>,
+        custody: CustodyPosition,
+        effect: Option<Slot>,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'turn>,
+        install: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'turn>) -> Installation,
+    ) -> Result<(Self, Option<RegisteredUse>), Error> {
+        if custody.context() != id.context() {
+            return Err(Error::Scope);
+        }
+        qualification.check_open(held)?;
+        if !audience.matches_scope(id.context(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
+        if !allowed.matches_scope(id.context(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let span = span
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let context = permit
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let access = input
+            .accept_after(
+                held,
+                id.consumer(),
+                audience,
+                &[span.as_ref(), context.as_ref()],
+            )
+            .map_err(Error::Cell)?;
+        let span = span.map(|prepared| prepared.publish(held));
+        let context = context.map(|prepared| prepared.publish(held));
+        let (grant, span) = match context {
+            Some(context) => (Some(context), span),
+            None => (span, None),
+        };
+        // All fallible admission is complete. The native owner transfers its
+        // original effect, not a mutable logical View.
+        let installation = install(held);
+        let mut projection = Self::installing(
+            input.rights(),
+            access,
+            grant,
+            EffectPosition {
+                custody,
+                local: effect,
+                projection: id,
+            },
+            qualification,
+        );
+        if matches!(installation, Installation::Complete) {
+            projection.activate();
+        }
+        Ok((projection, span))
     }
 }

@@ -12,8 +12,7 @@ pub use stack::Stacks;
 pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 
 use super::{
-    End, Error, KernelBinding, Origin, State, UnitId,
-    record::{Pool, Record, Records, Reservation},
+    End, Error, KernelBinding, Origin, Pool, Record, Records, State, UnitId, pool::Reservation,
 };
 use stack::{StackLease, StackPool};
 

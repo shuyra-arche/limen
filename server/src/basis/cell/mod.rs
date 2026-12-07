@@ -237,30 +237,24 @@ impl Cell {
     }
 }
 
-pub(super) mod construction;
-pub(in crate::basis) use construction::InitializedCell;
-pub(super) mod care;
-pub(super) mod conversion;
-mod disposition;
-pub use care::CareObservation;
-pub(in crate::basis) use care::{CareExit, ControlRef};
-pub use care::{CareId, CareMode, CarePhase};
-pub use disposition::CellReturn;
-pub(super) use usage::DeriveSeal;
-pub use usage::{CellPermit, derive_access};
-pub use usage::{UseCursor, UseDiscovery};
+mod authority;
+pub(in crate::basis) use authority::DeriveSeal;
+pub use authority::{CellPermit, Rights, derive_access};
+use general::OrdinaryPublication;
+pub(in crate::basis) use general::care::{CareExit, ControlRef};
+pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
+use general::usage::OrdinaryAccesses;
+#[cfg(test)]
+use general::usage::UseState;
+pub(crate) use general::usage::{AdoptedUse, UseCandidate};
+pub use general::usage::{UseCursor, UseDiscovery, UseReceiver, UseStorage};
+pub use general::{CellObject, CellPublicationId, CellReturn, PrivateCell, direct};
+pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion};
 
 mod usage;
 pub(crate) use usage::Audience;
-pub use usage::UseConsumer;
-use usage::{OrdinaryAccesses, UsePhase, UseRecord, UseState};
-pub use usage::{Rights, UseId, UseReceiver, UseRequest, UseStorage};
-mod publication;
-use construction::OrdinaryPublication;
-pub(super) use publication::IssueSeal;
-pub use publication::{CellObject, CellPublicationId, PrivateCell};
-pub mod direct;
-pub(crate) use usage::{AdoptedUse, UseCandidate};
+pub use usage::{UseConsumer, UseId, UseRequest};
+use usage::{UsePhase, UseRecord};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cell.rs"]

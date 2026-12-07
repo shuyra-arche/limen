@@ -1,5 +1,6 @@
 use super::*;
 use crate::basis::flat::{FlatRight, Phase, SlotStorage};
+use crate::basis::flat::{RecoveryIssue, RecoveryReceiver};
 use crate::basis::pend::{HoldingSlot, RootSupply};
 use std::boxed::Box;
 

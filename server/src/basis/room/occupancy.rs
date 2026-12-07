@@ -4,7 +4,8 @@ use crate::metal::{identity::treaty::Slot, processor::treaty::LeaveReceipt};
 
 use super::{
     Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
-    Placement, RoomState, park::Park, ready::Ready,
+    Placement, RoomState,
+    admission::{park::Park, ready::Ready},
 };
 
 impl RoomState {

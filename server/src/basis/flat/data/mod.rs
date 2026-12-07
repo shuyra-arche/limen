@@ -6,23 +6,18 @@
 //! current control before committing a plan. An identity, snapshot or plan
 //! returned here confers no authority on its own.
 
-use core::{marker::PhantomData, num::NonZeroU64};
-
-use crate::{
-    basis::{
-        cage::consent::{self, IssueId},
-        cell::{CareId, UseId},
-        pend,
-    },
-    metal::{identity::treaty::Key, sync::treaty::TurnAccess},
-};
+use crate::basis::pend;
 
 use super::{FlatId, HeldAt, Phase};
 
 mod confirmation;
+mod construction;
+mod contract;
+mod decision;
 mod disposition;
+mod evidence;
 mod index;
-mod recoverable;
+mod residence;
 mod source;
 
 pub(crate) use source::BoundSource;
@@ -30,143 +25,22 @@ pub use source::{RecoveryWindow, ResidentPage};
 
 pub(in crate::basis) use confirmation::IssueSeal as EvidenceIssueSeal;
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
-pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};
-pub(in crate::basis) use recoverable::FoundingSeal;
-pub(super) use recoverable::{DELETE_POSITION, RecoveryContract};
-pub use recoverable::{
-    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,
-    RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryReference, RecoveryRole,
+pub(in crate::basis) use construction::FoundingSeal;
+pub use construction::{RecoverableConstruction, RecoverableObject};
+pub(super) use contract::{DELETE_POSITION, RecoveryContract};
+pub use contract::{
+    RECOVERY_ROLE_COUNT, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
+    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
+pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};
 
-pub type Version = NonZeroU64;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DecisionId(Key<FlatId>);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Publication {
-    pub decision: DecisionId,
-    pub version: Version,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Residence {
-    Candidate,
-    Resident(Publication),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Boundary {
-    pub held: HeldAt,
-    pub maintenance: CareId,
-    pub after: Option<UseId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Action {
-    Preserve(Version),
-    Restore(Version),
-    Resume(Version),
-    Discard,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Spec {
-    pub boundary: Boundary,
-    pub action: Action,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentEvidenceRole {
-    Saved,
-    Accepted,
-    Discarded,
-}
-
-/// The source's fixed evidence role. A term may be observed before the
-/// authorized Flat jointly binds an actual issue to a decision.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentEvidencePermit {
-    spec: Spec,
-    role: ContentEvidenceRole,
-}
-
-impl ContentEvidencePermit {
-    pub(super) fn terms(spec: Spec) -> (FlatId, [Self; 1]) {
-        let role = match spec.action {
-            Action::Preserve(_) => ContentEvidenceRole::Saved,
-            Action::Restore(_) | Action::Resume(_) => ContentEvidenceRole::Accepted,
-            Action::Discard => ContentEvidenceRole::Discarded,
-        };
-        (spec.boundary.held.flat, [Self { spec, role }])
-    }
-
-    pub fn spec(self) -> Spec {
-        self.spec
-    }
-
-    pub fn role(self) -> ContentEvidenceRole {
-        self.role
-    }
-}
-
-pub type ContentEvidenceIssue = consent::OfferSlot<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceIssuer = consent::Issuer<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceOffer = consent::Offer<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceReceiver = consent::ConsentSlot<FlatId, ContentEvidencePermit>;
-pub type ContentEvidenceConsent = consent::Consent<FlatId, ContentEvidencePermit>;
-pub type Evidence = consent::Holding<FlatId, ContentEvidencePermit>;
-
-/// The original decision and its actual independently received evidence.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct ContentEvidenceBinding {
-    id: DecisionId,
-    spec: Spec,
-    issue: IssueId,
-}
-
-pub(super) struct ResolvedContentEvidence<'held> {
-    original: ContentEvidenceBinding,
-    turn: PhantomData<&'held mut &'held ()>,
-}
-
-impl ContentEvidenceBinding {
-    pub(super) fn resolve<'held>(
-        self,
-        held: &mut TurnAccess<'held>,
-        evidence: &Evidence,
-    ) -> Result<ResolvedContentEvidence<'held>, ContentError> {
-        let (flat, [expected]) = ContentEvidencePermit::terms(self.spec);
-        let permit = evidence
-            .resolve(held, self.issue, flat)
-            .map_err(ContentError::Pend)?;
-        if permit != expected {
-            return Err(ContentError::Scope);
-        }
-        Ok(ResolvedContentEvidence {
-            original: self,
-            turn: PhantomData,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DecisionState {
-    Prepared,
-    Cancelled,
-    Preserved(Version),
-    Restored(Publication),
-    Resumed(Publication),
-    Discarded,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Decision {
-    pub id: DecisionId,
-    pub spec: Spec,
-    pub state: DecisionState,
-}
+pub use decision::{Action, Boundary, Decision, DecisionId, DecisionState, Spec, Version};
+use evidence::{ContentEvidenceBinding, ResolvedContentEvidence};
+pub use evidence::{
+    ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
+    ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, Evidence,
+};
+pub use residence::{Publication, Residence};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ContentExit {

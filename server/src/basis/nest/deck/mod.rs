@@ -1,6 +1,12 @@
 //! Logical Context identities, custody positions, relationships and retirement.
 
 mod authority;
+mod index;
+mod record;
+mod retirement;
+use index::DeckIndex;
+pub use index::DeckStorage;
+use record::{DeckGate, DeckRecord};
 pub(crate) mod link;
 pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
 pub(crate) mod seat;
@@ -10,7 +16,7 @@ pub use seat::MemberStorage;
 pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{DeckId, Error, Nest, NestId, NestLocator, Phase, State};
-use crate::metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
+use crate::metal::identity::treaty::{Key, Slot};
 use crate::metal::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,143 +41,6 @@ impl CustodyPosition {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DeckLifecycle {
-    Living,
-    Closing,
-    Draining,
-}
-
-struct DeckGate {
-    lifecycle: DeckLifecycle,
-    // These are different responsibilities. A rollback only clears a
-    // preparation; Unit Ended clears the published Seat.
-    prepared: usize,
-    published: usize,
-}
-
-impl DeckGate {
-    const fn new() -> Self {
-        Self {
-            lifecycle: DeckLifecycle::Living,
-            prepared: 0,
-            published: 0,
-        }
-    }
-
-    fn phase(&self) -> Phase {
-        match self.lifecycle {
-            DeckLifecycle::Living => Phase::Living,
-            DeckLifecycle::Closing => Phase::Closing,
-            DeckLifecycle::Draining => Phase::Draining,
-        }
-    }
-
-    fn close(&mut self) {
-        if self.lifecycle == DeckLifecycle::Living {
-            self.lifecycle = DeckLifecycle::Closing;
-        }
-    }
-
-    fn begin_drain(&mut self) -> Result<Phase, Error> {
-        match self.lifecycle {
-            DeckLifecycle::Living => Err(Error::State),
-            DeckLifecycle::Closing if self.prepared != 0 || self.published != 0 => {
-                Ok(Phase::Closing)
-            }
-            DeckLifecycle::Closing | DeckLifecycle::Draining => {
-                debug_assert_eq!((self.prepared, self.published), (0, 0));
-                self.lifecycle = DeckLifecycle::Draining;
-                Ok(Phase::Draining)
-            }
-        }
-    }
-
-    fn check_draining(&self) -> Result<(), Error> {
-        match self.lifecycle {
-            DeckLifecycle::Living => Err(Error::State),
-            DeckLifecycle::Closing => Err(Error::Busy),
-            DeckLifecycle::Draining => Ok(()),
-        }
-    }
-
-    fn prepare(&mut self) {
-        assert_eq!(self.lifecycle, DeckLifecycle::Living, "new Seat admission");
-        self.prepared += 1;
-    }
-
-    fn publish(&mut self) {
-        assert_eq!(
-            self.lifecycle,
-            DeckLifecycle::Living,
-            "original Seat admission"
-        );
-        self.cancel();
-        self.published += 1;
-    }
-
-    fn cancel(&mut self) {
-        self.prepared = self
-            .prepared
-            .checked_sub(1)
-            .expect("original prepared Seat");
-    }
-
-    fn consume(&mut self) {
-        self.published = self
-            .published
-            .checked_sub(1)
-            .expect("original published Seat");
-    }
-}
-
-struct DeckRecord {
-    custody: Option<Slot>,
-    gate: DeckGate,
-    associations: usize,
-    association_head: Option<Slot>,
-    projections: usize,
-    projection_head: Option<super::ViewId>,
-}
-
-impl DeckRecord {
-    fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.projections != 0
-            || self.projection_head.is_some()
-            || self.associations != 0
-            || self.association_head.is_some()
-        {
-            return Err(Error::Busy);
-        }
-        Ok(())
-    }
-}
-
-pub struct DeckStorage<const N: usize> {
-    records: [Entry<DeckRecord>; N],
-}
-impl<const N: usize> DeckStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Entry::EMPTY }; N],
-        }
-    }
-}
-impl<const N: usize> Default for DeckStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DeckRecord {
-    fn observation(&self, id: DeckId) -> DeckObservation {
-        DeckObservation {
-            custody: self.custody.map(|slot| CustodyPosition::new(id, slot)),
-            phase: self.gate.phase(),
-        }
-    }
-}
-
 pub(super) struct Decks {
     index: DeckIndex,
     associations: link::Links,
@@ -192,71 +61,6 @@ impl Decks {
 
     pub(super) fn is_empty(&self) -> bool {
         self.index.is_empty()
-    }
-}
-
-struct DeckIndex {
-    scope: usize,
-    records: GenerationTable<'static, usize, DeckRecord>,
-    live: usize,
-    cursor: usize,
-}
-impl DeckIndex {
-    pub(crate) fn new<const N: usize>(storage: &'static mut DeckStorage<N>) -> Result<Self, Error> {
-        let scope = core::ptr::from_ref(storage).addr();
-        Ok(Self {
-            scope,
-            records: GenerationTable::new(scope, &mut storage.records)
-                .map_err(|_| Error::Capacity)?,
-            live: 0,
-            cursor: 0,
-        })
-    }
-    pub(crate) fn next_id(&self, nest: NestId) -> Result<DeckId, Error> {
-        let key = self.records.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
-        Ok(DeckId::at(nest, Key::new((), key.slot(), key.generation())))
-    }
-    fn publish(&mut self, id: DeckId, custody: Option<Slot>) {
-        let key = self.key(id);
-        let reservation = self.records.reserve().expect("preflighted Context");
-        assert_eq!(reservation.key(), key);
-        assert!(
-            self.records
-                .publish(
-                    reservation,
-                    DeckRecord {
-                        custody,
-                        gate: DeckGate::new(),
-                        associations: 0,
-                        association_head: None,
-                        projections: 0,
-                        projection_head: None,
-                    }
-                )
-                .is_ok()
-        );
-        self.live += 1;
-    }
-    pub(crate) fn publish_empty(&mut self, id: DeckId) {
-        self.publish(id, None);
-    }
-    fn settle(&mut self, key: Key<usize>) {
-        self.records
-            .detach(key)
-            .expect("original withdrawn Context");
-        let (done, _) = self.records.reclaim(key).expect("detached Context");
-        self.records.release(done).expect("original Context slot");
-        self.live -= 1;
-    }
-    pub(crate) fn is_empty(&self) -> bool {
-        self.live == 0
-    }
-    fn key(&self, id: DeckId) -> Key<usize> {
-        let key = id.directory_position();
-        Key::new(self.scope, key.slot(), key.generation())
     }
 }
 
@@ -295,17 +99,6 @@ impl super::State {
             return Err(Error::Scope);
         }
         Ok(())
-    }
-    pub(crate) fn begin_deck_retirement(&mut self, id: DeckId) -> Result<Phase, Error> {
-        self.deck_record(id)?.gate.begin_drain()
-    }
-
-    /// Only the actual owner, after native return, can settle this custody.
-    /// Consume the Deck and its exact custody together; a rejection leaves
-    /// both in place. The original links and Views must already be settled.
-    pub(crate) fn finish_deck_custody(&mut self, id: DeckId, slot: Slot) -> Result<(), Error> {
-        self.check_custody(id, slot)?;
-        self.settle_deck(id, Some(slot))
     }
     pub(crate) fn deck_has_units(&mut self, id: DeckId) -> Result<bool, Error> {
         Ok(self.deck_unit_count(id)? != 0)
@@ -346,56 +139,6 @@ impl super::State {
     pub(super) fn publish_empty_deck(&mut self, id: DeckId) {
         self.contexts.index.publish_empty(id);
     }
-    pub(crate) fn close_deck(&mut self, id: DeckId) -> Result<(), Error> {
-        self.close_deck_links(id)?;
-        self.deck_record(id)?.gate.close();
-        Ok(())
-    }
-
-    fn settle_deck(&mut self, id: DeckId, custody: Option<Slot>) -> Result<(), Error> {
-        // The provider settles its own exclusions before returning custody.
-        // A requester's independent exclusion may retain this generation's
-        // range after the External tree and Deck themselves have returned.
-        let record = self.deck_record(id)?;
-        record.gate.check_draining()?;
-        record.check_edges_settled()?;
-        if record.custody != custody {
-            return Err(Error::Busy);
-        }
-        self.contexts.index.settle(self.contexts.index.key(id));
-        Ok(())
-    }
-
-    pub(crate) fn settle_rootless_deck(&mut self, id: DeckId) -> Result<(), Error> {
-        let record = self.deck_record(id)?;
-        if record.custody.is_some() {
-            return Err(Error::Busy);
-        }
-        // No provider may be awaited for a logical-only Deck, but its
-        // original Seats and other retained edges still have to settle.
-        if record.gate.begin_drain()? != Phase::Draining {
-            return Err(Error::Busy);
-        }
-        self.settle_deck(id, None)
-    }
-    /// Inspect one logical position; actual owners independently finish native work.
-    pub(crate) fn drain_rootless_deck(&mut self, nest: NestId) -> Result<bool, Error> {
-        let index = &mut self.contexts.index;
-        if index.live == 0 {
-            return Ok(false);
-        }
-        let cursor = index.cursor;
-        index.cursor = (cursor + 1) % index.records.capacity();
-        if let Some((key, _)) = index.records.published_at(cursor) {
-            let id = DeckId::at(nest, Key::new((), key.slot(), key.generation()));
-            self.close_deck(id)?;
-            match self.settle_rootless_deck(id) {
-                Ok(()) | Err(Error::Busy) => (),
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(true)
-    }
 }
 impl Nest {
     /// Return the head of this Context’s retained Projection list.
@@ -434,9 +177,6 @@ impl Nest {
             }
             Ok(record.gate.phase())
         })?
-    }
-    pub fn close_deck(&self, id: DeckId) -> Result<(), Error> {
-        self.state.acquire(|state| state.close_deck(id))?
     }
 }
 
