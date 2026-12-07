@@ -47,6 +47,16 @@ pub enum Error {
     Budget,
 }
 
+impl From<crate::cross::holding::unit::AuthorizationError> for Error {
+    fn from(error: crate::cross::holding::unit::AuthorizationError) -> Self {
+        use crate::cross::holding::unit::AuthorizationError;
+        match error {
+            AuthorizationError::Source(error) => Self::Source(error),
+            AuthorizationError::Denied => Self::Denied,
+        }
+    }
+}
+
 impl From<crate::cross::continuation::Error> for Error {
     fn from(error: crate::cross::continuation::Error) -> Self {
         use crate::cross::continuation::Error as Continuation;

@@ -2,6 +2,7 @@
 
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::founding::{
@@ -20,7 +21,6 @@ use limen_server::{
             },
         },
     },
-    cross::execution::Error,
     metal::{
         platform::boot::treaty::write, processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow,
     },
@@ -429,7 +429,7 @@ fn exercise_group(
     let stop_source = limen_server::cross::holding::CageSource::from_owner(stop_owner);
     assert_eq!(
         admission::submit_with_permit(units, &execution().room, (source, submit_handle), Slow),
-        Err(Error::Source(
+        Err(AdmissionError::Source(
             limen_server::cross::holding::SourceError::Pend(
                 limen_server::basis::pend::Error::Revoked
             )

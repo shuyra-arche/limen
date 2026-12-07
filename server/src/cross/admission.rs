@@ -1,15 +1,84 @@
 //! Admit the exact live Unit to its Room under both owners' Turns.
-use super::execution::Error;
 use crate::cross::continuation::{UnitPool, with_unit_room};
-use crate::cross::holding::unit::with_permit;
+use crate::cross::holding::{
+    SourceError,
+    unit::{AuthorizationError, with_permit},
+};
 use crate::{
     basis::{
-        room::{AdmissionId, Class, Processors, Room, RoomState},
-        unit::{KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
+        room::{self, AdmissionId, Class, Processors, Room, RoomState},
+        unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
     cross::HoldingSource,
-    metal::sync::treaty::TurnMode,
+    metal::sync::treaty::{TurnAcquireError, TurnMode},
 };
+
+/// The exact admission or its original authorization did not qualify.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Source(SourceError),
+    Denied,
+    Busy,
+    Capacity,
+    IdentityExhausted,
+    Gone,
+    UnitNotLive,
+    Protection,
+    Unsupported,
+    Unit(unit::Error),
+    Room(room::Error),
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Capacity => Self::Acquire(error),
+            TurnAcquireError::Context | TurnAcquireError::Empty => Self::Protection,
+        }
+    }
+}
+
+impl From<room::Error> for Error {
+    fn from(error: room::Error) -> Self {
+        match error {
+            room::Error::Acquire(error) => error.into(),
+            room::Error::Busy => Self::Busy,
+            room::Error::Capacity => Self::Capacity,
+            room::Error::IdentityExhausted => Self::IdentityExhausted,
+            room::Error::Gone => Self::Gone,
+            room::Error::Unsupported => Self::Unsupported,
+            other => Self::Room(other),
+        }
+    }
+}
+
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        match error {
+            unit::Error::Acquire(error) => error.into(),
+            unit::Error::Gone => Self::Gone,
+            unit::Error::NotLive => Self::UnitNotLive,
+            other => Self::Unit(other),
+        }
+    }
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<AuthorizationError> for Error {
+    fn from(error: AuthorizationError) -> Self {
+        match error {
+            AuthorizationError::Source(error) => Self::Source(error),
+            AuthorizationError::Denied => Self::Denied,
+        }
+    }
+}
 
 pub fn submit<Entry, Native, Material, Supply>(
     units: &Pool<KernelBinding<Entry, Native>, Material, Supply>,

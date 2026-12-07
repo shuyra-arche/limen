@@ -10,6 +10,7 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::execution::Error;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -117,7 +118,7 @@ pub(super) fn check(
         );
         assert_eq!(
             ending::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            Err(EndingError::Busy)
         );
         occupancy_leave::vacate(
             &execution.units,
@@ -432,7 +433,7 @@ fn check_recovery(
         }
         assert_eq!(
             ending::finish_end(&execution.units, &execution.room, unit),
-            Err(Error::Busy)
+            Err(EndingError::Busy)
         );
         assert_eq!(
             execution.units.lifecycle(unit),

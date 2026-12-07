@@ -13,6 +13,7 @@ use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::execution::{DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
@@ -204,7 +205,7 @@ fn dispatch(
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert!(
         charge_entry::enter_funded(

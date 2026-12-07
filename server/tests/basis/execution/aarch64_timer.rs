@@ -4,7 +4,6 @@ use core::{arch::asm, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::continuation::KernelBinding;
-use limen_server::cross::execution::Error;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
@@ -104,7 +103,7 @@ pub(super) fn run(
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(limen_server::cross::participation::Error::Unsupported)
     );
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }

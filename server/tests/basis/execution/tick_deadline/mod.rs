@@ -6,6 +6,7 @@ use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
@@ -326,7 +327,7 @@ fn stop_pure(runtime: &'static Resident) {
         if !already_left {
             assert_eq!(
                 ending::finish_end(units, room, unit),
-                Err(execution::Error::Busy)
+                Err(EndingError::Busy)
             );
             occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }

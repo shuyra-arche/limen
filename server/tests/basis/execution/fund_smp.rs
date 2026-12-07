@@ -24,6 +24,7 @@ use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::funded;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
@@ -292,7 +293,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert!(matches!(timer.confirmed_deadline(), Ok(None)));
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Acquire(
+        Err(ParticipationError::Acquire(
             limen_server::metal::sync::treaty::TurnAcquireError::Capacity
         ))
     );

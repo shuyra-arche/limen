@@ -1,6 +1,8 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
 use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::mapping::internal::Custody;
@@ -1352,7 +1354,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     let withdraw =
         || admission::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
-    assert_eq!(withdraw(), Err(Error::Busy));
+    assert_eq!(withdraw(), Err(AdmissionError::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
     assert_eq!(execution.dispatchers.pending_page_fault(yielded), Ok(None));
     occupancy_leave::vacate(
@@ -1369,11 +1371,11 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
     assert_eq!(
         ending::stop_dormant(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, yielded.admission());
-    assert_eq!(withdraw(), Err(Error::Gone));
+    assert_eq!(withdraw(), Err(AdmissionError::Gone));
     let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
@@ -1390,7 +1392,7 @@ fn exercise_members(initial: &Initial) {
     );
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, initial.unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     check_refs(initial.id, Phase::Shutting, 1);

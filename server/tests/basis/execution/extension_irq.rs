@@ -9,6 +9,7 @@ use core::{
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::execution::Error;
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -259,7 +260,7 @@ fn schedule(
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(stopped)));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, first),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(OBSERVED.load(Ordering::Acquire), 1);
     extensions_off();
@@ -511,7 +512,7 @@ fn schedule(
     assert_eq!(OBSERVED.load(Ordering::Acquire), 4);
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, discard),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     extensions_off();
     occupancy_leave::vacate(

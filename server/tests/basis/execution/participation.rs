@@ -2,12 +2,15 @@ use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::execution::Error;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
@@ -187,7 +190,7 @@ fn finish(execution: &Resident, receipt: Occupancy, value: u64) {
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
     occupancy_leave::vacate(
@@ -247,7 +250,7 @@ fn schedule_minor(_: &'static ()) -> ! {
         .expect("attach actual minor processor");
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
 
     turn::minor::<MINOR_NODES, { MINOR_NODES + 1 }, { MINOR_NODES - 1 }>();
@@ -277,11 +280,11 @@ fn schedule_minor(_: &'static ()) -> ! {
     assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Living));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, first),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(
         admission::submit(&execution.units, &execution.room, first),
-        Err(Error::Busy)
+        Err(AdmissionError::Busy)
     );
 
     let other = unsafe { limen_server::cross::founding::create(&execution.units, second) }
@@ -301,7 +304,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, first),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     publish(Phase::WithheldChecked);
 
@@ -368,7 +371,7 @@ fn schedule_third(&processor: &'static usize) -> ! {
     observe(processor);
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
 
     let unit = unsafe {
@@ -401,7 +404,7 @@ fn run_fourth(_: usize, argument: usize) -> ! {
     );
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     assert_eq!(
         occupancy_entry::enter(
@@ -461,7 +464,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution: &'static Resident = unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     let initial = Initial {
         major_stack,
@@ -506,7 +509,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .expect("attach actual boot processor");
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
     let Initial {
         major,
@@ -577,7 +580,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     );
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, a),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(
         occupancy_entry::enter(

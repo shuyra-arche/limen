@@ -3,13 +3,16 @@ use limen_server;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission as room_admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::execution::{self as handoff, Error};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty::write;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -240,7 +243,7 @@ fn first(current: &mut Current) -> u64 {
     );
     assert_eq!(
         ending::finish_end(&execution().units, &execution().room, current.id()),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     {
@@ -303,7 +306,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
     assert_eq!(
@@ -330,7 +333,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     // release the original binding before the terminal settlement commits.
     assert_eq!(
         ending::stop_dormant(&execution.units, &execution.room, unit),
-        Err(Error::UnitNotLive)
+        Err(EndingError::UnitNotLive)
     );
     assert!(execution.units.cage(unit).unwrap() == cage);
     assert_eq!(cage.map(|space| space.counts().unwrap()), retained);
@@ -339,7 +342,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
     assert_eq!(
         ending::stop_dormant(&execution.units, &execution.room, unit),
-        Err(Error::UnitNotLive)
+        Err(EndingError::UnitNotLive)
     );
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
     assert!(execution.units.cage(unit).unwrap().is_none());
@@ -411,7 +414,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution = execution();
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     assert_eq!(
         occupancy_entry::enter(
@@ -458,7 +461,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_eq!(space_ref.counts(), Ok((1, 0)));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, a),
-        Err(Error::UnitNotEnding)
+        Err(EndingError::UnitNotEnding)
     );
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(space_ref.counts(), Ok((1, 0)));
@@ -481,7 +484,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     );
     assert_eq!(
         room_admission::submit(&execution.units, &execution.room, dormant),
-        Err(Error::UnitNotLive)
+        Err(AdmissionError::UnitNotLive)
     );
     assert_eq!(execution.units.reap(dormant), Err(UnitError::NotEnded));
     assert_eq!(
@@ -517,11 +520,11 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_ne!(dormant, b);
     assert_eq!(
         ending::stop_dormant(&execution.units, &execution.room, dormant),
-        Err(Error::Gone)
+        Err(EndingError::Gone)
     );
     assert_eq!(
         room_admission::submit(&execution.units, &execution.room, dormant),
-        Err(Error::Gone)
+        Err(AdmissionError::Gone)
     );
     let a_admission =
         room_admission::submit(&execution.units, &execution.room, a).expect("submit first");
@@ -530,11 +533,11 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_ne!(a_admission, b_admission);
     assert_eq!(
         room_admission::submit(&execution.units, &execution.room, a),
-        Err(Error::Busy)
+        Err(AdmissionError::Busy)
     );
     assert_eq!(
         ending::stop_dormant(&execution.units, &execution.room, a),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
 
     #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
@@ -626,7 +629,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         .expect("attach from the runtime stack");
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
 
     let Initial {
@@ -645,7 +648,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Living));
     assert_eq!(
         room_admission::withdraw_ready(&execution.units, &execution.room, a, a_admission),
-        Err(Error::Busy)
+        Err(AdmissionError::Busy)
     );
     participation::detach_after_leave(execution, initial);
     let a_admission = withdrawal::readmit_yielded(execution, initial);
@@ -711,7 +714,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(execution.units.reap(b), Err(UnitError::Gone));
     assert_eq!(
         room_admission::submit(&execution.units, &execution.room, b),
-        Err(Error::Gone)
+        Err(AdmissionError::Gone)
     );
 
     // Only b's Unit slot is vacant. a's End remains observable while its

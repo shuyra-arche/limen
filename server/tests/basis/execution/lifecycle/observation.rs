@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -143,7 +144,10 @@ fn close_observer(terminal: bool) {
             stop_wait(stop),
             Ok(limen_server::cross::occupancy::stop::Stop::Ending)
         );
-        assert_eq!(ending::finish_end(units, room, observer), Err(Error::Busy));
+        assert_eq!(
+            ending::finish_end(units, room, observer),
+            Err(EndingError::Busy)
+        );
     } else {
         handoff::withdraw_wait(units, room, &SOURCE, observer, admission).unwrap();
     }

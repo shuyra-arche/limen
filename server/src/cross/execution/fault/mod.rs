@@ -368,19 +368,52 @@ impl<'a> Stopped<'a> {
     }
 }
 
+/// An original fault was not ready to retire; all outstanding ownership
+/// remains at its original request and Unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementError {
+    State,
+    Busy,
+    Acquire(crate::metal::sync::treaty::TurnAcquireError),
+    Unit(crate::basis::unit::Error),
+    Nest(crate::basis::nest::Error),
+}
+
+impl From<crate::metal::sync::treaty::TurnAcquireError> for RetirementError {
+    fn from(error: crate::metal::sync::treaty::TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<crate::basis::unit::Error> for RetirementError {
+    fn from(error: crate::basis::unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}
+
+impl From<crate::basis::nest::Error> for RetirementError {
+    fn from(error: crate::basis::nest::Error) -> Self {
+        Self::Nest(error)
+    }
+}
+
 pub(in crate::cross) fn settle_ending(
     units: &UnitPool,
     room: &Room,
     unit: crate::basis::unit::UnitId,
-) -> Result<(), Error> {
+) -> Result<(), RetirementError> {
     let source = units.state.acquire(|u| {
         let Some(b) = u.binding(unit)? else {
-            return Ok::<_, Error>(None);
+            return Ok::<_, RetirementError>(None);
         };
         let Some(slot) = b.fault() else {
             return Ok(None);
         };
-        let memory = b.memory.reference().ok_or(Error::State)?.binding();
+        let memory = b
+            .memory
+            .reference()
+            .ok_or(RetirementError::State)?
+            .binding();
         u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
@@ -388,7 +421,7 @@ pub(in crate::cross) fn settle_ending(
         return Ok(());
     };
     if room.state.acquire(|r| r.admitted(unit))? {
-        return Err(Error::Busy);
+        return Err(RetirementError::Busy);
     }
     if let Some(request) = slot.request_for(unit)? {
         memory.owner().cancel_original_request(request.request)?;
@@ -398,7 +431,9 @@ pub(in crate::cross) fn settle_ending(
     plan.insert(&units.state).expect("original Unit");
     slot.plan(&mut plan).expect("original fault");
     plan.acquire(TurnMode::Slow, |held| {
-        units.retire_fault(held, unit, slot).map_err(Error::from)
+        units
+            .retire_fault(held, unit, slot)
+            .map_err(RetirementError::from)
     })?
 }
 

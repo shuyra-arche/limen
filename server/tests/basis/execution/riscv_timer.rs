@@ -4,8 +4,8 @@ use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::continuation::KernelBinding;
-use limen_server::cross::execution::Error;
 use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -101,7 +101,7 @@ pub(super) fn run(
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     let initial = Initial {
         major_stack: boot.stack_range(),

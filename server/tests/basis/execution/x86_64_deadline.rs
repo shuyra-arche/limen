@@ -20,6 +20,7 @@ use limen_server::cross::execution::{self as handoff, DeadlineProgress, Error};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
@@ -159,7 +160,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }

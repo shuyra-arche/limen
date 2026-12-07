@@ -24,12 +24,15 @@ use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::execution::Error;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
@@ -182,7 +185,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     );
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(ParticipationError::Unsupported)
     );
     assert_eq!(processor, PEER.load(Relaxed));
     (launch.observe)(&MINOR, processor);
@@ -210,7 +213,7 @@ fn schedule_minor(_: &'static ()) -> ! {
         .expect("attach actual minor processor");
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
     OBSERVED.store(PEER.load(Relaxed), Release);
 
@@ -268,7 +271,7 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, unit),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     occupancy_leave::vacate(
         &execution.units,
@@ -363,7 +366,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .expect("attach actual boot processor");
     assert_eq!(
         room_participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Busy)
+        Err(ParticipationError::Busy)
     );
     let major = initial.major;
 
@@ -381,7 +384,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .expect("cancel before admission");
     assert_eq!(
         admission::submit(&execution.units, &execution.room, dormant),
-        Err(Error::UnitNotLive)
+        Err(AdmissionError::UnitNotLive)
     );
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));

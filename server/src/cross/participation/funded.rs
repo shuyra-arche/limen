@@ -144,6 +144,17 @@ pub fn attach_fund(
     let (processor, local) = match qualify_attachment(room, dispatchers) {
         Ok(local) => local,
         Err(reason) => {
+            use super::Error as Attach;
+            let reason = match reason {
+                Attach::Acquire(error) => error.into(),
+                Attach::Busy => Error::Busy,
+                Attach::Capacity => Error::Capacity,
+                Attach::IdentityExhausted => Error::IdentityExhausted,
+                Attach::Gone => Error::Gone,
+                Attach::Protection => Error::Protection,
+                Attach::Unsupported => Error::Unsupported,
+                Attach::Room(error) => error.into(),
+            };
             return Err(FundAttachFailure {
                 prepared,
                 reason: reason.into(),

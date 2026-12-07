@@ -3,6 +3,7 @@
 use limen_server::cross::continuation::KernelBinding;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::participation;
+use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
@@ -10,7 +11,6 @@ use limen_server::{
         room::{Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitRecord},
     },
-    cross::execution::{self},
     entry::boot::Boot,
     metal::processor::treaty::Dispatchers,
     metal::sync::treaty::turn_capacity,
@@ -67,7 +67,7 @@ pub fn check(mut boot: Boot<'_>) {
         let (_units, room, dispatchers) = nested.map_err(|failure| failure.reason).unwrap();
         assert_eq!(
             participation::attach(&room, &dispatchers),
-            Err(execution::Error::Unsupported),
+            Err(ParticipationError::Unsupported),
         );
         return;
     }
@@ -108,7 +108,7 @@ pub fn check(mut boot: Boot<'_>) {
     assert_eq!(reference.counts(), Ok((1, 0)));
     assert_eq!(
         participation::attach(&room, &dispatchers),
-        Err(execution::Error::Unsupported),
+        Err(ParticipationError::Unsupported),
     );
     ending::stop_dormant(&units, &room, unit).unwrap();
     ending::finish_end(&units, &room, unit).unwrap();

@@ -140,7 +140,7 @@ fn dispatch(_: &'static ()) -> ! {
     .unwrap();
     assert_eq!(
         admission::submit(&execution.units, &execution.room, dormant),
-        Err(Error::Capacity)
+        Err(limen_server::cross::admission::Error::Capacity)
     );
     ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
@@ -288,7 +288,7 @@ pub(super) fn start(frame: Frame<'static>) -> ! {
     let execution = execution();
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        Err(limen_server::cross::participation::Error::Unsupported)
     );
     unsafe { execution.dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")
 }

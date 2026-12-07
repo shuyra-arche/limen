@@ -4,8 +4,10 @@ use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
@@ -40,7 +42,7 @@ fn stopped(current: &mut Current) -> u64 {
     );
     assert_eq!(
         ending::finish_end(&execution.units, &execution.room, current.id()),
-        Err(Error::Busy)
+        Err(EndingError::Busy)
     );
     current.yield_now().expect("actual terminal leave");
     panic!("cancelled stack resumed");
@@ -94,7 +96,7 @@ pub(super) fn check() {
         .unwrap();
     assert_eq!(
         admission::submit_with_permit(units, room, view, Slow),
-        Err(Error::Denied)
+        Err(AdmissionError::Denied)
     );
     assert_eq!(
         execution_stop::stop_with_permit(units, room, view, Slow),
@@ -142,7 +144,10 @@ pub(super) fn check() {
         execution_stop::stop_with_permit(units, room, submitter, Slow),
         Ok(Stop::Ending)
     );
-    assert_eq!(ending::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
     occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(
@@ -194,7 +199,10 @@ pub(super) fn check() {
         handoff::stop_wait_with_permit(units, room, &SET, occupancy.admission(), root, Slow),
         Ok(Stop::Selected)
     );
-    assert_eq!(ending::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(EndingError::Busy)
+    );
     occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::service_waits(
         units,
@@ -239,7 +247,10 @@ fn check_withdrawn() {
         let occupancy = dispatch(unit);
         occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
         admission::withdraw_ready(units, room, unit, admission).unwrap();
-        assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
+        assert_eq!(
+            ending::stop_dormant(units, room, unit),
+            Err(EndingError::Busy)
+        );
         let end = if stoppable {
             assert_eq!(
                 execution_stop::stop_with_permit(units, room, controller, Slow),
