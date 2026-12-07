@@ -410,7 +410,7 @@ impl View<'_> {
     }
 
     fn mapping_open(&self) -> bool {
-        !self.mapping.views.closed()
+        self.mapping.admits_project()
     }
 
     pub(crate) fn remove(&mut self) {

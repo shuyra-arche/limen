@@ -139,11 +139,11 @@ impl super::super::State {
                 placement,
                 range,
                 projection_head: None,
-                views: MappingViews::new(),
+                views: MappingViews::first(),
                 retirement: None,
             },
         );
-        self.link_projection(id, projection, span);
+        self.link_first_projection(id, projection, span);
     }
 }
 
@@ -208,12 +208,22 @@ pub(in crate::basis::nest) struct MappingViews {
     retained: usize,
 }
 
+/// A read-only projection of closure and the two exact view counts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis::nest) enum MemoPhase {
+    Open,
+    Closing,
+    Retiring,
+    Settled,
+}
+
 impl MappingViews {
-    pub(in crate::basis::nest) const fn new() -> Self {
+    /// A new Memo is only established together with its first View.
+    pub(in crate::basis::nest) const fn first() -> Self {
         Self {
             explicitly_closed: false,
-            not_removing: 0,
-            retained: 0,
+            not_removing: 1,
+            retained: 1,
         }
     }
 
@@ -221,17 +231,28 @@ impl MappingViews {
         (self.not_removing, self.retained)
     }
 
-    pub(in crate::basis::nest) fn closed(&self) -> bool {
-        self.explicitly_closed
+    pub(in crate::basis::nest) fn phase(&self) -> MemoPhase {
+        debug_assert!(self.not_removing <= self.retained);
+        match (self.not_removing, self.retained, self.explicitly_closed) {
+            (_, 0, _) => MemoPhase::Settled,
+            (0, _, _) => MemoPhase::Retiring,
+            (_, _, true) => MemoPhase::Closing,
+            _ => MemoPhase::Open,
+        }
     }
 
     pub(in crate::basis::nest) fn close(&mut self) {
         self.explicitly_closed = true;
     }
 
-    pub(in crate::basis::nest) fn retain(&mut self) {
+    /// Add a further View, not a replacement for an emptied original Memo.
+    pub(in crate::basis::nest) fn retain(&mut self) -> Result<(), Error> {
+        if self.phase() != MemoPhase::Open {
+            return Err(Error::Shut);
+        }
         self.not_removing += 1;
         self.retained += 1;
+        Ok(())
     }
 
     pub(in crate::basis::nest) fn begin_removal(&mut self) {
@@ -248,7 +269,7 @@ impl MappingViews {
     }
 
     pub(in crate::basis::nest) fn admits_project(&self) -> bool {
-        !self.explicitly_closed && self.not_removing != 0
+        self.phase() == MemoPhase::Open
     }
 }
 
@@ -436,10 +457,10 @@ impl MappingIndex {
 
     pub(in crate::basis::nest) fn settle(&mut self, id: MappingId) {
         let original = self.original(id).expect("retained Mapping");
-        assert_eq!(
-            original.views.counts(),
-            (0, 0),
-            "every original Projection settled"
+        assert_eq!(original.views.phase(), MemoPhase::Settled);
+        assert!(
+            original.projection_head.is_none(),
+            "every original View unlinked"
         );
         let key = self.key(id);
         self.tree.remove(key.slot());

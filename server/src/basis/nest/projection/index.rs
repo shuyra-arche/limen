@@ -146,6 +146,45 @@ impl State {
         projection: Projection,
         span: Option<RegisteredUse>,
     ) {
+        self.address
+            .mappings
+            .original(id.mapping())
+            .expect("retained Memo")
+            .views
+            .retain()
+            .expect("preflighted additional View");
+        self.link_projection_record(id, projection, span);
+    }
+
+    pub(in crate::basis::nest) fn link_first_projection(
+        &mut self,
+        id: ProjectionId,
+        projection: Projection,
+        span: Option<RegisteredUse>,
+    ) {
+        let mapping = self
+            .address
+            .mappings
+            .original(id.mapping())
+            .expect("new Memo");
+        assert_eq!(
+            mapping.views.counts(),
+            (1, 1),
+            "new Memo owns its first View"
+        );
+        assert!(
+            mapping.projection_head.is_none(),
+            "first View has no predecessor"
+        );
+        self.link_projection_record(id, projection, span);
+    }
+
+    fn link_projection_record(
+        &mut self,
+        id: ProjectionId,
+        projection: Projection,
+        span: Option<RegisteredUse>,
+    ) {
         let mapping = self
             .address
             .mappings
@@ -163,7 +202,6 @@ impl State {
         if previous.is_none() {
             mapping.projection_head = Some(id);
         }
-        mapping.views.retain();
         let context_next = self.link_context_projection(id);
         self.projection_index.publish(ProjectionRecord {
             id,
