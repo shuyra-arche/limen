@@ -395,6 +395,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     /// Roll back a private arm before the enclosing joint transition publishes.
+    /// The allocated identity is consumed even though it was never published.
     pub(crate) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), WaitError> {
         if !matches!(
             self.original(id, target)?,
@@ -406,10 +407,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::State);
         }
         self.armed -= 1;
-        self.records[id.slot].slot = Slot::Vacant {
-            next: self.free.replace(id.slot),
-        };
-        self.clear_owner();
+        self.recycle(id.slot);
         Ok(())
     }
 

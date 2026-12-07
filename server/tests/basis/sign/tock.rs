@@ -33,14 +33,29 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
 }
 
 #[test]
-fn unpublished_decision_preserves_final_generation() {
+fn unpublished_arm_consumes_its_generation() {
+    let mut decisions = Tocks::<_, 1>::new();
+    let owner = WaitSetId(1);
+    let original = decisions.arm(owner, 1).unwrap();
+    decisions.unarm(original, 1).unwrap();
+    let replacement = decisions.arm(owner, 1).unwrap();
+    assert_eq!(replacement.slot(), original.slot());
+    assert_ne!(replacement, original);
+    assert_eq!(decisions.check_wait(original, 1), Err(WaitError::Gone));
+    assert_eq!(decisions.unarm(original, 1), Err(WaitError::Gone));
+    assert_eq!(decisions.cancel(original, 1), Err(WaitError::Gone));
+    assert_eq!(decisions.decision(replacement, 1), Ok(None));
+    decisions.unarm(replacement, 1).unwrap();
+}
+
+#[test]
+fn unpublished_arm_retires_the_final_generation() {
     let mut decisions = Tocks::<_, 1>::new();
     decisions.records[0].generation = NonZeroU64::MAX;
     let wait = decisions.arm(WaitSetId(1), 1).unwrap();
     decisions.unarm(wait, 1).unwrap();
-    assert_eq!(decisions.arm(WaitSetId(1), 1), Ok(wait));
-    decisions.cancel(wait, 1).unwrap();
-    decisions.retire(wait, 1).unwrap();
+    assert!(!decisions.has_waits());
+    assert_eq!(decisions.check_wait(wait, 1), Err(WaitError::Gone));
     assert_eq!(decisions.arm(WaitSetId(1), 1), Err(WaitError::Capacity));
 }
 

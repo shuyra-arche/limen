@@ -140,20 +140,24 @@ impl<const N: usize> Registrations<N> {
         self.records[local.slot].slot = Slot::Linked(member, grant);
     }
 
+    /// A private reservation consumes its identity even when Arm rolls back.
     pub(crate) fn rollback(&mut self, local: RegistrationId, member: Member) {
         self.check_reserved(local, member);
-        self.records[local.slot].slot = Slot::Free(self.free.replace(local.slot));
-        self.release_source();
+        self.recycle(local.slot);
     }
 
     pub(crate) fn retire(&mut self, local: RegistrationId, member: Member) {
         self.linked_grant(local, member)
             .expect("original published registration");
-        let record = &mut self.records[local.slot];
+        self.recycle(local.slot);
+    }
+
+    fn recycle(&mut self, slot: usize) {
+        let record = &mut self.records[slot];
         record.slot = match record.generation.checked_add(1) {
             Some(next) => {
                 record.generation = next;
-                Slot::Free(self.free.replace(local.slot))
+                Slot::Free(self.free.replace(slot))
             }
             None => Slot::Exhausted,
         };
@@ -206,3 +210,7 @@ impl<const N: usize> LocalTable for Registrations<N> {
         self.retire(local, member);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/sign/registration.rs"]
+mod tests;
