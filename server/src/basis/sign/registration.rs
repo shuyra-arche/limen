@@ -230,3 +230,7 @@ impl<const N: usize> LocalTable for Registrations<N> {
         self.retire(local, member);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/sign/registration.rs"]
+mod tests;

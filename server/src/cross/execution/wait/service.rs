@@ -7,7 +7,7 @@ use crate::{
         nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
         pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
-        sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
+        sign::{Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
@@ -127,13 +127,6 @@ pub(in crate::cross::execution) fn settle_wait_deadlines<
                 tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("original comparison");
-                tocks.release_member(
-                    Member {
-                        wait,
-                        index: DEADLINE_MEMBER,
-                    },
-                    original,
-                );
                 Ok(())
             },
         )
@@ -160,13 +153,14 @@ fn progress<const C: usize, const M: usize, const D: usize>(
 ) -> Result<WaitProgress, Error> {
     room.check_scope(units.scope)?;
     let mut settled = 0;
+    let mut deferred = false;
     for _ in 0..budget.min(C.saturating_mul(M.max(1))) {
         let candidate = set.state.acquire(|state| {
             state.check_scope(units.scope)?;
             let Some((wait, original)) = state.tocks.active(sign.map(Sign::identity)) else {
                 return Ok(None);
             };
-            let roster = &mut state.routes[wait.slot()];
+            let roster = &mut state.rosters[wait.slot()];
             let index = roster.cursor;
             roster.cursor = (index + 1) % roster.len;
             let member = Member {
@@ -206,20 +200,30 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                 match service_source(set, member, original, link, decided, retire) {
                     Ok(selected) => selected,
                     // Busy consumes this attempt, but cannot pin either cursor.
-                    Err(Error::Busy) => false,
+                    Err(Error::Busy) => {
+                        deferred = true;
+                        false
+                    }
                     Err(error) => return Err(error),
                 }
             }
             None => false,
         };
         if decided || selected {
-            settled += usize::from(settle(units, room, set, sign, member.wait, original)?);
+            match settle(units, room, set, sign, member.wait, original) {
+                Ok(done) => settled += usize::from(done),
+                Err(Error::Busy) => deferred = true,
+                Err(error) => return Err(error),
+            }
         }
     }
     let recheck = set.state.acquire(|state| {
         state.tocks.needs_service() || (sign.is_none() && state.tocks.clock().is_some())
     })?;
-    Ok(WaitProgress { settled, recheck })
+    Ok(WaitProgress {
+        settled,
+        recheck: recheck || deferred,
+    })
 }
 
 fn service_source<const C: usize, const M: usize>(
@@ -274,7 +278,7 @@ fn service_source<const C: usize, const M: usize>(
         if state.tocks.includes(member, original) != Ok(true) {
             return Ok(false);
         }
-        let route = &state.routes[member.wait.slot()].links[usize::from(member.index)];
+        let route = &state.rosters[member.wait.slot()].links[usize::from(member.index)];
         if !route
             .as_ref()
             .is_some_and(|route| route.locator().same(&link))
@@ -303,7 +307,7 @@ fn service_source<const C: usize, const M: usize>(
             return Ok(true);
         }
         let state = held.access(&set.state).expect("Tock owner");
-        let route = state.routes[member.wait.slot()].links[usize::from(member.index)]
+        let route = state.rosters[member.wait.slot()].links[usize::from(member.index)]
             .take()
             .expect("validated original source route");
         route.retire(held, member, grant);
@@ -348,13 +352,6 @@ fn settle<const C: usize, const M: usize, const D: usize>(
                     .tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("resolved Tock");
-                state.tocks.release_member(
-                    Member {
-                        wait,
-                        index: DEADLINE_MEMBER,
-                    },
-                    original,
-                );
             }
         }
         let state = held.access(&set.state).expect("Tock owner");
@@ -366,7 +363,7 @@ fn settle<const C: usize, const M: usize, const D: usize>(
         }
         let state = held.access(&set.state).expect("Tock owner");
         state.tocks.retire(wait, original).expect("settled Tock");
-        state.routes[wait.slot()].len = 0;
+        state.rosters[wait.slot()].len = 0;
         if !state.tocks.has_waits() {
             state.scope = None;
         }

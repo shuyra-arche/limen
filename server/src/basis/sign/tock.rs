@@ -230,15 +230,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(self.id(slot))
     }
 
-    pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8, timed: bool) {
+    pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8) {
         let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
             unreachable!("new Tock");
         };
-        assert!(count > 0 && count <= DEADLINE_MEMBER && original.remaining == 0);
-        original.remaining = (1_u64 << count) - 1;
-        if timed {
-            original.remaining |= 1 << DEADLINE_MEMBER;
-        }
+        assert!(count > 0 && count <= DEADLINE_MEMBER);
+        assert_eq!(original.remaining & ((1_u64 << DEADLINE_MEMBER) - 1), 0);
+        original.remaining |= (1_u64 << count) - 1;
         self.records[id.slot].slot = Slot::Armed(original);
     }
 
@@ -254,6 +252,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn release_member(&mut self, member: Member, target: Target) {
+        // Only the exact deadline cleanup operation can return its bit.
+        assert!(member.index < DEADLINE_MEMBER);
         assert_eq!(self.includes(member, target), Ok(true));
         let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
             unreachable!("member retires only after selection");
@@ -356,6 +356,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let (_, registrations) = self.clock.get_or_insert((deadline.sign, 0));
         *registrations += 1;
         observation.timing = Timing::Registered(deadline);
+        assert_eq!(observation.remaining & (1_u64 << DEADLINE_MEMBER), 0);
+        observation.remaining |= 1_u64 << DEADLINE_MEMBER;
         self.records[id.slot].slot = Slot::Armed(observation);
         Ok(())
     }
@@ -443,6 +445,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::Gone);
         }
         observation.timing = Timing::Cleared(deadline.sign);
+        assert_ne!(observation.remaining & (1_u64 << DEADLINE_MEMBER), 0);
+        observation.remaining &= !(1_u64 << DEADLINE_MEMBER);
         self.records[id.slot].slot = Slot::Resolved(observation, outcome);
         Ok(())
     }

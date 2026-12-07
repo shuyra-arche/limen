@@ -7,7 +7,7 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
     let mut decisions = Tocks::<_, 2>::new();
     let owner = WaitSetId(1);
     let wait = decisions.arm(owner, 5).unwrap();
-    decisions.bind_members(wait, 5, 2, false);
+    decisions.bind_members(wait, 5, 2);
     let first = Member { wait, index: 0 };
     let second = Member { wait, index: 1 };
     decisions
@@ -53,9 +53,10 @@ fn private_rollback_consumes_even_the_final_generation() {
 fn source_selection_cannot_forge_a_deadline_or_a_source_index() {
     let mut decisions = Tocks::<_, 1>::new();
     let wait = decisions.arm(WaitSetId(1), 5).unwrap();
-    decisions.bind_members(wait, 5, 1, true);
+    decisions.bind_members(wait, 5, 1);
     let source = Member { wait, index: 0 };
     let deadline = Member { wait, index: 32 };
+    assert_eq!(decisions.includes(deadline, 5), Ok(false));
     assert_eq!(
         decisions.select_member(source, 5, WaitOutcome::TimedOut),
         Err(WaitError::State)
@@ -128,6 +129,8 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
         Err(WaitError::Gone)
     );
     decisions.bind_deadline(wait, 6, deadline).unwrap();
+    let deadline_member = Member { wait, index: 32 };
+    assert_eq!(decisions.includes(deadline_member, 6), Ok(true));
     assert_eq!(
         decisions.bind_deadline(wait, 6, deadline),
         Err(WaitError::State)
@@ -186,6 +189,7 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
     );
     deadlines.withdraw(deadline.registration, wait).unwrap();
     decisions.clear_deadline(wait, 6, deadline).unwrap();
+    assert_eq!(decisions.includes(deadline_member, 6), Ok(false));
     assert_eq!(
         decisions.expire(wait, 6, deadline, 45),
         Err(WaitError::Gone)
@@ -216,7 +220,7 @@ fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
         };
         decisions.bind_deadline(wait, 8, deadline).unwrap();
         let member = Member { wait, index: 0 };
-        decisions.bind_members(wait, 8, 1, false);
+        decisions.bind_members(wait, 8, 1);
         decisions.select_member(member, 8, outcome).unwrap();
         assert_eq!(
             decisions.decision(wait, 8).unwrap().unwrap().0.outcome,

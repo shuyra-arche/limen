@@ -180,7 +180,7 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
     let state = held.access(&set.state).expect("Tock owner");
     let wait = state.tocks.arm(set.identity(), original)?;
     let tock_use = state.tocks.use_target(wait);
-    let roster = &mut state.routes[wait.slot()];
+    let roster = &mut state.rosters[wait.slot()];
     assert_eq!(roster.len, 0);
     roster.cursor = 0;
 
@@ -218,10 +218,10 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
             .expect("original clock");
     }
     let state = held.access(&set.state).expect("Tock owner");
-    state.routes[wait.slot()].len = candidates.len();
+    state.rosters[wait.slot()].len = candidates.len();
     state
         .tocks
-        .bind_members(wait, original, candidates.len() as u8, finite.is_some());
+        .bind_members(wait, original, candidates.len() as u8);
     state.scope = Some(original.unit().scope());
     Ok(wait)
 }
@@ -279,7 +279,7 @@ fn publish_members<const C: usize, const M: usize>(
                 },
                 candidate.grant.take(),
             );
-        held.access(&set.state).expect("Tock owner").routes[wait.slot()].links[index] = Some(link);
+        held.access(&set.state).expect("Tock owner").rosters[wait.slot()].links[index] = Some(link);
     }
 }
 

@@ -119,6 +119,9 @@ impl GrantIndex {
         let Some(slot) = self.tree.find(|s| original.id().cmp(&self.grant(s).id())) else {
             return false;
         };
+        if self.grant(slot) != original {
+            return false;
+        }
         self.tree.remove(slot);
         self.entries[slot.index()] = Entry::Free(self.free);
         self.free = Some(slot);

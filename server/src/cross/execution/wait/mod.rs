@@ -132,7 +132,7 @@ struct Roster<const M: usize> {
 struct State<const C: usize, const M: usize> {
     tocks: Tocks<Occupancy, C>,
     scope: Option<Scope>,
-    routes: [Roster<M>; C],
+    rosters: [Roster<M>; C],
 }
 
 impl<const C: usize, const M: usize> State<C, M> {
@@ -159,7 +159,7 @@ impl<const C: usize, const M: usize> WaitSet<C, M> {
             state: TurnLock::new(State {
                 tocks: Tocks::new(),
                 scope: None,
-                routes: [const {
+                rosters: [const {
                     Roster {
                         links: [const { None }; M],
                         len: 0,
