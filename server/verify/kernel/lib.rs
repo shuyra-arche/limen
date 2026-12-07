@@ -24,3 +24,7 @@ pub mod metal;
 #[cfg(limen_target)]
 #[path = "../../tests/basis/nest/mod.rs"]
 pub mod verification;
+
+// Evidence-only type projection: the benchmark source remains identical.
+#[cfg(limen_target)]
+pub type CopyCostOwner<const N: usize> = basis::copy::QueueOwner<N>;
