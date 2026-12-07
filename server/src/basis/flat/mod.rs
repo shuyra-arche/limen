@@ -22,7 +22,7 @@ pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
-pub(super) use authority::DeriveSeal;
+pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 pub(crate) use content::BoundSource;
 use content::RecoveryContract;

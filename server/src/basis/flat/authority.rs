@@ -1,5 +1,8 @@
 //! Real Pend authority on the original Flat and logical range.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{Error, Flat, FlatId, HeldAt};
 use crate::basis::pend::Derivation;
 use crate::{
@@ -60,7 +63,7 @@ impl FlatIssuer {
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_ordinary(flat, held)?;
-            Ok(supply.issue(held, self.origin, permit)?)
+            Ok(supply.issue(held, self.origin, permit, IssueSeal(()), |_, _| {})?)
         })?
     }
 

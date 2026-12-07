@@ -1,5 +1,8 @@
 //! The publishing directory owns typed custody until the prepaid return
 //! position has accepted it. Old direct Pend branches retain only the authorization Root.
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{CageLocator, CageOwner, CageStorage, Error, Phase};
 use crate::{
     basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef, RootSupply, Sweep},
@@ -537,7 +540,13 @@ impl Published<CageOwner> {
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             child.locked(held)?.check_open()?;
-            Ok(supply.issue(held, self.origin, super::CageBind::new(child))?)
+            Ok(supply.issue(
+                held,
+                self.origin,
+                super::CageBind::new(child),
+                IssueSeal(()),
+                |_, _| {},
+            )?)
         })?
     }
 }

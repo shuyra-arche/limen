@@ -4,6 +4,7 @@ use crate::metal::{
     memory::allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
+use crate::basis::qualification::Issue;
 
 use super::{
     BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
@@ -40,11 +41,15 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         held: &mut TurnAccess<'_>,
         origin: RootRef,
         permit: Permit,
+        _seal: impl Issue<Permit>,
+        finish: impl FnOnce(&mut TurnAccess<'_>, HoldingAccess<Permit>),
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        origin.issue_with(held, |held| {
+        let result = origin.issue_with(held, |held| {
             let (holding, revoker) = self.install(held, origin, permit)?;
-            Ok((holding, (holding, revoker)))
-        })
+            Ok::<_, Error>((holding, (holding, revoker)))
+        })?;
+        finish(held, result.0);
+        Ok(result)
     }
 
     /// Install the first root of a preflighted publishing Origin, or a

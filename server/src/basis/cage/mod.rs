@@ -36,7 +36,7 @@ mod construction;
 mod handle;
 mod object;
 pub use super::pend::RootIndex as ObjectRoots;
-pub(super) use object::DirectoryAppointment;
+pub(super) use object::{DirectoryAppointment, IssueSeal};
 pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
 mod permit;
 mod receive;

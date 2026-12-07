@@ -1,5 +1,8 @@
 //! Range-scoped reservation authority and exact logical commits.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use crate::basis::pend::Derivation;
 use limen_treaty::model::NestRange;
 
@@ -37,7 +40,7 @@ impl NestReserve {
         let nest = binding.id();
         let origin = binding.owner().origin_held(held, nest)?;
         supply
-            .issue(held, origin, Self { nest, window })
+            .issue(held, origin, Self { nest, window }, IssueSeal(()), |_, _| {})
             .map_err(Error::Pend)
     }
 

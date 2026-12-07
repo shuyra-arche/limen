@@ -1,6 +1,9 @@
 //! A queue's private lifecycle owner stays in the publishing Cage while
 //! external positions hold scoped PUSH, PULL, PEEK or DELETE rights.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
 use crate::basis::pend::Derivation;
 use crate::{
@@ -92,19 +95,21 @@ impl<const N: usize> PublishedQueue<N> {
             origin.check_distribution(held)?;
             witness.resolve(held)?.check_scope(self.id)?;
             self.queue.locked(held, self.id)?.check_grant_capacity()?;
-            let (holding, revoker) = supply.issue(
+            Ok(supply.issue(
                 held,
                 origin,
                 Permit {
                     queue: self.id,
                     rights,
                 },
-            )?;
-            self.queue
-                .locked(held, self.id)
-                .expect("preflighted queue")
-                .track_grant(holding);
-            Ok((holding, revoker))
+                IssueSeal(()),
+                |held, holding| {
+                    self.queue
+                        .locked(held, self.id)
+                        .expect("preflighted queue")
+                        .track_grant(holding);
+                },
+            )?)
         })?
     }
 }

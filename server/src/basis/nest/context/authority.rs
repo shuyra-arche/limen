@@ -1,5 +1,8 @@
 //! The first management holding and its narrower, revocable descendants.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::Derivation;
@@ -154,7 +157,9 @@ impl ContextPublication {
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         self.install(held, permit, |supply, held| {
             let origin = nest.origin_held(held, permit.id.nest())?;
-            supply.issue(held, origin, permit).map_err(Error::Pend)
+            supply
+                .issue(held, origin, permit, IssueSeal(()), |_, _| {})
+                .map_err(Error::Pend)
         })
     }
 

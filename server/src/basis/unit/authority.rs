@@ -1,5 +1,8 @@
 //! Unit custody, authority issuance and external completion retention.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{End, Error, Pool, Records, UnitCustody, UnitId};
 use crate::basis::pend::Derivation;
 use crate::{
@@ -251,13 +254,19 @@ impl PublishedUnit {
             let units = held.access(&pool.state).expect("Unit owner");
             units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
-            let result = supply.issue(held, self.object.origin(), UnitPermit::new(unit, rights))?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&pool.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
+            Ok(supply.issue(
+                held,
+                self.object.origin(),
+                UnitPermit::new(unit, rights),
+                IssueSeal(()),
+                |held, holding| {
+                    if rights.contains(UnitRights::INSPECT) {
+                        held.access(&pool.state)
+                            .expect("Unit owner")
+                            .track_inspect(unit, holding);
+                    }
+                },
+            )?)
         })?
     }
 

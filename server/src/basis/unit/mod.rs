@@ -10,7 +10,7 @@ mod locator;
 mod record;
 mod supervision;
 
-pub(super) use authority::DeriveSeal;
+pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
 pub(crate) use execution::{ExecutionMemory, UnitReservation, Units};
 pub use execution::{KernelBinding, KernelPool, Stacks, UnitRecord, fault};

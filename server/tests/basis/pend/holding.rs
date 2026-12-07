@@ -106,7 +106,12 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         let (origin, root) = plan
             .acquire(TurnMode::Fast, |held| {
                 let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
-                let (root, _) = initial.issue(held, origin, 7u8).unwrap();
+                let (root, _) = origin
+                    .issue_with(held, |held| {
+                        let result = initial.install(held, origin, 7u8)?;
+                        Ok::<_, Error>((result.0, result))
+                    })
+                    .unwrap();
                 (origin, root)
             })
             .unwrap();

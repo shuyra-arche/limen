@@ -25,7 +25,7 @@ pub use address::{
     Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement, SpanId,
     SpanObservation, SpanPhase, SpanStorage,
 };
-pub(super) use authority::DeriveSeal;
+pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
 pub use completion::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
@@ -33,7 +33,7 @@ pub use completion::{
 };
 pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
 use context::Contexts;
-pub(super) use context::DeriveSeal as ContextDeriveSeal;
+pub(super) use context::{DeriveSeal as ContextDeriveSeal, IssueSeal as ContextIssueSeal};
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,

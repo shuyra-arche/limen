@@ -1,5 +1,8 @@
 //! The shared submission gate of a permanent direct-access consumer.
 //! The worker retains execution, hardware and result custody independently.
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::Error;
 use crate::{
     basis::{
@@ -127,7 +130,7 @@ impl PublishedControl {
             if !self.control.open_held(held) {
                 return Err(Error::Shut);
             }
-            Ok(supply.issue(held, origin, Permit(self.control))?)
+            Ok(supply.issue(held, origin, Permit(self.control), IssueSeal(()), |_, _| {})?)
         })?
     }
 }

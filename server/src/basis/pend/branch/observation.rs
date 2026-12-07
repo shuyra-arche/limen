@@ -1,5 +1,8 @@
 //! Independent permission to observe the exact local Shut of a branch.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{AUTHORITY_TURNS, BranchRevoker, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::Derivation;
 use crate::basis::pend::reference::PendRef;
@@ -46,7 +49,13 @@ impl BranchRevoker {
             // observer. A private branch cannot found a second shared origin.
             let origin = origin.ok_or(Error::DistributionClosed)?;
             self.target.get(held)?;
-            supply.issue(held, origin, ShutPermit(ShutBranch(self.target)))
+            supply.issue(
+                held,
+                origin,
+                ShutPermit(ShutBranch(self.target)),
+                IssueSeal(()),
+                |_, _| {},
+            )
         })?
     }
 }

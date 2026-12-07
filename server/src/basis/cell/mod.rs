@@ -256,6 +256,7 @@ pub(crate) use access::Audience;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;
+pub(super) use publication::IssueSeal;
 use construction::OrdinaryPublication;
 pub use publication::{CellObject, CellPublicationId, PrivateCell};
 pub mod direct;

@@ -4,6 +4,7 @@
 mod sealed {
     pub trait Seal<Permit> {}
     pub trait Receive {}
+    pub trait Issue<Permit> {}
 }
 
 // A qualification is not a Permit trait. Only the listed private constructor
@@ -26,3 +27,17 @@ impl sealed::Seal<super::unit::UnitPermit> for super::unit::DeriveSeal {}
 pub(super) trait Receive: sealed::Receive {}
 impl<S: sealed::Receive> Receive for S {}
 impl sealed::Receive for super::cage::ReceiveSeal {}
+
+// Independent issuance is not a child derivation qualification.
+pub(super) trait Issue<Permit>: sealed::Issue<Permit> {}
+impl<Permit, S: sealed::Issue<Permit>> Issue<Permit> for S {}
+
+impl sealed::Issue<super::cage::CageBind> for super::cage::IssueSeal {}
+impl sealed::Issue<super::cell::CellPermit> for super::cell::IssueSeal {}
+impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSeal {}
+impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
+impl sealed::Issue<super::flat::FlatPermit> for super::flat::IssueSeal {}
+impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
+impl sealed::Issue<super::nest::ContextPermit> for super::nest::ContextIssueSeal {}
+impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
+impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
