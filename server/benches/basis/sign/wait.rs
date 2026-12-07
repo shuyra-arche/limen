@@ -1,7 +1,11 @@
 //! Complete resident direct waits and local deadline-index operations.
 //! No mock Tock, synthetic clock or fabricated Room departure.
 
-use core::{fmt::Write, mem::{MaybeUninit, size_of}, num::NonZeroUsize};
+use core::{
+    fmt::Write,
+    mem::{MaybeUninit, size_of},
+    num::NonZeroUsize,
+};
 use guest::{Boot, bench, execution::Resident};
 use limen_server::{
     basis::{
@@ -53,7 +57,11 @@ struct Initial {
 pub fn prepare(mut boot: Boot<'_>) -> ! {
     let clock = super::clock::admit(&boot);
     let stacks = unsafe { &mut *(&raw mut STACKS) };
-    assert!(stacks.supply(0, unsafe { &mut *(&raw mut WAIT_STACK) }).is_ok());
+    assert!(
+        stacks
+            .supply(0, unsafe { &mut *(&raw mut WAIT_STACK) })
+            .is_ok()
+    );
     let resident = Resident::new(
         boot.take_major().expect("original Major"),
         boot.terminal(),
@@ -63,7 +71,9 @@ pub fn prepare(mut boot: Boot<'_>) -> ! {
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
-    ).map_err(|failure| failure.reason).unwrap();
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
     let resident = unsafe { (&mut *(&raw mut RESIDENT)).write(resident) };
     let input = Initial { resident, clock };
     let entry = unsafe { (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(run, input)) };
@@ -77,10 +87,13 @@ fn listener(current: &mut Current) -> u64 {
     for _ in 0..case.iterations {
         let original = current.occupancy().unwrap();
         let result = unsafe { current.wait_any(&SET, &sources[..case.count]) }.unwrap();
-        assert_eq!(result, WaitResult {
-            outcome: WaitOutcome::Event,
-            source: Some((case.count - 1) as u8),
-        });
+        assert_eq!(
+            result,
+            WaitResult {
+                outcome: WaitOutcome::Event,
+                source: Some((case.count - 1) as u8),
+            }
+        );
         if case.blocked {
             assert_ne!(current.occupancy().unwrap(), original);
             // Return control after checking this result, before the next Arm.
@@ -92,19 +105,31 @@ fn listener(current: &mut Current) -> u64 {
     case.iterations as u64
 }
 
-fn dispatch(runtime: &Resident, unit: UnitId) -> Occupancy {
-    let original = execution::enter(&runtime.units, &runtime.room, &runtime.dispatchers, runtime.terminal)
-        .unwrap().expect("original ready Unit");
+fn dispatch(runtime: &'static Resident, unit: UnitId) -> Occupancy {
+    let original = execution::enter(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        runtime.terminal,
+    )
+    .unwrap()
+    .expect("original ready Unit");
     assert_eq!(original.unit(), unit);
     assert_eq!(runtime.dispatchers.pending_leave(), Ok(Some(original)));
     original
 }
 
-fn vacate(runtime: &Resident, original: Occupancy) {
-    execution::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, original).unwrap();
+fn vacate(runtime: &'static Resident, original: Occupancy) {
+    execution::vacate(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        original,
+    )
+    .unwrap();
 }
 
-fn complete_wait(runtime: &Resident, unit: UnitId, count: usize) {
+fn complete_wait(runtime: &'static Resident, unit: UnitId, count: usize) {
     let original = dispatch(runtime, unit);
     vacate(runtime, original);
     TICKS[count - 1].raise().unwrap();
@@ -113,9 +138,13 @@ fn complete_wait(runtime: &Resident, unit: UnitId, count: usize) {
     // The third pass is a strict diagnostic allowance, not an unbounded loop.
     for _ in 0..3 {
         let progress = execution::service_waits(
-            &runtime.units, &runtime.room, &runtime.dispatchers, &SET,
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            &SET,
             NonZeroUsize::new(count).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(progress.settled <= 1);
         if progress.settled == 1 {
             settled = true;
@@ -131,8 +160,9 @@ fn complete_wait(runtime: &Resident, unit: UnitId, count: usize) {
 }
 
 #[inline(never)]
-fn batch(runtime: &Resident, clock: &Clock, case: Case) -> u64 {
-    CASE.acquire(|state| assert!(state.replace(case).is_none())).unwrap();
+fn batch(runtime: &'static Resident, clock: &Clock, case: Case) -> u64 {
+    CASE.acquire(|state| assert!(state.replace(case).is_none()))
+        .unwrap();
     let unit = unsafe { execution::create(&runtime.units, listener) }.unwrap();
     execution::submit(&runtime.units, &runtime.room, unit).unwrap();
     let elapsed = if case.blocked {
@@ -154,15 +184,47 @@ fn batch(runtime: &Resident, clock: &Clock, case: Case) -> u64 {
         elapsed
     };
     execution::finish_end(&runtime.units, &runtime.room, unit).unwrap();
-    assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value: case.iterations as u64 }));
-    assert_eq!(execution::enter(&runtime.units, &runtime.room, &runtime.dispatchers, runtime.terminal), Ok(None));
-    CASE.acquire(|state| assert!(state.take().is_some())).unwrap();
+    assert_eq!(
+        runtime.units.reap(unit),
+        Ok(End::Returned {
+            value: case.iterations as u64
+        })
+    );
+    assert_eq!(
+        execution::enter(
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            runtime.terminal
+        ),
+        Ok(None)
+    );
+    CASE.acquire(|state| assert!(state.take().is_some()))
+        .unwrap();
     elapsed
 }
 
-fn waits(runtime: &Resident, clock: &Clock, count: usize, blocked: bool) -> [u64; SAMPLES] {
-    batch(runtime, clock, Case { count, iterations: WARMUP, blocked });
-    core::array::from_fn(|_| batch(runtime, clock, Case { count, iterations: ITERATIONS, blocked }))
+fn waits(runtime: &'static Resident, clock: &Clock, count: usize, blocked: bool) -> [u64; SAMPLES] {
+    batch(
+        runtime,
+        clock,
+        Case {
+            count,
+            iterations: WARMUP,
+            blocked,
+        },
+    );
+    core::array::from_fn(|_| {
+        batch(
+            runtime,
+            clock,
+            Case {
+                count,
+                iterations: ITERATIONS,
+                blocked,
+            },
+        )
+    })
 }
 
 #[inline(never)]
@@ -172,11 +234,13 @@ fn deadlines(clock: &Clock, count: usize, due: bool) -> [u64; SAMPLES] {
     for _ in 0..WARMUP {
         probe.pair(due);
     }
-    let elapsed = core::array::from_fn(|_| bench::measure(clock, || {
-        for _ in 0..ITERATIONS {
-            probe.pair(due);
-        }
-    }));
+    let elapsed = core::array::from_fn(|_| {
+        bench::measure(clock, || {
+            for _ in 0..ITERATIONS {
+                probe.pair(due);
+            }
+        })
+    });
     probe.clear();
     elapsed
 }
@@ -205,7 +269,9 @@ fn run(initial: &'static Initial) -> ! {
     let runtime = initial.resident;
     let clock = initial.clock;
     execution::attach(&runtime.room, &runtime.dispatchers).unwrap();
-    let stack = unsafe { super::stack::Watermark::paint(runtime.dispatchers.resident_stack_range().unwrap()) };
+    let stack = unsafe {
+        super::stack::Watermark::paint(runtime.dispatchers.resident_stack_range().unwrap())
+    };
     let elapsed = [
         waits(runtime, clock, 1, false),
         waits(runtime, clock, 8, false),
@@ -219,10 +285,16 @@ fn run(initial: &'static Initial) -> ! {
         deadlines(clock, 31, true),
     ];
     let names = [
-        "immediate-1", "immediate-8", "immediate-32",
-        "wait-handoff-1", "wait-handoff-8", "wait-handoff-32",
-        "deadline-withdraw-0", "deadline-withdraw-31",
-        "deadline-due-0", "deadline-due-31",
+        "immediate-1",
+        "immediate-8",
+        "immediate-32",
+        "wait-handoff-1",
+        "wait-handoff-8",
+        "wait-handoff-32",
+        "deadline-withdraw-0",
+        "deadline-withdraw-31",
+        "deadline-due-0",
+        "deadline-due-31",
     ];
     let series = core::array::from_fn::<_, 10, _>(|index| bench::Series {
         name: names[index],

@@ -37,14 +37,14 @@ jobs:
       - name: Checkout exact source measurement probe
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 92beec274da4034dbd071aff24a23e50ec525b76
+          ref: 284eac7b05676535ddfc395841937b79f537ccdc
           path: baseline
           persist-credentials: false
 
       - name: Checkout exact source measurement probe
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 992f4960c516992e1b42e76981989976650918e5
+          ref: 5ed1d130735f962a8e63e80be822024aee6ca7f3
           path: candidate
           persist-credentials: false
 

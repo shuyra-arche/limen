@@ -5,13 +5,19 @@ use guest::Boot;
 use limen_server::metal::chrono::treaty::Clock;
 
 #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-fn tree(boot: &Boot<'_>) -> limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'static> {
+fn tree(
+    boot: &Boot<'_>,
+) -> limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'static> {
     use limen_server::metal::platform::description::treaty::devicetree::DeviceTree;
     static mut TREE: [u8; 2 * 1024 * 1024] = [0; 2 * 1024 * 1024];
-    let original = boot.device_tree_description().expect("checked original DTB");
+    let original = boot
+        .device_tree_description()
+        .expect("checked original DTB");
     let bytes = original.bytes();
     let storage = unsafe { &mut *(&raw mut TREE) };
-    let retained = storage.get_mut(..bytes.len()).expect("resident DTB capacity");
+    let retained = storage
+        .get_mut(..bytes.len())
+        .expect("resident DTB capacity");
     retained.copy_from_slice(bytes);
     DeviceTree::new(retained).expect("retained checked DTB")
 }
@@ -31,7 +37,9 @@ pub fn admit(boot: &Boot<'_>) -> &'static Clock {
     };
     #[cfg(target_arch = "aarch64")]
     let clock = {
-        use limen_server::metal::chrono::aarch64::{counter::VirtualCounter, description::GenericCounter};
+        use limen_server::metal::chrono::aarch64::{
+            counter::VirtualCounter, description::GenericCounter,
+        };
         static mut COUNTER: MaybeUninit<VirtualCounter<'static>> = MaybeUninit::uninit();
         let tree = tree(boot);
         let description = GenericCounter::describe(&tree).unwrap().unwrap();
