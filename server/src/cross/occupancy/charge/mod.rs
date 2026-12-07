@@ -73,7 +73,7 @@ pub enum FundError {
     Execution(Reason),
     Timer(StopFailure),
     /// The original Sign deadline service, independent of the current charge.
-    Deadline(crate::cross::execution::Error),
+    Deadline(crate::cross::park::Error),
 }
 
 impl From<Reason> for FundError {

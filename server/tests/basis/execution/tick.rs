@@ -17,7 +17,7 @@ use limen_server::{
         unit::{End, Lifecycle},
     },
     cross::{
-        execution::Error,
+        park::Error,
         park::{self as handoff, WaitSet, WaitSource},
     },
 };

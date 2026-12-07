@@ -26,7 +26,7 @@ use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::funded;
-use limen_server::cross::{execution::Error, park::DeadlineProgress};
+use limen_server::cross::{park::DeadlineProgress, park::Error};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{

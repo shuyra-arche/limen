@@ -18,7 +18,7 @@ use limen_server::{
         },
     },
     cross::{
-        execution::Error,
+        park::Error,
         park::{self as handoff, WaitProgress, WaitSet, WaitSource},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Fast},

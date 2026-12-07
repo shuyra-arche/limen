@@ -9,7 +9,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    cross::execution::{self as handoff},
+    cross::fault::end_page_fault,
     metal::processor::treaty::PageFaultCause,
 };
 unsafe extern "C" {
@@ -103,7 +103,7 @@ pub(super) fn check(
         assert!(
             occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err()
         );
-        handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+        end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
         ending::finish_end(&exec.units, &exec.room, unit).unwrap();
         assert_eq!(
             exec.units.reap(unit),

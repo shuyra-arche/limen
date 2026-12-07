@@ -26,7 +26,7 @@ use limen_server::{
         unit::End,
     },
     cross::{
-        execution::Error,
+        park::Error,
         park::{self as execution, WaitProgress, WaitSet, WaitSource},
     },
     metal::{

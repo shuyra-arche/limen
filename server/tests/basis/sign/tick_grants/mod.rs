@@ -23,9 +23,9 @@ use limen_server::{
     },
     cross::{
         HoldingSource,
-        execution::Error,
         holding::CageSource,
         holding::tick::Error as SignError,
+        park::Error,
         park::{self as execution, WaitSet, WaitSource},
     },
     entry::boot::Boot,

@@ -13,7 +13,7 @@ use limen_server::{
         unit::End,
     },
     cross::{
-        execution::Error,
+        park::Error,
         park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     },
     metal::{

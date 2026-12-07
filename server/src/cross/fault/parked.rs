@@ -329,7 +329,7 @@ impl<'a> Parked<'a> {
                 match decision {
                     Decision::Stop => End::Cancelled,
                     Decision::SourceShut => {
-                        if !super::end::source_shut(
+                        if !super::ending::source_shut(
                             held,
                             binding.logical,
                             self.wait.notice.target.span,

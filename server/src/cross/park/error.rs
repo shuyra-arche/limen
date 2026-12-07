@@ -1,12 +1,9 @@
-//! Coordinates the existing cooperative Unit, Room and machine handoff.
-
-pub mod fault;
-pub use fault::end_page_fault;
+//! Refusal or deferral of the original Park, its sources or its delivery.
 
 use crate::{
     basis::{
         cage::Error as CageError,
-        flat, nest, room,
+        flat, nest, pend, room,
         sign::{GrantError, TickError},
         unit,
     },
@@ -172,5 +169,17 @@ impl From<treaty::DispatchError> for Error {
             treaty::DispatchError::Gone => Self::Gone,
             treaty::DispatchError::Unsupported => Self::Unsupported,
         }
+    }
+}
+
+impl From<crate::cross::holding::SourceError> for Error {
+    fn from(error: crate::cross::holding::SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Source(crate::cross::holding::SourceError::Pend(error))
     }
 }

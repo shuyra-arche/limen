@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::settlement_nodes;
-use crate::cross::execution::fault::{RetirementError, settle_ending};
+use crate::cross::fault::{RetirementError, settle_ending};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

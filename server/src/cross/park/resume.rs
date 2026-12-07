@@ -12,8 +12,8 @@ use crate::{
     },
 };
 
+use super::Error;
 use crate::cross::continuation::{Current, UnitPool};
-use crate::cross::execution::Error;
 
 pub(super) fn check_arm(
     held: &mut TurnAccess<'_>,

@@ -17,7 +17,7 @@ use limen_server::{
             End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId, fault::FaultSlot,
         },
     },
-    cross::execution::{self as handoff, fault::Stopped},
+    cross::fault::{self as fault_protocol, Stopped},
     metal::sync::treaty::TurnLock,
 };
 
@@ -28,7 +28,7 @@ static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
 static WRITE_BEFORE_FAULT: TurnLock<Option<(u64, u64)>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None);
 static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
-static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, handoff::Error>>> =
+static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, fault_protocol::Error>>> =
     TurnLock::new(None);
 static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -222,7 +222,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
         Step::Redeliver => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             let next = parked.redeliver(smp::fault_sign(), Fast);
             RESULT
                 .acquire(|s| assert!(s.replace(next).is_none()))
@@ -231,7 +231,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
         Step::Expire => {
             let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             let clock = smp::fault_clock();
             let deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
             while clock.sample().unwrap().count() < deadline {
@@ -239,7 +239,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
             }
             assert_eq!(
                 parked.redeliver(smp::fault_sign(), Fast),
-                Err(handoff::Error::Timing)
+                Err(fault_protocol::Error::Timing)
             );
             parked.expire(smp::fault_sign()).unwrap();
             finish(exec, original.unit(), fault(FaultReason::TimedOut));
@@ -247,13 +247,13 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
         Step::Wake(expected) => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             assert_eq!(parked.wake(smp::fault_sign()), Ok(expected));
         }
         Step::Resume(expected) => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             assert_eq!(ORIGINAL.restoring(), Ok(None));
             let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
             assert_eq!(ORIGINAL.restoring(), Ok(None));
@@ -272,7 +272,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
         Step::Cancel => {
             let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             parked.cancel(smp::fault_sign()).unwrap();
             finish(exec, original.unit(), End::Cancelled);
         }
@@ -288,9 +288,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
             );
             let sign = smp::fault_sign();
             let foreign = limen_server::basis::sign::Sign::<1, Occupancy>::new(smp::fault_clock());
-            assert_eq!(stopped.arm(&foreign), Err(handoff::Error::Timing));
+            assert_eq!(stopped.arm(&foreign), Err(fault_protocol::Error::Timing));
             stopped.arm(sign).unwrap();
-            assert_eq!(stopped.arm(sign), Err(handoff::Error::Gone));
+            assert_eq!(stopped.arm(sign), Err(fault_protocol::Error::Gone));
             assert!(
                 exec.dispatchers
                     .pending_page_fault(original)
@@ -303,9 +303,12 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                     .is_none()
             );
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
-            assert_eq!(parked.expire(sign), Err(handoff::Error::Timing));
-            assert_eq!(parked.end_source_shut(sign), Err(handoff::Error::Busy));
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(parked.expire(sign), Err(fault_protocol::Error::Timing));
+            assert_eq!(
+                parked.end_source_shut(sign),
+                Err(fault_protocol::Error::Busy)
+            );
             parked.cancel(sign).unwrap();
             finish(exec, original.unit(), End::Cancelled);
             assert_eq!(ORIGINAL.request(), Ok(None));
@@ -313,7 +316,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
         Step::EndSourceShut => {
             let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
             let parked =
-                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+                fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             parked.end_source_shut(smp::fault_sign()).unwrap();
             finish(exec, original.unit(), fault(FaultReason::SourceShut));
         }
@@ -325,9 +328,16 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
             let foreign = limen_server::basis::sign::Sign::<1, Occupancy>::new(clock);
             assert_eq!(
                 stopped.deliver_peer_or_end(slot, &foreign, Fast),
-                Err(handoff::Error::Timing)
+                Err(fault_protocol::Error::Timing)
             );
             assert_eq!(exec.units.lifecycle(leave.unit()), Ok(Lifecycle::Living));
+            assert_eq!(exec.dispatchers.pending_leave(), Ok(Some(leave)));
+            assert!(
+                exec.dispatchers
+                    .pending_page_fault(leave)
+                    .unwrap()
+                    .is_some()
+            );
             if reason == FaultReason::TimedOut {
                 let deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
                 while clock.sample().unwrap().count() < deadline {
@@ -348,13 +358,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                     .unwrap()
                     .is_some()
             );
-            handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+            fault_protocol::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave)
+                .unwrap();
             finish(exec, leave.unit(), reason.map_or(End::Cancelled, fault));
             assert_eq!(ORIGINAL.request(), Ok(None));
         }
     }
 }
-pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, handoff::Error> {
+pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, fault_protocol::Error> {
     smp::fault_work(Step::Deliver);
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
 }
@@ -396,12 +407,18 @@ pub(super) fn check(
         .unwrap();
     let start = Step::Start(nest, peer.0, peer.1, span, page + 8);
     smp::fault_work(start);
-    assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Shut)));
+    assert_eq!(
+        deliver(),
+        Err(fault_protocol::Error::Nest(nest::Error::Shut))
+    );
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     nest.configure_fault_route(span, source, push, Fast)
         .unwrap();
     publication(None, &mut |_| {
-        assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Scope)));
+        assert_eq!(
+            deliver(),
+            Err(fault_protocol::Error::Nest(nest::Error::Scope))
+        );
         assert!(queue.claim(pull, Fast).unwrap().is_none());
     });
     let first = deliver().unwrap();
@@ -415,7 +432,7 @@ pub(super) fn check(
     smp::fault_work(start);
     assert_eq!(
         deliver(),
-        Err(handoff::Error::Nest(nest::Error::Delivery(
+        Err(fault_protocol::Error::Nest(nest::Error::Delivery(
             delivery::Error::Capacity
         )))
     );
@@ -465,7 +482,7 @@ pub(super) fn check(
     smp::fault_work(Step::Redeliver);
     assert_eq!(
         RESULT.acquire(|s| s.take().unwrap()).unwrap(),
-        Err(handoff::Error::Nest(nest::Error::Delivery(
+        Err(fault_protocol::Error::Nest(nest::Error::Delivery(
             delivery::Error::Capacity
         )))
     );
@@ -527,7 +544,7 @@ pub(super) fn check(
         "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1\n",
     );
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
-    assert_eq!(deliver(), Err(handoff::Error::Gone));
+    assert_eq!(deliver(), Err(fault_protocol::Error::Gone));
     assert_eq!(ORIGINAL.request(), Ok(None));
     smp::fault_work(Step::End(Some(FaultReason::SourceShut)));
     let sweep = revoker.revoke().unwrap();

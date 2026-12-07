@@ -26,8 +26,8 @@ use crate::{
 };
 use core::num::NonZeroUsize;
 
+use super::Error;
 use crate::cross::continuation::{Current, check_dispatchers};
-use crate::cross::execution::Error;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
