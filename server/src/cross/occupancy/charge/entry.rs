@@ -8,8 +8,8 @@ use crate::{
     },
     cross::{
         continuation::check_funded_local as check_local,
-        execution::DeadlineProgress,
         occupancy::entry::{Start, dispatcher},
+        park::DeadlineProgress,
         park::deadline::service_funded_deadlines,
     },
     metal::processor::treaty::{DispatchSet, Terminal, TimerRecovery},

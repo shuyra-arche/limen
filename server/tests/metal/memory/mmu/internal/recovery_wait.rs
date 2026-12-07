@@ -16,8 +16,8 @@ use limen_server::{
         unit::{End, Lifecycle},
     },
     cross::{
-        execution::{self, WaitProgress, WaitSet, WaitSource},
         mapping::internal::ContextSlot,
+        park::{self as execution, WaitProgress, WaitSet, WaitSource},
     },
     metal::sync::treaty::TurnLock,
 };

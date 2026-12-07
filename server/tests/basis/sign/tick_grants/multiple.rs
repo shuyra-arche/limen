@@ -13,7 +13,10 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Error, WaitSet, WaitSource},
+    cross::{
+        execution::Error,
+        park::{self as execution, WaitSet, WaitSource},
+    },
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},

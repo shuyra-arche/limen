@@ -19,7 +19,10 @@ use limen_server::{
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Error, WaitSet, WaitSource},
+    cross::{
+        execution::Error,
+        park::{self as execution, WaitSet, WaitSource},
+    },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 

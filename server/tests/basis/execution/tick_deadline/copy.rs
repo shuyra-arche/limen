@@ -15,7 +15,7 @@ use limen_server::{
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
+    cross::park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
         interrupt::treaty::Reminder,

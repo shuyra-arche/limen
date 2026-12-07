@@ -13,8 +13,9 @@ use limen_server::{
         unit::UnitId,
     },
     cross::{
-        execution::{self, Error, WaitSet, WaitSource},
+        execution::Error,
         holding::SourceError,
+        park::{self as execution, WaitSet, WaitSource},
     },
     metal::{
         platform::boot::treaty::write,

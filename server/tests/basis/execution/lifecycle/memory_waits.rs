@@ -25,7 +25,10 @@ use limen_server::{
         sign::{WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Error, WaitProgress, WaitSet, WaitSource},
+    cross::{
+        execution::Error,
+        park::{self as execution, WaitProgress, WaitSet, WaitSource},
+    },
     metal::{
         memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         platform::boot::treaty::write,

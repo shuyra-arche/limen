@@ -23,7 +23,7 @@ use super::{
 };
 
 /// A private reservation, consumed either by publication or by rollback.
-pub(in crate::cross::execution::wait) enum Prepared {
+pub(in crate::cross::park) enum Prepared {
     Tick {
         tick: &'static dyn TickSource,
         local: RegistrationId,
@@ -49,7 +49,7 @@ pub(in crate::cross::execution::wait) enum Prepared {
 /// The same source route carries an actual accepted observation in the
 /// roster, or its non-retaining locator during discovery.
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::wait) enum Route<Pend, Grant> {
+pub(in crate::cross::park) enum Route<Pend, Grant> {
     Tick {
         tick: &'static dyn TickSource,
         local: RegistrationId,
@@ -76,14 +76,13 @@ pub(in crate::cross::execution::wait) enum Route<Pend, Grant> {
 }
 
 /// The original route owns any actual source retention.
-pub(in crate::cross::execution::wait) type Link = Route<ShutObservation, RegisteredUse>;
+pub(in crate::cross::park) type Link = Route<ShutObservation, RegisteredUse>;
 
 /// A discovery copy cannot retire the original route.
-pub(in crate::cross::execution::wait) type LinkLocator =
-    Route<ShutObservationLocator, Registration>;
+pub(in crate::cross::park) type LinkLocator = Route<ShutObservationLocator, Registration>;
 
 impl Source {
-    pub(in crate::cross::execution::wait) fn reserve(
+    pub(in crate::cross::park) fn reserve(
         &self,
         held: &mut TurnAccess<'_>,
         member: Member,
@@ -148,7 +147,7 @@ impl Prepared {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn publish(
+    pub(in crate::cross::park) fn publish(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,
@@ -201,11 +200,7 @@ impl Prepared {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn rollback(
-        self,
-        held: &mut TurnAccess<'_>,
-        member: Member,
-    ) {
+    pub(in crate::cross::park) fn rollback(self, held: &mut TurnAccess<'_>, member: Member) {
         match self {
             Self::Tick { tick, local } => tick.local(held).rollback(local, member),
             Self::Copy {
@@ -227,7 +222,7 @@ impl Prepared {
 }
 
 impl Route<ShutObservation, RegisteredUse> {
-    pub(in crate::cross::execution::wait) fn locator(&self) -> LinkLocator {
+    pub(in crate::cross::park) fn locator(&self) -> LinkLocator {
         match self {
             Self::Tick { tick, local } => Route::Tick {
                 tick: *tick,
@@ -263,7 +258,7 @@ impl Route<ShutObservation, RegisteredUse> {
 }
 
 impl Route<ShutObservationLocator, Registration> {
-    pub(in crate::cross::execution::wait) fn service(&self, member: Member) -> Result<(), Error> {
+    pub(in crate::cross::park) fn service(&self, member: Member) -> Result<(), Error> {
         match self {
             Self::Tick { tick, local } => tick.service(*local, member)?,
             Self::Copy { queue, id, .. } => queue.service(*id)?,
@@ -295,7 +290,7 @@ impl Route<ShutObservationLocator, Registration> {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn retains_single_departure(&self) -> bool {
+    pub(in crate::cross::park) fn retains_single_departure(&self) -> bool {
         matches!(
             self,
             Self::Tick { .. }
@@ -306,7 +301,7 @@ impl Route<ShutObservationLocator, Registration> {
         )
     }
 
-    pub(in crate::cross::execution::wait) fn same(&self, other: &Self) -> bool {
+    pub(in crate::cross::park) fn same(&self, other: &Self) -> bool {
         if !self.source().same(&other.source()) {
             return false;
         }
@@ -321,14 +316,11 @@ impl Route<ShutObservationLocator, Registration> {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn plan(
-        &self,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
+    pub(in crate::cross::park) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source().plan(plan)
     }
 
-    pub(in crate::cross::execution::wait) fn probe(
+    pub(in crate::cross::park) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
         projection: &mut Option<ProjectionAdmission>,
@@ -336,7 +328,7 @@ impl Route<ShutObservationLocator, Registration> {
         self.source().probe(plan, projection)
     }
 
-    pub(in crate::cross::execution::wait) fn condition(
+    pub(in crate::cross::park) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
         probe: Option<&ProjectionAdmission>,
@@ -348,7 +340,7 @@ impl Route<ShutObservationLocator, Registration> {
         }
     }
 
-    pub(in crate::cross::execution::wait) fn locate(
+    pub(in crate::cross::park) fn locate(
         &self,
         member: Member,
     ) -> Result<Option<Registration>, Error> {
@@ -367,7 +359,7 @@ impl Route<ShutObservationLocator, Registration> {
         })
     }
 
-    pub(in crate::cross::execution::wait) fn check(
+    pub(in crate::cross::park) fn check(
         &self,
         held: &mut TurnAccess<'_>,
         member: Member,
@@ -407,7 +399,7 @@ impl Route<ShutObservationLocator, Registration> {
 }
 
 impl Route<ShutObservation, RegisteredUse> {
-    pub(in crate::cross::execution::wait) fn retire(
+    pub(in crate::cross::park) fn retire(
         self,
         held: &mut TurnAccess<'_>,
         member: Member,

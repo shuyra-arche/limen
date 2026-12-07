@@ -15,7 +15,7 @@ use limen_server::{
     },
     cross::{
         copy::Queue,
-        execution::{self, WaitSet, WaitSource},
+        park::{self as execution, WaitSet, WaitSource},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };

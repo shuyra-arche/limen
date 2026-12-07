@@ -14,13 +14,13 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
-use limen_server::cross::execution::DeadlineProgress;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::charge;
 use limen_server::cross::occupancy::charge::Reason as FundReason;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::park::DeadlineProgress;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
 

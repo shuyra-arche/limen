@@ -21,8 +21,9 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        execution::{self as handoff, Error, WaitSet, WaitSource},
+        execution::Error,
         holding::{CageSource, SourceError},
+        park::{self as handoff, WaitSet, WaitSource},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };

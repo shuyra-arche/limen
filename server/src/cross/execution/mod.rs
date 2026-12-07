@@ -1,15 +1,7 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 pub mod fault;
-mod schedule;
-pub(in crate::cross) mod wait;
 pub use fault::end_page_fault;
-pub use schedule::{Schedule, schedule};
-pub use wait::{
-    DeadlineError, DeadlineProgress, QueueRegistrations, QueueSource, TickSource, WaitProgress,
-    WaitSet, WaitSource, service_deadlines, service_wait_deadlines, service_waits, stop_wait,
-    stop_wait_with_permit, withdraw_wait,
-};
 
 use crate::{
     basis::{

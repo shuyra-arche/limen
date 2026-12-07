@@ -17,7 +17,7 @@ use crate::{
 use super::Error;
 
 #[derive(Clone, Copy)]
-pub(in crate::cross::execution::wait) enum NestCondition {
+pub(in crate::cross::park) enum NestCondition {
     Accessible {
         nest: &'static Nest,
         projection: ProjectionId,

@@ -17,7 +17,10 @@ use limen_server::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
         },
     },
-    cross::execution::{self as handoff, Error, WaitProgress, WaitSet, WaitSource},
+    cross::{
+        execution::Error,
+        park::{self as handoff, WaitProgress, WaitSet, WaitSource},
+    },
     metal::sync::treaty::{TurnLock, TurnMode::Fast},
 };
 

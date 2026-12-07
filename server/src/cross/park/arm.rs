@@ -12,8 +12,8 @@ use crate::{
     },
 };
 
-use super::park::check_arm;
-use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, service::check_index};
+use super::resume::check_arm;
+use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, retirement::check_index};
 use crate::cross::continuation::Current;
 
 impl Current {
