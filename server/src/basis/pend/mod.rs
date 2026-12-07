@@ -48,6 +48,7 @@ pub enum Error {
     Revoked,
     DistributionClosed,
     Exhausted,
+    IdentityExhausted,
     Capacity,
     References,
     Protection,

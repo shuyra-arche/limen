@@ -60,7 +60,7 @@ impl HoldingPosition {
         if !self.is_vacant() {
             return Err(Error::Installed);
         }
-        Generation::next(self.generation).ok_or(Error::Exhausted)
+        Generation::next(self.generation).ok_or(Error::IdentityExhausted)
     }
 
     pub(in crate::basis) fn generation(&self) -> Option<Generation> {
