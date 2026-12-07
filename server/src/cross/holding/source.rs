@@ -2,27 +2,16 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageLocator, CageOwner, Cancel, LocalHandle, LocalReceive},
+        cage::{self, CageBindingRef, CageLocator, CageOwner, LocalHandle},
         pend::{self, HoldingAccess},
         unit,
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::execution::{Current, UnitPool};
+use super::capture::{BoundUnit, CapturedCageSource};
 use crate::basis::{cage::CageBinding, unit::UnitId};
-
-#[cfg(limen_target)]
-impl crate::entry::boot::RootCageSeed {
-    /// Establish the trusted image's root in its prepaid namespace. Failed
-    /// admission returns the same unspent seed for use after recovery.
-    pub fn publish(
-        self,
-        storage: &'static cage::CageStorage,
-    ) -> Result<CageOwner, (Self, cage::Error)> {
-        storage.create().map_err(|error| (self, error))
-    }
-}
+use crate::cross::execution::{Current, UnitPool};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
@@ -72,7 +61,7 @@ enum Origin<'current> {
 }
 
 impl<'owner> CageSource<'owner> {
-    pub(super) fn from_current(current: &'owner Current, reference: CageLocator) -> Self {
+    pub(in crate::cross) fn from_current(current: &'owner Current, reference: CageLocator) -> Self {
         Self(Origin::Bound { current, reference })
     }
 
@@ -82,7 +71,7 @@ impl<'owner> CageSource<'owner> {
 }
 
 impl CageSource<'_> {
-    fn reference(self) -> CageLocator {
+    pub(super) fn reference(self) -> CageLocator {
         match self.0 {
             Origin::Owner(owner) => owner.reference(),
             Origin::Bound { reference, .. } => reference,
@@ -96,7 +85,10 @@ impl CageSource<'_> {
         }
     }
 
-    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, SourceError> {
+    pub(super) fn origin(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<CageBindingRef>, SourceError> {
         match self.0 {
             Origin::Owner(_) => Ok(None),
             Origin::Bound { current, reference } => {
@@ -160,51 +152,9 @@ impl CageSource<'_> {
             Ok(release.settle(held, origin)?)
         })?
     }
-
-    /// Reserve for this exact Unit binding alone. A copied receive token
-    /// confers no observation authority on another binding or the owner.
-    pub fn reserve_receive(self) -> Result<LocalReceive, SourceError> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
-            Ok(self.reference().reserve_bound(held, binding)?)
-        })?
-    }
-
-    pub fn receive_result(self, receive: LocalReceive) -> Result<Option<LocalHandle>, SourceError> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
-            Ok(self.reference().result_bound(held, binding, receive)?)
-        })?
-    }
-
-    pub fn cancel_receive(self, receive: LocalReceive) -> Result<Cancel, SourceError> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
-            Ok(self.reference().cancel_bound(held, binding, receive)?)
-        })?
-    }
-
-    pub fn forget_receive(self, receive: LocalReceive) -> Result<(), SourceError> {
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
-            Ok(self.reference().forget_bound(held, binding, receive)?)
-        })?
-    }
 }
 
-fn live_binding<'a>(
+pub(super) fn live_binding<'a>(
     held: &'a mut TurnAccess<'_>,
     units: &'static UnitPool,
     unit: UnitId,
@@ -217,45 +167,10 @@ fn live_binding<'a>(
         .ok_or(SourceError::Cage(cage::Error::StaleBinding))
 }
 
-struct BoundUnit {
-    units: &'static UnitPool,
-    unit: UnitId,
-    binding: CageBindingRef,
-}
-
-/// Exact original identity discovered under the issuing Unit's Current.
-/// A later worker must still prove that this Unit and binding are live.
-pub(crate) struct CapturedCageSource {
-    reference: CageLocator,
-    handle: LocalHandle,
-    unit: Option<BoundUnit>,
-}
-
-impl CapturedCageSource {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.reference.plan(plan);
-        if let Some(unit) = &self.unit {
-            let _ = plan.insert(&unit.units.state);
-        }
-    }
-
-    pub(crate) fn check<Permit: Copy>(
-        &self,
-        held: &mut TurnAccess<'_>,
-        original: HoldingAccess<Permit>,
-    ) -> Result<(), SourceError> {
-        let origin = if let Some(unit) = &self.unit {
-            let binding = live_binding(held, unit.units, unit.unit)?.proof();
-            if binding != unit.binding {
-                return Err(cage::Error::StaleBinding.into());
-            }
-            Some(binding)
-        } else {
-            None
-        };
-        if self.reference.holding(held, self.handle, origin)? != original {
-            return Err(cage::Error::StaleHandle.into());
-        }
-        Ok(())
+impl Current {
+    pub fn cage_source(&self) -> Result<Option<CageSource<'_>>, crate::cross::execution::Error> {
+        Ok(self
+            .cage()?
+            .map(|reference| CageSource::from_current(self, reference)))
     }
 }

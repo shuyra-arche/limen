@@ -156,7 +156,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
             assert_eq!(borrow.observe().unwrap().holdings, 1)
         })
         .unwrap();
-    crate::cross::cage::CageSource::from_owner(&peer)
+    crate::cross::holding::CageSource::from_owner(&peer)
         .release(received, Slow)
         .unwrap();
     let mut cursor = RecordCursor::default();

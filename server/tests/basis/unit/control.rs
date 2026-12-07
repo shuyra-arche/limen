@@ -11,10 +11,10 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        cage::{CageSource, SourceError},
         execution::{
             self as handoff, Current, Error, Inspection, ObservedEnd, Stop, WaitSet, WaitSource,
         },
+        holding::{CageSource, SourceError},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };

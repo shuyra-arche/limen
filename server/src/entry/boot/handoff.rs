@@ -15,6 +15,18 @@ use limen_treaty::model::PhysicalRange;
 #[must_use]
 pub struct RootCageSeed(());
 
+#[cfg(limen_target)]
+impl RootCageSeed {
+    /// Establish the trusted image's root in its prepaid namespace. Failed
+    /// admission returns the same unspent seed for use after recovery.
+    pub fn publish(
+        self,
+        storage: &'static crate::basis::cage::CageStorage,
+    ) -> Result<crate::basis::cage::CageOwner, (Self, crate::basis::cage::Error)> {
+        storage.create().map_err(|error| (self, error))
+    }
+}
+
 /// Facts and one-time construction qualifications admitted on the major CPU.
 pub struct Boot<'a> {
     processor: ProcessorId,

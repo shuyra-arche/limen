@@ -15,8 +15,8 @@ use crate::{
 
 use super::{
     HoldingSource,
-    cage::{CageSource, SourceError},
     holding::CAGE_AUTHORITY_TURNS,
+    holding::{CageSource, SourceError},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

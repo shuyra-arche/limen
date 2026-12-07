@@ -9,7 +9,7 @@ use super::limen_server::{
         pend::{self, HoldingSlot, Pend, PendPool, RootSupply},
         sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants},
     },
-    cross::sign::Error,
+    cross::holding::tick::Error,
     metal::{
         memory::allocator::treaty::pool::{self, Pool, Reservation, Stable},
         sync::treaty::TurnMode::Slow,

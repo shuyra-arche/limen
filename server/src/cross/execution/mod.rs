@@ -77,7 +77,7 @@ pub enum Error {
     State,
     Unsupported,
     Denied,
-    Source(crate::cross::cage::SourceError),
+    Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
     Issue(unit::first_issue::IssueError),

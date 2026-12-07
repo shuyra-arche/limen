@@ -413,13 +413,15 @@ fn exercise_group(
         published_offer.take(),
         Err(IssueError::ReceiptUnavailable)
     ));
-    let source = limen_server::cross::cage::CageSource::from_owner(owner);
-    let stop_source = limen_server::cross::cage::CageSource::from_owner(stop_owner);
+    let source = limen_server::cross::holding::CageSource::from_owner(owner);
+    let stop_source = limen_server::cross::holding::CageSource::from_owner(stop_owner);
     assert_eq!(
         handoff::submit_with_permit(units, &execution().room, (source, submit_handle), Slow),
-        Err(Error::Source(limen_server::cross::cage::SourceError::Pend(
-            limen_server::basis::pend::Error::Revoked
-        )))
+        Err(Error::Source(
+            limen_server::cross::holding::SourceError::Pend(
+                limen_server::basis::pend::Error::Revoked
+            )
+        ))
     );
     assert!(SLOT.take_unit_object(key).unwrap().is_none());
     assert!(

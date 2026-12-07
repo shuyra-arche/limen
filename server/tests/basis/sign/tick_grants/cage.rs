@@ -7,7 +7,7 @@ use limen_server::{
         pend::{HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication},
     },
-    cross::{cage::CageSource, sign::Error},
+    cross::holding::{CageSource, tick::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 

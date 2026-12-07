@@ -12,7 +12,7 @@ pub(crate) mod reserve_authority;
 use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
-use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::read_private;
 use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 

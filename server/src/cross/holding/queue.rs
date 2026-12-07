@@ -1,18 +1,52 @@
 //! Distribution of the original Copy grant, ordered with queue admission.
 
-use super::{Error, Queue};
+use super::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS, HoldingSource, SourceError};
 use crate::{
     basis::{
-        cage::{CageOwner, LocalHandle, LocalReceive},
-        copy::{Permit, Rights},
+        cage::{self, CageOwner, LocalHandle, LocalReceive},
+        copy::{self, Permit, Queue, Rights},
         pend::{self, BranchRevoker, DeliveryMode, HoldingAccess, HoldingSlot, PendPool},
     },
-    cross::{
-        HoldingSource,
-        holding::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
-    },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Source(SourceError),
+    Copy(copy::Error),
+    Cage(cage::Error),
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<copy::Error> for Error {
+    fn from(error: copy::Error) -> Self {
+        Self::Copy(error)
+    }
+}
+
+impl From<cage::Error> for Error {
+    fn from(error: cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Copy(copy::Error::Pend(error))
+    }
+}
 
 impl<const N: usize> Queue<N> {
     pub fn derive_permit<'a>(

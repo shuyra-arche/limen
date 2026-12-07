@@ -11,8 +11,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
+use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 

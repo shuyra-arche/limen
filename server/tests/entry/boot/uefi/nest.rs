@@ -12,11 +12,11 @@ use guest::execution::Resident;
 use limen_server::basis::nest::{ContextClose, ContextPermit, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use limen_server::metal::processor::treaty::{ProcessorId, RuntimeEntry};

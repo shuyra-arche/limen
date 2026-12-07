@@ -14,8 +14,8 @@ use limen_treaty::model::NestRange;
 
 use super::{
     HoldingSource, ReserveIssuer,
-    cage::{CageSource, SourceError},
     holding::{Admission, CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
+    holding::{CageSource, SourceError},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
