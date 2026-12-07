@@ -569,7 +569,7 @@ unsafe extern "win64" fn load_witness(_alias: usize) -> u64 {
 
 fn continuation(current: &mut Current) -> u64 {
     let nest = execution().units.nest(current.id()).unwrap().unwrap();
-    check_refs(nest, Phase::Shutting, 1);
+    check_refs(nest, Phase::Closing, 1);
     let alias = ALIAS.load(Ordering::Relaxed);
     let pc = (load_witness as *const ()).addr();
     assert_eq!(
@@ -582,7 +582,7 @@ fn continuation(current: &mut Current) -> u64 {
     current.yield_now().unwrap();
     assert_eq!(execution().units.nest(current.id()), Ok(Some(nest)));
     assert_eq!(ptr::from_ref(&local).addr(), before);
-    check_refs(nest, Phase::Shutting, 1);
+    check_refs(nest, Phase::Closing, 1);
     core::hint::black_box(local)
 }
 
@@ -746,7 +746,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         owner.observe_deck(owner.context()).unwrap().root,
         Some(root.id)
     );
-    check_refs(id, Phase::Open, 0);
+    check_refs(id, Phase::Living, 0);
     let vacant = (1..256).find(|&index| index != slot).unwrap() as u64;
     let base = vacant << 39;
     assert_eq!(
@@ -1111,7 +1111,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
     let original = members();
     assert_eq!(original.iter().flatten().count(), 1);
     assert!(original.contains(&Some(live)));
-    check_refs(owner.id(), Phase::Open, 1);
+    check_refs(owner.id(), Phase::Living, 1);
     let input = CreateInput {
         units: &execution().units,
         entry: &ENTRY,
@@ -1130,7 +1130,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
             panic!("expected original private Context reservation");
         };
         assert_eq!(members(), original);
-        check_refs(owner.id(), Phase::Open, 2);
+        check_refs(owner.id(), Phase::Living, 2);
         (key, token)
     };
     let (key, cancelled) = reserve();
@@ -1138,7 +1138,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
         .map_err(|(error, _)| error)
         .unwrap();
     assert_eq!(members(), original);
-    check_refs(owner.id(), Phase::Open, 1);
+    check_refs(owner.id(), Phase::Living, 1);
     key.acknowledge().unwrap();
 
     let (key, prepared) = reserve();
@@ -1152,7 +1152,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
         execution().units.context(published.unit),
         Ok(Some(owner.context()))
     );
-    check_refs(owner.id(), Phase::Open, 2);
+    check_refs(owner.id(), Phase::Living, 2);
     key.acknowledge().unwrap();
     published.unit
 }
@@ -1271,7 +1271,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(execution.units.nest(unit), Ok(Some(id)));
     assert_eq!(execution.units.context(dormant), Ok(Some(owner.context())));
     assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
-    check_refs(id, Phase::Open, 2);
+    check_refs(id, Phase::Living, 2);
     assert_eq!(
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
@@ -1295,14 +1295,14 @@ fn exercise_members(initial: &Initial) {
         unsafe { limen_server::cross::founding::create_migratable(&execution.units, never) },
         Err(FoundingError::Unsupported)
     );
-    check_refs(id, Phase::Open, 2);
+    check_refs(id, Phase::Living, 2);
 
     owner.begin_delete().unwrap();
     assert_eq!(
         owner.reserve_span(range(base + 4096, base + 8192).into()),
         Err(nest::Error::Shut)
     );
-    check_refs(id, Phase::Shutting, 2);
+    check_refs(id, Phase::Closing, 2);
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     assert_eq!(
         unsafe { owner.advance_retirement() },
@@ -1316,7 +1316,7 @@ fn exercise_members(initial: &Initial) {
     );
     ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
-    check_refs(id, Phase::Shutting, 2);
+    check_refs(id, Phase::Closing, 2);
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(None));
@@ -1327,7 +1327,7 @@ fn exercise_members(initial: &Initial) {
     });
     assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
     assert_eq!(remaining.iter().flatten().count(), 1);
-    check_refs(id, Phase::Shutting, 1);
+    check_refs(id, Phase::Closing, 1);
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-members original-units=2 rollback=1 ended-removed=1 other-retained=1\n",
     );
@@ -1360,7 +1360,7 @@ fn exercise_members(initial: &Initial) {
     )
     .unwrap();
     withdraw().unwrap();
-    check_refs(initial.id, Phase::Shutting, 1);
+    check_refs(initial.id, Phase::Closing, 1);
     assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
     assert!(execution.units.cage(unit).unwrap() == Some(fixture.space.reference()));
     assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
@@ -1390,7 +1390,7 @@ fn exercise_members(initial: &Initial) {
         Err(EndingError::Busy)
     );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
-    check_refs(initial.id, Phase::Shutting, 1);
+    check_refs(initial.id, Phase::Closing, 1);
     occupancy_leave::vacate(
         &execution.units,
         &execution.room,
@@ -1398,7 +1398,7 @@ fn exercise_members(initial: &Initial) {
         ended,
     )
     .unwrap();
-    check_refs(initial.id, Phase::Shutting, 1);
+    check_refs(initial.id, Phase::Closing, 1);
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
     ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
@@ -1407,7 +1407,7 @@ fn exercise_members(initial: &Initial) {
         execution.units.reap(initial.unit),
         Ok(End::Returned { value: 42 })
     );
-    check_refs(initial.id, Phase::Shutting, 0);
+    check_refs(initial.id, Phase::Closing, 0);
 
     assert_eq!(fixture.space.reference().counts(), Ok((0, 0)));
     for step in 0..4 {
