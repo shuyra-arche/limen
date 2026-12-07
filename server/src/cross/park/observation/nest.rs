@@ -5,8 +5,8 @@ use core::ptr;
 use crate::{
     basis::{
         nest::{
-            self, ContextId, Nest, NestLocator, ProjectionId, RecoveryAttempt, RecoveryDecision,
-            view::ProjectionAdmission,
+            self, DeckId, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, ViewId,
+            view::ViewAdmission,
         },
         pend,
         sign::WaitOutcome,
@@ -20,7 +20,7 @@ use super::Error;
 pub(in crate::cross::park) enum NestCondition {
     Accessible {
         nest: &'static Nest,
-        projection: ProjectionId,
+        projection: ViewId,
         revision: u64,
     },
     Recovery {
@@ -63,7 +63,7 @@ impl NestCondition {
         }
     }
 
-    pub(super) fn context(&self, held: &mut TurnAccess<'_>) -> Result<ContextId, Error> {
+    pub(super) fn context(&self, held: &mut TurnAccess<'_>) -> Result<DeckId, Error> {
         match self {
             Self::Accessible { projection, .. } => Ok(projection.context()),
             Self::Recovery { nest, attempt } => nest
@@ -76,7 +76,7 @@ impl NestCondition {
     pub(super) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<Option<ProjectionAdmission>, Error> {
+    ) -> Result<Option<ViewAdmission>, Error> {
         let Self::Accessible {
             nest, projection, ..
         } = self
@@ -84,12 +84,10 @@ impl NestCondition {
             return Ok(None);
         };
         let binding = NestLocator::new(nest, projection.mapping().nest());
-        match binding
-            .projection_admission(*projection)
-            .and_then(|admission| {
-                admission.plan(plan)?;
-                Ok(admission)
-            }) {
+        match binding.view_admission(*projection).and_then(|admission| {
+            admission.plan(plan)?;
+            Ok(admission)
+        }) {
             Ok(admission) => Ok(Some(admission)),
             Err(nest::Error::Gone) => Ok(None),
             Err(nest::Error::Pend(pend::Error::Receiver)) => Err(Error::Busy),
@@ -100,7 +98,7 @@ impl NestCondition {
     pub(super) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
-        probe: Option<&ProjectionAdmission>,
+        probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         let ready = match self {
             Self::Accessible {
@@ -128,7 +126,7 @@ impl NestCondition {
     pub(super) fn poll(
         &self,
         held: &mut TurnAccess<'_>,
-        probe: Option<&ProjectionAdmission>,
+        probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         match self.condition(held, probe) {
             Err(Error::Gone) => Ok(Some(WaitOutcome::SourceShut)),

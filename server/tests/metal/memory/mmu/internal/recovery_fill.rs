@@ -7,7 +7,7 @@ pub(super) struct Fill<'a> {
     pub flat: &'a Flat,
     pub stage: &'a Flat,
     pub backing: Maintained,
-    pub control: MaintenanceControl,
+    pub control: CareControl,
     pub allowance: &'a Allowance,
     pub candidate_ram: PhysicalRange,
     pub mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -20,9 +20,9 @@ pub(super) struct Fill<'a> {
     pub select: RecoveryHolding,
     pub bytes: ByteRange,
     pub page: PageOffset,
-    pub context: limen_server::basis::nest::ContextId,
+    pub context: limen_server::basis::nest::DeckId,
     #[cfg(target_arch = "riscv64")]
-    pub peer: limen_server::basis::nest::ContextId,
+    pub peer: limen_server::basis::nest::DeckId,
     pub qualification: limen_server::basis::nest::QualificationId,
 }
 pub(super) struct Restored {
@@ -91,7 +91,7 @@ impl Fill<'_> {
         CellId,
         Published<CellObject>,
         Maintained,
-        MaintenanceRequestId,
+        CareRequestId,
     ) {
         let supply = self.cell_supply;
         let Self {
@@ -145,7 +145,7 @@ impl Fill<'_> {
         assert_eq!(original.physical, candidate_ram);
         assert_eq!(
             flat.maintenance_phase(held, round, Fast),
-            Ok(MaintenancePhase::Quiescent { after: None })
+            Ok(CarePhase::Quiescent { after: None })
         );
         assert!(matches!(
             object.issue_access(
@@ -167,7 +167,7 @@ impl Fill<'_> {
                 Fast,
             )
             .unwrap();
-        let input = MaintenanceSlice {
+        let input = CareSlice {
             held,
             round,
             after: None,
@@ -184,7 +184,7 @@ impl Fill<'_> {
         cycle: usize,
         object: &Published<CellObject>,
         input: Maintained,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         restored: [UseId; 2],
     ) -> (Publication, flat::Decision) {
         let supply = self.cell_supply;
@@ -198,7 +198,7 @@ impl Fill<'_> {
             ..
         } = *self;
         let (held, round) = (input.held, input.round);
-        let restore_boundary = ContentBoundary {
+        let restore_boundary = Boundary {
             held,
             maintenance: round,
             after: Some(restored[1]),
@@ -208,9 +208,9 @@ impl Fill<'_> {
         let restore = confirm(
             flat,
             &authority,
-            ContentSpec {
+            Spec {
                 boundary: restore_boundary,
-                action: ContentAction::Restore(version),
+                action: Action::Restore(version),
             },
             2 * cycle,
             self.evidence_supply,
@@ -234,7 +234,7 @@ impl Fill<'_> {
         );
         assert!(
             flat.open_content(
-                ContentBoundary {
+                Boundary {
                     after: Some(restored[0]),
                     ..restore_boundary
                 },
@@ -264,11 +264,14 @@ impl Fill<'_> {
             Fast,
         )
         .unwrap();
-        maintenance_done(restore_boundary, ticket, MaintenanceResult::Opened);
+        maintenance_done(restore_boundary, ticket, CareResult::Opened);
         let restored_decision = flat
             .inspect_content(&authority, restore.decision, Fast)
             .unwrap();
-        assert_eq!(restored_decision.state, ContentState::Restored(publication));
+        assert_eq!(
+            restored_decision.state,
+            DecisionState::Restored(publication)
+        );
         restore.release();
         (publication, restored_decision)
     }

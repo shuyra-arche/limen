@@ -59,9 +59,9 @@ fn denied(current: &mut Current) -> u64 {
 }
 pub(super) fn check(
     exec: &'static Resident,
-    slot: &limen_server::cross::custody::internal::ContextSlot,
-    context: nest::ContextId,
-    permit: pend::HoldingAccess<nest::ContextPermit>,
+    slot: &limen_server::cross::custody::internal::DeckSlot,
+    context: nest::DeckId,
+    permit: pend::HoldingAccess<nest::DeckPermit>,
 ) {
     for (entry, cause, address, pc) in [
         (

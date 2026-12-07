@@ -26,27 +26,26 @@ use address::Address;
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
 pub use completion::{
-    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
-    ProtectId, ProtectOutcome,
+    MemoRetired, MemoRetirement, ProtectCompletion, ProtectId, ProtectOutcome, ViewRetired,
+    ViewRetirement,
 };
 pub(super) use construction::FoundingSeal;
 pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
-use deck::Contexts;
+use deck::Decks;
 pub use deck::{
-    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
-    ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
+    CustodyPosition, DeckClose, DeckObservation, DeckOperation, DeckPermit, DeckPublication,
+    DeckRights, DeckStorage, LinkStorage, MemberStorage,
 };
 pub(crate) use deck::{DeckLocator, PreparedSeat, Seat};
 pub(super) use deck::{
-    DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal,
-    IssueSeal as ContextIssueSeal,
+    DeriveSeal as DeckDeriveSeal, FoundingSeal as DeckFoundingSeal, IssueSeal as DeckIssueSeal,
 };
 pub use error::{DeliveryError, Error};
 pub use exclusion::{Exclusion, ExclusionStorage};
 pub(crate) use identity::NestLocator;
-pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
-pub(crate) use memo::MappingSource;
-pub use memo::{MappingId, MappingObservation, MappingStorage, Placement};
+pub use identity::{DeckId, LinkId, NestId, PierId, QualificationId};
+pub(crate) use memo::MemoSource;
+pub use memo::{MemoId, MemoObservation, MemoStorage, Placement};
 pub use qualification::Qualification;
 use recovery::RecoveryState;
 pub(crate) use recovery::SpanLocator;
@@ -55,16 +54,15 @@ pub use recovery::{
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
 };
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
-use view::ProjectionIndex;
+use view::ViewIndex;
 pub use view::{
-    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
-    ProjectionStorage, ProtectRequest,
+    ProjectRequest, ProtectRequest, ViewId, ViewObservation, ViewPhase, ViewProgress, ViewStorage,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
-    Open,
-    Shutting,
+    Living,
+    Closing,
     Draining,
 }
 
@@ -121,8 +119,8 @@ pub(crate) struct State {
     recovery: RecoveryState,
     generation: Option<Generation>,
     record: Option<Record>,
-    contexts: Contexts,
-    projection_index: ProjectionIndex,
+    contexts: Decks,
+    projection_index: ViewIndex,
 }
 
 pub(crate) struct Record {
@@ -152,14 +150,14 @@ impl State {
 impl Nest {
     pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const A: usize>(
         spans: &'static mut SpanStorage<S>,
-        mappings: &'static mut MappingStorage<M>,
-        projections: &'static mut ProjectionStorage<P>,
-        contexts: &'static mut ContextStorage<C>,
-        associations: &'static mut AssociationStorage<A>,
+        mappings: &'static mut MemoStorage<M>,
+        projections: &'static mut ViewStorage<P>,
+        contexts: &'static mut DeckStorage<C>,
+        associations: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
         let address = Address::new(spans, mappings)?;
-        let projection_index = ProjectionIndex::new(projections)?;
-        let contexts = Contexts::new(contexts, associations)?;
+        let projection_index = ViewIndex::new(projections)?;
+        let contexts = Decks::new(contexts, associations)?;
         Ok(Self {
             state: TurnLock::new(State {
                 address,

@@ -95,7 +95,7 @@ impl Nest {
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
             let observation = state.address.spans.observe(span)?;
-            if state.record(span.0.scope())?.phase != Phase::Open
+            if state.record(span.0.scope())?.phase != Phase::Living
                 || observation.phase != SpanPhase::Open
             {
                 return Err(Error::Shut);

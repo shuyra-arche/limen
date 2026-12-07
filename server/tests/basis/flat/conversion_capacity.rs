@@ -6,9 +6,9 @@ use limen_server::{
     basis::{
         cell::{CellStorage, UseStorage},
         flat::{
-            self, CareRequest, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion,
-            FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            HoldingResult, HoldingStorage, MaintenanceCopy, MaintenanceZero, Phase,
+            self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
+            ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
+            HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
         },
         pend::{HoldingSlot, initial::InitialSpend},
     },
@@ -42,7 +42,7 @@ static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static mut ACCESS_STORES: [UseStorage<1>; SLOTS] = [const { UseStorage::new() }; SLOTS];
 static mut CELLS: [MaybeUninit<CellStorage>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
-static mut HOLDINGS: HoldingStorage<PARTS> = HoldingStorage::new();
+static mut HOLDINGS: SlotStorage<PARTS> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 5] = [const { HoldingSlot::new() }; 5];
@@ -329,8 +329,8 @@ pub(crate) fn check(boot: &Boot<'_>) {
         UseStorage<1>,
         UseStorage<8>,
         FlatStorage,
-        HoldingStorage<1>,
-        HoldingStorage<32>,
+        SlotStorage<1>,
+        SlotStorage<32>,
         ContentStorage<1>,
         ContentStorage<32>,
         flat::CareReceiver,
@@ -338,8 +338,8 @@ pub(crate) fn check(boot: &Boot<'_>) {
         flat::RecoveryReceiver,
         flat::RecoveryDeleteReceiver,
         CareRequest,
-        MaintenanceZero,
-        MaintenanceCopy,
+        CareZero,
+        CareCopy,
         FlatConversion<32>,
         ConversionReceipt<32>,
         [ConversionSource; 32],

@@ -9,14 +9,14 @@ use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::{
-            AccessDiscovery, CellId, CellObject, CellPermit, CellReturn, CellStorage, Error,
-            Rights, UseReceiver, UseRequest, UseStorage,
+            CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights, UseDiscovery,
+            UseReceiver, UseRequest, UseStorage,
             direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
         },
         flat::{
             Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
-            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
-            RetirementProgress,
+            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, RetirementProgress,
+            SlotStorage,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
@@ -135,7 +135,7 @@ fn prepare_closing_flat(
     static HOME: CageStorage = CageStorage::new();
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-    static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+    static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     static mut FLAT: MaybeUninit<Flat> = MaybeUninit::uninit();
     let slot = unsafe {
@@ -659,8 +659,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
-        AccessDiscovery::More => None,
-        AccessDiscovery::Accepted { consumer, access } => Some((consumer, access)),
+        UseDiscovery::More => None,
+        UseDiscovery::Accepted { consumer, access } => Some((consumer, access)),
         _ => panic!("original DMA registration"),
     });
     let (consumer, access) = accepted.unwrap();
@@ -692,8 +692,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(owner.bus_master_enabled(), Ok(false));
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 3);
     assert!((0..=2).any(|_| match cursor.advance(Fast).unwrap() {
-        AccessDiscovery::End => true,
-        AccessDiscovery::More => false,
+        UseDiscovery::End => true,
+        UseDiscovery::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
     cell_authority::root(supply, &object, dma_physical.pend_id())

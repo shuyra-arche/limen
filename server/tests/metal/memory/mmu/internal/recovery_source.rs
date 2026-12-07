@@ -12,7 +12,7 @@ struct Funding {
     roles: [RecoveryReceiver; ROLES],
     retire: FlatRetirement,
     content: ContentStorage<1>,
-    holdings: HoldingStorage<1>,
+    holdings: SlotStorage<1>,
     flat: MaybeUninit<FlatStorage>,
 }
 impl Funding {
@@ -25,7 +25,7 @@ impl Funding {
             roles: [const { RecoveryReceiver::new() }; ROLES],
             retire: FlatRetirement::new(),
             content: ContentStorage::new(),
-            holdings: HoldingStorage::new(),
+            holdings: SlotStorage::new(),
             flat: MaybeUninit::uninit(),
         }
     }

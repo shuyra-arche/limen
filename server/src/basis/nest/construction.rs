@@ -1,7 +1,6 @@
 //! Publication of an Internal address domain before native installation.
 use super::{
-    ContextId, ContextPermit, ContextPublication, Error, Nest, NestId, Phase, Progress, Record,
-    State,
+    DeckId, DeckPermit, DeckPublication, Error, Nest, NestId, Phase, Progress, Record, State,
 };
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{
@@ -16,7 +15,7 @@ use limen_treaty::model::NestRange;
 
 pub(in crate::basis) struct FoundingSeal(());
 
-/// Initial authority to create logical Contexts, attach the installed profile
+/// Initial authority to create logical Decks, attach the installed profile
 /// and close this exact Nest. Its stable storage pays for closure at publication.
 #[derive(Clone, Copy)]
 pub struct NestManagement(NestId);
@@ -136,8 +135,8 @@ impl Default for NestClose {
 impl State {
     pub(crate) fn shut_nest(&mut self, id: NestId) -> Result<(), Error> {
         let record = self.record_mut(id)?;
-        if record.phase == Phase::Open {
-            record.phase = Phase::Shutting;
+        if record.phase == Phase::Living {
+            record.phase = Phase::Closing;
         }
         Ok(())
     }
@@ -208,7 +207,7 @@ impl<'a> NestDestination<'a> {
                     id,
                     domain,
                     origin,
-                    phase: Phase::Open,
+                    phase: Phase::Living,
                     recoverable_refs: 0,
                 });
                 *held
@@ -291,12 +290,12 @@ impl Nest {
     }
 
     /// Publish a logical Context with its first grant and independent close position.
-    pub fn create_empty_context(
+    pub fn create_empty_deck(
         &self,
         management: HoldingAccess<NestManagement>,
-        initial: ContextPublication,
+        initial: DeckPublication,
         mode: TurnMode,
-    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+    ) -> Result<(DeckId, HoldingAccess<DeckPermit>, BranchRevoker), Error> {
         let mut space = TurnWorkspace::<{ 4 + HOLDING_AUTHORITY_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -312,19 +311,17 @@ impl Nest {
                 .access(&self.state)
                 .expect("original Nest")
                 .prepare_context(nest)?;
-            let (grant, revoker) =
-                initial.publish(self, held, ContextPermit::empty_management(id))?;
+            let (grant, revoker) = initial.publish(self, held, DeckPermit::empty_management(id))?;
             held.access(&self.state)
                 .expect("original Nest")
-                .publish_empty_context(id);
+                .publish_empty_deck(id);
             Ok((id, grant, revoker))
         })?
     }
 
     /// After the exact Context closes, any successor can return its logical slot.
-    pub fn retire_empty_context(&self, id: ContextId) -> Result<(), Error> {
-        self.state
-            .acquire(|state| state.settle_rootless_context(id))?
+    pub fn retire_empty_deck(&self, id: DeckId) -> Result<(), Error> {
+        self.state.acquire(|state| state.settle_rootless_deck(id))?
     }
 
     pub fn shut_empty(
@@ -353,7 +350,7 @@ impl Nest {
                 Err(Error::Busy) => return Ok(Progress::Pending),
                 Err(error) => return Err(error),
             }
-            if state.drain_rootless_context(id)? {
+            if state.drain_rootless_deck(id)? {
                 return Ok(Progress::Pending);
             }
             if !state.address.spans.is_empty()

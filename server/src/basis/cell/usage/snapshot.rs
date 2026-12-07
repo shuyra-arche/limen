@@ -1,6 +1,7 @@
 //! Bounded reads of an immutable Cell owned by a private payload Flat.
 use super::super::{
-    Admission, ByteRange, CellId, CellPermit, CellRef, Error, OrdinaryMaterial, Rights, TurnAccess,
+    Admission, ByteRange, CellId, CellLocator, CellPermit, Error, GeneralMaterial, Rights,
+    TurnAccess,
 };
 
 impl CellPermit {
@@ -24,7 +25,7 @@ impl CellPermit {
     }
 }
 
-impl CellRef {
+impl CellLocator {
     /// The payload owner has checked its original private Holding and the
     /// read authority in this same Turn. No borrowed storage escapes it.
     pub(in crate::basis) fn read_snapshot(
@@ -43,7 +44,7 @@ impl CellRef {
         if record.admission != Admission::Open {
             return Err(Error::Shut);
         }
-        let OrdinaryMaterial::Retained(storage) = &record.storage else {
+        let GeneralMaterial::Retained(storage) = &record.storage else {
             return Err(Error::Access);
         };
         // The snapshot has only a READ ceiling, and the original private

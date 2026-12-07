@@ -3,8 +3,8 @@ use crate::{
     basis::{
         cell::{Audience, UseCandidate},
         nest::{
-            ContextPermit, CustodyPosition, DeckLocator, Error, MappingObservation, Placement,
-            ProjectRequest, ProjectionId, Qualification, State,
+            CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, Placement,
+            ProjectRequest, Qualification, State, ViewId,
             view::{Installation, RequesterAudience, View},
         },
         pend::{HoldingAccess, Registration},
@@ -37,15 +37,15 @@ pub(crate) fn publish_map<'turn, Native>(
     input: &UseCandidate,
     qualification: &'static Qualification,
     requester: Option<RequesterAudience>,
-    permit: Option<HoldingAccess<ContextPermit>>,
+    permit: Option<HoldingAccess<DeckPermit>>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
     effect: Option<Slot>,
     recoverable: bool,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ProjectionId, &mut TurnAccess<'turn>) -> Installation,
-) -> Result<ProjectionId, Error> {
+    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
+) -> Result<ViewId, Error> {
     qualification.check_open(held)?;
     if let Some(permit) = permit
         && !permit
@@ -56,8 +56,8 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    let position = state.mapping_position(binding.context(), placement, range, recoverable)?;
-    let id = state.prepare_mapping(binding.context())?;
+    let position = state.memo_position(binding.context(), placement, range, recoverable)?;
+    let id = state.prepare_memo(binding.context())?;
     if custody.context() != binding.context() {
         return Err(Error::Scope);
     }
@@ -87,7 +87,7 @@ pub(crate) fn publish_map<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .publish_mapping(
+        .publish_memo(
             position,
             id,
             placement,
@@ -105,7 +105,7 @@ pub(crate) fn publish_map<'turn, Native>(
 pub(crate) fn publish_project<'turn, Native>(
     binding: DeckLocator,
     request: ProjectRequest,
-    original: MappingObservation,
+    original: MemoObservation,
     input: &UseCandidate,
     qualification: &'static Qualification,
     requester: Option<RequesterAudience>,
@@ -114,8 +114,8 @@ pub(crate) fn publish_project<'turn, Native>(
     effect: Option<Slot>,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ProjectionId, &mut TurnAccess<'turn>) -> Installation,
-) -> Result<ProjectionId, Error> {
+    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
+) -> Result<ViewId, Error> {
     if request.context != binding.context() || custody.context() != binding.context() {
         return Err(Error::Scope);
     }
@@ -166,6 +166,6 @@ pub(crate) fn publish_project<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .link_projection(id, projection, span_registration);
+        .link_view(id, projection, span_registration);
     Ok(id)
 }

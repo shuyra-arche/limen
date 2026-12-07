@@ -2,13 +2,13 @@ use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use limen_treaty::model::PhysicalRange;
 
 use super::super::super::{
-    Allocation, AllocationId, Allocator, ReturnId, Returned, returns::ReceiptOwner,
+    AllocationId, Allocator, Plot, ReturnId, Returned, returns::ReceiptOwner,
 };
 use super::super::{Error, GroupId, Pool, SourceError};
 use super::{Chain, Group};
 
 pub(in crate::metal::memory::allocator::pool) struct Material {
-    pub(in crate::metal::memory::allocator::pool) allocation: Allocation,
+    pub(in crate::metal::memory::allocator::pool) allocation: Plot,
     pub(in crate::metal::memory::allocator::pool) retirement: ReturnId,
 }
 
@@ -127,7 +127,7 @@ impl<T> Pool<'_, T> {
         })?
     }
 
-    /// Handoff to the prepaid upstream Return. The original Allocation stays
+    /// Handoff to the prepaid upstream Return. The original Plot stays
     /// in its out-of-group record unless the Region accepts it. No physical
     /// refund occurs while the Pool Turn is held.
     ///
@@ -158,7 +158,7 @@ impl<T> Pool<'_, T> {
             let entry = state.entry(id)?;
             match entry {
                 GroupRecord::Shutting(material) => {
-                    // The fixed identity matches the original Allocation, and
+                    // The fixed identity matches the original Plot, and
                     // the caller proved its exact access lifecycle has ended.
                     let retirement =
                         unsafe { region.begin_retired(&material.allocation, ReceiptOwner::Pool) }?;

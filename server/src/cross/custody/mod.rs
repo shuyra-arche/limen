@@ -7,7 +7,7 @@ mod recovery;
 pub(crate) mod view;
 
 use crate::{
-    basis::nest::{ContextId, DeckLocator, Error, Nest, NestLocator, Phase, State},
+    basis::nest::{DeckId, DeckLocator, Error, Nest, NestLocator, Phase, State},
     metal::{identity::treaty::Slot, memory::mmu::table::TableId},
 };
 
@@ -15,12 +15,12 @@ use crate::{
 #[must_use]
 pub struct Custody<P> {
     locator: NestLocator,
-    context: ContextId,
+    context: DeckId,
     local: Slot,
     pub(crate) payload: P,
 }
 impl<P> Custody<P> {
-    pub(crate) fn new(locator: NestLocator, context: ContextId, local: Slot, payload: P) -> Self {
+    pub(crate) fn new(locator: NestLocator, context: DeckId, local: Slot, payload: P) -> Self {
         assert_eq!(locator.id(), context.nest());
         Self {
             locator,
@@ -38,7 +38,7 @@ impl<P> Custody<P> {
     pub fn nest(&self) -> &'static Nest {
         self.locator.slot
     }
-    pub fn context(&self) -> ContextId {
+    pub fn context(&self) -> DeckId {
         self.context
     }
     pub fn id(&self) -> crate::basis::nest::NestId {
@@ -62,8 +62,8 @@ impl From<(Phase, Option<TableId>)> for RootObservation {
     }
 }
 impl Nest {
-    pub fn observe_rootless(&self, id: ContextId) -> Result<RootObservation, Error> {
-        self.observe_rootless_context(id)
+    pub fn observe_rootless(&self, id: DeckId) -> Result<RootObservation, Error> {
+        self.observe_rootless_deck(id)
             .map(|phase| RootObservation { phase, root: None })
     }
 }

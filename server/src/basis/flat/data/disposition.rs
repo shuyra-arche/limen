@@ -4,14 +4,13 @@ use super::super::FlatTurn;
 use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange};
 
 use super::super::{
-    CareRequest, Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingInsertion,
-    MaintenanceControl, MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess,
-    TurnMode, TurnWorkspace,
+    CareControl, CareRequest, CareRequestId, CareResult, Error, Flat, FlatDelete, FlatRetirement,
+    HeldAt, Phase, SlotInsertion, State, TurnAccess, TurnMode, TurnWorkspace,
     care::{Settlement, request::Duty},
 };
 use super::{
-    ContentBoundary, ContentDecisionId, ContentEvidence, ContentExit, Publication, RecoveryHolding,
-    RecoveryPermit, RecoveryReference, RecoveryRole, Residence,
+    Boundary, ContentExit, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryPermit,
+    RecoveryReference, RecoveryRole, Residence,
     index::{ContentCancellation, ContentCommit},
 };
 use crate::{
@@ -21,8 +20,8 @@ use crate::{
             consent::{RECEIPT_PINS, RECEIPT_TURNS},
         },
         cell::{
-            CareId, Cell, CellId, CellObject, CellPermit, CellRef, CellReturn, CellStorage, UseId,
-            UseReceiver, UseRequest, construction::InitializedCell,
+            CareId, Cell, CellId, CellLocator, CellObject, CellPermit, CellReturn, CellStorage,
+            UseId, UseReceiver, UseRequest, construction::InitializedCell,
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, initial::Handle},
     },
@@ -71,7 +70,7 @@ impl Flat {
     pub(in crate::basis::flat) fn plan_content_access_locked<'turn>(
         &self,
         held: &mut TurnAccess<'turn>,
-        boundary: ContentBoundary,
+        boundary: Boundary,
     ) -> Result<Option<ContentCancellation<'turn>>, Error> {
         let turn = FlatTurn::new(held);
         let state = self.locked(held)?;
@@ -85,7 +84,7 @@ impl Flat {
     pub(in crate::basis::flat) fn publish_content_access_locked<'turn>(
         &self,
         held: &mut TurnAccess<'turn>,
-        boundary: ContentBoundary,
+        boundary: Boundary,
         cancellation: Option<ContentCancellation<'turn>>,
     ) {
         if let Some(cancellation) = cancellation {
@@ -118,10 +117,7 @@ impl Flat {
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<
-        (
-            Published<CellObject>,
-            (HeldAt, CareId, MaintenanceRequestId),
-        ),
+        (Published<CellObject>, (HeldAt, CareId, CareRequestId)),
         (MappedStorage<'static>, Error),
     > {
         let range = match self.candidate_range(page, &material) {
@@ -199,14 +195,7 @@ impl Flat {
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
         request: &'static CareRequest,
-    ) -> Result<
-        (
-            HoldingInsertion<'turn>,
-            MaintenanceControl,
-            MaintenanceRequestId,
-        ),
-        Error,
-    > {
+    ) -> Result<(SlotInsertion<'turn>, CareControl, CareRequestId), Error> {
         self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
         self.check_recovery_role_locked(
             held,
@@ -226,7 +215,7 @@ impl Flat {
         let state = self.locked(held)?;
         state.recovery_return()?;
         let placement = state.prepare_interval(turn, range)?;
-        let current = MaintenanceControl::recovery(*current, issue);
+        let current = CareControl::recovery(*current, issue);
         let ticket = request.preflight(held)?;
         Ok((placement, current, ticket))
     }
@@ -234,12 +223,12 @@ impl Flat {
     fn commit_candidate<'turn>(
         &self,
         held: &mut TurnAccess<'turn>,
-        placement: HoldingInsertion<'turn>,
+        placement: SlotInsertion<'turn>,
         cell: Cell,
         round: CareId,
-        ticket: MaintenanceRequestId,
-        current: MaintenanceControl,
-    ) -> (HeldAt, CareId, MaintenanceRequestId) {
+        ticket: CareRequestId,
+        current: CareControl,
+    ) -> (HeldAt, CareId, CareRequestId) {
         let turn = FlatTurn::new(held);
         let at = placement.at();
         let id = cell.id();
@@ -280,7 +269,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         publication: Publication,
         select: &RecoveryHolding,
     ) -> Result<(), Error> {
@@ -301,20 +290,20 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         holding: &RecoveryHolding,
-    ) -> Result<MaintenanceControl, Error> {
+    ) -> Result<CareControl, Error> {
         let issue = self.recovery_issue_locked(held)?;
-        Ok(MaintenanceControl::recovery(*holding, issue))
+        Ok(CareControl::recovery(*holding, issue))
     }
 
     /// Commit the actual Cell reopen and exact current Restore/Resume
     /// decision in the same Turn. Candidate bytes cannot escape earlier.
     pub fn open_content(
         &self,
-        boundary: ContentBoundary,
-        ticket: MaintenanceRequestId,
+        boundary: Boundary,
+        ticket: CareRequestId,
         current: &RecoveryHolding,
-        decision: ContentDecisionId,
-        evidence: &ContentEvidence,
+        decision: DecisionId,
+        evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
@@ -353,7 +342,7 @@ impl Flat {
                     boundary.after,
                     ticket,
                     control,
-                    MaintenanceResult::Opened,
+                    CareResult::Opened,
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
@@ -373,12 +362,12 @@ impl Flat {
     /// Cell to its actual prepaid retirement owner in the same commit.
     pub fn release_content(
         &self,
-        boundary: ContentBoundary,
-        ticket: MaintenanceRequestId,
+        boundary: Boundary,
+        ticket: CareRequestId,
         current: &RecoveryHolding,
         release: &RecoveryHolding,
-        decision: ContentDecisionId,
-        evidence: &ContentEvidence,
+        decision: DecisionId,
+        evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (_, returning) = self.recovery_exit(boundary.held)?;
@@ -403,7 +392,7 @@ impl Flat {
                 if !matches!(
                     role,
                     RecoveryRole::CurrentRelease | RecoveryRole::SettlementRelease
-                ) || (state.phase() == Phase::Shutting
+                ) || (state.phase() == Phase::Retiring
                     && role != RecoveryRole::SettlementRelease)
                 {
                     return Err(Error::Scope);
@@ -434,7 +423,7 @@ impl Flat {
                     boundary.after,
                     ticket,
                     control,
-                    MaintenanceResult::Released,
+                    CareResult::Released,
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
@@ -455,11 +444,11 @@ impl Flat {
     /// is unnecessary on this already accepted close path.
     pub fn release_content_for_delete(
         &self,
-        boundary: ContentBoundary,
-        ticket: MaintenanceRequestId,
+        boundary: Boundary,
+        ticket: CareRequestId,
         delete: FlatDelete,
-        decision: ContentDecisionId,
-        evidence: &ContentEvidence,
+        decision: DecisionId,
+        evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (owner, returning) = self.recovery_exit(boundary.held)?;
@@ -524,8 +513,8 @@ impl Flat {
     /// permission loss. It never consumes a Resident's contents.
     pub fn withdraw_candidate(
         &self,
-        boundary: ContentBoundary,
-        ticket: MaintenanceRequestId,
+        boundary: Boundary,
+        ticket: CareRequestId,
         delete: FlatDelete,
         mode: TurnMode,
     ) -> Result<(), Error> {

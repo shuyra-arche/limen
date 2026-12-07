@@ -1,22 +1,22 @@
 //! One authorized Zero operation and its Flat entry points.
 
-use super::super::{ContentBoundary, Error, Flat, HeldAt};
+use super::super::{Error, Flat, HeldAt, data::Boundary};
 use super::{
-    CareReceiver, MaintenanceControl, MaintenanceOutcome, MaintenanceSlice, ObservedSlice,
+    CareControl, CareOutcome, CareReceiver, CareSlice, ObservedSlice,
     receiver::{Operation, Side},
 };
 use crate::{
     basis::{
-        cell::{CareId, CellPermit, CellRef, Rights, UseId, UseRequest},
+        cell::{CareId, CellLocator, CellPermit, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
 
 /// Prepaid position and history for one original zero operation.
-pub struct MaintenanceZero(pub(super) Operation<1>);
+pub struct CareZero(pub(super) Operation<1>);
 
-impl MaintenanceZero {
+impl CareZero {
     pub const fn new() -> Self {
         Self(Operation::new())
     }
@@ -34,7 +34,7 @@ impl MaintenanceZero {
         Ok(self.0.observe()?.map(|[access]| access))
     }
 
-    pub fn receipt(&self, access: UseId) -> Result<Option<MaintenanceOutcome>, Error> {
+    pub fn receipt(&self, access: UseId) -> Result<Option<CareOutcome>, Error> {
         self.0.receipt([access])
     }
 
@@ -59,7 +59,7 @@ impl MaintenanceZero {
     }
 }
 
-impl Default for MaintenanceZero {
+impl Default for CareZero {
     fn default() -> Self {
         Self::new()
     }
@@ -69,11 +69,11 @@ impl Flat {
     fn with_maintenance_authority<R>(
         &self,
         expected: HeldAt,
-        control: MaintenanceControl,
+        control: CareControl,
         authority: HoldingAccess<CellPermit>,
-        receiver: &'static MaintenanceZero,
+        receiver: &'static CareZero,
         mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.with_holding_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
@@ -98,8 +98,8 @@ impl Flat {
     /// original exception slot, without exposing any storage.
     pub fn prepare_zero(
         &self,
-        slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
-        receiver: &'static MaintenanceZero,
+        slice: CareSlice<impl Into<CareControl>>,
+        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<UseId, Error> {
         let (slice, control) = slice.observe_control();
@@ -110,7 +110,7 @@ impl Flat {
             receiver,
             mode,
             |held, cell| {
-                let boundary = ContentBoundary {
+                let boundary = Boundary {
                     held: slice.held,
                     maintenance: slice.round,
                     after: slice.after,
@@ -136,8 +136,8 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         access: UseId,
-        control: impl Into<MaintenanceControl>,
-        receiver: &'static MaintenanceZero,
+        control: impl Into<CareControl>,
+        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let control = control.into();
@@ -167,7 +167,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         access: UseId,
-        receiver: &'static MaintenanceZero,
+        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.settle_zero(expected, id, access, receiver, true, mode)
@@ -181,7 +181,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         access: UseId,
-        receiver: &'static MaintenanceZero,
+        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.settle_zero(expected, id, access, receiver, false, mode)
@@ -192,7 +192,7 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         access: UseId,
-        receiver: &'static MaintenanceZero,
+        receiver: &'static CareZero,
         cancel: bool,
         mode: TurnMode,
     ) -> Result<(), Error> {

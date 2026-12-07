@@ -5,7 +5,7 @@ use crate::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
         cell::{CareId, CareMode},
         flat::{
-            self, CareRequest, Flat, FlatIssuer, FlatPermit, HeldAt, MaintenanceRequestId,
+            self, CareRequest, CareRequestId, Flat, FlatIssuer, FlatPermit, HeldAt,
             PAIR_MAINTENANCE_TURNS,
         },
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingLocator},
@@ -66,7 +66,7 @@ pub fn prepare_flat_maintenance(
     successor: HoldingLocator<FlatPermit>,
     request: &'static CareRequest,
     mode: TurnMode,
-) -> Result<MaintenanceRequestId, Error> {
+) -> Result<CareRequestId, Error> {
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_holding(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
@@ -86,7 +86,7 @@ pub fn begin_flat_maintenance(
     source: (CageSource<'_>, LocalHandle),
     flat: &Flat,
     expected: HeldAt,
-    ticket: MaintenanceRequestId,
+    ticket: CareRequestId,
     mode: TurnMode,
 ) -> Result<CareId, Error> {
     let successor = flat::maintenance_successor(ticket)?;

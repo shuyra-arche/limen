@@ -114,7 +114,7 @@ impl Custody {
         }
         let driver = resident.command.as_mut().ok_or(Error::Scope)?;
         let binding = self.locator();
-        let admission = binding.projection_admission(projection)?;
+        let admission = binding.view_admission(projection)?;
         let grant = binding.state().acquire(|state| {
             let grant = state
                 .association(original.id())?
@@ -194,7 +194,7 @@ impl Custody {
                 return Err(Error::Shut);
             }
             self.check(state)?;
-            if state.record(binding.id())?.phase != Phase::Open {
+            if state.record(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             // One association can claim exactly once. Each selected original

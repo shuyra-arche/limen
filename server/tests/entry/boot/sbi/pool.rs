@@ -6,7 +6,7 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
-            Allocation, Allowance, Error as SourceError,
+            Allowance, Error as SourceError, Plot,
             pool::{
                 Error, GroupReceipt, GroupSlot, Pool, ReleaseCursor, ReleaseProgress, Retirement,
                 Stable,
@@ -29,7 +29,7 @@ type Entry = Stable<TurnLock<usize>>;
 
 static mut GROUPS: [GroupSlot<'static, Entry>; 1] = [GroupSlot::EMPTY];
 static mut TYPED: MaybeUninit<Pool<'static, Entry>> = MaybeUninit::uninit();
-static mut ALLOCATION: Option<Allocation> = None;
+static mut ALLOCATION: Option<Plot> = None;
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut GROUP_RECEIPT: Option<GroupReceipt> = None;
 

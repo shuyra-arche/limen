@@ -45,7 +45,7 @@ fn check_resident<T>(boot: &Boot<'_>, description: &T) {
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
-    // UEFI guests also publish and retire independent processor Contexts.
+    // UEFI guests also publish and retire independent processor Decks.
     // Recoverable publication joins 18 nodes. A shared Candidate needs
     // nine resource owners, four receiver/Node pairs and the shared
     // Recovery Origin and Edge Pool (19). Ordinary Copy joins five resource

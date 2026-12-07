@@ -17,7 +17,7 @@ use core::{
 
 use crate::{
     basis::{
-        nest::view::{PROJECTION_TURNS, ProjectionAdmission},
+        nest::view::{PROJECTION_TURNS, ViewAdmission},
         pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
@@ -58,7 +58,7 @@ struct Scratch<const M: usize> {
 
 struct Candidate {
     pending: Option<Pending>,
-    projection: Option<ProjectionAdmission>,
+    projection: Option<ViewAdmission>,
     prepared: Option<Prepared>,
     grant: Option<PreparedUse>,
 }

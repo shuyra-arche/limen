@@ -5,8 +5,8 @@ use limen_treaty::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            CareId, CareMode, CellPermit, CellRef, ControlRef, MaintenanceExit, UseId,
-            care::access::AccessSpec,
+            CareExit, CareId, CareMode, CellLocator, CellPermit, ControlRef, UseId,
+            care::usage::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
@@ -16,8 +16,8 @@ use crate::{
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt};
 
 pub(super) mod control;
+pub use control::CareControl;
 use control::ControlObservation;
-pub use control::MaintenanceControl;
 pub(crate) use control::maintenance_successor;
 mod copy;
 mod ordinary;
@@ -25,32 +25,29 @@ mod receiver;
 pub(super) mod request;
 mod resident;
 mod zero;
-pub use copy::MaintenanceCopy;
+pub use copy::CareCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;
-pub use receiver::{CareReceiver, MaintenanceOutcome};
+pub use receiver::{CareOutcome, CareReceiver};
 use request::{Active, Duty, Pact};
-pub use request::{
-    CareRequest, MaintenanceReceipt, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult,
-};
-pub use zero::MaintenanceZero;
+pub use request::{CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult};
+pub use zero::CareZero;
 
 #[derive(Clone, Copy)]
 pub(super) struct CareBinding {
-    request: MaintenanceRequestId,
+    request: CareRequestId,
     receiver: Option<CareReceiver>,
 }
 
 impl CareBinding {
-    pub(super) fn new(request: MaintenanceRequestId) -> Self {
+    pub(super) fn new(request: CareRequestId) -> Self {
         Self {
             request,
             receiver: None,
         }
     }
 
-    pub(super) fn request(self) -> MaintenanceRequestId {
+    pub(super) fn request(self) -> CareRequestId {
         self.request
     }
 
@@ -77,9 +74,9 @@ pub(super) enum Settlement {
 /// The checked logical exit of an exact physical boundary. It is consumed
 /// under the same uninterrupted Turn, also for multi-input conversion.
 pub(super) struct PreparedExit<'held> {
-    ticket: MaintenanceRequestId,
+    ticket: CareRequestId,
     control: ControlObservation,
-    receipt: MaintenanceReceipt,
+    receipt: CareReceipt,
     turn: core::marker::PhantomData<&'held mut ()>,
 }
 
@@ -107,7 +104,7 @@ impl ObservedSlice {
 
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
+pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
     pub held: HeldAt,
     pub round: CareId,
     pub after: Option<UseId>,
@@ -116,8 +113,8 @@ pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub range: ByteRange,
 }
 
-impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
-    fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
+impl<C: Into<CareControl>> CareSlice<C> {
+    fn observe_control(self) -> (ObservedSlice, CareControl) {
         let control = self.control.into();
         let observed = ObservedSlice {
             held: self.held,
@@ -134,8 +131,8 @@ impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
 /// Withdraw an unbegun consent by its original controller. Offer identity
 /// survives revocation of the grant or retirement of the original Holding.
 pub fn cancel_maintenance_offer(
-    ticket: MaintenanceRequestId,
-    current: impl Into<MaintenanceControl>,
+    ticket: CareRequestId,
+    current: impl Into<CareControl>,
 ) -> Result<(), Error> {
     ticket.cancel_offer(current.into().reference())
 }
@@ -159,7 +156,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        request: MaintenanceRequestId,
+        request: CareRequestId,
     ) {
         let original = self
             .locked(held)
@@ -173,8 +170,8 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellRef,
-        ticket: MaintenanceRequestId,
+        cell: CellLocator,
+        ticket: CareRequestId,
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<CareId, Error> {
@@ -190,9 +187,9 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         round: CareId,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
     ) -> Result<Active, Error> {
         let state = self.locked(held)?;
         let original = state.original(at)?;
@@ -212,9 +209,9 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         round: CareId,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         proposed: ControlObservation,
     ) -> Result<(), Error> {
         let active = self.active_request(held, at, cell, round, ticket)?;
@@ -233,12 +230,12 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'held>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         round: CareId,
         after: Option<UseId>,
-        ticket: MaintenanceRequestId,
-        control: MaintenanceControl,
-        result: MaintenanceResult,
+        ticket: CareRequestId,
+        control: CareControl,
+        result: CareResult,
     ) -> Result<PreparedExit<'held>, Error> {
         if let Some(ordinary) = control.ordinary_holding() {
             self.check_right(held, at, ordinary.reference(), FlatRight::Maintain)?;
@@ -258,11 +255,11 @@ impl Flat {
     fn prepare_exit<'held>(
         &self,
         held: &mut TurnAccess<'held>,
-        cell: CellRef,
+        cell: CellLocator,
         active: Active,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         after: Option<UseId>,
-        result: MaintenanceResult,
+        result: CareResult,
     ) -> Result<PreparedExit<'held>, Error> {
         let receipt = active.receipt(after, result);
         if self
@@ -310,12 +307,12 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         round: CareId,
         after: Option<UseId>,
-        ticket: MaintenanceRequestId,
-        control: MaintenanceControl,
-        result: MaintenanceResult,
+        ticket: CareRequestId,
+        control: CareControl,
+        result: CareResult,
     ) -> Result<(), Error> {
         let prepared =
             self.check_controlled_exit(held, at, cell, round, after, ticket, control, result)?;
@@ -328,10 +325,10 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'held>,
         at: HeldAt,
-        cell: CellRef,
+        cell: CellLocator,
         round: CareId,
         after: Option<UseId>,
-        ticket: MaintenanceRequestId,
+        ticket: CareRequestId,
         authority: Settlement,
     ) -> Result<PreparedExit<'held>, Error> {
         match authority {
@@ -350,32 +347,25 @@ impl Flat {
             }
         }
         let active = self.active_request(held, at, cell, round, ticket)?;
-        self.prepare_exit(
-            held,
-            cell,
-            active,
-            ticket,
-            after,
-            MaintenanceResult::Released,
-        )
+        self.prepare_exit(held, cell, active, ticket, after, CareResult::Released)
     }
 
     /// Finish the preflighted physical round. The original Flat still
     /// owns its Care binding until any Data decision has been committed.
     pub(super) fn commit_cell_exit<'held>(
         held: &mut TurnAccess<'held>,
-        cell: CellRef,
+        cell: CellLocator,
         prepared: &PreparedExit<'held>,
     ) -> Result<(), Error> {
-        let MaintenanceReceipt {
+        let CareReceipt {
             round,
             after,
             result,
             ..
         } = prepared.receipt;
         let exit = match result {
-            MaintenanceResult::Opened => MaintenanceExit::Open,
-            MaintenanceResult::Released | MaintenanceResult::Converted => MaintenanceExit::Shut,
+            CareResult::Opened => CareExit::Open,
+            CareResult::Released | CareResult::Converted => CareExit::Shut,
         };
         cell.finish_maintenance_exit(held, round, after, exit)
             .map_err(Error::from)

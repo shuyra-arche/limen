@@ -1,6 +1,6 @@
 //! Complete this original tree's obligations before releasing its logical custody.
 use super::Custody;
-use crate::basis::nest::{ContextId, Error, Phase, Progress};
+use crate::basis::nest::{DeckId, Error, Phase, Progress};
 use crate::metal::{memory::mmu::table::TableProgress, sync::treaty::TurnMode};
 
 impl Custody {
@@ -8,7 +8,7 @@ impl Custody {
     /// Source owners independently drain their accepted commands and bindings.
     pub fn advance_context_retirement(
         &mut self,
-        context: ContextId,
+        context: DeckId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
         if context != self.context() {
@@ -17,7 +17,7 @@ impl Custody {
         let binding = self.locator();
         let phase = binding.state().acquire(|state| {
             self.check(state)?;
-            state.begin_context_retirement(context)
+            state.begin_deck_retirement(context)
         })??;
         if phase != Phase::Draining {
             return Ok(Progress::Pending);
@@ -38,7 +38,7 @@ impl Custody {
         // the original Nest. A failed acquisition cannot lose its return duty.
         binding.state().acquire(|state| {
             self.check(state)?;
-            state.finish_context_custody(context, self.position())?;
+            state.finish_deck_custody(context, self.position())?;
             Ok(Progress::Retired)
         })?
     }

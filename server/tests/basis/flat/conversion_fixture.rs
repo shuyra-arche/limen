@@ -2,10 +2,10 @@
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{CareMode, CellStorage, MaintenancePhase, UseStorage},
+        cell::{CareMode, CarePhase, CellStorage, UseStorage},
         flat::{
-            CareRequest, ConversionSource, Flat, FlatPermit, HeldAt, MaintenanceReceipt,
-            MaintenanceRequestState, MaintenanceResult,
+            CareReceipt, CareRequest, CareRequestState, CareResult, ConversionSource, Flat,
+            FlatPermit, HeldAt,
         },
         pend::HoldingAccess,
     },
@@ -48,25 +48,25 @@ pub(super) fn begin_maintenance(
 pub(super) unsafe fn quiesce(flat: &Flat, source: ConversionSource) {
     assert_eq!(
         unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
 }
 
 pub(super) fn converted(source: ConversionSource, taken_over: bool) {
-    let expected = MaintenanceReceipt {
+    let expected = CareReceipt {
         held: source.held,
         round: source.round,
         after: source.after,
-        result: MaintenanceResult::Converted,
+        result: CareResult::Converted,
         taken_over,
     };
     assert_eq!(
         source.request.observe(),
-        Ok(MaintenanceRequestState::Done(expected))
+        Ok(CareRequestState::Done(expected))
     );
     source.request.acknowledge(expected).unwrap();
 }

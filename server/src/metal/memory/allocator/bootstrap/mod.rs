@@ -17,7 +17,7 @@ use crate::metal::{
 
 use super::{
     Allocator, AllowanceId, Error, Region, RegionDescription, RegionId, RegionOrigin, SourceId,
-    allocation::{Allocation, AllocationId, AllocationRecord, Phase},
+    allocation::{AllocationId, AllocationRecord, Phase, Plot},
     allowance::{Allowance, AllowanceSlot, Balance, Free},
     directory::{Directory, Link},
     region::{
@@ -234,12 +234,12 @@ impl InitialRegions<'_> {
 /// One actual initial allocation and its original receiver slot.
 pub struct Initial<'a> {
     physical: PhysicalRange,
-    receiver: &'a mut Option<Allocation>,
+    receiver: &'a mut Option<Plot>,
     staged: Option<AllocationId>,
 }
 
 impl<'a> Initial<'a> {
-    pub fn new(physical: PhysicalRange, receiver: &'a mut Option<Allocation>) -> Self {
+    pub fn new(physical: PhysicalRange, receiver: &'a mut Option<Plot>) -> Self {
         Self {
             physical,
             receiver,
@@ -488,7 +488,7 @@ fn initialize(
     });
     for item in initial {
         let id = item.staged.take().expect("preflighted initial position");
-        *item.receiver = Some(Allocation::issued(source, id, item.physical, None));
+        *item.receiver = Some(Plot::issued(source, id, item.physical, None));
     }
     *allowance_receiver = Some(Allowance::initial(source, allowance));
     source.published.store(published, Release);

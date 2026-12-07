@@ -130,7 +130,7 @@ impl RoomState {
 
     pub(super) fn enqueue(&mut self, slot: Slot) {
         let admission = self.admissions.get(slot);
-        assert_eq!(admission.gate, Gate::Open);
+        assert_eq!(admission.gate, Gate::Opened);
         let class = admission.class();
         let ready = self.ready_mut(slot);
         assert!(ready.previous.is_none() && ready.next.is_none());
@@ -193,8 +193,8 @@ impl RoomState {
                 unreachable!("indexed Ready placement");
             };
             debug_assert_eq!(entry.class(), class);
-            debug_assert_eq!(entry.gate, Gate::Open);
-            if entry.gate == Gate::Open && entry.processors.permits(processor) {
+            debug_assert_eq!(entry.gate, Gate::Opened);
+            if entry.gate == Gate::Opened && entry.processors.permits(processor) {
                 let occupancy = Occupancy {
                     id: ready.id,
                     unit: entry.unit,
@@ -231,10 +231,10 @@ impl RoomState {
             .map_err(|_| Error::Busy)?;
         if entry.unit == original.unit
             && entry.admission == original.admission
-            && entry.gate == Gate::Open
+            && entry.gate == Gate::Opened
             && matches!(entry.placement, Placement::Ready(ready) if ready.id == original.id)
             && participant.processor == original.processor
-            && participant.gate == Gate::Open
+            && participant.gate == Gate::Opened
             && participant.occupied.is_none()
             && participant.class() == entry.class()
             && entry.processors.permits(original.processor)

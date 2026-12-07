@@ -7,19 +7,18 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, MaintenancePhase,
-            Rights, UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
+            CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
+            UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
         },
         flat::{
-            self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
-            ContentEvidence, ContentEvidenceIssue, ContentEvidenceReceiver,
-            ContentHistoryDiscovery, ContentSpec, ContentState, ContentStorage, Flat, FlatDelete,
+            self, ContentConfirmation, ContentConfirmationReceipt, ContentEvidenceIssue,
+            ContentEvidenceReceiver, ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete,
             FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
-            RecoveryReceiver,
+            RecoveryReceiver, data::Action, data::Boundary, data::DecisionState, data::Evidence,
+            data::Spec,
         },
         flat::{
-            CareRequest, HoldingOperation, HoldingRequest, MaintenanceRequestState,
-            MaintenanceResult, MaintenanceZero,
+            CareRequest, CareRequestState, CareResult, CareZero, HoldingOperation, HoldingRequest,
         },
         pend::{self, HoldingSlot, RootSupply},
     },
@@ -177,10 +176,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         assert_eq!(info.held, held);
         assert_eq!(info.physical, physical);
         assert_eq!(returning.reservation(), Ok(Some(info.cell)));
-        assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Active(round)));
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
         assert_eq!(
             flat.maintenance_phase(held, round, Fast),
-            Ok(MaintenancePhase::Quiescent { after: None })
+            Ok(CarePhase::Quiescent { after: None })
         );
         let direct = Box::leak(Box::new(ByteRequest::new()));
         let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
@@ -240,7 +239,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         placement.cancel().unwrap();
         assert_eq!(ordinary.inspect(page), Ok(None));
         let select = grant(FlatRight::Select);
-        let zero = Box::leak(Box::new(MaintenanceZero::new()));
+        let zero = Box::leak(Box::new(CareZero::new()));
         let (maintenance_grant, _) = published
             .issue_access(
                 RootSupply::new(physical_funding.supply, physical_slot),
@@ -301,7 +300,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             initial_budget.occupied().get() + PAGE
         );
 
-        let boundary = ContentBoundary {
+        let boundary = Boundary {
             held,
             maintenance: round,
             after: None,
@@ -309,9 +308,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let (abandoned, evidence, confirmation) = confirm(
             &flat,
             &content,
-            ContentSpec {
+            Spec {
                 boundary,
-                action: ContentAction::Restore(NonZeroU64::new(1).unwrap()),
+                action: Action::Restore(NonZeroU64::new(1).unwrap()),
             },
         );
         content.release().unwrap();
@@ -358,12 +357,12 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.discover_content_history(foreign_history, Some(next), NonZeroUsize::MIN, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
-        assert_eq!(prepared.state, ContentState::Prepared);
+        assert_eq!(prepared.state, DecisionState::Prepared);
         flat.begin_delete(delete, Fast).unwrap();
         let cancelled = flat
             .inspect_content(&history, lookup.decision, Fast)
             .unwrap();
-        assert_eq!(cancelled.state, ContentState::Cancelled);
+        assert_eq!(cancelled.state, DecisionState::Cancelled);
         assert!(
             flat.open_content(
                 boundary,
@@ -388,12 +387,12 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         flat.withdraw_candidate(boundary, ticket, delete, Fast)
             .unwrap();
         assert_eq!(flat.inspect(page), Ok(None));
-        let MaintenanceRequestState::Done(outcome) = ticket.observe().unwrap() else {
+        let CareRequestState::Done(outcome) = ticket.observe().unwrap() else {
             panic!("original Candidate withdrawal receipt");
         };
         assert_eq!(outcome.held, held);
         assert_eq!(outcome.round, round);
-        assert_eq!(outcome.result, MaintenanceResult::Released);
+        assert_eq!(outcome.result, CareResult::Released);
         assert!(!outcome.taken_over);
         assert_eq!(delete.receiver().observe(), Ok(None));
         assert_eq!(returning.observe(), Ok(Some(info.cell)));
@@ -440,7 +439,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 flat.discover_content_history(&history, None, NonZeroUsize::MIN, Fast),
                 Err(flat::Error::Pend(pend::Error::Exhausted))
             );
-            assert_eq!(flat.phase(), Ok(flat::Phase::Shutting));
+            assert_eq!(flat.phase(), Ok(flat::Phase::Retiring));
             assert_eq!(
                 flat.advance_retirement(delete, Fast),
                 Err(flat::Error::Conflict)
@@ -488,10 +487,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
 fn confirm(
     flat: &Flat,
     authority: &RecoveryHolding,
-    spec: ContentSpec,
+    spec: Spec,
 ) -> (
     ContentConfirmationReceipt,
-    ContentEvidence,
+    Evidence,
     &'static ContentConfirmation,
 ) {
     let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
@@ -635,7 +634,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     assert_eq!(returning.reservation(), Ok(Some(original.cell)));
     assert_eq!(
         flat.maintenance_phase(held, round, Fast),
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
     published.revoke(Fast).unwrap();
     assert_eq!(published.advance(Fast).unwrap(), ObjectProgress::Detached);
@@ -653,7 +652,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
         );
     } else {
         flat.withdraw_candidate(
-            ContentBoundary {
+            Boundary {
                 held,
                 maintenance: round,
                 after: None,
@@ -681,7 +680,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     assert_eq!(completed.allocation, allocation);
     assert_eq!(completed.physical, physical);
     refund.acknowledge().unwrap();
-    let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
+    let CareRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("original Candidate withdrawal completion");
     };
     ticket.acknowledge(receipt).unwrap();
@@ -775,7 +774,7 @@ fn restore_and_preserve<const DELETE: bool>() {
         ),
         Err(CellError::Shut)
     ));
-    let boundary = ContentBoundary {
+    let boundary = Boundary {
         held,
         maintenance: round,
         after: None,
@@ -784,15 +783,15 @@ fn restore_and_preserve<const DELETE: bool>() {
     // The authoritative image for this scenario is exactly one all-zero
     // page. Candidate construction has cleared that full actual page.
     let version = NonZeroU64::new(1).unwrap();
-    let spec = ContentSpec {
+    let spec = Spec {
         boundary,
-        action: ContentAction::Restore(version),
+        action: Action::Restore(version),
     };
     let (restored, accepted, recovery) = confirm(&flat, &content, spec);
     let pending = flat
         .inspect_content(&content, restored.decision, Fast)
         .unwrap();
-    assert_eq!(pending.state, ContentState::Prepared);
+    assert_eq!(pending.state, DecisionState::Prepared);
     assert!(flat.acknowledge_content(&content, pending, Fast).is_err());
     assert_eq!(
         flat.inspect_content(&current, restored.decision, Fast),
@@ -817,7 +816,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     let terminal = flat
         .inspect_content(&content, restored.decision, Fast)
         .unwrap();
-    let ContentState::Restored(publication) = terminal.state else {
+    let DecisionState::Restored(publication) = terminal.state else {
         panic!("original committed content publication");
     };
     assert_eq!(publication.version, version);
@@ -881,10 +880,10 @@ fn restore_and_preserve<const DELETE: bool>() {
     original.retire(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    let MaintenanceRequestState::Done(opened) = ticket.observe().unwrap() else {
+    let CareRequestState::Done(opened) = ticket.observe().unwrap() else {
         panic!("exact initial maintenance completion");
     };
-    assert_eq!(opened.result, MaintenanceResult::Opened);
+    assert_eq!(opened.result, CareResult::Opened);
     ticket.acknowledge(opened).unwrap();
 
     if !DELETE {
@@ -926,40 +925,34 @@ fn resume_after_takeover(
     let maintenance = flat
         .begin_resident_maintenance(held, ticket, current, Fast)
         .unwrap();
-    assert_eq!(
-        ticket.observe(),
-        Ok(MaintenanceRequestState::Active(maintenance))
-    );
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
     assert_eq!(ticket.takeover_recorded(), Ok(false));
     flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
         .unwrap();
-    assert_eq!(
-        ticket.observe(),
-        Ok(MaintenanceRequestState::Active(maintenance))
-    );
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
     assert_eq!(ticket.takeover_recorded(), Ok(true));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
-    let boundary = ContentBoundary {
+    let boundary = Boundary {
         held,
         maintenance,
         after: None,
     };
-    let spec = ContentSpec {
+    let spec = Spec {
         boundary,
-        action: ContentAction::Resume(version),
+        action: Action::Resume(version),
     };
     let (confirmed, accepted, confirmation) = confirm(flat, authority, spec);
     let pending = flat
         .inspect_content(authority, confirmed.decision, Fast)
         .unwrap();
-    assert_eq!(pending.state, ContentState::Prepared);
+    assert_eq!(pending.state, DecisionState::Prepared);
     let active = ticket.observe().unwrap();
     let admission = flat
         .observe_quiescence(held, maintenance, None, Fast)
@@ -994,12 +987,12 @@ fn resume_after_takeover(
         .inspect_content(authority, confirmed.decision, Fast)
         .unwrap();
     assert!(
-        matches!(resumed.state, ContentState::Resumed(publication) if publication.version == version && publication.decision == confirmed.decision)
+        matches!(resumed.state, DecisionState::Resumed(publication) if publication.version == version && publication.decision == confirmed.decision)
     );
-    let MaintenanceRequestState::Done(opened) = ticket.observe().unwrap() else {
+    let CareRequestState::Done(opened) = ticket.observe().unwrap() else {
         panic!("resumed round");
     };
-    assert_eq!(opened.result, MaintenanceResult::Opened);
+    assert_eq!(opened.result, CareResult::Opened);
     assert!(opened.taken_over);
     // The publication persists without an outstanding Cell Care. Acknowledging
     // its content history does not reattach or close the original round.
@@ -1020,8 +1013,8 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     delete: FlatDelete,
     authority: &RecoveryHolding,
     [current, release, successor]: [&RecoveryHolding; 3],
-    old_evidence: &ContentEvidence,
-    original: flat::HoldingObservation,
+    old_evidence: &Evidence,
+    original: flat::SlotObservation,
     version: NonZeroU64,
     allocation: AllocationId,
     returning: &'static CellReturn,
@@ -1062,20 +1055,20 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     }
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
-    let boundary = ContentBoundary {
+    let boundary = Boundary {
         held,
         maintenance,
         after: None,
     };
-    let spec = ContentSpec {
+    let spec = Spec {
         boundary,
-        action: ContentAction::Preserve(version),
+        action: Action::Preserve(version),
     };
     let (confirmed, saved, recovery) = confirm(flat, authority, spec);
     if DELETE {
@@ -1093,10 +1086,7 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
             .is_err()
         );
         assert_eq!(flat.inspect(held.start), Ok(Some(original)));
-        assert_eq!(
-            ticket.observe(),
-            Ok(MaintenanceRequestState::Active(maintenance))
-        );
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
         successor.release().unwrap();
         let original = flat.retirement_maintenance(delete, Fast).unwrap().unwrap();
         assert_eq!(original.held, held);
@@ -1127,15 +1117,12 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
             Err(flat::Error::Scope)
         );
         assert_eq!(flat.inspect(held.start), Ok(Some(original)));
-        assert_eq!(
-            ticket.observe(),
-            Ok(MaintenanceRequestState::Active(maintenance))
-        );
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
         assert_eq!(
             flat.inspect_content(authority, confirmed.decision, Fast)
                 .unwrap()
                 .state,
-            ContentState::Prepared
+            DecisionState::Prepared
         );
         flat.release_content(
             boundary,
@@ -1163,15 +1150,15 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     let decision = flat
         .inspect_content(authority, confirmed.decision, Fast)
         .unwrap();
-    assert_eq!(decision.state, ContentState::Preserved(version));
+    assert_eq!(decision.state, DecisionState::Preserved(version));
     flat.acknowledge_content(authority, decision, Fast).unwrap();
     recovery.acknowledge(confirmed).unwrap();
     saved.release().unwrap();
 
-    let MaintenanceRequestState::Done(outcome) = ticket.observe().unwrap() else {
+    let CareRequestState::Done(outcome) = ticket.observe().unwrap() else {
         panic!("original release outcome");
     };
-    assert_eq!(outcome.result, MaintenanceResult::Released);
+    assert_eq!(outcome.result, CareResult::Released);
     assert_eq!(outcome.held, held);
     assert_eq!(outcome.round, maintenance);
     assert_eq!(outcome.after, boundary.after);

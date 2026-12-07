@@ -5,12 +5,12 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    CareId, Cell, CellRef, CellStorage, ControlRef, Error, OrdinaryMaterial, OrdinaryPublication,
-    OrdinaryRecord, State, TurnAccess, UseId,
+    CareId, Cell, CellLocator, CellStorage, ControlRef, Error, GeneralMaterial, GeneralRecord,
+    OrdinaryPublication, State, TurnAccess, UseId,
 };
 use crate::metal::memory::{
     access::treaty::ram::{RetainedRange, RetainedSnapshot},
-    allocator::treaty::{Allocation, ConversionInput, MAX_CONVERSION_PARTS, Retired},
+    allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
 };
 
 /// The exact maintenance boundary that makes an old Holding eligible for
@@ -22,7 +22,7 @@ pub(in crate::basis) struct ConversionSource {
     pub control: ControlRef,
 }
 
-impl CellRef {
+impl CellLocator {
     /// Sample the original source for allocator discovery outside the joint
     /// Turn. This snapshot neither controls the Cell nor retires an allocation.
     pub(in crate::basis) fn conversion_input(self) -> Result<ConversionInput, Error> {
@@ -35,8 +35,8 @@ impl CellRef {
 
 fn retained(
     state: &State,
-    original: CellRef,
-) -> Result<(&Allocation, &RetainedRange<'static>), Error> {
+    original: CellLocator,
+) -> Result<(&Plot, &RetainedRange<'static>), Error> {
     if state.generation != Some(original.id.generation) {
         return Err(Error::Scope);
     }
@@ -44,7 +44,7 @@ fn retained(
     if record.allocation.id() != original.allocation {
         return Err(Error::Scope);
     }
-    let OrdinaryMaterial::Retained(storage) = &record.storage else {
+    let GeneralMaterial::Retained(storage) = &record.storage else {
         return Err(Error::Access);
     };
     if storage.physical() != original.physical || record.allocation.physical() != original.physical
@@ -56,7 +56,7 @@ fn retained(
 
 pub(in crate::basis) fn check_split_many<const OUT: usize>(
     held: &mut TurnAccess<'_>,
-    (original, source): (CellRef, ConversionSource),
+    (original, source): (CellLocator, ConversionSource),
     expected_outputs: [PhysicalRange; OUT],
 ) -> Result<[ConversionInput; 1], Error> {
     if !(2..=MAX_CONVERSION_PARTS).contains(&OUT) {
@@ -73,7 +73,7 @@ pub(in crate::basis) fn check_split_many<const OUT: usize>(
 
 pub(in crate::basis) fn check_merge_many<const IN: usize>(
     held: &mut TurnAccess<'_>,
-    originals: [(CellRef, ConversionSource); IN],
+    originals: [(CellLocator, ConversionSource); IN],
     expected_output: PhysicalRange,
 ) -> Result<[ConversionInput; IN], Error> {
     if !(2..=MAX_CONVERSION_PARTS).contains(&IN) {
@@ -110,7 +110,7 @@ fn take_material(
     );
     cell.reference.finish_conversion(held, source);
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
-    let OrdinaryRecord {
+    let GeneralRecord {
         allocation,
         storage,
         ..
@@ -120,7 +120,7 @@ fn take_material(
         .record
         .take()
         .expect("original conversion material");
-    let OrdinaryMaterial::Retained(storage) = storage else {
+    let GeneralMaterial::Retained(storage) = storage else {
         unreachable!("quiescent ordinary Cell retained its storage");
     };
     // The exact synchronized round excluded every original access. Its
@@ -207,7 +207,7 @@ impl<'held> ConversionOutput<'held> {
     pub(in crate::basis) fn publish(
         self,
         held: &mut TurnAccess<'held>,
-        allocation: Allocation,
+        allocation: Plot,
         storage: RetainedRange<'static>,
     ) -> Cell {
         self.slot

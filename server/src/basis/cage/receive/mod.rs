@@ -1,6 +1,6 @@
 //! Receipt identities, audiences and protected delivery.
 
-use super::{CageBindingRef, TurnAccess};
+use super::{BindingRef, TurnAccess};
 use super::{
     CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, SUPPLIED_HANDLES, State, pend,
 };
@@ -137,7 +137,7 @@ impl ReceiveState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Audience {
     Owner,
-    Binding(CageBindingRef),
+    Binding(BindingRef),
 }
 
 pub(super) struct ReceivePosition {
@@ -442,7 +442,7 @@ impl CageLocator {
     pub(crate) fn reserve_bound(
         self,
         held: &mut TurnAccess<'_>,
-        binding: CageBindingRef,
+        binding: BindingRef,
     ) -> Result<LocalReceive, Error> {
         let state = self.source_state(held, Some(binding))?;
         state.reserve(self.id(), Audience::Binding(binding), Shape::Grant)
@@ -451,7 +451,7 @@ impl CageLocator {
     pub(crate) fn result_bound(
         self,
         held: &mut TurnAccess<'_>,
-        binding: CageBindingRef,
+        binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<Option<LocalHandle>, Error> {
         if receive.cage != self.id() {
@@ -464,7 +464,7 @@ impl CageLocator {
     pub(crate) fn cancel_bound(
         self,
         held: &mut TurnAccess<'_>,
-        binding: CageBindingRef,
+        binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<Cancel, Error> {
         if receive.cage != self.id() {
@@ -477,7 +477,7 @@ impl CageLocator {
     pub(crate) fn forget_bound(
         self,
         held: &mut TurnAccess<'_>,
-        binding: CageBindingRef,
+        binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<(), Error> {
         if receive.cage != self.id() {

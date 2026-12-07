@@ -18,8 +18,8 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
-use limen_server::basis::nest::{ContextClose, ContextPermit, ContextPublication};
-use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
+use limen_server::basis::nest::{DeckClose, DeckPermit, DeckPublication};
+use limen_server::basis::nest::{DeckStorage, ViewStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::span::{
@@ -33,8 +33,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
-            SpanStorage,
+            self, MemoStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase, SpanStorage,
         },
         pend::{self, HoldingAccess, HoldingSlot, PendId, PendPool, RootSupply},
         room::{Admissions, Occupancy, Participants},
@@ -62,7 +61,7 @@ mod records;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static mut PUSH_SUPPLY: records::Storage<nest::delivery::Push> = records::Storage::new();
 static mut PULL_SUPPLY: records::Storage<nest::delivery::Pull> = records::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
@@ -79,9 +78,9 @@ use tree::Tree;
 static WINDOW: window::Window<{ tree::PAGES + 8 }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
-static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
+static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
+static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
+static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
@@ -118,8 +117,8 @@ struct Installed {
     tree: Tree,
     original: Controls,
     format: Format,
-    pager: HoldingAccess<ContextPermit>,
-    context: pend_supply::Funding<ContextPermit>,
+    pager: HoldingAccess<DeckPermit>,
+    context: pend_supply::Funding<DeckPermit>,
     physical: PhysicalRange,
     base: u64,
     alias: u64,
@@ -670,8 +669,8 @@ fn construct(boot: &Boot<'_>) -> Installed {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
-        static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
-            limen_server::basis::nest::AssociationStorage::new();
+        static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
+            limen_server::basis::nest::LinkStorage::new();
         let first = (&mut *(&raw mut NEST)).write(
             Nest::new(
                 &mut *(&raw mut SPANS),
@@ -694,7 +693,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             .unwrap();
         first.track_members(&mut *(&raw mut MEMBERS)).unwrap();
     }
-    static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
+    static PAGER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
@@ -719,8 +718,8 @@ fn construct(boot: &Boot<'_>) -> Installed {
             effects,
             &PROCESSOR_SOURCE,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )
@@ -735,8 +734,8 @@ fn construct(boot: &Boot<'_>) -> Installed {
             effects,
             &PROCESSOR_SOURCE,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )
@@ -744,7 +743,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         .unwrap();
     let id = owner.id();
     assert_eq!(
-        owner.observe_context(owner.context()).unwrap().root,
+        owner.observe_deck(owner.context()).unwrap().root,
         Some(root.id)
     );
     check_refs(id, Phase::Open, 0);
@@ -1106,10 +1105,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
     static ENTRY: KernelStart = KernelStart::new(never);
     let members = || {
         core::array::from_fn::<_, 3, _>(|slot| {
-            owner
-                .nest()
-                .context_member_at(owner.context(), slot)
-                .unwrap()
+            owner.nest().deck_member_at(owner.context(), slot).unwrap()
         })
     };
     let original = members();
@@ -1263,12 +1259,12 @@ fn exercise_members(initial: &Initial) {
     let reserve_supply = initial.reserve_supply();
     check_original_probe(&owner, reserve_supply, "staged membership");
     let members = core::array::from_fn::<_, 3, _>(|i| {
-        owner.nest().context_member_at(owner.context(), i).unwrap()
+        owner.nest().deck_member_at(owner.context(), i).unwrap()
     });
     assert!(members.contains(&Some(unit)) && members.contains(&Some(dormant)));
     assert!(members.contains(&None));
     assert_eq!(
-        owner.nest().context_member_at(owner.context(), 3),
+        owner.nest().deck_member_at(owner.context(), 3),
         Err(nest::Error::Scope)
     );
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
@@ -1290,7 +1286,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(
         core::array::from_fn::<_, 3, _>(|i| owner
             .nest()
-            .context_member_at(owner.context(), i)
+            .deck_member_at(owner.context(), i)
             .unwrap()),
         members
     );
@@ -1327,7 +1323,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     let remaining = core::array::from_fn::<_, 3, _>(|i| {
-        owner.nest().context_member_at(owner.context(), i).unwrap()
+        owner.nest().deck_member_at(owner.context(), i).unwrap()
     });
     assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
     assert_eq!(remaining.iter().flatten().count(), 1);

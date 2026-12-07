@@ -1,9 +1,9 @@
 //! Exercise the actual gate-to-control boundary with an owned native tree.
 
-use super::{ContextSlot, Gate, Progress, Residence, Resident};
+use super::{DeckSlot, Gate, Progress, Residence, Resident};
 use crate::{
     basis::{
-        nest::{ContextId, ContextPermit, Error, Nest},
+        nest::{DeckId, DeckPermit, Error, Nest},
         pend::HoldingAccess,
     },
     metal::sync::treaty::TurnMode::Fast,
@@ -13,13 +13,13 @@ use crate::{
 /// Both orderings use the same claimed source, native control and exact root.
 ///
 /// # Safety
-/// The caller retains the real working mappings required by ContextSlot::advance
+/// The caller retains the real working mappings required by DeckSlot::advance
 /// and has no users or projections in this newly claimed Context.
 pub unsafe fn close_installation(
     nest: &'static Nest,
-    slot: &'static ContextSlot,
-    id: ContextId,
-    close: HoldingAccess<ContextPermit>,
+    slot: &'static DeckSlot,
+    id: DeckId,
+    close: HoldingAccess<DeckPermit>,
     claim_first: bool,
 ) {
     // Binding is private preparation. No native installation has been claimed.
@@ -35,7 +35,7 @@ pub unsafe fn close_installation(
         }
         (owner.binding.original, root)
     };
-    nest.shut_context_authorized(close, Fast).unwrap();
+    nest.close_deck_authorized(close, Fast).unwrap();
 
     if claim_first {
         // The gate accepted this exact step before close. Rechecking the now
@@ -88,14 +88,14 @@ pub unsafe fn close_installation(
 /// Qualification closure alone rejects the next step while the logical
 /// Context and Nest remain open. Leave the exact original tree in place so
 /// the existing parent-close scenario can settle its original obligations.
-pub fn check_closed_qualification(nest: &'static Nest, slot: &'static ContextSlot, id: ContextId) {
+pub fn check_closed_qualification(nest: &'static Nest, slot: &'static DeckSlot, id: DeckId) {
     assert_eq!(
         nest.observe(id.nest()).unwrap().phase,
-        crate::basis::nest::Phase::Open
+        crate::basis::nest::Phase::Living
     );
     assert_eq!(
-        nest.observe_context(id).unwrap().phase,
-        crate::basis::nest::Phase::Open
+        nest.observe_deck(id).unwrap().phase,
+        crate::basis::nest::Phase::Living
     );
     let mut local = slot.resident.try_borrow_mut().unwrap();
     let Resident { owner, control, .. } = &mut *local;

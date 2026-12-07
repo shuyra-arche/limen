@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use super::super::{
-    Audience, ByteRange, CellId, CellRef, CellStorage, Error, TurnAccess, TurnMode, TurnWorkspace,
-    UseRequest,
+    Audience, ByteRange, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnMode,
+    TurnWorkspace, UseRequest,
 };
 use crate::basis::pend::Derivation;
 use crate::basis::pend::{
@@ -34,7 +34,7 @@ impl Rights {
 /// The ordinary physical access ceiling covers this exact instance and range.
 #[derive(Clone, Copy)]
 pub struct CellPermit {
-    pub(in crate::basis::cell) cell: CellRef,
+    pub(in crate::basis::cell) cell: CellLocator,
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
     pub(in crate::basis::cell) audience: Option<super::super::Audience>,
@@ -82,7 +82,7 @@ impl HoldingAccess<CellPermit> {
     }
 }
 
-impl CellRef {
+impl CellLocator {
     /// Issuance never opens the physical gate. Maintenance-only audiences
     /// name the exact existing round and cannot become ordinary access.
     pub(in crate::basis::cell) fn check_issuance(
@@ -127,7 +127,10 @@ pub fn derive_access(
     })?
 }
 
-fn distributing_cell(source: HoldingAccess<CellPermit>, mode: TurnMode) -> Result<CellRef, Error> {
+fn distributing_cell(
+    source: HoldingAccess<CellPermit>,
+    mode: TurnMode,
+) -> Result<CellLocator, Error> {
     let mut discovery = TurnWorkspace::<{ HOLDING_TURNS - 1 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = discovery.plan_with_pins(&mut pins);
@@ -140,7 +143,7 @@ fn distributing_cell(source: HoldingAccess<CellPermit>, mode: TurnMode) -> Resul
 fn narrow_access(
     held: &mut TurnAccess<'_>,
     source: HoldingAccess<CellPermit>,
-    cell: CellRef,
+    cell: CellLocator,
     range: ByteRange,
     request: UseRequest,
 ) -> Result<CellPermit, Error> {

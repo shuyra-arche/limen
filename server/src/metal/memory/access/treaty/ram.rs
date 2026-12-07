@@ -337,7 +337,7 @@ impl<'a> MappedRange<'a> {
     }
 
     /// Consume one exclusive borrow and derive two disjoint borrows. This
-    /// does not divide the source Allocation or create independent refund
+    /// does not divide the source Plot or create independent refund
     /// rights. Invalid offsets return the unchanged original borrow.
     pub fn split(self, offset: ByteLength) -> Result<(Self, Self), (Self, Error)> {
         let Some((left, right)) = self

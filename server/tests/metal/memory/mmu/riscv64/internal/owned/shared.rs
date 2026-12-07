@@ -123,7 +123,7 @@ fn signal(step: Step) {
     STEP.store(step as usize, Release);
 }
 
-type Grant = pend::HoldingAccess<nest::ContextPermit>;
+type Grant = pend::HoldingAccess<nest::DeckPermit>;
 pub(super) struct Peer {
     pub(super) binding: limen_server::cross::custody::internal::Binding,
     pub(super) original: &'static HartPeer,
@@ -239,7 +239,7 @@ pub(super) fn check(
 ) {
     use nest::{
         Placement,
-        ProjectionProgress::{Active, Pending, Removed},
+        ViewProgress::{Active, Pending, Removed},
     };
     static ACCESS: UseReceiver = UseReceiver::new();
     static SECOND: UseReceiver = UseReceiver::new();
@@ -247,7 +247,7 @@ pub(super) fn check(
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
-    static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
+    static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static mut STALE_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static mut REVOKED_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
@@ -314,8 +314,8 @@ pub(super) fn check(
     ));
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.nest().observe_projection(revoked).unwrap().phase,
-        nest::ProjectionPhase::Active
+        owner.nest().observe_view(revoked).unwrap().phase,
+        nest::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {
@@ -400,7 +400,7 @@ pub(super) fn check(
     for _ in 0..3 {
         assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
         assert_eq!(
-            owner.nest().observe_projection(view).unwrap().rights,
+            owner.nest().observe_view(view).unwrap().rights,
             Rights::READ_WRITE
         );
         assert_eq!(PROTECT.observe(ticket), Ok(None));
@@ -439,7 +439,7 @@ pub(super) fn check(
         assert!(
             owner
                 .nest()
-                .mapping_at(owner.id(), addr.into())
+                .memo_at(owner.id(), addr.into())
                 .unwrap()
                 .is_some()
         );
@@ -496,8 +496,8 @@ pub(super) fn check(
         flat_supply,
     );
     assert_eq!(
-        owner.nest().observe_projection(closing).unwrap().phase,
-        nest::ProjectionPhase::Active
+        owner.nest().observe_view(closing).unwrap().phase,
+        nest::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {

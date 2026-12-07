@@ -9,9 +9,9 @@ use crate::basis::pend::HoldingAccess;
 pub struct UseId(pub(in crate::basis::cell) Key<CellId>);
 
 impl UseId {
-    pub(crate) fn consumer<T: 'static>(self) -> AccessConsumer {
+    pub(crate) fn consumer<T: 'static>(self) -> UseConsumer {
         let cell = self.0.scope();
-        AccessConsumer(pend::UseTarget::new::<T>(
+        UseConsumer(pend::UseTarget::new::<T>(
             cell.slot,
             cell.generation,
             self.0.slot(),
@@ -22,40 +22,40 @@ impl UseId {
 
 /// Exact generational location of the original consumer's accepted effect.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AccessConsumer(pub(crate) pend::UseTarget);
+pub struct UseConsumer(pub(crate) pend::UseTarget);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis::cell) enum AccessPhase {
-    Prepared,
-    Accepted,
+pub(in crate::basis::cell) enum UsePhase {
+    Issued,
+    Adopted,
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::basis::cell) enum AccessState {
-    Prepared {
+pub(in crate::basis::cell) enum UseState {
+    Issued {
         receiver: &'static UseReceiver,
         source: HoldingAccess<CellPermit>,
     },
-    Accepted(AccessConsumer),
+    Adopted(UseConsumer),
 }
 
 #[derive(Debug)]
-pub(in crate::basis::cell) struct UseRecord<S = AccessState> {
+pub(in crate::basis::cell) struct UseRecord<S = UseState> {
     pub(in crate::basis::cell) id: UseId,
     pub(in crate::basis::cell) range: ByteRange,
     pub(in crate::basis::cell) rights: Rights,
     pub(in crate::basis::cell) state: S,
 }
 
-impl fmt::Debug for AccessState {
+impl fmt::Debug for UseState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Prepared { receiver, source } => formatter
-                .debug_tuple("Prepared")
+            Self::Issued { receiver, source } => formatter
+                .debug_tuple("Issued")
                 .field(&ptr::from_ref(receiver))
                 .field(&source.pend_id())
                 .finish(),
-            Self::Accepted(consumer) => formatter.debug_tuple("Accepted").field(&consumer).finish(),
+            Self::Adopted(consumer) => formatter.debug_tuple("Adopted").field(&consumer).finish(),
         }
     }
 }
@@ -98,12 +98,12 @@ impl UseRecord {
     pub(in crate::basis::cell) fn check_consumer(
         &self,
         access: &Use,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
     ) -> Result<(), Error> {
         self.check(access)?;
         match self.state {
-            AccessState::Accepted(original) if original == consumer => Ok(()),
-            AccessState::Accepted(_) => Err(Error::Scope),
+            UseState::Adopted(original) if original == consumer => Ok(()),
+            UseState::Adopted(_) => Err(Error::Scope),
             _ => Err(Error::Access),
         }
     }
@@ -115,10 +115,10 @@ impl UseRecord {
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
     ) -> Result<(), Error> {
         self.check_prepared_ordinary(access, receiver, source, range, rights)?;
-        self.state = AccessState::Accepted(consumer);
+        self.state = UseState::Adopted(consumer);
         Ok(())
     }
 
@@ -131,7 +131,7 @@ impl UseRecord {
         rights: Rights,
     ) -> Result<(), Error> {
         self.check(access)?;
-        let AccessState::Prepared {
+        let UseState::Issued {
             receiver: original_receiver,
             source: original_source,
         } = self.state

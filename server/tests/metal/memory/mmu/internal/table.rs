@@ -20,8 +20,8 @@ use limen_server::{
         memory::{
             access::treaty::ram::MappedRange,
             allocator::treaty::{
-                Allocation, AllocationConstruction, Allowance, Error, LookupObservation,
-                MappedStorage, RamPurpose, Request, Retired, ReturnReceipt, Search,
+                AllocationConstruction, Allowance, Error, LookupObservation, MappedStorage, Plot,
+                RamPurpose, Request, Retired, ReturnReceipt, Search,
             },
             mmu::internal::InternalFormat,
         },
@@ -42,7 +42,7 @@ static FIRST: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellStorage = CellStorage::for_table();
 static mut TABLE: MaybeUninit<TableStore> = MaybeUninit::uninit();
-static mut RECEIVED: Option<Allocation> = None;
+static mut RECEIVED: Option<Plot> = None;
 static mut RETIRED: Option<Retired> = None;
 static mut RECEIPT: Option<ReturnReceipt> = None;
 static mut SPEND: Option<pend::initial::Handle> = None;

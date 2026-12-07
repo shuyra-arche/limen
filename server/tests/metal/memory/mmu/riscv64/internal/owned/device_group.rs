@@ -7,7 +7,7 @@ use limen_server::cross::custody::external;
 pub(super) fn recover(
     nest: &Nest,
     owner: &mut external::Custody,
-    context: nest::ContextId,
+    context: nest::DeckId,
     source: &'static external::RequesterSlot,
 ) -> limen_server::metal::memory::mmu::external::iommu::Binding {
     // The issuing holding has gone. The independent owner locates the original
@@ -39,7 +39,7 @@ pub(super) fn recover(
     }
     assert_eq!(
         owner.advance_projection(duty.projection, Fast),
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
 
     super::super::smp::await_condition(
@@ -59,7 +59,7 @@ pub(super) fn recover(
     assert!(matches!(source.reclaim_pair(), Err(nest::Error::Busy)));
     assert_eq!(
         owner.advance_projection(duty.projection, Fast),
-        Ok(ProjectionProgress::Pending)
+        Ok(ViewProgress::Pending)
     );
     device::PEER_HOLD_DRAIN.store(false, Ordering::Release);
     super::returned(owner, recovering, source);

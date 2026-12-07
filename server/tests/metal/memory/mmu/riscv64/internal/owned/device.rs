@@ -1,7 +1,7 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
 use limen_server::basis::nest::Qualification;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
@@ -43,8 +43,8 @@ static PRIOR_QUALIFICATION: Qualification = Qualification::new();
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellStorage = CellStorage::for_table();
-static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static RECEIVER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static RECEIVER: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 
 pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let mut hosts = tree.nodes().filter(|node| {
@@ -213,7 +213,7 @@ fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
 pub(super) fn with_controller(
     tree: &DeviceTree<'_>,
     controls: Controls<'_>,
-    check: impl FnOnce(Sv39, &'static external::RequesterSlot, nest::RequesterSlotId),
+    check: impl FnOnce(Sv39, &'static external::RequesterSlot, nest::PierId),
 ) {
     let range = controls.controller;
     // The major now uses the installed Nest root. No native directory is
@@ -462,7 +462,7 @@ impl Fixture {
     pub(super) fn reject_full(
         mut self,
         owner: &mut Custody<'_, '_>,
-        context_supply: &'static PendPool<nest::ContextPermit>,
+        context_supply: &'static PendPool<nest::DeckPermit>,
     ) -> Self {
         let id = self.root.id();
         let (root, error) = unsafe {
@@ -470,14 +470,11 @@ impl Fixture {
                 owner,
                 self.root,
                 {
-                    static CLOSE: ContextClose = ContextClose::new();
-                    ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                    static CLOSE: DeckClose = DeckClose::new();
+                    DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
                 },
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                ])
-                .unwrap(),
+                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
+                    .unwrap(),
                 Fast,
             )
         }
@@ -494,8 +491,8 @@ impl Fixture {
         nest: &Nest,
         owner: &mut Custody<'_, '_>,
         tree: &Tree<'_>,
-        context_supply: &'static PendPool<nest::ContextPermit>,
-    ) -> nest::ContextId {
+        context_supply: &'static PendPool<nest::DeckPermit>,
+    ) -> nest::DeckId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
         let original = self.root.id();
         // The sole original was frozen empty and has never been installed.
@@ -504,14 +501,11 @@ impl Fixture {
                 owner,
                 self.root,
                 {
-                    static CLOSE: ContextClose = ContextClose::new();
-                    ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                    static CLOSE: DeckClose = DeckClose::new();
+                    DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
                 },
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                ])
-                .unwrap(),
+                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
+                    .unwrap(),
                 Fast,
             )
         }
@@ -519,41 +513,41 @@ impl Fixture {
         .unwrap();
         let id = native.context();
         assert_eq!(id.nest(), owner.id());
-        assert_eq!(native.observe_context(id).unwrap().root, Some(original));
-        assert!(nest.observe_context(id).unwrap().custody.is_some());
+        assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
+        assert!(nest.observe_deck(id).unwrap().custody.is_some());
         assert!(matches!(
-            owner.nest().derive_context(
+            owner.nest().derive_deck(
                 owner.id(),
                 admin,
                 context_supply,
                 &RECEIVER,
-                nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+                nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
                 Fast
             ),
             Err(nest::Error::Scope)
         ));
         let (inspect, _) = owner
             .nest()
-            .derive_context(
+            .derive_deck(
                 owner.id(),
                 admin,
                 context_supply,
                 &RECEIVER,
-                nest::ContextRights::only(nest::ContextOperation::Inspect),
+                nest::DeckRights::only(nest::DeckOperation::Inspect),
                 Fast,
             )
             .unwrap();
         assert_eq!(
-            nest.shut_context_authorized(inspect, Fast),
+            nest.close_deck_authorized(inspect, Fast),
             Err(nest::Error::Scope)
         );
-        nest.shut_context_authorized(admin, Fast).unwrap();
+        nest.close_deck_authorized(admin, Fast).unwrap();
         assert_eq!(
             native.advance_context_retirement(id, Fast),
             Ok(Progress::Pending)
         );
         assert_eq!(
-            nest.inspect_context(inspect, Fast).unwrap().phase,
+            nest.inspect_deck(inspect, Fast).unwrap().phase,
             nest::Phase::Draining
         );
         for _ in 0..16 {
@@ -566,7 +560,7 @@ impl Fixture {
             tree.allowance.balance().unwrap().occupied().get() + PAGE,
             charged
         );
-        assert_eq!(nest.inspect_context(inspect, Fast), Err(nest::Error::Gone));
+        assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
         inspect.release().unwrap();
         admin.release().unwrap();
         context_authority::settle(nest, owner.id(), context_supply);
@@ -583,14 +577,14 @@ pub(super) fn check_binding(
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static external::RequesterSlot,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
     static CELL: CellStorage = CellStorage::for_table();
-    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static BIND: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static BIND: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let before = tree.allowance.balance().unwrap();
     let page = Fixture::allocate(
         tree,
@@ -605,13 +599,13 @@ pub(super) fn check_binding(
             owner,
             page.root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
-            nest::ContextRights::new(&[
-                nest::ContextOperation::Inspect,
-                nest::ContextOperation::Shut,
-                nest::ContextOperation::Associate,
+            nest::DeckRights::new(&[
+                nest::DeckOperation::Inspect,
+                nest::DeckOperation::Shut,
+                nest::DeckOperation::Associate,
             ])
             .unwrap(),
             Fast,
@@ -622,23 +616,23 @@ pub(super) fn check_binding(
     let id = native.context();
     let (bind, revoker) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &BIND,
-            nest::ContextRights::only(nest::ContextOperation::Associate),
+            nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
     let (inspect, _) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &INSPECT,
-            nest::ContextRights::only(nest::ContextOperation::Inspect),
+            nest::DeckRights::only(nest::DeckOperation::Inspect),
             Fast,
         )
         .unwrap();
@@ -662,7 +656,7 @@ pub(super) fn check_binding(
         Ok(None)
     );
     let first = native.bind_requester(id, bind, source, 5, Fast).unwrap();
-    assert_eq!(native.observe_context(id).unwrap().root, Some(original));
+    assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
     let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
         first_binding,
     ) = first.binding;
@@ -702,19 +696,19 @@ pub(super) fn check_binding(
         }
     }
     assert_eq!(source.association(), Ok(None));
-    assert_eq!(native.observe_context(id).unwrap().root, Some(original));
+    assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
     // An accepted continuous use outlives its caller. Its exact original
     // branch remains registered while the hardware withdrawal is pending.
-    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static LATE: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static LATE: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (child, child_revoker) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             bind,
             context_supply,
             &CHILD,
-            nest::ContextRights::only(nest::ContextOperation::Associate),
+            nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -752,8 +746,8 @@ pub(super) fn check_binding(
         Ok(nest::RevocationProgress::Discovered)
     );
     assert_eq!(
-        nest.inspect_context(inspect, Fast).unwrap().phase,
-        nest::Phase::Open
+        nest.inspect_deck(inspect, Fast).unwrap().phase,
+        nest::Phase::Living
     );
     assert_eq!(
         source
@@ -792,12 +786,12 @@ pub(super) fn check_binding(
     );
     let (late, close) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &LATE,
-            nest::ContextRights::only(nest::ContextOperation::Associate),
+            nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -840,7 +834,7 @@ pub(super) fn check_binding(
         Err(nest::Error::Gone)
     );
     bind.release().unwrap();
-    nest.shut_context_authorized(admin, Fast).unwrap();
+    nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     assert_eq!(
         native.advance_context_retirement(id, Fast),
@@ -860,7 +854,7 @@ pub(super) fn check_binding(
             break;
         }
     }
-    assert_eq!(nest.inspect_context(inspect, Fast), Err(nest::Error::Gone));
+    assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
     inspect.release().unwrap();
     context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(page.store.locate(page.allocation), Ok(None));

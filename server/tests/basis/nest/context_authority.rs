@@ -1,16 +1,16 @@
 //! Bounded retirement of released Context branches in their original supply.
 use limen_server::{
     basis::{
-        nest::{ContextPermit, Nest, NestId},
+        nest::{DeckPermit, Nest, NestId},
         pend::{self, PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
     },
     metal::sync::treaty::TurnMode::Fast,
 };
 
 pub(crate) fn child(
-    supply: &'static PendPool<ContextPermit>,
+    supply: &'static PendPool<DeckPermit>,
     original: PendId,
-) -> PooledRecord<ContextPermit> {
+) -> PooledRecord<DeckPermit> {
     let mut cursor = RecordCursor::default();
     for _ in 0..64 {
         match supply.discover_child(&mut cursor, 64).unwrap() {
@@ -24,7 +24,7 @@ pub(crate) fn child(
 
 /// Settle each released leaf before its parent, then all available roots of
 /// this exact Nest. Live holdings and registered uses retain their records.
-pub(crate) fn settle(nest: &Nest, id: NestId, supply: &'static PendPool<ContextPermit>) {
+pub(crate) fn settle(nest: &Nest, id: NestId, supply: &'static PendPool<DeckPermit>) {
     for _ in 0..5 {
         let mut cursor = RecordCursor::default();
         let mut changed = false;
@@ -46,7 +46,7 @@ pub(crate) fn settle(nest: &Nest, id: NestId, supply: &'static PendPool<ContextP
     let mut cursor = RecordCursor::default();
     for _ in 0..64 {
         match nest
-            .discover_context_root(id, supply, &mut cursor, 64)
+            .discover_deck_root(id, supply, &mut cursor, 64)
             .unwrap()
         {
             RecordDiscovery::Found(record) => match record.reclaim(Fast) {

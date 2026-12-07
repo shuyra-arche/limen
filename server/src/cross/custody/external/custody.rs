@@ -3,8 +3,8 @@ use super::{Custody, Material, native};
 use crate::basis::{
     cell::table::CellPage,
     nest::{
-        ContextId, ContextOperation, ContextPermit, ContextPublication, ContextRights, Error, Nest,
-        NestId, NestLocator, NestManagement, Phase,
+        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, Nest, NestId,
+        NestLocator, NestManagement, Phase,
     },
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -26,10 +26,10 @@ pub unsafe fn attach<F: Format>(
     nest: &'static Nest,
     management: HoldingAccess<NestManagement>,
     root: Root<CellPage, F>,
-    initial: ContextPublication,
-    rights: ContextRights,
+    initial: DeckPublication,
+    rights: DeckRights,
     mode: TurnMode,
-) -> Result<(Custody, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
@@ -58,10 +58,10 @@ where
 pub unsafe fn attach_owned<F: Format>(
     owner: &internal::Custody<'_, '_>,
     root: Root<CellPage, F>,
-    initial: ContextPublication,
-    rights: ContextRights,
+    initial: DeckPublication,
+    rights: DeckRights,
     mode: TurnMode,
-) -> Result<(Custody, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
@@ -76,7 +76,7 @@ where
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
             owner.check(state)?;
-            if state.context_phase(owner.context())? != Phase::Open {
+            if state.deck_phase(owner.context())? != Phase::Living {
                 return Err(Error::Shut);
             }
             Ok(owner.id())
@@ -89,29 +89,29 @@ where
 fn attach_original<F: Format, const TURNS: usize, const PINS: usize>(
     nest: &'static Nest,
     root: Root<CellPage, F>,
-    initial: ContextPublication,
-    rights: ContextRights,
+    initial: DeckPublication,
+    rights: DeckRights,
     mode: TurnMode,
     plan_authority: impl FnOnce(&mut TurnPlan<'_, '_>) -> Result<(), Error>,
     authorize: impl FnOnce(&mut TurnAccess<'_>) -> Result<NestId, Error>,
-) -> Result<(Custody, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    let inspect = ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+    let inspect = DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
         .expect("valid Context rights");
-    let associate = ContextRights::new(&[
-        ContextOperation::Inspect,
-        ContextOperation::Shut,
-        ContextOperation::Associate,
+    let associate = DeckRights::new(&[
+        DeckOperation::Inspect,
+        DeckOperation::Shut,
+        DeckOperation::Associate,
     ])
     .expect("valid Context rights");
-    let project = ContextRights::new(&[
-        ContextOperation::Inspect,
-        ContextOperation::Shut,
-        ContextOperation::Project,
-        ContextOperation::Unproject,
-        ContextOperation::Associate,
+    let project = DeckRights::new(&[
+        DeckOperation::Inspect,
+        DeckOperation::Shut,
+        DeckOperation::Project,
+        DeckOperation::Unproject,
+        DeckOperation::Associate,
     ])
     .expect("valid Context rights");
     if rights != inspect && rights != associate && rights != project {
@@ -133,9 +133,9 @@ where
                 .expect("original Nest")
                 .prepare_context(nest_id)?;
             // This value is the sole payload in this owner, not a first-Context
-            // privilege in the Nest directory. Exact ContextId distinguishes it.
+            // privilege in the Nest directory. Exact DeckId distinguishes it.
             let local = Slot::new(0).expect("one caller-owned custody position");
-            let (permit, revoker) = initial.publish(nest, held, ContextPermit { id, rights })?;
+            let (permit, revoker) = initial.publish(nest, held, DeckPermit { id, rights })?;
             let material = Material {
                 native: native::Custody::new(original.take().expect("unconsumed root").into()),
                 effects: EffectStorage::new(),
@@ -157,13 +157,13 @@ where
 impl Custody {
     /// Read the original root together with its exact logical Context. A
     /// closed or not-yet-bound root remains observable until final return.
-    pub fn observe_context(&self, context: ContextId) -> Result<RootObservation, Error> {
+    pub fn observe_deck(&self, context: DeckId) -> Result<RootObservation, Error> {
         if context != self.context() {
             return Err(Error::Scope);
         }
         self.locator().state().acquire(|state| {
             self.check(state)?;
-            let phase = state.context_phase(context)?;
+            let phase = state.deck_phase(context)?;
             Ok(RootObservation {
                 phase,
                 root: self.payload.native.root_id(),

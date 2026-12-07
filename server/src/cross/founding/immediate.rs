@@ -7,12 +7,12 @@ use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Mater
 use crate::{
     basis::{
         cage::{CageLocator, CageOwner, CageTarget},
-        nest::{ContextId, ContextPermit},
+        nest::{DeckId, DeckPermit},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{KernelProfile, Origin, UnitId},
     },
-    cross::custody::internal::{Binding, ContextSlot, Custody},
+    cross::custody::internal::{Binding, Custody, DeckSlot},
     metal::{
         processor::treaty::{self, ProcessorId, extension::Supply},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -328,8 +328,8 @@ pub unsafe fn create_local(
 pub unsafe fn create_in_cpu_context(
     units: &UnitPool,
     entry: Entry,
-    slot: &ContextSlot,
-    context: ContextId,
+    slot: &DeckSlot,
+    context: DeckId,
     cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
@@ -354,7 +354,7 @@ pub unsafe fn create_with_context_permit(
     units: &UnitPool,
     entry: Entry,
     native: Binding,
-    permit: HoldingAccess<ContextPermit>,
+    permit: HoldingAccess<DeckPermit>,
     cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
@@ -436,7 +436,7 @@ fn publish_context<'a, const N: usize>(
     binding: KernelBinding,
     space: Option<CageTarget>,
     memory: Binding,
-    grant: Option<HoldingAccess<ContextPermit>>,
+    grant: Option<HoldingAccess<DeckPermit>>,
     origin: Origin,
     creator: Option<(&'a Room, Occupancy)>,
     workspace: &mut TurnWorkspace<'a, N>,

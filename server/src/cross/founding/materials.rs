@@ -66,7 +66,7 @@ impl Materials {
     pub(super) fn bind_cage(
         &self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<Option<crate::basis::cage::CageBinding>, Error> {
+    ) -> Result<Option<crate::basis::cage::Binding>, Error> {
         self.cage
             .as_ref()
             .map(|cage| cage.bind(held))

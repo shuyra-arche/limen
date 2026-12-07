@@ -6,7 +6,7 @@ pub use retirement::Retirement;
 
 use core::{alloc::Layout, marker::PhantomData, mem::MaybeUninit, ptr::NonNull};
 
-use super::super::{Allocation, AllocationId, ReturnId};
+use super::super::{AllocationId, Plot, ReturnId};
 use super::{
     Error, GroupId, VALUE_ALIGNMENT, VALUE_BYTES,
     slot::{Slot, SlotState, State},
@@ -66,7 +66,7 @@ pub(super) struct Links {
 }
 
 pub(super) struct Group<'storage, T> {
-    // Neither the linear Allocation nor its pre-paid Return position lives
+    // Neither the linear Plot nor its pre-paid Return position lives
     // in the mapped group. The source can survive loss of those mapped bytes.
     pub(super) material: Material,
     pub(super) geometry: Geometry,
@@ -98,7 +98,7 @@ impl<'storage, T> Group<'storage, T> {
     }
 
     pub(super) fn new(
-        allocation: Allocation,
+        allocation: Plot,
         retirement: ReturnId,
         geometry: Geometry,
         mapping: &'storage mut [MaybeUninit<u8>],

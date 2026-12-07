@@ -1,7 +1,7 @@
 //! Two independent original requests share the same exact Resident page.
 use super::*;
 use limen_server::basis::nest::{
-    self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
+    self, DeckPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput, delivery,
 };
 use limen_server::cross::custody::internal::Custody;
@@ -10,8 +10,8 @@ use limen_server::cross::custody::internal::Custody;
 pub(super) fn check(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
-    pager: pend::HoldingAccess<ContextPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    pager: pend::HoldingAccess<DeckPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     source: &flat::RecoveryWindow<'_>,
     flat: &Flat,
@@ -23,7 +23,7 @@ pub(super) fn check(
     address: u64,
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
-    context_supply: &'static PendPool<ContextPermit>,
+    context_supply: &'static PendPool<DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -98,7 +98,7 @@ pub(super) fn check(
                     .unwrap(),
             };
             let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
-            remote::advance(mapping, ProjectionProgress::Active);
+            remote::advance(mapping, ViewProgress::Active);
             inspect(true);
             if request.is_none() {
                 let view = mapping;
@@ -107,17 +107,17 @@ pub(super) fn check(
                     .prepare_protect(view, 1, Rights::READ, permit)
                     .unwrap();
                 remote::narrow(narrow, 2);
-                remote::advance(view, ProjectionProgress::Pending);
+                remote::advance(view, ViewProgress::Pending);
                 // The pending native change still owns the vacant address.
                 inspect(false);
-                remote::advance(view, ProjectionProgress::Active);
+                remote::advance(view, ViewProgress::Active);
                 inspect(false);
             }
             owner
                 .nest()
                 .retract_recovery(original, mapping.mapping())
                 .unwrap();
-            remote::advance(mapping, ProjectionProgress::Removed);
+            remote::advance(mapping, ViewProgress::Removed);
             if request.is_some() {
                 inspect(false);
             }
@@ -159,8 +159,8 @@ pub(super) fn check(
 fn check_publication(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
-    pager: pend::HoldingAccess<ContextPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    pager: pend::HoldingAccess<DeckPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     flat: &Flat,
     held: HeldAt,
     publication: Publication,
@@ -172,7 +172,7 @@ fn check_publication(
     load: &impl Fn(u64) -> u64,
     terms: RecoveryAddress,
     span: SpanId,
-    context_supply: &'static PendPool<ContextPermit>,
+    context_supply: &'static PendPool<DeckPermit>,
 ) {
     static INPUT: UseReceiver = UseReceiver::new();
     static SECOND: UseReceiver = UseReceiver::new();
@@ -233,7 +233,7 @@ fn check_publication(
     assert!(!nest.recovery_ready(retry, Fast).unwrap());
     assert_eq!(
         unsafe { owner.advance_projection(map, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     assert!(nest.recovery_ready(retry, Fast).unwrap());
     assert_eq!(load(page + 8), INITIAL_WORD);
@@ -276,21 +276,18 @@ fn check_publication(
         assert_eq!(view.mapping(), map.mapping());
         assert_ne!(view, map);
         assert_eq!(view.context(), context);
-        let head = owner
-            .nest()
-            .next_mapping_projection(map.mapping(), None)
-            .unwrap();
+        let head = owner.nest().next_memo_view(map.mapping(), None).unwrap();
         assert!(
             head == Some(view)
-                || owner.nest().next_mapping_projection(map.mapping(), head) == Ok(Some(view))
+                || owner.nest().next_memo_view(map.mapping(), head) == Ok(Some(view))
         );
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
-        remote::advance(view, ProjectionProgress::Active);
+        remote::advance(view, ViewProgress::Active);
         assert!(nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::read_word(page + 8, INITIAL_WORD);
         remote::read_word(page + PAGE - 8, FAR_WORD);
         owner.nest().unproject(view, 1).unwrap();
-        remote::advance(view, ProjectionProgress::Removed);
+        remote::advance(view, ViewProgress::Removed);
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         assert!(nest.recovery_ready(retry, Fast).unwrap());
         let replacement = flat
@@ -311,11 +308,11 @@ fn check_publication(
             .unwrap();
         let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
         assert_ne!(view, replaced);
-        remote::advance(replaced, ProjectionProgress::Active);
+        remote::advance(replaced, ViewProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         owner.nest().unproject(replaced, 1).unwrap();
-        remote::advance(replaced, ProjectionProgress::Removed);
+        remote::advance(replaced, ViewProgress::Removed);
         nest.acknowledge_recovery(
             peer_attempt,
             Decision::Published {
@@ -339,15 +336,15 @@ fn check_publication(
     );
     assert_eq!(SECOND.observe(), Ok(Some(other.access)));
     assert!(nest.recovery_ready(second, Fast).unwrap());
-    static CONSUMER: HoldingSlot<ContextPermit> = HoldingSlot::new();
+    static CONSUMER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     let (consumer, close) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             pager,
             context_supply,
             &CONSUMER,
-            nest::ContextRights::only(nest::ContextOperation::Recover),
+            nest::DeckRights::only(nest::DeckOperation::Recover),
             Fast,
         )
         .unwrap();
@@ -357,7 +354,7 @@ fn check_publication(
     assert!(unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.is_err());
     assert_eq!(
         unsafe { owner.advance_projection(map, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     assert_eq!(
         unsafe { owner.publish_recovery(retry, input, &INPUT, pager, Fast) },
@@ -368,7 +365,7 @@ fn check_publication(
     assert_ne!(map, later);
     assert_eq!(
         unsafe { owner.advance_projection(later, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     owner.nest().retract_recovery(retry, map.mapping()).unwrap();
     assert!(nest.recovery_ready(waiting, Fast).unwrap());
@@ -388,7 +385,7 @@ fn check_publication(
         .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(later, Fast) },
-        Ok(ProjectionProgress::Removed)
+        Ok(ViewProgress::Removed)
     );
     for (attempt, input, mapping) in [
         (retry, input, map),
@@ -435,14 +432,14 @@ fn check_publication(
         };
         let relation = remote::publish(context, original, offered, &FIRST_ON_PEER, permit).unwrap();
         assert_eq!(relation.context(), context);
-        remote::advance(relation, ProjectionProgress::Active);
+        remote::advance(relation, ViewProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(nest.recovery_ready(original, Fast).unwrap());
         owner
             .nest()
             .retract_recovery(original, relation.mapping())
             .unwrap();
-        remote::advance(relation, ProjectionProgress::Removed);
+        remote::advance(relation, ViewProgress::Removed);
         nest.acknowledge_recovery(
             original,
             Decision::Published {

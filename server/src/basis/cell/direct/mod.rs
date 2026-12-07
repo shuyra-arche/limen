@@ -1,8 +1,8 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use super::{
-    AccessConsumer, AccessCursor, Admission, AdoptedUse, ByteRange, CellPermit, CellStorage, Error,
-    OrdinaryMaterial, PhysicalRange, Rights, TurnLock, TurnMode, TurnWorkspace, UseId, UseReceiver,
-    UseRequest, pend, ptr,
+    Admission, AdoptedUse, ByteRange, CellPermit, CellStorage, Error, GeneralMaterial,
+    PhysicalRange, Rights, TurnLock, TurnMode, TurnWorkspace, UseConsumer, UseCursor, UseId,
+    UseReceiver, UseRequest, pend, ptr,
 };
 use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
@@ -130,7 +130,7 @@ impl ByteRequest {
             }
             let state = held.access(&input.slot().0).expect("Cell");
             let record = state.ordinary()?.record()?;
-            let OrdinaryMaterial::Retained(storage) = &record.storage else {
+            let GeneralMaterial::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
             };
             if !storage
@@ -222,7 +222,7 @@ impl ByteRequest {
                 if record.admission != Admission::Open {
                     return Err(Error::Shut);
                 }
-                let OrdinaryMaterial::Retained(storage) = &record.storage else {
+                let GeneralMaterial::Retained(storage) = &record.storage else {
                     return Err(Error::Access);
                 };
                 if !storage
@@ -262,10 +262,10 @@ impl ByteRequest {
         })?
     }
 
-    fn target(id: UseId) -> AccessConsumer {
+    fn target(id: UseId) -> UseConsumer {
         let key = id.0;
         let cell = key.scope();
-        AccessConsumer(UseTarget::new::<Self>(
+        UseConsumer(UseTarget::new::<Self>(
             cell.slot,
             cell.generation,
             key.slot(),
@@ -334,7 +334,7 @@ impl ByteRequest {
             };
             let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
             let storage = &cell.state.ordinary()?.record()?.storage;
-            let OrdinaryMaterial::Retained(storage) = storage else {
+            let GeneralMaterial::Retained(storage) = storage else {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;
@@ -398,8 +398,8 @@ impl ByteRequest {
 
     pub fn accept_closed_access(
         &self,
-        cursor: &mut AccessCursor,
-        consumer: AccessConsumer,
+        cursor: &mut UseCursor,
+        consumer: UseConsumer,
         id: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {

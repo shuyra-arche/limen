@@ -1,7 +1,7 @@
 use limen_server::{
     entry::boot::Boot,
     metal::memory::allocator::treaty::{
-        Allocation, Allocator, Allowance, Config, Initial, MappedStorage,
+        Allocator, Allowance, Config, Initial, MappedStorage, Plot,
         pool::{GroupId, GroupReceipt, GroupSlot, Pool},
     },
 };
@@ -32,7 +32,7 @@ pub(super) unsafe fn install_at<T>(
     boot: &Boot<'_>,
     base: u64,
     directory: &'static mut [GroupSlot<'static, T>],
-    allocation: &mut Option<Allocation>,
+    allocation: &mut Option<Plot>,
     allowance: &mut Option<Allowance>,
     receipt: &mut Option<GroupReceipt>,
 ) -> (Pool<'static, T>, GroupId, &'static Allocator) {

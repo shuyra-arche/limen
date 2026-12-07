@@ -11,7 +11,7 @@ use crate::{
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::allocator::treaty::{
-            Allocation, Allowance, Config, Initial, MappedStorage,
+            Allowance, Config, Initial, MappedStorage, Plot,
             pool::{
                 Capacity, Error, Geometry, GroupSlot, Pool, REFERENCE_LIMIT, ReleaseCursor,
                 ReleaseProgress, Retirement, Stable, StableKey, StableLocator,
@@ -50,10 +50,10 @@ fn retain<R>(mut attempt: impl FnMut() -> Result<R, Error>) -> R {
     panic!("retain stayed Busy for 16 attempts");
 }
 
-// The Host fixture models one exact exclusive mapping of this Allocation.
+// The Host fixture models one exact exclusive mapping of this Plot.
 // Pair it using the same production constructor as the target consumers.
 fn mapped<'a>(
-    material: &mut Option<Allocation>,
+    material: &mut Option<Plot>,
     bytes: &'a mut [MaybeUninit<u8>],
 ) -> Option<MappedStorage<'a>> {
     let allocation = material.take().unwrap();
@@ -65,11 +65,11 @@ fn mapped<'a>(
     )
 }
 
-fn supplies() -> [Option<Allocation>; 2] {
+fn supplies() -> [Option<Plot>; 2] {
     supply().0
 }
 
-fn supply() -> ([Option<Allocation>; 2], Allowance) {
+fn supply() -> ([Option<Plot>; 2], Allowance) {
     let mut blocks = [None, None];
     let mut allowance = None;
     bootstrap(|regions, mapping| {
@@ -243,7 +243,7 @@ fn installation_rejection_keeps_the_exact_allocation_and_mapping() {
     assert_eq!(returned.bytes().as_mut_ptr().addr(), bytes_address);
 
     // Even an equally long, correctly aligned mapping of the other actual
-    // Allocation cannot be paired with the first. Both inputs survive.
+    // Plot cannot be paired with the first. Both inputs survive.
     let mapping = unsafe { MappedRange::new(second_physical, &mut bytes.0) }.unwrap();
     let (allocation, mut returned, reason) = unsafe { MappedStorage::prepare(allocation, mapping) }
         .err()

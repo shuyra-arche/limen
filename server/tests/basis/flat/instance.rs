@@ -45,7 +45,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<4>();
         let slot = Box::leak(Box::new(
-            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));
         let first = Box::leak(Box::new(FlatRetirement::new()));
         let second = Box::leak(Box::new(FlatRetirement::new()));
@@ -80,9 +80,9 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             slot.create_private(pages, granule, second, TurnMode::Fast),
             Err(Error::Conflict)
         ));
-        assert_eq!(original.phase(), Ok(Phase::Open));
+        assert_eq!(original.phase(), Ok(Phase::Living));
         original.begin_delete(delete, TurnMode::Fast).unwrap();
-        assert_eq!(original.phase(), Ok(Phase::Shutting));
+        assert_eq!(original.phase(), Ok(Phase::Retiring));
         assert_eq!(
             original.advance_retirement(delete, TurnMode::Fast),
             Ok(RetirementProgress::Retired)
@@ -103,7 +103,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(original.phase(), Err(Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
         delete.acknowledge(receipt, TurnMode::Fast).unwrap();
-        assert_eq!(next.phase(), Ok(Phase::Open));
+        assert_eq!(next.phase(), Ok(Phase::Living));
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
             next.advance_retirement(next_delete, TurnMode::Fast),
@@ -155,7 +155,7 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<4>();
         let slot = Box::leak(Box::new(
-            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));
         let original_return = Box::leak(Box::new(FlatRetirement::new()));
         let final_return = Box::leak(Box::new(FlatRetirement::new()));

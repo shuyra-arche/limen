@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Contract, Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation,
-    HoldingIndex, HoldingStorage, Instance, Lifecycle, PageCount, PageOffset, PageRange, PageSize,
-    State, TurnLock, TurnMode, TurnWorkspace,
+    Instance, Lifecycle, PageCount, PageOffset, PageRange, PageSize, SlotIndex, SlotStorage, State,
+    TurnLock, TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -97,7 +97,7 @@ impl Default for FlatObjectSlot {
 
 impl FlatStorage {
     pub fn new<const CAPACITY: usize>(
-        storage: &'static mut HoldingStorage<CAPACITY>,
+        storage: &'static mut SlotStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
@@ -107,7 +107,7 @@ impl FlatStorage {
             slot: identity,
             generation: Generation::FIRST,
         };
-        let holdings = HoldingIndex::new(id, storage)?;
+        let holdings = SlotIndex::new(id, storage)?;
         Ok(Self {
             identity,
             state: TurnLock::new(State {
@@ -253,7 +253,7 @@ impl FlatStorage {
         }
         state.instance = Some(Instance {
             id,
-            lifecycle: Lifecycle::Open,
+            lifecycle: Lifecycle::Living,
             contract,
         });
     }

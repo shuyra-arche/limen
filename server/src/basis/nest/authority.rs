@@ -165,10 +165,10 @@ impl super::Nest {
                 } else {
                     state.drain_recovery_source(id, use_record)?;
                 }
-            } else if let Some(id) = state.projection_target(id_nest, target) {
-                state.revoke_projection(id, use_record)?;
+            } else if let Some(id) = state.view_target(id_nest, target) {
+                state.revoke_view(id, use_record)?;
             } else if !state.revoke_recovery(id_nest, target, use_record)?
-                && !state.revoke_association(id_nest, target, use_record)?
+                && !state.revoke_link(id_nest, target, use_record)?
                 && !state.revoke_fault_route(id_nest, target, use_record)?
             {
                 return Err(Error::Scope);

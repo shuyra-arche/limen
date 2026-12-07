@@ -16,7 +16,7 @@ mod construction;
 pub use construction::{FlatObject, FlatObjectSlot};
 mod care;
 mod conversion;
-mod data;
+pub mod data;
 mod slot;
 pub(crate) use care::PAIR_MAINTENANCE_TURNS;
 mod retirement;
@@ -28,9 +28,8 @@ pub(crate) use care::maintenance_successor;
 #[cfg(test)]
 pub(crate) use care::while_copy_executing;
 pub use care::{
-    CareReceiver, CareRequest, MaintenanceControl, MaintenanceCopy, MaintenanceOutcome,
-    MaintenanceReceipt, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
-    MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
+    CareControl, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
+    CareRequestState, CareResult, CareSlice, CareZero, cancel_maintenance_offer,
 };
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
@@ -38,10 +37,9 @@ pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
 pub(crate) use data::BoundSource;
 use data::RecoveryContract;
 pub use data::{
-    ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
-    ContentDecisionId, ContentError, ContentEvidence, ContentEvidenceConsent, ContentEvidenceIssue,
-    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentEvidenceReceiver,
-    ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery, ContentSpec, ContentState,
+    ContentConfirmation, ContentConfirmationReceipt, ContentError, ContentEvidenceConsent,
+    ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit,
+    ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery,
     ContentStorage, Decision, Publication, RECOVERY_ROLE_COUNT, RecoverableConstruction,
     RecoverableObject, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
     RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole, Residence,
@@ -52,14 +50,13 @@ pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
     RetirementMaintenance, RetirementProgress,
 };
-pub use slot::SlotId as HoldingId;
 use slot::SlotRecord;
-pub use slot::index::HoldingStorage;
-use slot::index::{HoldingIndex, HoldingInsertion};
+pub use slot::index::SlotStorage;
+use slot::index::{SlotIndex, SlotInsertion};
 pub use slot::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
-pub use slot::{HeldAt, HoldingObservation, SlotId};
+pub use slot::{HeldAt, SlotId, SlotObservation};
 
 mod identity;
 pub use identity::FlatId;
@@ -120,23 +117,23 @@ impl From<crate::metal::memory::allocator::treaty::Error> for Error {
 pub enum Phase {
     /// The slot has never issued a Flat identity.
     Vacant,
-    Open,
-    Shutting,
+    Living,
+    Retiring,
     Retired,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Lifecycle {
-    Open,
-    Shutting(PageOffset),
+    Living,
+    Retiring(PageOffset),
     Retired,
 }
 
 impl Lifecycle {
     fn phase(self) -> Phase {
         match self {
-            Self::Open => Phase::Open,
-            Self::Shutting(_) => Phase::Shutting,
+            Self::Living => Phase::Living,
+            Self::Retiring(_) => Phase::Retiring,
             Self::Retired => Phase::Retired,
         }
     }
@@ -166,7 +163,7 @@ impl<'held> FlatTurn<'held> {
 
 struct State {
     instance: Option<Instance>,
-    holdings: HoldingIndex,
+    holdings: SlotIndex,
 }
 
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
@@ -215,7 +212,7 @@ impl State {
     }
 
     fn check_open(&self) -> Result<(), Error> {
-        if self.phase() != Phase::Open {
+        if self.phase() != Phase::Living {
             return Err(Error::Shut);
         }
         Ok(())
@@ -242,7 +239,7 @@ impl State {
         &self,
         turn: FlatTurn<'held>,
         range: PageRange,
-    ) -> Result<HoldingInsertion<'held>, Error> {
+    ) -> Result<SlotInsertion<'held>, Error> {
         self.check_ordinary()?;
         self.prepare_interval(turn, range)
     }
@@ -251,7 +248,7 @@ impl State {
         &self,
         turn: FlatTurn<'held>,
         range: PageRange,
-    ) -> Result<HoldingInsertion<'held>, Error> {
+    ) -> Result<SlotInsertion<'held>, Error> {
         self.check_open()?;
         self.holdings.prepare(turn, range)
     }
@@ -259,7 +256,7 @@ impl State {
     fn publish<'held>(
         &mut self,
         turn: FlatTurn<'held>,
-        insertion: HoldingInsertion<'held>,
+        insertion: SlotInsertion<'held>,
         cell: Cell,
     ) -> HeldAt {
         self.check_ordinary().expect("preflighted ordinary Flat");
@@ -270,9 +267,9 @@ impl State {
     fn publish_candidate<'held>(
         &mut self,
         turn: FlatTurn<'held>,
-        insertion: HoldingInsertion<'held>,
+        insertion: SlotInsertion<'held>,
         cell: Cell,
-        request: MaintenanceRequestId,
+        request: CareRequestId,
     ) -> HeldAt {
         self.recovery_contract()
             .expect("preflighted Recoverable Flat");

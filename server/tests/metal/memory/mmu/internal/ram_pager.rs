@@ -19,7 +19,7 @@ use limen_server::{
     basis::{
         nest::delivery,
         nest::{
-            self, ContextId, ContextOperation, ContextPermit, ContextRights, Nest, NestReserve,
+            self, DeckId, DeckOperation, DeckPermit, DeckRights, Nest, NestReserve,
             RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
         },
         sign::WaitOutcome,
@@ -33,12 +33,12 @@ use limen_treaty::model::InternalRange;
 pub(crate) mod waits;
 use waits::{Arm, Step as WaitStep, Subject};
 
-type Permit = pend::HoldingAccess<ContextPermit>;
+type Permit = pend::HoldingAccess<DeckPermit>;
 static PRIMARY: UseReceiver = UseReceiver::new();
 static PEER: UseReceiver = UseReceiver::new();
 static RESTORED: UseReceiver = UseReceiver::new();
 static WIDEN: UseReceiver = UseReceiver::new();
-static INSPECT: HoldingSlot<ContextPermit> = HoldingSlot::new();
+static INSPECT: HoldingSlot<DeckPermit> = HoldingSlot::new();
 static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
 static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
 static QUEUE_OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
@@ -49,7 +49,7 @@ struct Route {
     nest: &'static Nest,
     queue: &'static delivery::Queue,
     pull: pend::HoldingAccess<delivery::Pull>,
-    context: ContextId,
+    context: DeckId,
     qualification: nest::QualificationId,
     permit: Permit,
     span: SpanId,
@@ -64,7 +64,7 @@ pub(super) struct Eviction {
         &'static PendPool<delivery::Pull>,
     ),
     push: pend::HoldingAccess<delivery::Push>,
-    second: nest::ProjectionId,
+    second: nest::ViewId,
     original: RecoveryAttempt,
 }
 
@@ -74,7 +74,7 @@ pub(super) fn start(
     owner: &mut Custody<'_, '_>,
     pager: Permit,
     observer: Permit,
-    peer: (ContextId, Permit),
+    peer: (DeckId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &flat::RecoveryWindow<'_>,
     fill: &recovery_fill::Fill<'_>,
@@ -83,7 +83,7 @@ pub(super) fn start(
     grants: NativeGrants,
     domain: InternalRange,
     address: u64,
-    context_supply: &'static PendPool<ContextPermit>,
+    context_supply: &'static PendPool<DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -208,8 +208,8 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        nest.observe_projection(mapping).unwrap().phase,
-        nest::ProjectionPhase::Installing
+        nest.observe_view(mapping).unwrap().phase,
+        nest::ViewPhase::Installing
     );
     let decision = nest.recovery_decision(original).unwrap();
     assert!(
@@ -227,7 +227,7 @@ pub(super) fn start(
     );
     assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
-        Ok(ProjectionProgress::Active)
+        Ok(ViewProgress::Active)
     );
     finish();
 
@@ -271,12 +271,12 @@ pub(super) fn start(
     finish();
 
     let (inspect, revoke) = nest
-        .derive_context(
+        .derive_deck(
             owner.id(),
             observer,
             context_supply,
             &INSPECT,
-            ContextRights::only(ContextOperation::Inspect),
+            DeckRights::only(DeckOperation::Inspect),
             Fast,
         )
         .unwrap();
@@ -316,7 +316,7 @@ pub(super) fn start(
         .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
-    projections::advance(second, ProjectionProgress::Active);
+    projections::advance(second, ViewProgress::Active);
     smp::fault_work(Step::StartWriter(
         nest,
         peer.0,
@@ -352,22 +352,18 @@ pub(super) fn start(
     )
 }
 
-fn finish_protection(owner: &mut Custody<'_, '_>, projection: ProjectionId, revision: u64) {
+fn finish_protection(owner: &mut Custody<'_, '_>, projection: ViewId, revision: u64) {
     for _ in 0..6 {
         match unsafe { owner.advance_projection(projection, Fast) }.unwrap() {
-            ProjectionProgress::Active => {
+            ViewProgress::Active => {
                 assert_eq!(
-                    owner
-                        .nest()
-                        .observe_projection(projection)
-                        .unwrap()
-                        .revision,
+                    owner.nest().observe_view(projection).unwrap().revision,
                     revision,
                 );
                 return;
             }
-            ProjectionProgress::Pending => {}
-            ProjectionProgress::Removed => panic!("the original projection was removed"),
+            ViewProgress::Pending => {}
+            ViewProgress::Removed => panic!("the original projection was removed"),
         }
     }
     panic!("the original projection protection did not settle");
@@ -426,12 +422,12 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 impl Eviction {
     pub(super) fn retire_peer(&self, owner: &mut Custody<'_, '_>) {
         owner.nest().unproject(self.second, 1).unwrap();
-        projections::advance(self.second, ProjectionProgress::Removed);
+        projections::advance(self.second, ViewProgress::Removed);
     }
 }
 
 static ROUTE: TurnLock<Option<Route>> = TurnLock::new(None);
-static OUTPUT: TurnLock<Option<(RecoveryAttempt, ProjectionId, recovery_fill::Restored)>> =
+static OUTPUT: TurnLock<Option<(RecoveryAttempt, ViewId, recovery_fill::Restored)>> =
     TurnLock::new(None);
 // One synchronously lent, immutable offer. The major retains this value and
 // every reference in it until the peer has returned and reaped the Pager.
@@ -483,7 +479,7 @@ fn publish(
     attempt: RecoveryAttempt,
     fill: &recovery_fill::Fill<'_>,
     page: &recovery_fill::Restored,
-) -> ProjectionId {
+) -> ViewId {
     let access = fill
         .flat
         .select_recoverable_shared(
@@ -563,7 +559,7 @@ pub(super) fn restore(
     assert_eq!(
         owner
             .nest()
-            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
+            .memo_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
@@ -590,7 +586,7 @@ pub(super) fn restore(
     let (attempt, mapping, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
     assert_eq!(attempt, request);
     assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
-    projections::advance(mapping, ProjectionProgress::Active);
+    projections::advance(mapping, ViewProgress::Active);
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
@@ -598,7 +594,7 @@ pub(super) fn restore(
         .nest()
         .retract_recovery(attempt, mapping.mapping())
         .unwrap();
-    projections::advance(mapping, ProjectionProgress::Removed);
+    projections::advance(mapping, ViewProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
     };
@@ -609,7 +605,7 @@ pub(super) fn restore(
     assert_eq!(
         owner
             .nest()
-            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
+            .memo_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();

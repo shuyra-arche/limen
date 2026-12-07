@@ -3,8 +3,8 @@
 use super::{Error, Pool, UnitId, continuation::fault};
 use crate::{
     basis::{
-        cage::{CageBinding, CageLocator},
-        nest::{ContextId, NestId, Seat},
+        cage::{self, CageLocator},
+        nest::{DeckId, NestId, Seat},
         room::Class,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
@@ -27,7 +27,7 @@ impl<Native> ExecutionMemory<Native> {
         }
     }
 
-    pub(crate) fn context(&self) -> Option<ContextId> {
+    pub(crate) fn context(&self) -> Option<DeckId> {
         self.reference().map(Seat::context)
     }
 }
@@ -49,7 +49,7 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) class: Class,
     pub(crate) memory: ExecutionMemory<Native>,
-    pub(crate) cage: Option<CageBinding>,
+    pub(crate) cage: Option<cage::Binding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
 }
@@ -80,11 +80,11 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
 {
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
-        Ok(self.context(unit)?.map(ContextId::nest))
+        Ok(self.context(unit)?.map(DeckId::nest))
     }
 
     /// Logical access environment retained until the Unit's original Ended commit.
-    pub fn context(&self, unit: UnitId) -> Result<Option<ContextId>, Error> {
+    pub fn context(&self, unit: UnitId) -> Result<Option<DeckId>, Error> {
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?
@@ -97,7 +97,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?
-                .and_then(|binding| binding.cage.as_ref().map(CageBinding::reference)))
+                .and_then(|binding| binding.cage.as_ref().map(cage::Binding::reference)))
         })?
     }
 }

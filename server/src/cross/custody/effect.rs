@@ -1,7 +1,7 @@
 //! Prepaid effect positions and exact linear handoff for one native owner.
 use crate::{
     basis::{
-        nest::{Error, ProjectionId},
+        nest::{Error, ViewId},
         pend::UseTarget,
     },
     metal::identity::treaty::Slot,
@@ -10,13 +10,13 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EffectTicket {
     pub(crate) slot: Slot,
-    pub(crate) projection: ProjectionId,
+    pub(crate) projection: ViewId,
 }
 
 pub(crate) enum EffectSlot<T> {
     Vacant,
     Prepared { request: UseTarget },
-    Accepted { projection: ProjectionId, native: T },
+    Accepted { projection: ViewId, native: T },
     Leased { ticket: EffectTicket },
 }
 
@@ -92,7 +92,7 @@ pub(crate) struct Effects<'a, T> {
 }
 
 impl<T> EffectSlot<T> {
-    pub(crate) fn original(&self) -> Option<ProjectionId> {
+    pub(crate) fn original(&self) -> Option<ViewId> {
         match self {
             Self::Accepted { projection, .. } => Some(*projection),
             Self::Leased { ticket } => Some(ticket.projection),
@@ -100,7 +100,7 @@ impl<T> EffectSlot<T> {
         }
     }
 
-    pub(crate) fn retained(&self, id: ProjectionId) -> Result<&T, Error> {
+    pub(crate) fn retained(&self, id: ViewId) -> Result<&T, Error> {
         match self {
             Self::Accepted { projection, native } if *projection == id => Ok(native),
             _ => Err(Error::State),
@@ -135,12 +135,7 @@ impl<T> Effects<'_, T> {
         *original = EffectSlot::Vacant;
     }
 
-    pub(crate) fn publish(
-        &mut self,
-        prepared: PreparedEffect,
-        projection: ProjectionId,
-        native: T,
-    ) {
+    pub(crate) fn publish(&mut self, prepared: PreparedEffect, projection: ViewId, native: T) {
         let original = &mut self.slots[prepared.slot.index()];
         assert!(
             matches!(original, EffectSlot::Prepared { request } if *request == prepared.request)

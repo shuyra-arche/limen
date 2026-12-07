@@ -6,9 +6,9 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::MaintenanceObservation,
+        cell::CareObservation,
         copy::{Permit, QueueId},
-        nest::{ContextOperation, ContextPermit, view::ProjectionAdmission},
+        nest::{DeckOperation, DeckPermit, view::ViewAdmission},
         pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
@@ -33,9 +33,9 @@ pub(in crate::cross::park) enum Pending {
         authority: Admission<UnitPermit>,
     },
     Pend(ShutBranch, Admission<ShutPermit>),
-    Nest(NestCondition, Admission<ContextPermit>),
+    Nest(NestCondition, Admission<DeckPermit>),
     Flat(FlatReceipt),
-    Cell(MaintenanceObservation),
+    Cell(CareObservation),
 }
 
 enum Granted {
@@ -44,7 +44,7 @@ enum Granted {
     Copy(HoldingAccess<Permit>),
     Inspect(HoldingAccess<UnitPermit>),
     Observe(HoldingAccess<ShutPermit>),
-    Context(HoldingAccess<ContextPermit>),
+    Context(HoldingAccess<DeckPermit>),
 }
 
 impl Granted {
@@ -197,7 +197,7 @@ impl Pending {
     pub(in crate::cross::park) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
-        probe: Option<&ProjectionAdmission>,
+        probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         self.admit(held)?;
         self.source().condition(held, probe)
@@ -257,7 +257,7 @@ impl Pending {
             Self::Nest(source, authority) => {
                 let holding = authority.holding(held)?;
                 let permit = holding.resolve(held)?;
-                if !permit.rights.contains(ContextOperation::Inspect)
+                if !permit.rights.contains(DeckOperation::Inspect)
                     || permit.id != source.context(held)?
                 {
                     return Err(Error::Denied);

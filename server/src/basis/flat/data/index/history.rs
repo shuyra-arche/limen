@@ -1,7 +1,7 @@
 //! Retained decisions, bounded discovery and exact acknowledgement.
 #[cfg(test)]
-use super::ContentSpec;
-use super::{ContentDecisionId, ContentError, ContentIndex, ContentState, Decision, FlatId, Phase};
+use super::Spec;
+use super::{ContentError, ContentIndex, Decision, DecisionId, DecisionState, FlatId, Phase};
 use core::num::NonZeroUsize;
 
 /// A bounded scan position in one exact Recoverable Flat generation.
@@ -26,7 +26,7 @@ impl ContentIndex {
     /// validated same-source authority. Current Holding lookup is unnecessary.
     pub(in crate::basis::flat::data) fn inspect(
         &self,
-        id: ContentDecisionId,
+        id: DecisionId,
         phase: Phase,
     ) -> Result<Decision, ContentError> {
         Ok(self.original(id)?.observed(id, phase))
@@ -54,7 +54,7 @@ impl ContentIndex {
         for index in cursor.next..end {
             if let Some((key, record)) = self.records.published_at(index) {
                 return Ok(ContentHistoryDiscovery::Found {
-                    decision: record.observed(ContentDecisionId(key), phase),
+                    decision: record.observed(DecisionId(key), phase),
                     next: ContentHistoryCursor {
                         next: index + 1,
                         ..cursor
@@ -77,8 +77,8 @@ impl ContentIndex {
     #[cfg(test)]
     pub(in crate::basis::flat::data) fn replay(
         &self,
-        id: ContentDecisionId,
-        spec: ContentSpec,
+        id: DecisionId,
+        spec: Spec,
         phase: Phase,
     ) -> Result<Decision, ContentError> {
         let decision = self.inspect(id, phase)?;
@@ -94,7 +94,7 @@ impl ContentIndex {
         phase: Phase,
     ) -> Result<(), ContentError> {
         let original = self.inspect(expected.id, phase)?;
-        if original.state == ContentState::Prepared {
+        if original.state == DecisionState::Prepared {
             return Err(ContentError::Busy);
         }
         if original != expected {

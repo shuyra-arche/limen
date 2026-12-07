@@ -1,14 +1,14 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
-use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
+use limen_server::basis::nest::{DeckClose, DeckPublication, Qualification};
+use limen_server::basis::nest::{DeckStorage, ViewStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
 use limen_server::{
     basis::{
-        nest::{ContextPermit, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
+        nest::{DeckPermit, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{HoldingSlot, RootSupply},
     },
     entry::boot::{Boot, Retirement},
@@ -39,7 +39,7 @@ mod records;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<ContextPermit> = pend_supply::Storage::new();
+static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static mut PUSH_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Push> =
     records::Storage::new();
 static mut PULL_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Pull> =
@@ -57,9 +57,9 @@ static WITNESS: Witness = Witness([0x50f1_0ace_d000_4321; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
+static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
+static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
+static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
 
 fn translation(address: u64) -> u64 {
     let result: u64;
@@ -253,8 +253,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(active.finish(Fast).is_err());
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
-        limen_server::basis::nest::AssociationStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
+        limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -275,7 +275,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
-    static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
+    static PAGER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
@@ -299,8 +299,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             effects,
             &PROCESSOR_SOURCE,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
             },
             limen_server::metal::sync::treaty::TurnMode::Fast,
         )

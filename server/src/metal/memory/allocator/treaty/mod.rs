@@ -13,7 +13,7 @@ mod retirement;
 mod search;
 
 pub use super::allocation::{
-    Allocation, AllocationConstruction, AllocationId, Cancellation, MappedStorage,
+    AllocationConstruction, AllocationId, Cancellation, MappedStorage, Plot,
 };
 pub use super::allowance::permit::InitialAccess;
 pub(crate) use super::allowance::permit::{AllocationPermit, AllocationPermitSlot, LayoutLimit};

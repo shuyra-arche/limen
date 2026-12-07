@@ -4,8 +4,8 @@ mod retirement_owner;
 use super::*;
 use guest::execution::Resident;
 use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Published};
-use limen_server::basis::nest::ProjectionStorage;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::ViewStorage;
+use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
@@ -52,7 +52,7 @@ pub(super) struct Input {
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
     control: PublishedControl,
     firmware: core::ops::Range<usize>,
@@ -78,10 +78,10 @@ fn retain_byte(current: &mut Current) -> u64 {
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
 static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
-static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static GRANT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
-static WITHDRAW: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
+static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
+static WITHDRAW: nest::ViewRetirement = nest::ViewRetirement::new();
 struct Fixed<'control, 'scope> {
     object: limen_server::basis::cage::Published<nest::NestOwner>,
     custody: fixed_path::Custody<'control, 'scope>,
@@ -89,9 +89,9 @@ struct Fixed<'control, 'scope> {
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
     management_supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
-    context: nest::ContextId,
-    permit: pend::HoldingAccess<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
+    context: nest::DeckId,
+    permit: pend::HoldingAccess<nest::DeckPermit>,
 }
 #[inline(never)]
 fn open<'control, 'scope>(
@@ -123,8 +123,8 @@ fn open<'control, 'scope>(
             nest,
             management,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
             },
             control,
             &PROCESSOR_SOURCE,
@@ -132,14 +132,9 @@ fn open<'control, 'scope>(
         )
     }
     .unwrap();
-    assert!(
-        nest.inspect_context(permit, Fast)
-            .unwrap()
-            .custody
-            .is_some()
-    );
+    assert!(nest.inspect_deck(permit, Fast).unwrap().custody.is_some());
     let context = custody.context();
-    assert_eq!(custody.observe_context(context).unwrap().root, None);
+    assert_eq!(custody.observe_deck(context).unwrap().root, None);
     Fixed {
         object,
         custody,
@@ -205,7 +200,7 @@ fn map(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
 ) -> (
-    nest::ProjectionId,
+    nest::ViewId,
     limen_server::basis::cell::UseId,
     pend::BranchRevoker,
 ) {
@@ -216,12 +211,12 @@ fn map(
         ..
     } = *fixed;
     let (project, revoke) = nest
-        .derive_context(
+        .derive_deck(
             fixed.owner,
             permit,
             fixed.context_supply,
             &PROJECT,
-            nest::ContextRights::only(nest::ContextOperation::Project),
+            nest::DeckRights::only(nest::DeckOperation::Project),
             Fast,
         )
         .unwrap();
@@ -263,7 +258,7 @@ fn map(
     let view = mapping;
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
-        Ok(nest::ProjectionProgress::Active)
+        Ok(nest::ViewProgress::Active)
     );
     assert_eq!(
         fixed.custody.protect(view, 1, Rights::READ, permit, Fast),
@@ -336,7 +331,7 @@ fn withdraw(
     physical: pend::BranchRevoker,
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
-    mapping: nest::ProjectionId,
+    mapping: nest::ViewId,
     unit: limen_server::basis::unit::UnitId,
     (read, byte_permit): (UseId, BytePermit),
 ) -> nest::Exclusion {
@@ -393,7 +388,7 @@ fn withdraw(
     assert!(enter().is_err());
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
-        Ok(nest::ProjectionProgress::Pending)
+        Ok(nest::ViewProgress::Pending)
     );
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     assert_eq!(
@@ -408,7 +403,7 @@ fn withdraw(
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
-        Ok(nest::ProjectionProgress::Removed)
+        Ok(nest::ViewProgress::Removed)
     );
     assert!(
         (0..32).any(|_| nest.advance_revoke(fixed.owner, &sweep, Fast).unwrap()
@@ -426,7 +421,7 @@ fn retire(
     fixed: &mut Fixed<'_, '_>,
     execution: &'static Resident,
     physical: pend::HoldingAccess<CellPermit>,
-    mapping: nest::ProjectionId,
+    mapping: nest::ViewId,
     access: limen_server::basis::cell::UseId,
     exclusion: nest::Exclusion,
 ) {
@@ -484,7 +479,7 @@ fn retire(
     assert_ne!(mapping, next);
     assert_eq!(
         fixed.custody.advance_projection(next, Fast),
-        Ok(nest::ProjectionProgress::Active)
+        Ok(nest::ViewProgress::Active)
     );
     let retained = fixed.custody.prepay_exclusion(next, permit, Fast).unwrap();
     let unit = unsafe {
@@ -516,8 +511,8 @@ fn retire(
     .unwrap();
     QUALIFICATION.close().unwrap();
     assert_eq!(
-        nest.observe_context(context).unwrap().phase,
-        nest::Phase::Open
+        nest.observe_deck(context).unwrap().phase,
+        nest::Phase::Living
     );
     assert_eq!(
         fixed
@@ -528,16 +523,16 @@ fn retire(
     nest.unproject(next, 1).unwrap();
     assert_eq!(
         fixed.custody.advance_projection(next, Fast),
-        Ok(nest::ProjectionProgress::Pending)
+        Ok(nest::ViewProgress::Pending)
     );
-    nest.shut_context_authorized(permit, Fast).unwrap();
+    nest.close_deck_authorized(permit, Fast).unwrap();
     assert_eq!(
         fixed.custody.advance_context_retirement(Fast),
         Ok(nest::Progress::Pending)
     );
     assert_eq!(
-        nest.observe_context(context).unwrap().phase,
-        nest::Phase::Shutting
+        nest.observe_deck(context).unwrap().phase,
+        nest::Phase::Closing
     );
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
@@ -547,17 +542,17 @@ fn retire(
         Ok(nest::Progress::Pending)
     );
     assert_eq!(
-        nest.observe_context(context).unwrap().phase,
-        nest::Phase::Shutting
+        nest.observe_deck(context).unwrap().phase,
+        nest::Phase::Closing
     );
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(next, Fast),
-        Ok(nest::ProjectionProgress::Removed)
+        Ok(nest::ViewProgress::Removed)
     );
     fixed.custody.settle_exclusion(retained).unwrap();
-    assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
+    assert_eq!(nest.retire_empty_deck(context), Err(nest::Error::Busy));
     management.release().unwrap();
     let (close_owner, metadata) = retirement_owner::detach(&fixed.object, &CLOSE);
     close_owner.shut(Fast).unwrap();
@@ -619,7 +614,7 @@ fn retire(
 fn map_neighbor(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
-) -> (nest::ProjectionId, limen_server::basis::cell::UseId) {
+) -> (nest::ViewId, limen_server::basis::cell::UseId) {
     static ADMIT: UseReceiver = UseReceiver::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
@@ -671,15 +666,15 @@ fn read_neighbor(current: &mut Current) -> u64 {
 fn settle_neighbor(
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
-    mapping: nest::ProjectionId,
+    mapping: nest::ViewId,
     access: limen_server::basis::cell::UseId,
 ) {
-    static RECEIPT: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
+    static RECEIPT: nest::ViewRetirement = nest::ViewRetirement::new();
     let view = mapping;
-    assert_eq!(fixed.nest.context_projection(fixed.context), Ok(Some(view)));
+    assert_eq!(fixed.nest.deck_view(fixed.context), Ok(Some(view)));
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
-        Ok(nest::ProjectionProgress::Active)
+        Ok(nest::ViewProgress::Active)
     );
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
@@ -719,7 +714,7 @@ fn settle_neighbor(
     assert_eq!(RECEIPT.observe(view), Ok(None));
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
-        Ok(nest::ProjectionProgress::Removed)
+        Ok(nest::ViewProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
     assert_eq!(original.access, access);
@@ -847,7 +842,7 @@ pub(super) fn check(
     boot: &Boot<'_>,
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
 ) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -878,13 +873,13 @@ pub(super) fn check(
         .ok()
         .unwrap();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
-    static mut MAPPINGS: MappingStorage<2> = MappingStorage::new();
-    static mut PROJECTIONS: ProjectionStorage<2> = ProjectionStorage::new();
-    static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
+    static mut MAPPINGS: MemoStorage<2> = MemoStorage::new();
+    static mut PROJECTIONS: ViewStorage<2> = ViewStorage::new();
+    static mut CONTEXTS: DeckStorage<2> = DeckStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
-        limen_server::basis::nest::AssociationStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
+        limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(

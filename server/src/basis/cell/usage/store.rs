@@ -1,7 +1,7 @@
 //! Prepaid access positions owned by one Cell.
 use super::super::{
-    AccessConsumer, AccessState, ByteRange, CellId, Entry, Error, GenerationTable, Key,
-    ReserveError, Rights, Slot, Use, UseId, UseReceiver, UseRecord, care, ptr,
+    ByteRange, CellId, Entry, Error, GenerationTable, Key, ReserveError, Rights, Slot, Use,
+    UseConsumer, UseId, UseReceiver, UseRecord, UseState, care, ptr,
 };
 use super::CellPermit;
 use crate::basis::pend::HoldingAccess;
@@ -37,7 +37,7 @@ pub(in crate::basis::cell) struct OrdinaryAccesses {
     usage: Usage,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
-    pub(in crate::basis::cell) exception: care::access::ExceptionSlot,
+    pub(in crate::basis::cell) exception: care::usage::ExceptionSlot,
 }
 
 impl OrdinaryAccesses {
@@ -78,12 +78,8 @@ impl OrdinaryAccesses {
         })?;
         let key = reservation.key();
         let id = UseId(Key::new(cell, key.slot(), key.generation()));
-        let (record, access) = UseRecord::prepare(
-            id,
-            range,
-            rights,
-            AccessState::Prepared { receiver, source },
-        );
+        let (record, access) =
+            UseRecord::prepare(id, range, rights, UseState::Issued { receiver, source });
         self.entries
             .publish(reservation, record)
             .expect("original reserved access position");
@@ -111,12 +107,11 @@ impl OrdinaryAccesses {
         id: UseId,
         range: ByteRange,
         rights: Rights,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
     ) -> Use {
         assert_eq!(self.direct_position(id.0.scope()), Ok(id));
         let reservation = self.entries.reserve().expect("preflighted direct access");
-        let (record, access) =
-            UseRecord::prepare(id, range, rights, AccessState::Accepted(consumer));
+        let (record, access) = UseRecord::prepare(id, range, rights, UseState::Adopted(consumer));
         self.entries
             .publish(reservation, record)
             .expect("original direct access");
@@ -132,8 +127,8 @@ impl OrdinaryAccesses {
         let key = self.key(access.id);
         let record = self.entries.get(key).ok_or(Error::Scope)?;
         let original = match record.state {
-            AccessState::Prepared { receiver, .. } => receiver,
-            AccessState::Accepted(_) => return Err(Error::Scope),
+            UseState::Issued { receiver, .. } => receiver,
+            UseState::Adopted(_) => return Err(Error::Scope),
         };
         if !ptr::eq(original, receiver) {
             return Err(Error::Scope);
@@ -156,7 +151,7 @@ impl OrdinaryAccesses {
         source: HoldingAccess<CellPermit>,
     ) -> Result<&UseRecord, Error> {
         let record = self.original(id)?;
-        if !matches!(record.state, AccessState::Prepared { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
+        if !matches!(record.state, UseState::Issued { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
         {
             return Err(Error::Scope);
         }
@@ -178,7 +173,7 @@ impl OrdinaryAccesses {
     pub(super) fn accepted(
         &self,
         access: &Use,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
     ) -> Result<&UseRecord, Error> {
         let record = self.original(access.id)?;
         record.check_consumer(access, consumer)?;
@@ -211,7 +206,7 @@ impl OrdinaryAccesses {
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
         exclusive: bool,
     ) -> Result<(), Error> {
         let Usage::NonExclusive { retained } = self.usage else {
@@ -232,7 +227,7 @@ impl OrdinaryAccesses {
         let key = self.key(access);
         let record = self.entries.get(key).expect("validated accepted access");
         assert_eq!(record.id, access);
-        assert!(matches!(record.state, AccessState::Accepted(_)));
+        assert!(matches!(record.state, UseState::Adopted(_)));
         self.remove(key);
     }
 

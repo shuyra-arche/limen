@@ -16,10 +16,10 @@ pub use tick::TickSource;
 
 use crate::{
     basis::{
-        cell::MaintenanceObservation,
+        cell::CareObservation,
         copy::{Permit, QueueId, Rights},
-        flat::{HoldingRequestId, MaintenanceRequestId},
-        nest::{ContextPermit, Nest, ProjectionId, RecoveryAttempt, view::ProjectionAdmission},
+        flat::{CareRequestId, HoldingRequestId},
+        nest::{DeckPermit, Nest, RecoveryAttempt, ViewId, view::ViewAdmission},
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},
@@ -66,22 +66,22 @@ pub enum WaitSource<'a> {
     /// Observe the synchronized original revision under its live Context gates.
     NestAccessible {
         nest: &'static Nest,
-        projection: ProjectionId,
+        projection: ViewId,
         revision: u64,
-        permit: HoldingSource<'a, ContextPermit>,
+        permit: HoldingSource<'a, DeckPermit>,
     },
     /// Observe a terminal decision for the exact recovery attempt.
     NestRecovery {
         nest: &'static Nest,
         attempt: RecoveryAttempt,
-        permit: HoldingSource<'a, ContextPermit>,
+        permit: HoldingSource<'a, DeckPermit>,
     },
     /// Wait for the original Holding request's receipt.
     FlatHolding(HoldingRequestId),
     /// Wait for the original maintenance request's receipt.
-    FlatMaintenance(MaintenanceRequestId),
+    FlatMaintenance(CareRequestId),
     /// Check the original Cell round and its exact synchronized boundary.
-    CellQuiescent(MaintenanceObservation),
+    CellQuiescent(CareObservation),
 }
 
 #[derive(Clone, Copy)]
@@ -100,7 +100,7 @@ pub(super) enum Source {
     Pend(ShutBranch),
     Nest(NestCondition),
     Flat(FlatReceipt),
-    Cell(MaintenanceObservation),
+    Cell(CareObservation),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -170,7 +170,7 @@ impl Source {
     pub(super) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
-        projection: &mut Option<ProjectionAdmission>,
+        projection: &mut Option<ViewAdmission>,
     ) -> Result<(), Error> {
         if let Self::Nest(source) = self {
             *projection = source.probe(plan)?;
@@ -181,7 +181,7 @@ impl Source {
     pub(super) fn condition(
         &self,
         held: &mut TurnAccess<'_>,
-        probe: Option<&ProjectionAdmission>,
+        probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         Ok(match self {
             Self::Tick(tick) => tick.condition(held)?,

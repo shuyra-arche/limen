@@ -1,13 +1,13 @@
 //! Bounded logical retirement of an original Nest.
 
-use super::{Error, MappingId};
+use super::{Error, MemoId};
 
 impl super::State {
     /// Enter the original draining phase only after the last retained
     /// execution has settled. Native retirement remains independently owned.
     pub(crate) fn begin_drain(&mut self, id: super::NestId) -> Result<(), Error> {
         let record = self.record_mut(id)?;
-        if record.phase == super::Phase::Open {
+        if record.phase == super::Phase::Living {
             return Err(Error::State);
         }
         if record.recoverable_refs != 0 {
@@ -22,7 +22,7 @@ impl super::State {
     pub(crate) fn retirement_work(
         &mut self,
         nest: super::NestId,
-    ) -> Result<(Option<MappingId>, Option<(super::SpanId, super::SpanPhase)>), Error> {
+    ) -> Result<(Option<MemoId>, Option<(super::SpanId, super::SpanPhase)>), Error> {
         let record = self.record(nest)?;
         if record.phase != super::Phase::Draining || record.recoverable_refs != 0 {
             return Err(Error::Busy);
@@ -39,7 +39,7 @@ impl super::State {
                 (phase == super::SpanPhase::Open || !self.address.mappings.overlaps(range))
                     .then_some((id, phase))
             });
-        self.drain_rootless_context(nest)?;
+        self.drain_rootless_deck(nest)?;
         Ok((mapping, span))
     }
 

@@ -1,8 +1,8 @@
 use super::{
-    ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
-    InitialSpend, LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange,
-    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_retirement,
-    flat_slot, holding_request, pages, source,
+    ATTRIBUTES, Alignment, Allocator, Box, ByteLength, Error, Fast, InitialPend, InitialSpend,
+    LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange, Plot, Request,
+    Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_retirement, flat_slot,
+    holding_request, pages, source,
 };
 use crate::{
     basis::{
@@ -11,8 +11,8 @@ use crate::{
             Published,
         },
         cell::{
-            AccessDiscovery, CareMode, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, MaintenancePhase, PrivateCell, Rights, UseReceiver, UseRequest,
+            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
+            Error as CellError, PrivateCell, Rights, UseDiscovery, UseReceiver, UseRequest,
             UseStorage, direct::ByteRequest,
         },
         flat::ConversionSource,
@@ -20,7 +20,7 @@ use crate::{
             self, ConversionReceipt, Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject,
             FlatPermit, FlatRight, HeldAt, HoldingOperation,
         },
-        flat::{CareRequest, MaintenanceRequestState, MaintenanceResult},
+        flat::{CareRequest, CareRequestState, CareResult},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     metal::{
@@ -107,11 +107,11 @@ fn quiesce(
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
     ConversionSource {
         held,
@@ -123,13 +123,13 @@ fn quiesce(
 }
 
 fn assert_converted(boundary: ConversionSource) {
-    let MaintenanceRequestState::Done(receipt) = boundary.request.observe().unwrap() else {
+    let CareRequestState::Done(receipt) = boundary.request.observe().unwrap() else {
         panic!("original maintenance receipt");
     };
     assert_eq!(receipt.held, boundary.held);
     assert_eq!(receipt.round, boundary.round);
     assert_eq!(receipt.after, boundary.after);
-    assert_eq!(receipt.result, MaintenanceResult::Converted);
+    assert_eq!(receipt.result, CareResult::Converted);
     boundary.request.acknowledge(receipt).unwrap();
 }
 
@@ -158,7 +158,7 @@ fn allocate(
     source: &'static Allocator,
     allowance: &super::Allowance,
     length: ByteLength,
-) -> (Allocation, super::Handle, super::Revoker) {
+) -> (Plot, super::Handle, super::Revoker) {
     let space = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
@@ -204,7 +204,7 @@ fn allocate(
 
 fn refund(
     receiver: &'static CellReturn,
-    expected: flat::HoldingObservation,
+    expected: flat::SlotObservation,
     (allocation, id): (AllocationId, ReturnId),
 ) {
     let mut retired = None;
@@ -385,16 +385,16 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     }
     assert_eq!(pending.observe(), Ok(Some(old_access)));
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
     assert_eq!(pending.observe(), Ok(None));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None })
+        Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
 
     let outcome = if NODES < 14 || HOLDINGS < 2 {

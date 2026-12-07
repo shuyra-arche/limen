@@ -3,7 +3,7 @@
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
-        cage::CageBinding,
+        cage,
         nest::{self, Seat},
         room::{self, Room},
         unit::{self, End, ExecutionMemory, UnitId},
@@ -138,7 +138,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
                 binding.memory.reference().map(Seat::binding),
-                binding.cage.as_ref().map(CageBinding::reference),
+                binding.cage.as_ref().map(cage::Binding::reference),
             )
         }))
     })??;

@@ -1,6 +1,6 @@
 //! Transfer of the unique Cell disposition, independent of ordinary grants.
 
-use super::{Cell, CellTurn, Error, OrdinaryMaterial, OrdinaryRecord};
+use super::{Cell, CellTurn, Error, GeneralMaterial, GeneralRecord};
 use crate::metal::memory::allocator::treaty::Retired;
 
 impl Cell {
@@ -13,17 +13,17 @@ impl Cell {
             .ordinary_mut()
             .map_err(|_| Error::Access)?;
         let record = slot.record()?;
-        if !slot.accesses.is_empty() || !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
+        if !slot.accesses.is_empty() || !matches!(record.storage, GeneralMaterial::Retained(_)) {
             return Err(Error::Access);
         }
-        let OrdinaryRecord {
+        let GeneralRecord {
             allocation,
             storage,
             ..
         } = slot.record.take().expect("validated Cell");
         let _ended = match storage {
-            OrdinaryMaterial::Retained(mapping) => mapping,
-            OrdinaryMaterial::WithMaintenanceReceiver => unreachable!("validated retained storage"),
+            GeneralMaterial::Retained(mapping) => mapping,
+            GeneralMaterial::WithCareReceiver => unreachable!("validated retained storage"),
         };
         Ok(unsafe { allocation.retire() })
     }
@@ -31,12 +31,12 @@ impl Cell {
 
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellId, CellRef, CellStorage, Error, TurnAccess, TurnLock,
-        TurnMode, TurnPlan, TurnWorkspace,
+        Admission, Cell, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnLock, TurnMode,
+        TurnPlan, TurnWorkspace, UseCursor,
     };
     use super::Retired;
 
-    impl CellRef {
+    impl CellLocator {
         pub(in crate::basis) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
             let state = held.access(&self.slot.0).expect("original Cell");
             if state.generation != Some(self.id.generation) {
@@ -64,7 +64,7 @@ mod ordinary {
     }
 
     impl Cell {
-        pub(in crate::basis) fn reference(&self) -> CellRef {
+        pub(in crate::basis) fn reference(&self) -> CellLocator {
             self.reference
         }
 
@@ -264,8 +264,8 @@ mod ordinary {
             })?
         }
 
-        pub fn closed_accesses(&self, id: CellId) -> Result<AccessCursor, Error> {
-            AccessCursor::new(id, self.slot(id)?)
+        pub fn closed_accesses(&self, id: CellId) -> Result<UseCursor, Error> {
+            UseCursor::new(id, self.slot(id)?)
         }
 
         /// Transfer the actual retired allocation to the original durable

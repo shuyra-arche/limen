@@ -61,7 +61,7 @@ version and a configured descriptor-count limit. After entry, the common
 UEFI adapter checks every physical range, rejects zero page counts, arithmetic
 overflow and overlapping descriptors, and exposes an immutable FirmwareMap.
 The original kind and attributes are retained; a conventional-memory
-descriptor is not an Allocation or proof of safe access. The check uses
+descriptor is not an Plot or proof of safe access. The check uses
 bounded pairwise comparisons without ordinary allocation. The selected test
 profiles use a limit of 512 descriptors; other images set their own validated
 configuration bound.

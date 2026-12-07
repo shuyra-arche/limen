@@ -52,8 +52,8 @@ enum Phase {
 #[derive(Clone, Copy)]
 enum Lifecycle {
     Private(Limits),
-    Open(Limits),
-    Shutting,
+    Living(Limits),
+    Retiring,
 }
 
 struct Observers {
@@ -344,7 +344,7 @@ impl<const N: usize> State<N> {
                 ..
             } => self.grants.check_capacity(),
             Phase::Occupied {
-                lifecycle: Lifecycle::Shutting,
+                lifecycle: Lifecycle::Retiring,
                 ..
             } => Err(Error::Shutting),
             _ => Err(Error::Conflict),
@@ -363,7 +363,7 @@ impl<const N: usize> State<N> {
         self.grants.track(holding);
         self.phase = Phase::Occupied {
             generation,
-            lifecycle: Lifecycle::Open(limits),
+            lifecycle: Lifecycle::Living(limits),
         };
     }
 
@@ -380,7 +380,7 @@ impl<const N: usize> State<N> {
     pub(super) fn open(&self) -> Result<Limits, Error> {
         match self.phase {
             Phase::Occupied {
-                lifecycle: Lifecycle::Open(limits),
+                lifecycle: Lifecycle::Living(limits),
                 ..
             } => Ok(limits),
             Phase::Occupied {
@@ -388,7 +388,7 @@ impl<const N: usize> State<N> {
                 ..
             } => Err(Error::Scope),
             Phase::Occupied {
-                lifecycle: Lifecycle::Shutting,
+                lifecycle: Lifecycle::Retiring,
                 ..
             } => Err(Error::Shutting),
             Phase::Vacant { .. } | Phase::Retired => Err(Error::Gone),
@@ -399,7 +399,7 @@ impl<const N: usize> State<N> {
         matches!(
             self.phase,
             Phase::Occupied {
-                lifecycle: Lifecycle::Shutting,
+                lifecycle: Lifecycle::Retiring,
                 ..
             }
         )
@@ -410,7 +410,7 @@ impl<const N: usize> State<N> {
             Phase::Occupied { generation, .. } => {
                 self.phase = Phase::Occupied {
                     generation,
-                    lifecycle: Lifecycle::Shutting,
+                    lifecycle: Lifecycle::Retiring,
                 };
             }
             Phase::Vacant { .. } | Phase::Retired => unreachable!("live queue"),
@@ -424,7 +424,7 @@ impl<const N: usize> State<N> {
     fn retire(&mut self) {
         let Phase::Occupied {
             generation,
-            lifecycle: Lifecycle::Shutting,
+            lifecycle: Lifecycle::Retiring,
         } = self.phase
         else {
             unreachable!("closing queue");

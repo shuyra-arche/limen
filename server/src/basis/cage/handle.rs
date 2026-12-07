@@ -8,8 +8,7 @@ use crate::basis::pend::{
 };
 
 use super::{
-    CageBindingRef, CageId, CageLocator, CageStorage, Error, Generation, State, TurnAccess,
-    TurnPlan,
+    BindingRef, CageId, CageLocator, CageStorage, Error, Generation, State, TurnAccess, TurnPlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -140,7 +139,7 @@ impl CageLocator {
         self,
         held: &mut TurnAccess<'_>,
         handle: LocalHandle,
-        binding: Option<CageBindingRef>,
+        binding: Option<BindingRef>,
     ) -> Result<HoldingAccess<Permit>, Error> {
         if handle.cage != self.id() {
             return Err(Error::StaleHandle);
@@ -183,7 +182,7 @@ impl HandleRelease {
     pub(crate) fn settle(
         self,
         held: &mut TurnAccess<'_>,
-        binding: Option<CageBindingRef>,
+        binding: Option<BindingRef>,
     ) -> Result<(), Error> {
         let reference = self.reference;
         let state = reference.locked(held)?;

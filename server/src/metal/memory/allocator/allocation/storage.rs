@@ -1,4 +1,4 @@
-//! Exclusive actual storage for one ordinary issued Allocation.
+//! Exclusive actual storage for one ordinary issued Plot.
 
 use core::mem::MaybeUninit;
 
@@ -6,14 +6,14 @@ use crate::metal::memory::access::treaty::ram::MappedRange;
 use limen_treaty::model::PhysicalRange;
 
 use super::super::allowance::permit::{AllocationPermit, InitialAccess};
-use super::super::{Allocation, AllocationId, Error};
+use super::super::{AllocationId, Error, Plot};
 
-/// The unique original Allocation paired with its exact exclusive RAM access.
+/// The unique original Plot paired with its exact exclusive RAM access.
 /// Neither a physical address nor a same-length slice can substitute for
 /// the original material and actual CPU address relationship.
 #[must_use]
 pub struct MappedStorage<'a> {
-    allocation: Allocation,
+    allocation: Plot,
     mapping: MappedRange<'a>,
 }
 
@@ -21,14 +21,14 @@ impl<'a> MappedStorage<'a> {
     /// # Safety
     /// Both inputs must be valid independently. If their ranges match, the
     /// caller must establish that the borrow belongs to this exact issued
-    /// Allocation, not a different generation at the same address. The
+    /// Plot, not a different generation at the same address. The
     /// original owner must preserve the address relationship and exclusive-storage
     /// obligations through all derived uses and their settlement. Range
     /// equality proves geometry only, not identity or hardware lifetime.
     pub unsafe fn prepare(
-        allocation: Allocation,
+        allocation: Plot,
         mapping: MappedRange<'a>,
-    ) -> Result<Self, (Allocation, MappedRange<'a>, Error)> {
+    ) -> Result<Self, (Plot, MappedRange<'a>, Error)> {
         if allocation.physical() != mapping.physical() {
             return Err((allocation, mapping, Error::Range));
         }
@@ -79,12 +79,12 @@ impl<'a> MappedStorage<'a> {
     }
 
     /// Recover the two original inputs from a private preparation. This
-    /// does not retire the address relationship, the Allocation, or any hardware effect.
-    pub fn into_parts(self) -> (Allocation, MappedRange<'a>) {
+    /// does not retire the address relationship, the Plot, or any hardware effect.
+    pub fn into_parts(self) -> (Plot, MappedRange<'a>) {
         (self.allocation, self.mapping)
     }
 
-    pub(in crate::metal::memory::allocator) fn allocation(&self) -> &Allocation {
+    pub(in crate::metal::memory::allocator) fn allocation(&self) -> &Plot {
         &self.allocation
     }
 

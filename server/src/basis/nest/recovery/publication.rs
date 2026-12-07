@@ -1,11 +1,7 @@
 //! Withdraw the Mapping selected by an original logical recovery attempt.
-use crate::basis::nest::{Error, MappingId, RecoveryAttempt, RecoveryDecision};
+use crate::basis::nest::{Error, MemoId, RecoveryAttempt, RecoveryDecision};
 impl crate::basis::nest::Nest {
-    pub fn retract_recovery(
-        &self,
-        attempt: RecoveryAttempt,
-        mapping: MappingId,
-    ) -> Result<(), Error> {
+    pub fn retract_recovery(&self, attempt: RecoveryAttempt, mapping: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
             let r = state.request(attempt)?;
             if r.terms.context.nest() != mapping.nest()

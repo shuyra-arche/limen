@@ -85,7 +85,7 @@ impl RoomState {
             schedule,
             sign,
             periods,
-            admission: Gate::Open,
+            admission: Gate::Opened,
             admissions: 0,
             ready: ReadyList::new(),
         };
@@ -128,7 +128,7 @@ impl RoomState {
 
     pub(super) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
         let fund = self.fund_for(id)?;
-        if fund.admission != Gate::Open || fund.periods.exhausted() {
+        if fund.admission != Gate::Opened || fund.periods.exhausted() {
             return Err(Error::State);
         }
         Ok(())
@@ -136,7 +136,7 @@ impl RoomState {
 
     pub(crate) fn begin_fund_detach(&mut self, id: FundId) -> Result<(), Error> {
         // Close new admissions, not the existing execution participation.
-        self.fund_for_mut(id)?.admission = Gate::Shutting;
+        self.fund_for_mut(id)?.admission = Gate::Closed;
         Ok(())
     }
 
@@ -150,7 +150,7 @@ impl RoomState {
         if original.participation != id.participant || original.processor != processor {
             return Err(Error::Gone);
         }
-        if fund.admission == Gate::Open || fund.periods.has_charge() {
+        if fund.admission == Gate::Opened || fund.periods.has_charge() {
             return Err(Error::Busy);
         }
         let slot = self.check_ready_after(original)?;
@@ -163,7 +163,7 @@ impl RoomState {
         id: FundId,
     ) -> Result<(), Error> {
         let fund = self.fund(processor, id)?;
-        if fund.admission == Gate::Open
+        if fund.admission == Gate::Opened
             || fund.periods.has_charge()
             || fund.admissions != 0
             || self

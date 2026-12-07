@@ -149,7 +149,7 @@ pub enum QueueObservation {
     Waiting,
     Ready { message: MessageId, length: usize },
     Claimed,
-    Shutting,
+    Retiring,
 }
 
 impl<const N: usize> Queue<N> {
@@ -161,7 +161,7 @@ impl<const N: usize> Queue<N> {
     ) -> Result<QueueObservation, Error> {
         self.with_right(id, permit, Rights::PEEK, mode, |state| {
             if state.closing() {
-                return Ok(QueueObservation::Shutting);
+                return Ok(QueueObservation::Retiring);
             }
             let Some(key) = state.front(id) else {
                 return Ok(QueueObservation::Empty);

@@ -2,18 +2,18 @@
 
 use super::super::care::CareId;
 use super::super::{
-    AccessConsumer, AccessState, Admission, CellId, CellStorage, Error, State, TurnMode, UseId,
-    UseReceiver,
+    Admission, CellId, CellStorage, Error, State, TurnMode, UseConsumer, UseId, UseReceiver,
+    UseState,
 };
 
 /// A single original position is examined per discovery step. End means
 /// the pass has handed off or cancelled its remaining uses, not that
 /// all accepted hardware effects have completed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccessDiscovery {
+pub enum UseDiscovery {
     More,
     Accepted {
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
         access: UseId,
     },
     End,
@@ -23,7 +23,7 @@ enum Position {
     Empty,
     Prepared(&'static UseReceiver, UseId),
     Accepted {
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
         access: UseId,
     },
     End,
@@ -39,13 +39,13 @@ enum Gate {
 /// Permanent closure is restartable; temporary closure keeps its one
 /// persistent cursor in the actual Cell maintenance round.
 #[must_use]
-pub struct AccessCursor {
+pub struct UseCursor {
     cell: CellId,
     slot: &'static CellStorage,
     gate: Gate,
 }
 
-impl AccessCursor {
+impl UseCursor {
     pub(in crate::basis::cell) fn new(
         cell: CellId,
         slot: &'static CellStorage,
@@ -132,8 +132,8 @@ impl AccessCursor {
             return Err(Error::Scope);
         }
         match record.state {
-            AccessState::Prepared { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
-            AccessState::Accepted(consumer) => Ok(Position::Accepted {
+            UseState::Issued { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
+            UseState::Adopted(consumer) => Ok(Position::Accepted {
                 consumer,
                 access: record.id,
             }),
@@ -144,7 +144,7 @@ impl AccessCursor {
     /// consumer. Keep the cursor at its exact position until the original
     /// consumer jointly takes the retirement responsibility.
     /// Busy or a failed cancellation does not skip the original record.
-    pub fn advance(&mut self, mode: TurnMode) -> Result<AccessDiscovery, Error> {
+    pub fn advance(&mut self, mode: TurnMode) -> Result<UseDiscovery, Error> {
         let slot = self.slot;
         let (index, position) = slot.0.acquire(|state| {
             let index = self.next(state)?;
@@ -155,18 +155,18 @@ impl AccessCursor {
             Ok::<_, Error>((index, position))
         })??;
         match position {
-            Position::End => Ok(AccessDiscovery::End),
-            Position::Empty => Ok(AccessDiscovery::More),
+            Position::End => Ok(UseDiscovery::End),
+            Position::Empty => Ok(UseDiscovery::More),
             Position::Prepared(receiver, access) => {
                 // No lock crosses into the actual receiving position.
                 // If it was already cancelled, retry the same position;
                 // its absence under the original generation advances it.
                 receiver.cancel(access, mode)?;
                 slot.0.acquire(|state| self.step(state, index))??;
-                Ok(AccessDiscovery::More)
+                Ok(UseDiscovery::More)
             }
             Position::Accepted { consumer, access } => {
-                Ok(AccessDiscovery::Accepted { consumer, access })
+                Ok(UseDiscovery::Accepted { consumer, access })
             }
         }
     }
@@ -181,7 +181,7 @@ impl AccessCursor {
     pub(crate) fn check_consumer(
         &self,
         held: &mut super::super::CellTurn<'_>,
-        consumer: AccessConsumer,
+        consumer: UseConsumer,
         access: UseId,
     ) -> Result<bool, Error> {
         if !core::ptr::eq(held.slot, self.slot)

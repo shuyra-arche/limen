@@ -1,11 +1,11 @@
 //! Sole logical settlement of an original view and its physical access obligations.
-use super::{ProjectionId, ProjectionPhase, ProjectionProgress, View};
+use super::{View, ViewId, ViewPhase, ViewProgress};
 use crate::{
     basis::{
         cell::{self, Rights},
         nest::{
-            ContextPermit, Error, MappingRetired, Nest, NestLocator, ProjectionRetired,
-            ProjectionRetirement, ProtectOutcome,
+            DeckPermit, Error, MemoRetired, Nest, NestLocator, ProtectOutcome, ViewRetired,
+            ViewRetirement,
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
@@ -20,14 +20,14 @@ use limen_treaty::model::{NestRange, PhysicalRange};
 impl NestLocator {
     pub(crate) fn settle_projection(
         self,
-        id: ProjectionId,
+        id: ViewId,
         range: NestRange,
         effect: Option<Slot>,
         physical: PhysicalRange,
         rights: Rights,
         mode: TurnMode,
-    ) -> Result<ProjectionProgress, Error> {
-        self.complete_projection_removal(id, range, mode, |projection, cell| {
+    ) -> Result<ViewProgress, Error> {
+        self.complete_view_removal(id, range, mode, |projection, cell| {
             if projection.effect_slot() != effect {
                 return Err(Error::State);
             }
@@ -44,13 +44,13 @@ impl NestLocator {
                 .map_err(Error::Cell)
         })
     }
-    fn complete_projection_removal(
+    fn complete_view_removal(
         self,
-        id: ProjectionId,
+        id: ViewId,
         range: NestRange,
         mode: TurnMode,
         finish: impl FnOnce(&View, &mut cell::CellTurn<'_>) -> Result<(), Error>,
-    ) -> Result<ProjectionProgress, Error> {
+    ) -> Result<ViewProgress, Error> {
         let binding = self;
         let mapping_id = id.mapping();
         let (slot, retirement, projection_retirement, protect_result, grants) =
@@ -62,7 +62,7 @@ impl NestLocator {
                     retirement,
                     view.retirement,
                     view.protect_completion(id),
-                    state.projection_grants(id)?,
+                    state.view_grants(id)?,
                 ))
             })??;
         let mut workspace = TurnWorkspace::<13>::new();
@@ -89,7 +89,7 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             let last = mapping.views.counts().1 == 1;
-            if state.projection_grants(id)? != grants {
+            if state.view_grants(id)? != grants {
                 return Err(Error::Busy);
             }
             let custody = state.custody_position(id.context())?;
@@ -99,7 +99,7 @@ impl NestLocator {
             {
                 return Err(Error::Scope);
             }
-            if view.projection.phase() != ProjectionPhase::Removing || view.range != range {
+            if view.projection.phase() != ViewPhase::Removing || view.range != range {
                 return Err(Error::State);
             }
             if view.projection.retirement.map(ptr::from_ref)
@@ -111,7 +111,7 @@ impl NestLocator {
             if view.projection.protect_completion(id).map(key) != protect_result.map(key) {
                 return Err(Error::Busy);
             }
-            let mapping_receipt = MappingRetired {
+            let mapping_receipt = MemoRetired {
                 mapping: mapping_id,
                 placement: view.placement,
                 range,
@@ -122,7 +122,7 @@ impl NestLocator {
             }
             let projection_receipt = projection_retirement
                 .map(|receiver| {
-                    Ok::<_, Error>(ProjectionRetired {
+                    Ok::<_, Error>(ViewRetired {
                         projection: id,
                         observed_revision: receiver.pending(held, id)?,
                         revision: snapshot.revision,
@@ -145,9 +145,9 @@ impl NestLocator {
                 grant.unregister(held).expect("original View registration");
             }
             let state = held.access(binding.state()).expect("original Nest");
-            state.unlink_projection(id);
+            state.unlink_view(id);
             if last {
-                state.settle_mapping_origin(mapping_id);
+                state.settle_memo_origin(mapping_id);
                 state.address.mappings.settle(mapping_id);
             }
             if let Some((ticket, receiver)) = protect_result {
@@ -159,7 +159,7 @@ impl NestLocator {
             if last && let Some(receiver) = retirement {
                 receiver.complete(held, mapping_id, mapping_receipt);
             }
-            Ok(ProjectionProgress::Removed)
+            Ok(ViewProgress::Removed)
         })?
     }
 }
@@ -169,10 +169,10 @@ impl Nest {
     /// original receiver survives its initiating holder and subsequent reuse.
     pub fn unproject_observed(
         &self,
-        id: ProjectionId,
+        id: ViewId,
         revision: u64,
-        permit: HoldingAccess<ContextPermit>,
-        receipt: &'static ProjectionRetirement,
+        permit: HoldingAccess<DeckPermit>,
+        receipt: &'static ViewRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
@@ -209,11 +209,11 @@ impl Nest {
     }
 
     /// Observe one original projection independently of its siblings and Mapping.
-    pub fn observe_projection_retirement(
+    pub fn observe_view_retirement(
         &'static self,
-        id: ProjectionId,
+        id: ViewId,
         revision: u64,
-        receiver: &'static ProjectionRetirement,
+        receiver: &'static ViewRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let binding = NestLocator::new(self, id.mapping().nest());

@@ -1,12 +1,10 @@
 //! Sole admission and completion of an original logical protection revision.
-use super::{
-    EffectPosition, ProjectionId, ProjectionPhase, ProtectRequest, Protection, TargetAccess, View,
-};
+use super::{EffectPosition, ProtectRequest, Protection, TargetAccess, View, ViewId, ViewPhase};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseCandidate},
         nest::{
-            ContextPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
+            DeckPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
             Qualification, State,
         },
         pend::HoldingAccess,
@@ -21,12 +19,12 @@ impl State {
     /// native protection effect. Final admission repeats these checks.
     pub(crate) fn protection_position(
         &mut self,
-        id: ProjectionId,
+        id: ViewId,
         revision: u64,
         qualification: &'static Qualification,
     ) -> Result<(EffectPosition, NestRange, Rights), Error> {
         let view = self.refresh_view(id)?;
-        if view.projection.phase() != ProjectionPhase::Active {
+        if view.projection.phase() != ViewPhase::Active {
             return Err(Error::Busy);
         }
         if !ptr::eq(view.projection.qualification, qualification) {
@@ -47,12 +45,12 @@ impl Nest {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
         &self,
-        id: ProjectionId,
+        id: ViewId,
         revision: u64,
         rights: Rights,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
     ) -> Result<ProtectRequest, Error> {
-        let observed = self.observe_projection(id)?;
+        let observed = self.observe_view(id)?;
         if observed.revision != revision {
             return Err(Error::State);
         }
@@ -72,11 +70,11 @@ impl NestLocator {
     /// it cannot fail and performs no hardware step.
     pub(crate) fn protect<const TURNS: usize>(
         self,
-        id: ProjectionId,
+        id: ViewId,
         revision: u64,
         rights: Rights,
         input: Option<&UseCandidate>,
-        operation: Option<HoldingAccess<ContextPermit>>,
+        operation: Option<HoldingAccess<DeckPermit>>,
         completion: Option<&'static ProtectCompletion>,
         qualification: &'static Qualification,
         effect: EffectPosition,
@@ -89,14 +87,14 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
             let original = state.refresh_view(id)?;
-            if original.projection.phase() != ProjectionPhase::Active {
+            if original.projection.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
             let slot = original.projection.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
                 slot,
-                state.projection_grants(id)?,
+                state.view_grants(id)?,
                 state.placement_source(placement)?,
             ))
         })??;
@@ -152,12 +150,12 @@ impl NestLocator {
                 let (state, mut cell) = slot.together(held, self.state());
                 let parent = state.record(self.id())?.phase;
                 if parent == Phase::Draining
-                    || (operation.is_some() && parent != Phase::Open)
-                    || state.context_phase(id.context())? != Phase::Open
+                    || (operation.is_some() && parent != Phase::Living)
+                    || state.deck_phase(id.context())? != Phase::Living
                 {
                     return Err(Error::Shut);
                 }
-                if state.projection_grants(id)? != grants
+                if state.view_grants(id)? != grants
                     || state.custody_position(id.context())? != Some(effect.custody)
                 {
                     return Err(Error::Busy);
@@ -181,7 +179,7 @@ impl NestLocator {
                 }
                 placement.check(state, self.id(), range)?;
                 let original = state.refresh_view(id)?;
-                if original.projection.phase() != ProjectionPhase::Active {
+                if original.projection.phase() != ViewPhase::Active {
                     return Err(Error::Busy);
                 }
                 if !ptr::eq(original.projection.qualification, qualification)
@@ -269,11 +267,11 @@ impl View {
     pub(super) fn apply_protection(
         &mut self,
         cell: &mut cell::CellTurn<'_>,
-        id: ProjectionId,
+        id: ViewId,
         physical: PhysicalRange,
         rights: Rights,
     ) -> Result<Option<AdoptedUse>, Error> {
-        if self.phase() != ProjectionPhase::Protecting {
+        if self.phase() != ViewPhase::Protecting {
             return Err(Error::State);
         }
         let target = self.target().ok_or(Error::State)?;

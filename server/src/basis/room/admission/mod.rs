@@ -228,7 +228,7 @@ impl RoomState {
             processors,
             class: AdmissionClass::new(class),
             placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
-            gate: Gate::Open,
+            gate: Gate::Opened,
         });
         self.admissions.tree.insert(slot, position);
         if let Class::Funded(id) = class {
@@ -343,7 +343,7 @@ impl RoomState {
                 Ok(())
             }
             Placement::Occupied { leave: None, .. } if stoppable => {
-                self.admissions.get_mut(slot).gate = Gate::Shutting;
+                self.admissions.get_mut(slot).gate = Gate::Closed;
                 Ok(())
             }
             Placement::Occupied {
@@ -359,7 +359,7 @@ impl RoomState {
                     unreachable!("original Ready leave");
                 };
                 *request = LeaveRequest::Release;
-                admission.gate = Gate::Shutting;
+                admission.gate = Gate::Closed;
                 Ok(())
             }
             _ => Err(Error::Busy),

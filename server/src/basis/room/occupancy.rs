@@ -86,7 +86,7 @@ impl RoomState {
         if leave.is_some() {
             return Err(Error::Busy);
         }
-        if gate == Gate::Shutting && !matches!(destination, LeaveDestination::Release) {
+        if gate == Gate::Closed && !matches!(destination, LeaveDestination::Release) {
             return Err(Error::Busy);
         }
         let request = match destination {
@@ -129,7 +129,7 @@ impl RoomState {
             unreachable!("validated occupancy");
         };
         if matches!(request, LeaveRequest::Release) {
-            admission.gate = Gate::Shutting;
+            admission.gate = Gate::Closed;
         }
         *leave = Some(request);
         Ok(())
@@ -156,7 +156,7 @@ impl RoomState {
         match leave {
             LeaveRequest::Ready(next) => {
                 let admission = self.admissions.get_mut(slot);
-                assert_eq!(admission.gate, Gate::Open);
+                assert_eq!(admission.gate, Gate::Opened);
                 admission.placement = Placement::Ready(Ready::new(next));
                 self.enqueue(slot);
             }

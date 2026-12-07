@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cell::{Rights, UseId},
         flat::{BoundSource, HeldAt, Publication},
-        nest::{ContextId, ContextPermit, Error, MappingId, Nest, NestId, ProjectionId, SpanId},
+        nest::{DeckId, DeckPermit, Error, MemoId, Nest, NestId, SpanId, ViewId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
     metal::{
@@ -25,7 +25,7 @@ pub struct RecoveryAttempt {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAddress {
-    pub context: ContextId,
+    pub context: DeckId,
     pub span: SpanId,
     pub address: NestAddress,
     pub access: Rights,
@@ -44,7 +44,7 @@ pub enum RecoveryDecision {
     Cancelled,
     Published {
         input: RecoveryInput,
-        projection: ProjectionId,
+        projection: ViewId,
         revision: u64,
     },
 }
@@ -79,7 +79,7 @@ impl Request<RegisteredUse> {
 pub(crate) struct Entry {
     generation: Option<Generation>,
     current: Option<Request<RegisteredUse>>,
-    pub(crate) origin: Option<(MappingId, HeldAt, Publication)>,
+    pub(crate) origin: Option<(MemoId, HeldAt, Publication)>,
 }
 pub struct RecoveryRequests<const N: usize>([Entry; N]);
 
@@ -118,7 +118,7 @@ impl super::super::State {
         self.request(attempt).map(|request| request.locator())
     }
 
-    pub(crate) fn has_mapping_origin_capacity(&self) -> bool {
+    pub(crate) fn has_memo_origin_capacity(&self) -> bool {
         self.recovery
             .requests
             .iter()
@@ -131,7 +131,7 @@ impl super::super::State {
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        projection: ProjectionId,
+        projection: ViewId,
         revision: u64,
         new_mapping: bool,
     ) {
@@ -150,7 +150,7 @@ impl super::super::State {
         };
     }
 
-    pub(in crate::basis::nest) fn settle_mapping_origin(&mut self, mapping: MappingId) {
+    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, mapping: MemoId) {
         if let Some(entry) = self
             .recovery
             .requests
@@ -224,7 +224,7 @@ impl Nest {
     pub fn request_recovery(
         &self,
         terms: RecoveryAddress,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let admission = self.prepare_request(terms, permit)?;
@@ -238,7 +238,7 @@ impl Nest {
     pub(crate) fn prepare_request(
         &self,
         terms: RecoveryAddress,
-        permit: HoldingAccess<ContextPermit>,
+        permit: HoldingAccess<DeckPermit>,
     ) -> Result<RequestAdmission<'_>, Error> {
         if !matches!(terms.access, Rights::READ | Rights::WRITE | Rights::EXECUTE) {
             return Err(Error::Scope);
@@ -329,7 +329,7 @@ impl Nest {
         &self,
         held: &mut TurnAccess<'_>,
         attempt: RecoveryAttempt,
-    ) -> Result<(ContextId, RecoveryDecision), Error> {
+    ) -> Result<(DeckId, RecoveryDecision), Error> {
         let state = held.access(&self.state).expect("original Nest");
         let request = state.request(attempt)?;
         Ok((request.terms.context, request.decision))
@@ -481,7 +481,7 @@ pub(crate) struct RequestAdmission<'a> {
     terms: RecoveryAddress,
     source: BoundSource,
     reservation: Registration,
-    permit: HoldingAccess<ContextPermit>,
+    permit: HoldingAccess<DeckPermit>,
 }
 impl<'nest> RequestAdmission<'nest> {
     pub(crate) fn plan(

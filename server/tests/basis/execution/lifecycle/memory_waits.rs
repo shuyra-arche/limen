@@ -11,14 +11,13 @@ use limen_server::{
             self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
         },
         cell::{
-            CareMode, CellId, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
-            MaintenanceObservation, MaintenancePhase, UseId, UseStorage,
+            CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
+            CellStorage, Error as CellError, UseId, UseStorage,
         },
         flat::{
-            self, CareRequest, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
-            FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
-            HoldingStorage, MaintenanceOutcome, MaintenanceRequestId, MaintenanceRequestState,
-            MaintenanceResult, MaintenanceSlice, MaintenanceZero,
+            self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
+            CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
+            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, SlotStorage,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         room::Occupancy,
@@ -57,18 +56,18 @@ static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static HOLDING: HoldingRequest = HoldingRequest::new();
 static MAINTENANCE: CareRequest = CareRequest::new();
-static ZERO: MaintenanceZero = MaintenanceZero::new();
+static ZERO: CareZero = CareZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static mut ACCESSES: UseStorage<1> = UseStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
-static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
 
 #[derive(Clone, Copy)]
 enum Interest {
     Holding(HoldingRequestId),
-    Quiescence(MaintenanceObservation, Option<MaintenanceRequestId>),
-    Maintenance(MaintenanceRequestId),
+    Quiescence(CareObservation, Option<CareRequestId>),
+    Maintenance(CareRequestId),
 }
 
 fn wait(current: &mut Current) -> u64 {
@@ -172,7 +171,7 @@ fn synchronize(
 ) {
     for _ in 0..5 {
         let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();
-        if phase == (MaintenancePhase::Quiescent { after }) {
+        if phase == (CarePhase::Quiescent { after }) {
             return;
         }
     }
@@ -488,7 +487,7 @@ fn check_maintenance(
     assert_eq!(flat.inspect(held.start).unwrap().unwrap().held, held);
     assert_eq!(
         flat.maintenance_phase(held, round, Fast),
-        Ok(MaintenancePhase::Quiescent { after: None })
+        Ok(CarePhase::Quiescent { after: None })
     );
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
@@ -502,7 +501,7 @@ fn check_maintenance(
         .unwrap();
     let access = flat
         .prepare_zero(
-            MaintenanceSlice {
+            CareSlice {
                 held,
                 round,
                 after: None,
@@ -533,10 +532,7 @@ fn check_maintenance(
     quiet(runtime);
     flat.cancel_zero(held, round, access, &ZERO, Fast).unwrap();
     quiet(runtime);
-    assert_eq!(
-        ZERO.receipt(access),
-        Ok(Some(MaintenanceOutcome::Cancelled))
-    );
+    assert_eq!(ZERO.receipt(access), Ok(Some(CareOutcome::Cancelled)));
     ZERO.acknowledge(access).unwrap();
     revoker.revoke().unwrap();
     physical.release().unwrap();
@@ -555,10 +551,10 @@ fn check_maintenance(
     quiet(runtime);
     flat.open_maintained(held, round, Some(access), ticket, current, Fast)
         .unwrap();
-    let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
+    let CareRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("missing original maintenance receipt");
     };
-    assert_eq!(receipt.result, MaintenanceResult::Opened);
+    assert_eq!(receipt.result, CareResult::Opened);
     assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();

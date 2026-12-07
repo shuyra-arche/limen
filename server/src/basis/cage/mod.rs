@@ -12,8 +12,8 @@ use crate::metal::{
 };
 
 use super::pend;
-pub(crate) use binding::CageBinding;
-pub(crate) use binding::CageBindingRef;
+pub(crate) use binding::Binding;
+pub(crate) use binding::BindingRef;
 pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;

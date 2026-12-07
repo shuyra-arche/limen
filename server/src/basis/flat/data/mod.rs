@@ -39,15 +39,15 @@ pub use recoverable::{
     RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
 
-pub type ContentVersion = NonZeroU64;
+pub type Version = NonZeroU64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentDecisionId(Key<FlatId>);
+pub struct DecisionId(Key<FlatId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Publication {
-    pub decision: ContentDecisionId,
-    pub version: ContentVersion,
+    pub decision: DecisionId,
+    pub version: Version,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,24 +57,24 @@ pub enum Residence {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentBoundary {
+pub struct Boundary {
     pub held: HeldAt,
     pub maintenance: CareId,
     pub after: Option<UseId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentAction {
-    Preserve(ContentVersion),
-    Restore(ContentVersion),
-    Resume(ContentVersion),
+pub enum Action {
+    Preserve(Version),
+    Restore(Version),
+    Resume(Version),
     Discard,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentSpec {
-    pub boundary: ContentBoundary,
-    pub action: ContentAction,
+pub struct Spec {
+    pub boundary: Boundary,
+    pub action: Action,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,21 +88,21 @@ pub enum ContentEvidenceRole {
 /// authorized Flat jointly binds an actual issue to a decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentEvidencePermit {
-    spec: ContentSpec,
+    spec: Spec,
     role: ContentEvidenceRole,
 }
 
 impl ContentEvidencePermit {
-    pub(super) fn terms(spec: ContentSpec) -> (FlatId, [Self; 1]) {
+    pub(super) fn terms(spec: Spec) -> (FlatId, [Self; 1]) {
         let role = match spec.action {
-            ContentAction::Preserve(_) => ContentEvidenceRole::Saved,
-            ContentAction::Restore(_) | ContentAction::Resume(_) => ContentEvidenceRole::Accepted,
-            ContentAction::Discard => ContentEvidenceRole::Discarded,
+            Action::Preserve(_) => ContentEvidenceRole::Saved,
+            Action::Restore(_) | Action::Resume(_) => ContentEvidenceRole::Accepted,
+            Action::Discard => ContentEvidenceRole::Discarded,
         };
         (spec.boundary.held.flat, [Self { spec, role }])
     }
 
-    pub fn spec(self) -> ContentSpec {
+    pub fn spec(self) -> Spec {
         self.spec
     }
 
@@ -116,13 +116,13 @@ pub type ContentEvidenceIssuer = consent::Issuer<FlatId, ContentEvidencePermit, 
 pub type ContentEvidenceOffer = consent::Offer<FlatId, ContentEvidencePermit, 1>;
 pub type ContentEvidenceReceiver = consent::ConsentSlot<FlatId, ContentEvidencePermit>;
 pub type ContentEvidenceConsent = consent::Consent<FlatId, ContentEvidencePermit>;
-pub type ContentEvidence = consent::Holding<FlatId, ContentEvidencePermit>;
+pub type Evidence = consent::Holding<FlatId, ContentEvidencePermit>;
 
 /// The original decision and its actual independently received evidence.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct ContentEvidenceBinding {
-    id: ContentDecisionId,
-    spec: ContentSpec,
+    id: DecisionId,
+    spec: Spec,
     issue: IssueId,
 }
 
@@ -135,7 +135,7 @@ impl ContentEvidenceBinding {
     pub(super) fn resolve<'held>(
         self,
         held: &mut TurnAccess<'held>,
-        evidence: &ContentEvidence,
+        evidence: &Evidence,
     ) -> Result<ResolvedContentEvidence<'held>, ContentError> {
         let (flat, [expected]) = ContentEvidencePermit::terms(self.spec);
         let permit = evidence
@@ -152,10 +152,10 @@ impl ContentEvidenceBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentState {
+pub enum DecisionState {
     Prepared,
     Cancelled,
-    Preserved(ContentVersion),
+    Preserved(Version),
     Restored(Publication),
     Resumed(Publication),
     Discarded,
@@ -163,9 +163,9 @@ pub enum ContentState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Decision {
-    pub id: ContentDecisionId,
-    pub spec: ContentSpec,
-    pub state: ContentState,
+    pub id: DecisionId,
+    pub spec: Spec,
+    pub state: DecisionState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,7 +189,7 @@ pub enum ContentError {
 /// prepared decision per Holding, while terminal decisions are independent.
 pub(super) struct Data {
     disposition: Residence,
-    prepared: Option<ContentDecisionId>,
+    prepared: Option<DecisionId>,
 }
 
 impl Data {
@@ -222,7 +222,7 @@ impl Data {
         }
     }
 
-    fn forget(&mut self, decision: ContentDecisionId) {
+    fn forget(&mut self, decision: DecisionId) {
         if self.prepared == Some(decision) {
             self.prepared = None;
         }
@@ -232,23 +232,21 @@ impl Data {
 fn admit_action(
     phase: Phase,
     disposition: Residence,
-    action: ContentAction,
+    action: Action,
 ) -> Result<ContentExit, ContentError> {
     match (phase, disposition, action) {
-        (Phase::Open, Residence::Candidate, ContentAction::Restore(_)) => Ok(ContentExit::Open),
-        (Phase::Open, Residence::Resident(publication), ContentAction::Resume(version))
+        (Phase::Living, Residence::Candidate, Action::Restore(_)) => Ok(ContentExit::Open),
+        (Phase::Living, Residence::Resident(publication), Action::Resume(version))
             if publication.version == version =>
         {
             Ok(ContentExit::Open)
         }
         (
-            Phase::Open | Phase::Shutting,
+            Phase::Living | Phase::Retiring,
             Residence::Resident(publication),
-            ContentAction::Preserve(version),
+            Action::Preserve(version),
         ) if publication.version == version => Ok(ContentExit::Release),
-        (Phase::Shutting, Residence::Resident(_), ContentAction::Discard) => {
-            Ok(ContentExit::Release)
-        }
+        (Phase::Retiring, Residence::Resident(_), Action::Discard) => Ok(ContentExit::Release),
         _ => Err(ContentError::Action),
     }
 }

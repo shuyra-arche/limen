@@ -502,11 +502,13 @@ impl Flat {
             return Err(Error::Scope);
         }
         match (state.phase(), permit.role, content) {
-            (Phase::Open, RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain, _) => {
-                Ok(())
-            }
-            (Phase::Shutting, RecoveryRole::SettlementMaintain, Residence::Resident(_)) => Ok(()),
-            (Phase::Shutting, _, _) => Err(Error::Shut),
+            (
+                Phase::Living,
+                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain,
+                _,
+            ) => Ok(()),
+            (Phase::Retiring, RecoveryRole::SettlementMaintain, Residence::Resident(_)) => Ok(()),
+            (Phase::Retiring, _, _) => Err(Error::Shut),
             _ => Err(Error::Scope),
         }
     }

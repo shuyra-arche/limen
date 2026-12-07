@@ -264,11 +264,7 @@ impl SpanIndex {
         Ok(())
     }
 
-    pub(crate) fn next_mapping_slot(
-        &mut self,
-        id: SpanId,
-        capacity: usize,
-    ) -> Result<usize, Error> {
+    pub(crate) fn next_memo_slot(&mut self, id: SpanId, capacity: usize) -> Result<usize, Error> {
         let span = self.original(id)?;
         let slot = span.mapping_cursor;
         span.mapping_cursor = (slot + 1) % capacity;

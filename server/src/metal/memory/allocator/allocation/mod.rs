@@ -35,14 +35,14 @@ impl AllocationId {
 }
 
 #[must_use]
-pub struct Allocation {
+pub struct Plot {
     source: &'static Allocator,
     pub(super) id: AllocationId,
     pub(super) physical: PhysicalRange,
     initial_issuer: Option<&'static AllocationPermitSlot>,
 }
 
-impl Allocation {
+impl Plot {
     pub(super) fn issued(
         source: &'static Allocator,
         id: AllocationId,
@@ -129,10 +129,7 @@ impl State {
         phase: Phase,
     ) -> AllocationId {
         // Every creation preflights both exact tables under this protection.
-        let allocation = self
-            .allocations
-            .reserve()
-            .expect("Allocation slot preflighted");
+        let allocation = self.allocations.reserve().expect("Plot slot preflighted");
         let retirement = self.returns.reserve().expect("Return slot preflighted");
         self.publish_record(allocation, retirement, physical, allowance, phase)
     }
@@ -164,11 +161,11 @@ impl State {
                     phase,
                 },
             )
-            .unwrap_or_else(|_| unreachable!("new Allocation reservation"));
+            .unwrap_or_else(|_| unreachable!("new Plot reservation"));
         id
     }
 
-    pub(super) fn active(&self, allocation: &Allocation) -> Result<AllocationRecord, Error> {
+    pub(super) fn active(&self, allocation: &Plot) -> Result<AllocationRecord, Error> {
         self.active_record(allocation.id, allocation.physical)
     }
 

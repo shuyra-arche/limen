@@ -10,7 +10,7 @@ use crate::metal::{
     identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     memory::{
         access::treaty::ram::{MappedRange, RetainedRange},
-        allocator::treaty::{Allocation, AllocationId, MappedStorage},
+        allocator::treaty::{AllocationId, MappedStorage, Plot},
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -20,7 +20,7 @@ use super::pend::{self, initial::Handle};
 mod identity;
 pub use identity::{CellId, Slice};
 mod general;
-use general::{Admission, OrdinaryMaterial, OrdinaryRecord, OrdinarySlot};
+use general::{Admission, GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;
 use crate::metal::identity::treaty::Slot;
 use table::TableSlot;
@@ -31,7 +31,7 @@ struct State {
 }
 
 enum SlotBody {
-    Ordinary(OrdinarySlot),
+    Ordinary(GeneralStorage),
     Table(TableSlot),
 }
 
@@ -43,14 +43,14 @@ impl State {
         }
     }
 
-    fn ordinary(&self) -> Result<&OrdinarySlot, Error> {
+    fn ordinary(&self) -> Result<&GeneralStorage, Error> {
         match &self.body {
             SlotBody::Ordinary(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
-    fn ordinary_mut(&mut self) -> Result<&mut OrdinarySlot, Error> {
+    fn ordinary_mut(&mut self) -> Result<&mut GeneralStorage, Error> {
         match &mut self.body {
             SlotBody::Ordinary(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
@@ -95,7 +95,7 @@ impl CellStorage {
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::Ordinary(OrdinarySlot {
+            body: SlotBody::Ordinary(GeneralStorage {
                 record: None,
                 accesses: OrdinaryAccesses::new(storage)?,
             }),
@@ -158,7 +158,7 @@ impl From<TurnAcquireError> for Error {
 
 /// Stable identity and geometry, not the physical disposition right.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct CellRef {
+pub(in crate::basis) struct CellLocator {
     slot: &'static CellStorage,
     id: CellId,
     allocation: AllocationId,
@@ -169,7 +169,7 @@ pub(in crate::basis) struct CellRef {
 /// A prepaid return, when present, travels with this linear material.
 #[must_use]
 pub(crate) struct Cell {
-    reference: CellRef,
+    reference: CellLocator,
     returning: Option<&'static CellReturn>,
 }
 
@@ -179,7 +179,7 @@ pub(crate) struct Use {
     id: UseId,
 }
 
-impl CellRef {
+impl CellLocator {
     pub(in crate::basis) fn slot(self) -> &'static CellStorage {
         self.slot
     }
@@ -209,7 +209,7 @@ impl CellRef {
 }
 
 impl Cell {
-    fn new(reference: CellRef) -> Self {
+    fn new(reference: CellLocator) -> Self {
         Self {
             reference,
             returning: None,
@@ -242,18 +242,18 @@ pub(in crate::basis) use construction::InitializedCell;
 pub(super) mod care;
 pub(super) mod conversion;
 mod disposition;
-pub use care::MaintenanceObservation;
-pub use care::{CareId, CareMode, MaintenancePhase};
-pub(in crate::basis) use care::{ControlRef, MaintenanceExit};
+pub use care::CareObservation;
+pub(in crate::basis) use care::{CareExit, ControlRef};
+pub use care::{CareId, CareMode, CarePhase};
 pub use disposition::CellReturn;
 pub(super) use usage::DeriveSeal;
-pub use usage::{AccessCursor, AccessDiscovery};
 pub use usage::{CellPermit, derive_access};
+pub use usage::{UseCursor, UseDiscovery};
 
 mod usage;
-pub use usage::AccessConsumer;
 pub(crate) use usage::Audience;
-use usage::{AccessPhase, AccessState, OrdinaryAccesses, UseRecord};
+pub use usage::UseConsumer;
+use usage::{OrdinaryAccesses, UsePhase, UseRecord, UseState};
 pub use usage::{Rights, UseId, UseReceiver, UseRequest, UseStorage};
 mod publication;
 use construction::OrdinaryPublication;

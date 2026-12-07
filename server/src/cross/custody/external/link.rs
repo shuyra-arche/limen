@@ -1,10 +1,8 @@
 //! Exact admission, source control, binding and original withdrawal.
 use super::{Custody, Material};
 
-use crate::basis::nest::{AssociationId, DeckLocator, Exclusion, ProjectionId, Qualification};
-use crate::basis::nest::{
-    ContextId, ContextOperation, ContextPermit, Error, Nest, NestId, Phase, RequesterSlotId,
-};
+use crate::basis::nest::{DeckId, DeckOperation, DeckPermit, Error, Nest, NestId, Phase, PierId};
+use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
 use crate::metal::identity::treaty::Generation;
 use crate::metal::memory::access::treaty::command::CommandControl;
 use crate::metal::memory::mmu::treaty::external::{
@@ -22,16 +20,16 @@ use crate::metal::memory::mmu::treaty::external::source::{Route, SourceProvider}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
-    pub(super) id: AssociationId,
+    pub(super) id: LinkId,
     pub binding: RequesterBinding,
 }
 
 impl RequesterAssociation {
-    pub fn id(self) -> AssociationId {
+    pub fn id(self) -> LinkId {
         self.id
     }
 
-    pub fn context(self) -> ContextId {
+    pub fn context(self) -> DeckId {
         self.id.context()
     }
 }
@@ -46,7 +44,7 @@ pub enum RequesterProgress {
 #[derive(Clone, Copy)]
 pub(super) struct Association {
     pub(super) original: RequesterAssociation,
-    pub(super) projection: Option<ProjectionId>,
+    pub(super) projection: Option<ViewId>,
     pub(super) withdrawing: bool,
     pub(super) command_pending: bool,
 }
@@ -59,12 +57,12 @@ pub(super) enum SourcePhase {
 
 pub(super) enum Position {
     Vacant,
-    Reserved(AssociationId),
+    Reserved(LinkId),
     Occupied(Association),
 }
 
 impl Position {
-    pub(super) fn reservation(&self) -> Option<AssociationId> {
+    pub(super) fn reservation(&self) -> Option<LinkId> {
         match self {
             Self::Reserved(id) => Some(*id),
             _ => None,
@@ -167,8 +165,8 @@ impl RequesterSlot {
         ))
     }
 
-    pub fn id(&'static self) -> RequesterSlotId {
-        RequesterSlotId {
+    pub fn id(&'static self) -> PierId {
+        PierId {
             qualification: self.qualification().id(),
             slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"),
         }
@@ -179,7 +177,7 @@ impl RequesterSlot {
     }
 
     /// Reserve one original future association without enabling a native source.
-    pub fn reserve(&'static self, context: ContextId) -> Result<AssociationId, Error> {
+    pub fn reserve(&'static self, context: DeckId) -> Result<LinkId, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.phase == SourcePhase::Closing {
@@ -190,7 +188,7 @@ impl RequesterSlot {
                 return Err(Error::Busy);
             }
             let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
-            let id = AssociationId {
+            let id = LinkId {
                 context,
                 source: self.id(),
                 generation,
@@ -215,7 +213,7 @@ impl RequesterSlot {
 
     pub(crate) fn while_reserved<R>(
         &self,
-        id: AssociationId,
+        id: LinkId,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
         let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
@@ -226,7 +224,7 @@ impl RequesterSlot {
         action()
     }
 
-    pub fn cancel_reservation(&self, id: AssociationId) -> Result<(), Error> {
+    pub fn cancel_reservation(&self, id: LinkId) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.position.reservation() != Some(id) {
@@ -322,8 +320,8 @@ impl Custody {
     /// holding chain admit one original binding. The source stays stopped.
     pub fn bind_requester(
         &mut self,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         mode: TurnMode,
@@ -335,8 +333,8 @@ impl Custody {
     /// withdrawal. Closing any ancestor also withdraws a late installation.
     pub fn bind_requester_continuous(
         &mut self,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         mode: TurnMode,
@@ -348,8 +346,8 @@ impl Custody {
     /// logical gates remain continuous through withdrawal.
     pub fn bind_projected_requester(
         &mut self,
-        id: ProjectionId,
-        permit: HoldingAccess<ContextPermit>,
+        id: ViewId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         mode: TurnMode,
@@ -368,10 +366,10 @@ impl Custody {
 
     pub fn bind_reserved_requester(
         &mut self,
-        projection: ProjectionId,
-        permit: HoldingAccess<ContextPermit>,
+        projection: ViewId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
-        reservation: AssociationId,
+        reservation: LinkId,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
@@ -392,13 +390,13 @@ impl Custody {
 
     fn bind_stopped(
         &mut self,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         continuous: bool,
-        projection: Option<ProjectionId>,
-        reservation: Option<AssociationId>,
+        projection: Option<ViewId>,
+        reservation: Option<LinkId>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
         if context != self.context() {
@@ -420,7 +418,7 @@ impl Custody {
         }
         let association = match reservation {
             Some(original) => original,
-            None => AssociationId {
+            None => LinkId {
                 context,
                 source: source.id(),
                 generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
@@ -436,7 +434,7 @@ impl Custody {
         }
         let nesting = self.locator();
         let logical = DeckLocator::candidate(nesting.slot, context);
-        let views = logical.context_views::<1>(source.qualification())?;
+        let views = logical.deck_views::<1>(source.qualification())?;
         if context != self.context() {
             return Err(Error::Scope);
         }
@@ -456,29 +454,29 @@ impl Custody {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if grant.id != context || !grant.rights.contains(ContextOperation::Associate) {
+            if grant.id != context || !grant.rights.contains(DeckOperation::Associate) {
                 return Err(Error::Scope);
             }
             views.validate_single_source(logical, held, projection, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
-            if state.context_associations(context)?.next().is_some() {
+            if state.deck_links(context)?.next().is_some() {
                 return Err(Error::Busy);
             }
-            if state.record(context.nest())?.phase != Phase::Open {
+            if state.record(context.nest())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             if local.guarded_nest.is_some()
-                && !projection.is_some_and(|id| state.has_projection_exclusion(source.id(), id))
+                && !projection.is_some_and(|id| state.has_view_exclusion(source.id(), id))
             {
                 return Err(Error::Busy);
             }
-            if state.context_phase(context)? != Phase::Open {
+            if state.deck_phase(context)? != Phase::Living {
                 return Err(Error::Shut);
             }
             self.check(state)?;
-            let relation_slot = state.prepare_association()?;
+            let relation_slot = state.prepare_link()?;
             let edge = if continuous {
-                let target = NestId::use_target::<AssociationId>(Key::new(
+                let target = NestId::use_target::<LinkId>(Key::new(
                     context.nest(),
                     context.directory_position().slot(),
                     context.directory_position().generation(),
@@ -512,7 +510,7 @@ impl Custody {
             };
             let grant = edge.map(|prepared| prepared.publish(held));
             let state = held.access(nesting.state()).expect("original Nest");
-            state.attach_association(relation_slot, association, grant);
+            state.attach_link(relation_slot, association, grant);
             local.generation = Some(association.generation);
             local.position = Position::Occupied(Association {
                 original,
@@ -582,7 +580,7 @@ impl Custody {
             .expect("checked association")
             .projection;
         let admission = projection
-            .map(|id| nesting.projection_admission(id))
+            .map(|id| nesting.view_admission(id))
             .transpose()?;
         let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
@@ -624,8 +622,8 @@ impl Custody {
             if member.grant != grant {
                 return Err(Error::Scope);
             }
-            let relation_slot = state.association_position(original.id())?;
-            let context_open = state.context_phase(context)? == Phase::Open;
+            let relation_slot = state.link_position(original.id())?;
+            let context_open = state.deck_phase(context)? == Phase::Living;
             self.check(state)?;
             let Material {
                 native: custody,
@@ -644,10 +642,10 @@ impl Custody {
                 || !projected
                 || !open
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
-                || parent != Phase::Open
+                || parent != Phase::Living
                 || !context_open;
             if association.withdrawing {
-                state.close_association(relation_slot, original.id())?;
+                state.close_link(relation_slot, original.id())?;
             }
             let controller = &mut local.control.controller;
             let phase = usage.observe(controller)?;
@@ -661,7 +659,7 @@ impl Custody {
                     }
                     Err(error) => {
                         association.withdrawing = true;
-                        state.close_association(relation_slot, original.id())?;
+                        state.close_link(relation_slot, original.id())?;
                         return Err(error.into());
                     }
                 }
@@ -683,7 +681,7 @@ impl Custody {
                     }
                     held.access(nesting.state())
                         .expect("original Nest")
-                        .detach_association(relation_slot, original.id());
+                        .detach_link(relation_slot, original.id());
                     local.position = Position::Vacant;
                     Ok(RequesterProgress::Returned)
                 }
@@ -699,7 +697,7 @@ impl Custody {
     /// across the whole Nest. The native singleton owner retains both controls.
     pub fn prepay_requester_exclusion(
         &mut self,
-        projection: ProjectionId,
+        projection: ViewId,
         source: &'static RequesterSlot,
     ) -> Result<Exclusion, Error> {
         if projection.mapping().nest() != self.id() {
@@ -735,12 +733,12 @@ impl Custody {
             source.qualification().check_open(held)?;
             let state = held.access(self.locator().state()).expect("original Nest");
             self.check(state)?;
-            if state.record(self.id())?.phase != Phase::Open
-                || state.context_phase(context)? != Phase::Open
+            if state.record(self.id())?.phase != Phase::Living
+                || state.deck_phase(context)? != Phase::Living
             {
                 return Err(Error::Shut);
             }
-            if state.has_projection_exclusion(source.id(), projection) {
+            if state.has_view_exclusion(source.id(), projection) {
                 return Err(Error::Busy);
             }
             let range =

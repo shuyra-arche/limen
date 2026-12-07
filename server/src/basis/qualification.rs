@@ -23,7 +23,7 @@ impl sealed::Seal<super::cell::CellPermit> for super::cell::DeriveSeal {}
 impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
 impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
 impl sealed::Seal<super::nest::NestReserve> for super::nest::DeriveSeal {}
-impl sealed::Seal<super::nest::ContextPermit> for super::nest::ContextDeriveSeal {}
+impl sealed::Seal<super::nest::DeckPermit> for super::nest::DeckDeriveSeal {}
 impl sealed::Seal<super::pend::ShutPermit> for super::pend::DeriveSeal {}
 impl sealed::Seal<super::sign::SignPermit> for super::sign::DeriveSeal {}
 impl sealed::Seal<super::unit::UnitPermit> for super::unit::DeriveSeal {}
@@ -43,7 +43,7 @@ impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSe
 impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
 impl sealed::Issue<super::flat::FlatPermit> for super::flat::IssueSeal {}
 impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
-impl sealed::Issue<super::nest::ContextPermit> for super::nest::ContextIssueSeal {}
+impl sealed::Issue<super::nest::DeckPermit> for super::nest::DeckIssueSeal {}
 impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
 impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
 
@@ -71,8 +71,8 @@ impl sealed::Founding<super::nest::NestOwner, super::nest::NestManagement>
     for super::nest::FoundingSeal
 {
 }
-impl sealed::Founding<super::nest::NestOwner, super::nest::ContextPermit>
-    for super::nest::ContextFoundingSeal
+impl sealed::Founding<super::nest::NestOwner, super::nest::DeckPermit>
+    for super::nest::DeckFoundingSeal
 {
 }
 impl sealed::Founding<super::unit::UnitCustody, super::unit::UnitPermit>

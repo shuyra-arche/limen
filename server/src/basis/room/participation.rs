@@ -35,7 +35,7 @@ impl Participant {
         Self {
             round,
             processor,
-            gate: Gate::Open,
+            gate: Gate::Opened,
             occupied: None,
             class,
         }
@@ -253,7 +253,7 @@ impl RoomState {
     ) -> Result<ParticipationId, Error> {
         let participation = self.participation(processor).ok_or(Error::Unsupported)?;
         let participant = self.participants.original(participation)?;
-        if participant.gate != Gate::Open || participant.occupied.is_some() {
+        if participant.gate != Gate::Opened || participant.occupied.is_some() {
             return Err(Error::Busy);
         }
         if participant.class() != class {
@@ -284,8 +284,8 @@ impl RoomState {
             assert_eq!(occupancy.processor, processor);
             occupancy
         });
-        if gate == Gate::Open {
-            self.participants.original_mut(id)?.gate = Gate::Shutting;
+        if gate == Gate::Opened {
+            self.participants.original_mut(id)?.gate = Gate::Closed;
             self.notify_dispatchers();
         }
         Ok(occupied)
@@ -303,7 +303,7 @@ impl RoomState {
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        if participant.gate != Gate::Shutting {
+        if participant.gate != Gate::Closed {
             return Err(Error::State);
         }
         if participant.occupied.is_some() {
@@ -318,7 +318,7 @@ impl RoomState {
         debug_assert!(
             self.participants
                 .original(id)
-                .is_ok_and(|participant| participant.gate == Gate::Shutting
+                .is_ok_and(|participant| participant.gate == Gate::Closed
                     && participant.occupied.is_none())
         );
         let _ = self.participants.remove(id);

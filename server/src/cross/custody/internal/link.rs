@@ -4,9 +4,8 @@ use crate::{
     basis::{
         cell::table::CellPage,
         nest::{
-            AssociationId, ContextId, ContextPermit, DeckLocator, Error, Nest, Phase,
-            ProjectRequest, ProjectionId, ProjectionProgress, ProtectRequest, Qualification,
-            RecoveryAttempt, RecoveryInput, RequesterSlotId,
+            DeckId, DeckLocator, DeckPermit, Error, LinkId, Nest, Phase, PierId, ProjectRequest,
+            ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput, ViewId, ViewProgress,
         },
     },
     metal::{
@@ -34,11 +33,11 @@ pub(super) enum Residence {
 #[derive(Clone, Copy)]
 pub(super) struct PeerUse {
     pub(super) native: &'static Peer,
-    pub(super) association: AssociationId,
+    pub(super) association: LinkId,
 }
 pub(super) struct SourceState {
     generation: Option<Generation>,
-    original: Option<AssociationId>,
+    original: Option<LinkId>,
     pub(super) residence: Option<Residence>,
     pub(super) peers: [Option<PeerUse>; 2],
 }
@@ -50,7 +49,7 @@ pub struct Source {
 }
 #[derive(Clone, Copy)]
 pub(crate) struct SourceUse {
-    pub(crate) id: AssociationId,
+    pub(crate) id: LinkId,
     pub(crate) source: &'static Source,
 }
 impl Source {
@@ -76,7 +75,7 @@ impl Source {
     pub(crate) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
-        context: ContextId,
+        context: DeckId,
     ) -> Result<SourceUse, Error> {
         self.qualification.check_open(held)?;
         let state = held.access(&self.state).expect("original source");
@@ -86,10 +85,10 @@ impl Source {
         let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
         Ok(SourceUse {
             source: self,
-            id: AssociationId {
+            id: LinkId {
                 context,
                 generation,
-                source: RequesterSlotId {
+                source: PierId {
                     qualification: self.qualification.id(),
                     slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("stable source"),
                 },
@@ -129,8 +128,8 @@ impl SourceUse {
                 && peer.native.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
-                let slot = state.association_position(peer.association)?;
-                state.detach_association(slot, peer.association);
+                let slot = state.link_position(peer.association)?;
+                state.detach_link(slot, peer.association);
                 self.state(held)?.peers[i] = None;
             }
         }
@@ -154,7 +153,7 @@ impl Binding {
     pub(crate) fn new(logical: DeckLocator, original: SourceUse) -> Self {
         Self { logical, original }
     }
-    pub(crate) fn context(self) -> ContextId {
+    pub(crate) fn context(self) -> DeckId {
         self.logical.context()
     }
     pub(crate) fn qualification(self) -> &'static Qualification {
@@ -285,7 +284,7 @@ impl SourceUse {
 pub(crate) enum Gate {
     Open,
     Retained,
-    DrainProjection(crate::basis::nest::ProjectionId),
+    DrainProjection(crate::basis::nest::ViewId),
     Closed,
 }
 pub(crate) struct Association {
@@ -293,7 +292,7 @@ pub(crate) struct Association {
     processor: usize,
 }
 impl Association {
-    pub(crate) fn context(&self) -> ContextId {
+    pub(crate) fn context(&self) -> DeckId {
         self.binding.context()
     }
     pub(crate) fn binding(&self) -> DeckLocator {
@@ -304,7 +303,7 @@ impl Association {
     }
     pub(crate) fn claim(
         nest: &'static crate::basis::nest::Nest,
-        id: ContextId,
+        id: DeckId,
         source: &'static Source,
         processor: usize,
         receive: impl FnOnce(Self, QualifiedRoot<CellPage>),
@@ -330,7 +329,7 @@ impl Association {
             }
             let state = held.access(logical.state()).expect("Nest");
             state.check_custody(id, crate::metal::identity::treaty::Slot::new(0).unwrap())?;
-            let position = state.prepare_association()?;
+            let position = state.prepare_link()?;
             let Some(Residence::Offered { tree, .. }) = original.state(held)?.residence.take()
             else {
                 unreachable!()
@@ -345,14 +344,14 @@ impl Association {
             original.state(held)?.residence = Some(Residence::Starting(processor));
             held.access(logical.state())
                 .expect("Nest")
-                .attach_association(position, original.id, None);
+                .attach_link(position, original.id, None);
             Ok(())
         })?
     }
     pub(crate) fn observe<R>(&self, native: impl FnOnce() -> R) -> Result<(Phase, R), Error> {
         self.binding.logical.state().acquire(|state| {
             state.association(self.binding.original.id)?;
-            Ok((state.context_phase(self.context())?, native()))
+            Ok((state.deck_phase(self.context())?, native()))
         })?
     }
     pub(crate) fn return_tree(
@@ -366,18 +365,18 @@ impl Association {
         self.binding.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast,|held|{
             let state=held.access(logical.state()).expect("Nest");
-            let position=state.association_position(original.id)?;
+            let position=state.link_position(original.id)?;
             let residence=&original.state(held)?.residence;
             if !matches!(residence,Some(Residence::Starting(p)|Residence::Withdrawing(p)) if *p==self.processor){return Err(Error::State)}
             original.state(held)?.residence=Some(Residence::Returned(tree()));
-            held.access(logical.state()).expect("Nest").detach_association(position,original.id);
+            held.access(logical.state()).expect("Nest").detach_link(position,original.id);
             Ok(())
         })?
     }
     pub(crate) fn gate(
         &self,
         control: &mut NativeControl<CellPage>,
-        editing: Option<crate::basis::nest::ProjectionId>,
+        editing: Option<crate::basis::nest::ViewId>,
     ) -> Result<Gate, Error> {
         let installed = control
             .installed()
@@ -396,8 +395,8 @@ impl Association {
             let open = self.binding.qualification().is_open(held);
             let state = held.access(logical.state()).expect("Nest");
             let parent = state.record(logical.id())?.phase;
-            let phase = state.context_phase(self.context())?;
-            if open && parent == Phase::Open && phase == Phase::Open {
+            let phase = state.deck_phase(self.context())?;
+            if open && parent == Phase::Living && phase == Phase::Living {
                 original.state(held)?.residence = Some(match installed {
                     Some(native) => Residence::Installed(native),
                     None => Residence::Starting(self.processor),
@@ -405,15 +404,15 @@ impl Association {
                 control.claim_step(true);
                 return Ok(Gate::Open);
             }
-            if installed.is_some() && state.context_has_units(self.context())? {
+            if installed.is_some() && state.deck_has_units(self.context())? {
                 return Ok(Gate::Retained);
             }
-            if let Some(id) = editing.or(state.context_projection(self.context())?) {
-                state.remove_projection(id)?;
+            if let Some(id) = editing.or(state.deck_view(self.context())?) {
+                state.remove_view(id)?;
                 return Ok(Gate::DrainProjection(id));
             }
-            let position = state.association_position(original.id)?;
-            state.close_association(position, original.id)?;
+            let position = state.link_position(original.id)?;
+            state.close_link(position, original.id)?;
             original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
             control.claim_step(false);
             Ok(Gate::Closed)
@@ -425,12 +424,12 @@ impl Association {
 // exposes its complete logical association list, independent of that bound.
 fn shared_associations(
     state: &mut crate::basis::nest::State,
-    context: ContextId,
+    context: DeckId,
     qualification: &'static Qualification,
-) -> Result<[Option<(AssociationId, crate::basis::nest::deck::link::Stage)>; 3], Error> {
-    let count = state.context_association_count(context)?;
+) -> Result<[Option<(LinkId, crate::basis::nest::deck::link::Stage)>; 3], Error> {
+    let count = state.deck_link_count(context)?;
     let mut snapshot = [None; 3];
-    let mut entries = state.context_associations(context)?;
+    let mut entries = state.deck_links(context)?;
     for entry in &mut snapshot {
         let Some((_, original)) = entries.next() else {
             break;
@@ -449,9 +448,9 @@ fn shared_associations(
 /// The exact shared-root membership observed before an offer is attempted.
 #[must_use]
 pub struct PreparedSharedOffer<const P: usize, const U: usize> {
-    context: ContextId,
-    views: crate::basis::nest::view::ContextViews<P>,
-    associations: [Option<(AssociationId, crate::basis::nest::deck::link::Stage)>; 3],
+    context: DeckId,
+    views: crate::basis::nest::view::DeckViews<P>,
+    associations: [Option<(LinkId, crate::basis::nest::deck::link::Stage)>; 3],
     members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
 }
 
@@ -473,7 +472,7 @@ impl super::Custody<'_, '_> {
     ) -> Result<PreparedSharedOffer<P, U>, Error> {
         let context = self.context();
         let qualification = self.qualification();
-        let views = self.binding().context_views::<P>(qualification)?;
+        let views = self.binding().deck_views::<P>(qualification)?;
         self.locator().state().acquire(|state| {
             Ok(PreparedSharedOffer {
                 context,
@@ -527,7 +526,7 @@ impl super::Custody<'_, '_> {
         plan.acquire(TurnMode::Fast, |held| {
             views.validate_shared(self.binding(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
-            if state.record(binding.id())?.phase != Phase::Open {
+            if state.record(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             if shared_associations(state, context, qualification)? != original_associations
@@ -537,8 +536,8 @@ impl super::Custody<'_, '_> {
             }
             self.payload.source.reap(self.binding(), held)?;
             let state = held.access(binding.state()).expect("Nest");
-            let association_slot = state.prepare_association()?;
-            if state.context_phase(self.context())? != Phase::Open {
+            let association_slot = state.prepare_link()?;
+            if state.deck_phase(self.context())? != Phase::Living {
                 return Err(Error::Shut);
             }
             let (index, peer) = self
@@ -546,9 +545,9 @@ impl super::Custody<'_, '_> {
                 .root
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
-            let id = AssociationId {
+            let id = LinkId {
                 context: self.context(),
-                source: RequesterSlotId {
+                source: PierId {
                     qualification: qualification.id(),
                     slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())
                         .expect("permanent peer slot"),
@@ -560,13 +559,13 @@ impl super::Custody<'_, '_> {
                 association: id,
             });
             let state = held.access(binding.state()).expect("Nest");
-            state.attach_association(association_slot, id, None);
+            state.attach_link(association_slot, id, None);
             if let Some(original) = returned {
                 // The original peer may return between the reap and the native offer.
                 let position = state
-                    .association_position(original.association)
+                    .link_position(original.association)
                     .expect("original returned peer");
-                state.detach_association(position, original.association);
+                state.detach_link(position, original.association);
             }
             Ok(peer)
         })?
@@ -591,11 +590,11 @@ struct Resident {
 /// Prepaid processor-local storage. The scheduler retains this static slot,
 /// including the control during unconfirmed writes, independently of a Unit.
 /// RefCell and the native control keep it local to the original processor.
-pub struct ContextSlot {
+pub struct DeckSlot {
     resident: RefCell<Resident>,
 }
 
-impl ContextSlot {
+impl DeckSlot {
     pub fn new<const E: usize>(control: Control, effects: &'static mut Effects<E>) -> Self {
         Self::from_control(NativeControl::new(control), effects)
     }
@@ -619,7 +618,7 @@ impl ContextSlot {
     pub fn claim(
         &'static self,
         nest: &'static Nest,
-        id: ContextId,
+        id: DeckId,
         source: &'static Source,
     ) -> Result<(), Error> {
         let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -637,7 +636,7 @@ impl ContextSlot {
         })
     }
 
-    pub(crate) fn observe_root(&self, id: ContextId) -> Result<(Phase, Option<TableId>), Error> {
+    pub(crate) fn observe_root(&self, id: DeckId) -> Result<(Phase, Option<TableId>), Error> {
         let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
             .owner
@@ -647,14 +646,14 @@ impl ContextSlot {
         original.observe(|| local.control.root_id())
     }
 
-    pub fn observe_context(&self, id: ContextId) -> Result<super::super::RootObservation, Error> {
+    pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         let (phase, root) = self.observe_root(id)?;
         Ok(super::super::RootObservation { phase, root })
     }
 
     fn with_editor<R>(
         &self,
-        context: ContextId,
+        context: DeckId,
         apply: impl FnOnce(&mut Editor<'_, '_, '_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -693,7 +692,7 @@ impl ContextSlot {
         receiver: &'static crate::basis::cell::UseReceiver,
         access: crate::basis::cell::UseId,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         self.with_editor(request.context(), |editor| unsafe {
             editor.project(request, receiver, access, mode)
         })
@@ -705,13 +704,13 @@ impl ContextSlot {
     /// The original processor and native mapping requirements of [Self::project] apply.
     pub unsafe fn publish_recovery(
         &self,
-        context: ContextId,
+        context: DeckId,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
         receiver: &'static crate::basis::cell::UseReceiver,
-        permit: crate::basis::pend::HoldingAccess<ContextPermit>,
+        permit: crate::basis::pend::HoldingAccess<DeckPermit>,
         mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
+    ) -> Result<ViewId, Error> {
         self.with_editor(context, |editor| unsafe {
             editor.publish_recovery(attempt, input, receiver, permit, mode)
         })
@@ -742,15 +741,15 @@ impl ContextSlot {
     /// the primary owner's advance_projection.
     pub unsafe fn advance_projection(
         &self,
-        id: ProjectionId,
+        id: ViewId,
         mode: TurnMode,
-    ) -> Result<ProjectionProgress, Error> {
+    ) -> Result<ViewProgress, Error> {
         self.with_editor(id.context(), |editor| unsafe {
             editor.advance_projection(id, mode)
         })
     }
 
-    pub fn execution_binding(&self, id: ContextId) -> Result<Binding, Error> {
+    pub fn execution_binding(&self, id: DeckId) -> Result<Binding, Error> {
         let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
             .owner
@@ -769,7 +768,7 @@ impl ContextSlot {
     /// The trusted scheduler preserves the code, stacks, handlers, live data
     /// and page-table visibility required across both native switches. Only
     /// this processor uses the offered tree, through this resident slot.
-    pub unsafe fn advance(&'static self, id: ContextId, mode: TurnMode) -> Result<Progress, Error> {
+    pub unsafe fn advance(&'static self, id: DeckId, mode: TurnMode) -> Result<Progress, Error> {
         let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
         let Resident {
             owner,
@@ -826,10 +825,10 @@ native_fixture! {
     pub(crate) mod verification;
 }
 
-impl ContextSlot {
+impl DeckSlot {
     pub(crate) fn with_fault_usage(
         &self,
-        context: ContextId,
+        context: DeckId,
         qualify: impl FnOnce(
             DeckLocator,
             &crate::metal::memory::mmu::internal::Usage<'_, '_, CellPage>,

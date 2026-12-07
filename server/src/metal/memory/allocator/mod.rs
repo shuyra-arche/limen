@@ -12,7 +12,7 @@ mod search;
 mod source;
 pub mod treaty;
 
-use allocation::{Allocation, AllocationConstruction, AllocationId, MappedStorage};
+use allocation::{AllocationConstruction, AllocationId, MappedStorage, Plot};
 use allowance::{Allowance, AllowanceId};
 use bootstrap::Config;
 use region::Region;

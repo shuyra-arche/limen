@@ -174,8 +174,7 @@ pub(crate) unsafe fn check(
     .unwrap();
     let active = |owner: &mut Custody<'_, '_>| {
         for _ in 0..8 {
-            if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ProjectionProgress::Active
-            {
+            if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ViewProgress::Active {
                 return;
             }
         }
@@ -188,7 +187,7 @@ pub(crate) unsafe fn check(
     let rx = unsafe { descriptor(table, address) };
     check_descriptor(rx, true);
     while_executable(run);
-    let first = owner.nest().observe_projection(id).unwrap().revision;
+    let first = owner.nest().observe_view(id).unwrap().revision;
     let second = owner
         .begin_protect(id, first, Rights::READ, None, Fast)
         .unwrap();
@@ -221,8 +220,9 @@ pub(crate) unsafe fn check(
     assert_eq!(run(), 37);
     owner.nest().begin_unmap(id.mapping()).unwrap();
     assert!(
-        (0..8).any(|_| unsafe { owner.advance_projection(id, Fast) }.unwrap()
-            == ProjectionProgress::Removed)
+        (0..8).any(
+            |_| unsafe { owner.advance_projection(id, Fast) }.unwrap() == ViewProgress::Removed
+        )
     );
     assert_eq!(unsafe { descriptor(table, address) }, 0);
     #[cfg(target_arch = "riscv64")]

@@ -4,11 +4,11 @@ use core::{marker::PhantomData, mem, ptr};
 
 use limen_treaty::model::ByteRange;
 
-use super::{CareId, CareMode, ControlRef, MaintenancePhase, phase, set_progress};
+use super::{CareId, CareMode, CarePhase, ControlRef, phase, set_progress};
 use crate::{
     basis::cell::{
-        AccessPhase, CellPermit, CellRef, Error, Generation, Key, OrdinaryMaterial, OrdinarySlot,
-        Rights, Slot, TurnAccess, Use, UseId, UseRecord, UseRequest, full_range,
+        CellLocator, CellPermit, Error, GeneralMaterial, GeneralStorage, Generation, Key, Rights,
+        Slot, TurnAccess, Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
     },
     basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
@@ -170,7 +170,7 @@ impl AdoptedUse {
 
 fn check_authority(
     held: &mut TurnAccess<'_>,
-    cell: CellRef,
+    cell: CellLocator,
     spec: AccessSpec,
     rights: Rights,
     receiver: ReceiverId,
@@ -185,7 +185,7 @@ fn check_authority(
 }
 
 fn check_record(
-    state: &mut OrdinarySlot,
+    state: &mut GeneralStorage,
     Check {
         spec,
         rights,
@@ -202,14 +202,14 @@ fn check_record(
     Ok(())
 }
 
-fn check_mode(state: &OrdinarySlot, rights: Rights) -> Result<(), Error> {
+fn check_mode(state: &GeneralStorage, rights: Rights) -> Result<(), Error> {
     let cell = state.record().expect("live Cell");
     let super::Admission::Maintaining(maintenance) = cell.admission else {
         unreachable!("validated maintenance round");
     };
     if !matches!(rights, Rights::READ | Rights::WRITE)
         || (rights == Rights::WRITE && maintenance.mode != CareMode::ReadWrite)
-        || !matches!(cell.storage, OrdinaryMaterial::Retained(_))
+        || !matches!(cell.storage, GeneralMaterial::Retained(_))
     {
         return Err(Error::Access);
     }
@@ -225,12 +225,12 @@ enum CareUse {
     Adopted(UseId),
 }
 
-fn care_use(state: &OrdinarySlot) -> Result<Option<CareUse>, Error> {
+fn care_use(state: &GeneralStorage) -> Result<Option<CareUse>, Error> {
     let cell = state.record()?;
     let Some(exception) = state.accesses.exception.current() else {
         return match cell.storage {
-            OrdinaryMaterial::Retained(_) => Ok(None),
-            OrdinaryMaterial::WithMaintenanceReceiver => Err(Error::Access),
+            GeneralMaterial::Retained(_) => Ok(None),
+            GeneralMaterial::WithCareReceiver => Err(Error::Access),
         };
     };
     let super::Admission::Maintaining(maintenance) = cell.admission else {
@@ -242,12 +242,12 @@ fn care_use(state: &OrdinarySlot) -> Result<Option<CareUse>, Error> {
         return Err(Error::Access);
     }
     Ok(Some(match cell.storage {
-        OrdinaryMaterial::Retained(_) => CareUse::Issued(exception.id()),
-        OrdinaryMaterial::WithMaintenanceReceiver => CareUse::Adopted(exception.id()),
+        GeneralMaterial::Retained(_) => CareUse::Issued(exception.id()),
+        GeneralMaterial::WithCareReceiver => CareUse::Adopted(exception.id()),
     }))
 }
 
-impl CellRef {
+impl CellLocator {
     pub(in crate::basis) fn plan_access<'held>(
         self,
         held: &mut TurnAccess<'held>,
@@ -262,7 +262,7 @@ impl CellRef {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if phase(state) != (MaintenancePhase::Quiescent { after: spec.after })
+        if phase(state) != (CarePhase::Quiescent { after: spec.after })
             || care_use(state)?.is_some()
             || !state.accesses.ordinary_empty()
         {
@@ -332,8 +332,8 @@ impl CellRef {
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
         let cell = state.record_mut().expect("live Cell");
-        let OrdinaryMaterial::Retained(storage) =
-            mem::replace(&mut cell.storage, OrdinaryMaterial::WithMaintenanceReceiver)
+        let GeneralMaterial::Retained(storage) =
+            mem::replace(&mut cell.storage, GeneralMaterial::WithCareReceiver)
         else {
             unreachable!("preflighted retained mapping");
         };
@@ -348,12 +348,12 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         access: Check,
-        expected: AccessPhase,
+        expected: UsePhase,
     ) -> Result<(), Error> {
         let state = self.maintained(held, access.spec.round)?;
         let expected = match expected {
-            AccessPhase::Prepared => CareUse::Issued(access.id),
-            AccessPhase::Accepted => CareUse::Adopted(access.id),
+            UsePhase::Issued => CareUse::Issued(access.id),
+            UsePhase::Adopted => CareUse::Adopted(access.id),
         };
         if care_use(state)? != Some(expected) {
             return Err(Error::Access);
@@ -362,11 +362,11 @@ impl CellRef {
     }
 
     fn check_cancellation(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
-        self.check_settlement(held, access, AccessPhase::Prepared)
+        self.check_settlement(held, access, UsePhase::Issued)
     }
 
     fn check_finish(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
-        self.check_settlement(held, access, AccessPhase::Accepted)
+        self.check_settlement(held, access, UsePhase::Adopted)
     }
 
     fn cancel_access(self, held: &mut TurnAccess<'_>, access: IssuedUse) {
@@ -394,7 +394,7 @@ impl CellRef {
             .maintained(held, access.spec().round)
             .expect("preflighted round");
         if let Some(storage) = storage {
-            state.record_mut().expect("live Cell").storage = OrdinaryMaterial::Retained(storage);
+            state.record_mut().expect("live Cell").storage = GeneralMaterial::Retained(storage);
         }
         state
             .accesses
@@ -429,7 +429,9 @@ impl CellRef {
 
 /// Every side owns a distinct physical instance. Reject aliasing before a
 /// batch can consume the first preparation or return the first mapping.
-pub(in crate::basis) fn check_distinct<const N: usize>(cells: &[CellRef; N]) -> Result<(), Error> {
+pub(in crate::basis) fn check_distinct<const N: usize>(
+    cells: &[CellLocator; N],
+) -> Result<(), Error> {
     for (index, cell) in cells.iter().enumerate() {
         if cells[..index].iter().any(|prior| {
             ptr::eq(prior.slot(), cell.slot()) || prior.physical().overlaps(cell.physical())
@@ -444,7 +446,7 @@ pub(in crate::basis) fn check_distinct<const N: usize>(cells: &[CellRef; N]) -> 
 /// returns every original preparation to the caller, still unconsumed.
 pub(in crate::basis) fn accept_all<const N: usize>(
     held: &mut TurnAccess<'_>,
-    cells: [CellRef; N],
+    cells: [CellLocator; N],
     accesses: [IssuedUse; N],
 ) -> Result<[AdoptedUse; N], (Error, [IssuedUse; N])> {
     let checked = (|| {
@@ -488,7 +490,7 @@ pub(in crate::basis) fn accept_all<const N: usize>(
 /// registration and physical mapping in its original owner.
 pub(in crate::basis) fn cancel_all<const N: usize>(
     held: &mut TurnAccess<'_>,
-    cells: [CellRef; N],
+    cells: [CellLocator; N],
     accesses: [IssuedUse; N],
 ) -> Result<(), (Error, [IssuedUse; N])> {
     let checked = (|| {
@@ -515,7 +517,7 @@ pub(in crate::basis) fn cancel_all<const N: usize>(
 /// Nothing can access any of these mappings after that completion publication.
 pub(in crate::basis) unsafe fn finish_all<const N: usize>(
     held: &mut TurnAccess<'_>,
-    cells: [CellRef; N],
+    cells: [CellLocator; N],
     accesses: [AdoptedUse; N],
 ) -> Result<(), (Error, [AdoptedUse; N])> {
     let checked = (|| {

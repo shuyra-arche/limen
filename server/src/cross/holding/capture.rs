@@ -2,7 +2,7 @@
 use super::source::{SourceError, live_binding};
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageLocator, LocalHandle},
+        cage::{self, BindingRef, CageLocator, LocalHandle},
         pend::HoldingAccess,
         unit::UnitId,
     },
@@ -13,7 +13,7 @@ use crate::{
 pub(super) struct BoundUnit {
     pub(super) units: &'static UnitPool,
     pub(super) unit: UnitId,
-    pub(super) binding: CageBindingRef,
+    pub(super) binding: BindingRef,
 }
 
 /// Exact original identity discovered under the issuing Unit's Current.

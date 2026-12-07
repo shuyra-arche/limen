@@ -280,7 +280,7 @@ impl SpanLocator {
             }
             let span = state.address.spans.observe(id)?;
             let open =
-                span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Open;
+                span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Living;
             let draining = state.recovery.sources[at]
                 .as_ref()
                 .expect("original source")
@@ -296,7 +296,7 @@ impl SpanLocator {
                 return Ok(SourceExit::Cancel(attempt));
             }
             if state.address.mappings.overlaps(span.range) {
-                state.close_next_source_mapping(id)?;
+                state.close_next_source_memo(id)?;
                 return Err(Error::Busy);
             }
             if state.recovery.sources[at]
@@ -413,8 +413,8 @@ impl super::State {
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
         }
-        if self.record(nest)?.phase != Phase::Open
-            || self.context_phase(terms.context)? != Phase::Open
+        if self.record(nest)?.phase != Phase::Living
+            || self.deck_phase(terms.context)? != Phase::Living
         {
             return Err(Error::Shut);
         }

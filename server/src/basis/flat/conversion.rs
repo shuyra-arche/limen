@@ -4,9 +4,9 @@ use core::{array, ptr};
 
 use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
-use super::MaintenanceRequestId;
+use super::CareRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, HoldingObservation,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, SlotObservation,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
@@ -36,7 +36,7 @@ pub struct ConversionSource {
     pub held: HeldAt,
     pub round: CareId,
     pub after: Option<UseId>,
-    pub request: MaintenanceRequestId,
+    pub request: CareRequestId,
     pub control: HoldingAccess<FlatPermit>,
 }
 
@@ -60,7 +60,7 @@ struct Boundary {
     held: HeldAt,
     round: CareId,
     after: Option<UseId>,
-    request: MaintenanceRequestId,
+    request: CareRequestId,
     control: HoldingLocator<FlatPermit>,
 }
 
@@ -123,11 +123,11 @@ impl<const N: usize> Operation<N> {
 pub enum ConversionReceipt<const N: usize = 2> {
     Split {
         original: HeldAt,
-        outputs: [HoldingObservation; N],
+        outputs: [SlotObservation; N],
     },
     Merge {
         originals: [HeldAt; N],
-        output: HoldingObservation,
+        output: SlotObservation,
     },
 }
 
@@ -310,7 +310,7 @@ impl Flat {
                         source.after,
                         source.request,
                         source.control.into(),
-                        super::MaintenanceResult::Converted,
+                        super::CareResult::Converted,
                     )?;
                     let physical_source = source.physical();
                     let inputs =
@@ -396,7 +396,7 @@ impl Flat {
                 let originals = originals.map(|original| original.expect("original Holding"));
                 let cells = originals.map(|original| original.reference());
                 let allocator = ConversionInput::plan_merge_many(
-                    allocations.map(|item| item.expect("original Allocation")),
+                    allocations.map(|item| item.expect("original Plot")),
                 )?;
                 let [physical] = allocator.outputs();
 
@@ -465,7 +465,7 @@ impl Flat {
                             source.after,
                             source.request,
                             source.control.into(),
-                            super::MaintenanceResult::Converted,
+                            super::CareResult::Converted,
                         )?);
                     }
                     let witnesses: [_; N] =

@@ -128,8 +128,8 @@ fn ordinary_slot() -> &'static CellStorage {
     ))
 }
 
-fn consumer() -> AccessConsumer {
-    AccessConsumer(pend::UseTarget::new::<CellId>(
+fn consumer() -> UseConsumer {
+    UseConsumer(pend::UseTarget::new::<CellId>(
         1,
         Generation::FIRST,
         Slot::new(0).unwrap(),
@@ -162,7 +162,7 @@ fn prepared_access_is_not_an_accepted_access() {
         let other_source = b.1;
         let cell = fixture.id;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let prepared = AccessState::Prepared {
+        let prepared = UseState::Issued {
             receiver: &FIRST,
             source,
         };
@@ -194,7 +194,7 @@ fn prepared_access_is_not_an_accepted_access() {
             Ok(())
         );
         assert_eq!(record.check_consumer(&access, consumer), Ok(()));
-        let other = AccessConsumer(pend::UseTarget::new::<CellId>(
+        let other = UseConsumer(pend::UseTarget::new::<CellId>(
             2,
             Generation::FIRST,
             Slot::new(0).unwrap(),
@@ -229,7 +229,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let allocation = fixture.allocation;
         let source = old_grant.1;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let prepared = AccessState::Prepared {
+        let prepared = UseState::Issued {
             receiver: &FIRST,
             source,
         };
@@ -247,7 +247,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         assert_ne!(allocation, fixture.allocation);
         assert_eq!(physical, fixture.physical);
         let source = new_grant.1;
-        let prepared = AccessState::Prepared {
+        let prepared = UseState::Issued {
             receiver: &FIRST,
             source,
         };

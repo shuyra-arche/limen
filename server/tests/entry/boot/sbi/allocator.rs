@@ -3,7 +3,7 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
-            Allocation, Allowance, Config, Error, Initial, LookupObservation, Pending,
+            Allowance, Config, Error, Initial, LookupObservation, Pending, Plot,
             RamPurpose::Metadata, Request, ReturnReceipt, Search,
         },
         sync::treaty::TurnMode::{Fast, Slow},
@@ -31,7 +31,7 @@ const CONFIG: Config = Config {
     edits: 128,
 };
 
-static mut RECEIVER: Option<Allocation> = None;
+static mut RECEIVER: Option<Plot> = None;
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut RECEIPT: Option<ReturnReceipt> = None;
 

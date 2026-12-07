@@ -3,8 +3,8 @@
 use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::ProjectionStorage;
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::ViewStorage;
+use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
@@ -19,7 +19,7 @@ use limen_server::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         cell::{CellPermit, CellStorage},
-        nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
+        nest::{self, DeckStorage, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
             RetirementProgress, RootSupply,
@@ -137,18 +137,18 @@ static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
 static PEER_SOURCE: limen_server::cross::custody::internal::Source =
     limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
-static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static SUCCESSOR_ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-static LAST_ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static SUCCESSOR_ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static LAST_ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 const SHARE_MEMBERS: usize = 2;
 static mut MEMBERS: nest::MemberStorage<SHARE_MEMBERS> = nest::MemberStorage::new();
-static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
+static mut CONTEXTS: DeckStorage<3> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
 const SHARE_VIEWS: usize = 3;
 const SHARE_TURNS: usize = PreparedSharedOffer::<SHARE_VIEWS, SHARE_MEMBERS>::turn_bound().unwrap();
-static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
+static mut PROJECTIONS: ViewStorage<SHARE_VIEWS> = ViewStorage::new();
 static SHARE_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
 static TRANSFER_RECEIVER: HoldingSlot<NestReserve> = HoldingSlot::new();
 type RecordPool = Pool<'static, Stable<Pend<NestReserve>>>;
@@ -556,18 +556,18 @@ fn check_contexts(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     format: device::Sv39,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     let balance = tree.allowance.balance().unwrap();
     let primary = owner.context();
-    let primary_view = nest.observe_context(primary).unwrap();
+    let primary_view = nest.observe_deck(primary).unwrap();
     let (first, root) = retained_node(tree, StandaloneRoot::FirstContext);
     let (mut first_custody, admin, revoker) = owner
         .create_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -576,26 +576,20 @@ fn check_contexts(
     let id = first_custody.context();
     assert_ne!(id, primary);
     assert_eq!(id.nest(), primary.nest());
-    assert_eq!(
-        first_custody.observe_context(id).unwrap().root,
-        Some(first.id)
-    );
+    assert_eq!(first_custody.observe_deck(id).unwrap().root, Some(first.id));
     assert_eq!(first_custody.advance_retirement(), Err(nest::Error::State));
-    static FILL: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static FILL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (other_root, _) = device_projection::empty_path(tree, format, 6);
     let (mut other_custody, other_admin, _) = unsafe {
         external::attach_owned(
             owner,
             other_root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &FILL), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &FILL), &CLOSE)
             },
-            nest::ContextRights::new(&[
-                nest::ContextOperation::Inspect,
-                nest::ContextOperation::Shut,
-            ])
-            .unwrap(),
+            nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
+                .unwrap(),
             Fast,
         )
     }
@@ -609,8 +603,8 @@ fn check_contexts(
         .create_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -620,76 +614,64 @@ fn check_contexts(
     assert_eq!(root.id(), second.id);
     let (inspect, _) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &INSPECT,
-            nest::ContextRights::only(nest::ContextOperation::Inspect),
+            nest::DeckRights::only(nest::DeckOperation::Inspect),
             Fast,
         )
         .unwrap();
     assert!(matches!(
-        owner.nest().derive_context(
+        owner.nest().derive_deck(
             owner.id(),
             inspect,
             context_supply,
             &LAST_ADMIN,
             const {
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                ])
-                .expect("valid Context rights")
+                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
+                    .expect("valid Context rights")
             },
             Fast
         ),
         Err(nest::Error::Scope)
     ));
+    assert_eq!(nest.inspect_deck(inspect, Fast), nest.observe_deck(id));
     assert_eq!(
-        nest.inspect_context(inspect, Fast),
-        nest.observe_context(id)
-    );
-    assert_eq!(
-        nest.shut_context_authorized(inspect, Fast),
+        nest.close_deck_authorized(inspect, Fast),
         Err(nest::Error::Scope)
     );
     // Closing an unclaimed offer recovers the exact original tree locally.
     first_custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
+    assert_eq!(first_custody.observe_deck(id).unwrap().root, Some(first.id));
+    nest.close_deck_authorized(admin, Fast).unwrap();
     assert_eq!(
-        first_custody.observe_context(id).unwrap().root,
-        Some(first.id)
-    );
-    nest.shut_context_authorized(admin, Fast).unwrap();
-    assert_eq!(
-        first_custody.observe_context(id).unwrap().phase,
-        nest::Phase::Shutting
+        first_custody.observe_deck(id).unwrap().phase,
+        nest::Phase::Closing
     );
     revoker.revoke().unwrap();
     assert_eq!(
-        nest.inspect_context(inspect, Fast),
+        nest.inspect_deck(inspect, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(first_custody.advance_retirement(), Ok(Progress::Pending));
-    owner.nest().shut_context(id).unwrap();
-    assert_eq!(
-        nest.observe_context(id).unwrap().phase,
-        nest::Phase::Draining
-    );
+    owner.nest().close_deck(id).unwrap();
+    assert_eq!(nest.observe_deck(id).unwrap().phase, nest::Phase::Draining);
     for _ in 0..16 {
         if first_custody.advance_retirement().unwrap() == Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
-    assert_eq!(first_custody.observe_context(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
+    assert_eq!(first_custody.observe_deck(id), Err(nest::Error::Gone));
     assert_eq!(first.store.locate(first.allocation), Ok(None));
     let (root, failure) = owner
         .create_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -705,8 +687,8 @@ fn check_contexts(
         .create_projectable_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &SUCCESSOR_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -714,39 +696,33 @@ fn check_contexts(
         .unwrap();
     let next = next_custody.context();
     assert!(matches!(
-        owner.nest().derive_context(
+        owner.nest().derive_deck(
             owner.id(),
             next_admin,
             context_supply,
             &LAST_ADMIN,
-            nest::ContextRights::only(nest::ContextOperation::Protect),
+            nest::DeckRights::only(nest::DeckOperation::Protect),
             Fast
         ),
         Err(nest::Error::Scope)
     ));
     assert_ne!(id, next);
+    assert_eq!(owner.nest().close_deck(old_device), Err(nest::Error::Gone));
+    assert_eq!(owner.nest().close_deck(id), Err(nest::Error::Gone));
     assert_eq!(
-        owner.nest().shut_context(old_device),
-        Err(nest::Error::Gone)
-    );
-    assert_eq!(owner.nest().shut_context(id), Err(nest::Error::Gone));
-    assert_eq!(
-        next_custody.observe_context(next).unwrap().root,
+        next_custody.observe_deck(next).unwrap().root,
         Some(second.id)
     );
-    nest.shut_context_authorized(next_admin, Fast).unwrap();
+    nest.close_deck_authorized(next_admin, Fast).unwrap();
     for _ in 0..16 {
         if next_custody.advance_retirement().unwrap() == Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.observe_context(next), Err(nest::Error::Gone));
-    assert_eq!(
-        nest.inspect_context(next_admin, Fast),
-        Err(nest::Error::Gone)
-    );
+    assert_eq!(nest.observe_deck(next), Err(nest::Error::Gone));
+    assert_eq!(nest.inspect_deck(next_admin, Fast), Err(nest::Error::Gone));
     next_admin.release().unwrap();
-    owner.nest().shut_context(other).unwrap();
+    owner.nest().close_deck(other).unwrap();
     for _ in 0..64 {
         if other_custody
             .advance_context_retirement(other, Fast)
@@ -756,11 +732,11 @@ fn check_contexts(
             break;
         }
     }
-    assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
     context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
-    assert_eq!(nest.observe_context(primary), Ok(primary_view));
+    assert_eq!(nest.observe_deck(primary), Ok(primary_view));
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-context retained=2 capacity-return=1 reused=1 stale=1 independent-refund=1 derive=1 revoke=1\n",
     );
@@ -771,7 +747,7 @@ fn check_private_image(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
-    peer: nest::ContextId,
+    peer: nest::DeckId,
     peer_root: PhysicalAddress,
     supply: &'static PendPool<CellPermit>,
 ) {
@@ -819,30 +795,27 @@ fn check_processor_context(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
-    bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
+    bootstrap: limen_server::basis::pend::HoldingAccess<nest::DeckPermit>,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
     delivery_supplies: (
         &'static PendPool<nest::delivery::Push>,
         &'static PendPool<nest::delivery::Pull>,
     ),
-) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
-    static PAGER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+) -> limen_server::basis::pend::HoldingAccess<nest::DeckPermit> {
+    static PAGER: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let pager = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             bootstrap,
             context_supply,
             &PAGER,
             const {
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Project,
-                    nest::ContextOperation::Recover,
-                ])
-                .expect("valid Context rights")
+                nest::DeckRights::new(&[nest::DeckOperation::Project, nest::DeckOperation::Recover])
+                    .expect("valid Context rights")
             },
             Fast,
         )
@@ -857,12 +830,12 @@ fn check_processor_context(
         flat_supply,
         reserve_supply,
     );
-    static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static BIND: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static CLOSED: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static CHILD: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static BIND: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static CLOSED: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: CAPACITY,
@@ -878,10 +851,10 @@ fn check_processor_context(
         .create_managed_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
-            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            nest::DeckRights::only(nest::DeckOperation::Unproject),
             Fast,
         )
         .err()
@@ -892,18 +865,18 @@ fn check_processor_context(
         .create_managed_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
             },
             const {
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                    nest::ContextOperation::AdmitUnit,
-                    nest::ContextOperation::Project,
-                    nest::ContextOperation::Protect,
-                    nest::ContextOperation::Unproject,
-                    nest::ContextOperation::Recover,
+                nest::DeckRights::new(&[
+                    nest::DeckOperation::Inspect,
+                    nest::DeckOperation::Shut,
+                    nest::DeckOperation::AdmitUnit,
+                    nest::DeckOperation::Project,
+                    nest::DeckOperation::Protect,
+                    nest::DeckOperation::Unproject,
+                    nest::DeckOperation::Recover,
                 ])
                 .expect("valid Context rights")
             },
@@ -912,23 +885,23 @@ fn check_processor_context(
         .ok()
         .unwrap();
     let id = peer_custody.context();
-    static EDITS: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
+    static EDITS: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (edits, _) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &EDITS,
             const {
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                    nest::ContextOperation::AdmitUnit,
-                    nest::ContextOperation::Project,
-                    nest::ContextOperation::Protect,
-                    nest::ContextOperation::Unproject,
-                    nest::ContextOperation::Recover,
+                nest::DeckRights::new(&[
+                    nest::DeckOperation::Inspect,
+                    nest::DeckOperation::Shut,
+                    nest::DeckOperation::AdmitUnit,
+                    nest::DeckOperation::Project,
+                    nest::DeckOperation::Protect,
+                    nest::DeckOperation::Unproject,
+                    nest::DeckOperation::Recover,
                 ])
                 .expect("valid Context rights")
             },
@@ -937,62 +910,59 @@ fn check_processor_context(
         .unwrap();
     let (bind, revoke) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &BIND,
-            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
             Fast,
         )
         .unwrap();
     let (inspect, _) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             edits,
             context_supply,
             &INSPECT,
             const {
-                nest::ContextRights::new(&[
-                    nest::ContextOperation::Inspect,
-                    nest::ContextOperation::Shut,
-                ])
-                .expect("valid Context rights")
+                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
+                    .expect("valid Context rights")
             },
             Fast,
         )
         .unwrap();
     assert!(matches!(
-        owner.nest().derive_context(
+        owner.nest().derive_deck(
             owner.id(),
             inspect,
             context_supply,
             &CHILD,
-            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
             Fast
         ),
         Err(nest::Error::Scope)
     ));
     let (closing, ancestor) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             bind,
             context_supply,
             &CLOSED,
-            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
             Fast,
         )
         .unwrap();
     let (descendant, _) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             closing,
             context_supply,
             &CHILD,
-            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
             Fast,
         )
         .unwrap();
@@ -1049,12 +1019,12 @@ fn check_processor_context(
     context_authority::settle(nest, owner.id(), context_supply);
     let (project, project_revoker) = owner
         .nest()
-        .derive_context(
+        .derive_deck(
             owner.id(),
             admin,
             context_supply,
             &PROJECT,
-            nest::ContextRights::only(nest::ContextOperation::Project),
+            nest::DeckRights::only(nest::DeckOperation::Project),
             Fast,
         )
         .unwrap();
@@ -1081,31 +1051,28 @@ fn check_processor_context(
                 revoked: descendant,
             });
             revoke.revoke().unwrap();
-            assert_eq!(owner.nest().context_member_at(id, 0), Ok(Some(unit)));
-            assert_eq!(owner.nest().context_member_at(owner.context(), 0), Ok(None));
+            assert_eq!(owner.nest().deck_member_at(id, 0), Ok(Some(unit)));
+            assert_eq!(owner.nest().deck_member_at(owner.context(), 0), Ok(None));
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
             let charged = primary.allowance.balance().unwrap();
-            nest.shut_context_authorized(admin, Fast).unwrap();
+            nest.close_deck_authorized(admin, Fast).unwrap();
             assert_eq!(peer_custody.advance_retirement(), Ok(Progress::Pending));
             assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
             assert_eq!(primary.allowance.balance(), Ok(charged));
+            assert_eq!(nest.observe_deck(id).unwrap().phase, nest::Phase::Closing);
+            assert_eq!(nest.deck_view(id), Ok(Some(additional)));
+            assert_eq!(nest.next_deck_view(id, Some(additional)), Ok(None));
             assert_eq!(
-                nest.observe_context(id).unwrap().phase,
-                nest::Phase::Shutting
-            );
-            assert_eq!(nest.context_projection(id), Ok(Some(additional)));
-            assert_eq!(nest.next_context_projection(id, Some(additional)), Ok(None));
-            assert_eq!(
-                nest.next_context_projection(owner.context(), Some(additional)),
+                nest.next_deck_view(owner.context(), Some(additional)),
                 Err(nest::Error::Scope)
             );
             assert_eq!(
-                owner.nest().observe_projection(additional).unwrap().phase,
-                nest::ProjectionPhase::Active
+                owner.nest().observe_view(additional).unwrap().phase,
+                nest::ViewPhase::Active
             );
             smp::finish_ending_unit();
             projections::reject_closed_context(change, input);
-            assert_eq!(owner.nest().context_member_at(id, 0), Ok(None));
+            assert_eq!(owner.nest().deck_member_at(id, 0), Ok(None));
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
             smp::withdraw_context(id);
             assert_eq!(peer_custody.observe_use(), Ok(Some(Use::Returned)));
@@ -1118,7 +1085,7 @@ fn check_processor_context(
             break;
         }
     }
-    assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
     assert_eq!(Context::current(), current);
     for node in peer.nodes.iter().flatten() {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
@@ -1140,15 +1107,15 @@ fn check_processor_context(
 fn retain_other_context(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
-) -> (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>) {
+    context_supply: &'static PendPool<nest::DeckPermit>,
+) -> (Node, RootCustody, pend::HoldingAccess<nest::DeckPermit>) {
     let (last, root) = retained_node(tree, StandaloneRoot::RetainedContext);
     let (last_context, last_admin, _) = owner
         .create_context(
             root,
             {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(RootSupply::new(context_supply, &LAST_ADMIN), &CLOSE)
+                static CLOSE: DeckClose = DeckClose::new();
+                DeckPublication::new(RootSupply::new(context_supply, &LAST_ADMIN), &CLOSE)
             },
             Fast,
         )
@@ -1164,10 +1131,10 @@ fn check_installation_close(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
-    static ADMIN: [HoldingSlot<nest::ContextPermit>; 2] = [const { HoldingSlot::new() }; 2];
-    static CLOSE: [ContextClose; 2] = [const { ContextClose::new() }; 2];
+    static ADMIN: [HoldingSlot<nest::DeckPermit>; 2] = [const { HoldingSlot::new() }; 2];
+    static CLOSE: [DeckClose; 2] = [const { DeckClose::new() }; 2];
     let before = primary.allowance.balance().unwrap();
     for (index, claim_first) in [false, true].into_iter().enumerate() {
         let mut peer = Tree {
@@ -1189,7 +1156,7 @@ fn check_installation_close(
         let (mut custody, admin, _) = owner
             .create_context(
                 root,
-                ContextPublication::new(
+                DeckPublication::new(
                     RootSupply::new(context_supply, &ADMIN[index]),
                     &CLOSE[index],
                 ),
@@ -1201,12 +1168,12 @@ fn check_installation_close(
         custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
         smp::close_installation(nest, id, admin, claim_first);
         assert_eq!(custody.observe_use(), Ok(Some(Use::Returned)));
-        assert_eq!(custody.observe_context(id).unwrap().root, Some(node.id));
+        assert_eq!(custody.observe_deck(id).unwrap().root, Some(node.id));
         assert!(
             (0..(CAPACITY * 8 + 4))
                 .any(|_| { custody.advance_retirement().unwrap() == Progress::Retired })
         );
-        assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+        assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
         assert_eq!(node.store.locate(node.allocation), Ok(None));
         for node in peer.nodes.iter().flatten() {
             assert_eq!(node.store.locate(node.allocation), Ok(None));
@@ -1225,9 +1192,9 @@ fn drain_last_context(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
-    other: (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>),
+    other: (Node, RootCustody, pend::HoldingAccess<nest::DeckPermit>),
     supply: &'static PendPool<CellPermit>,
-    context_supply: &'static PendPool<nest::ContextPermit>,
+    context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     let (last, mut last_custody, last_admin) = other;
     let last_context = last_custody.context();
@@ -1249,15 +1216,15 @@ fn drain_last_context(
     // The parent's logical cursor discovers the child; its original custody
     // returns that tree before the primary installation is withdrawn.
     for _ in 0..18 {
-        if nest.observe_context(last_context) == Err(nest::Error::Gone) {
+        if nest.observe_deck(last_context) == Err(nest::Error::Gone) {
             break;
         }
         assert_eq!(nest.advance_retirement(owner.id()), Ok(Progress::Pending));
-        if nest.observe_context(last_context).unwrap().phase != nest::Phase::Open {
+        if nest.observe_deck(last_context).unwrap().phase != nest::Phase::Living {
             last_custody.advance_retirement().unwrap();
         }
     }
-    assert_eq!(nest.observe_context(last_context), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(last_context), Err(nest::Error::Gone));
     last_admin.release().unwrap();
     context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(last.store.locate(last.allocation), Ok(None));
@@ -1318,7 +1285,7 @@ pub fn check(boot: &mut Boot<'_>) {
     let management_supply =
         unsafe { (&mut *(&raw mut MANAGEMENT_RECORDS)).install(boot, MANAGEMENT_BASE, edge_pool) };
     let management_pend = management_supply.pend;
-    static mut CONTEXT_RECORDS: record_supply::Storage<nest::ContextPermit> =
+    static mut CONTEXT_RECORDS: record_supply::Storage<nest::DeckPermit> =
         record_supply::Storage::new();
     let context_funding =
         unsafe { (&mut *(&raw mut CONTEXT_RECORDS)).install(boot, CONTEXT_BASE, edge_pool) };
@@ -1434,8 +1401,8 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(active.finish(Fast), Err(TableError::State));
     assert_eq!(allowance.balance(), Ok(charged));
 
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<3> =
-        limen_server::basis::nest::AssociationStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
+        limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -1461,8 +1428,8 @@ pub fn check(boot: &mut Boot<'_>) {
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
-    static BOOTSTRAP: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static CLOSE: ContextClose = ContextClose::new();
+    static BOOTSTRAP: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static CLOSE: DeckClose = DeckClose::new();
     static mut EFFECTS: limen_server::cross::custody::internal::Effects<SHARE_VIEWS> =
         limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
@@ -1488,7 +1455,7 @@ pub fn check(boot: &mut Boot<'_>) {
             active,
             effects,
             &CLOSED_SOURCE,
-            ContextPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
+            DeckPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
             Fast,
         )
         .err()
@@ -1505,7 +1472,7 @@ pub fn check(boot: &mut Boot<'_>) {
             active,
             effects,
             &PROCESSOR_SOURCE,
-            ContextPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
+            DeckPublication::new(RootSupply::new(context_supply, &BOOTSTRAP), &CLOSE),
             Fast,
         )
         .ok()
