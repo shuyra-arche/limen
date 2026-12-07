@@ -15,7 +15,7 @@ pub(crate) use tock::Member;
 pub(crate) use tock::ObservationDeadline;
 pub(crate) use tock::Tocks;
 pub(crate) use tock::WaitError;
-pub(crate) use tock::{TockId, WaitSetId};
+pub(crate) use tock::{CancelReason, Decision, SourceDecision, TockId, WaitSetId};
 pub use tock::{WaitOutcome, WaitResult};
 
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};

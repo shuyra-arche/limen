@@ -1,4 +1,7 @@
-use super::{Member, ObservationDeadline, SignId, Tocks, WaitError, WaitOutcome, WaitSetId};
+use super::{
+    CancelReason, DEADLINE_MEMBER, Decision, Member, ObservationDeadline, SignId, SourceDecision,
+    SourceIndex, Tocks, WaitError, WaitOutcome, WaitSetId,
+};
 use crate::basis::sign::Deadlines;
 use core::num::NonZeroU64;
 
@@ -11,24 +14,33 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
     let first = Member { wait, index: 0 };
     let second = Member { wait, index: 1 };
     decisions
-        .select_member(second, 5, WaitOutcome::Event)
+        .select_member(second, 5, SourceDecision::Event)
         .unwrap();
     decisions
-        .select_member(first, 5, WaitOutcome::SourceShut)
+        .select_member(first, 5, SourceDecision::SourceShut)
         .unwrap();
-    assert_eq!(decisions.cancel(wait, 5), Ok(WaitOutcome::Event));
-    assert_eq!(decisions.cancel(wait, 6), Err(WaitError::Gone));
+    assert_eq!(
+        decisions.cancel(wait, 5, CancelReason::Withdrawn),
+        Ok(Decision::Event(SourceIndex(1)))
+    );
+    assert_eq!(
+        decisions.cancel(wait, 6, CancelReason::Ending),
+        Err(WaitError::Gone)
+    );
     assert_eq!(decisions.unarm(wait, 5), Err(WaitError::State));
     decisions.release_member(first, 5);
     assert_eq!(decisions.retire(wait, 5), Err(WaitError::State));
     decisions.release_member(second, 5);
     let (winner, settled) = decisions.decision(wait, 5).unwrap().unwrap();
     assert!(settled);
-    assert_eq!(winner.source, Some(1));
+    assert_eq!(winner.result().source, Some(1));
     decisions.retire(wait, 5).unwrap();
     let next = decisions.arm(owner, 5).unwrap();
     assert_ne!(next, wait);
-    assert_eq!(decisions.cancel(wait, 5), Err(WaitError::Gone));
+    assert_eq!(
+        decisions.cancel(wait, 5, CancelReason::Withdrawn),
+        Err(WaitError::Gone)
+    );
     assert_eq!(decisions.arm(WaitSetId(2), 5), Err(WaitError::Gone));
 }
 
@@ -43,7 +55,10 @@ fn unpublished_arm_consumes_its_generation() {
     assert_ne!(replacement, original);
     assert_eq!(decisions.check_wait(original, 1), Err(WaitError::Gone));
     assert_eq!(decisions.unarm(original, 1), Err(WaitError::Gone));
-    assert_eq!(decisions.cancel(original, 1), Err(WaitError::Gone));
+    assert_eq!(
+        decisions.cancel(original, 1, CancelReason::Withdrawn),
+        Err(WaitError::Gone)
+    );
     assert_eq!(decisions.decision(replacement, 1), Ok(None));
     decisions.unarm(replacement, 1).unwrap();
 }
@@ -64,7 +79,7 @@ fn cursor_visits_other_waiters_while_one_decision_awaits_delivery() {
     let mut decisions = Tocks::<_, 2>::new();
     let first = decisions.arm(WaitSetId(1), 5).unwrap();
     let second = decisions.arm(WaitSetId(1), 6).unwrap();
-    decisions.cancel(first, 5).unwrap();
+    decisions.cancel(first, 5, CancelReason::Withdrawn).unwrap();
     assert_eq!(decisions.active(None), Some((first, 5)));
     assert_eq!(decisions.active(None), Some((second, 6)));
     assert_eq!(decisions.active(None), Some((first, 5)));
@@ -150,12 +165,15 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
     assert_eq!(deadlines.discover_due(40, 1), 1);
     assert_eq!(
         decisions.expire(wait, 6, deadline, 40),
-        Ok(WaitOutcome::TimedOut)
+        Ok(Decision::TimedOut)
     );
 
-    assert_eq!(decisions.cancel(wait, 6), Ok(WaitOutcome::TimedOut));
     assert_eq!(
-        decisions.decision(wait, 6).unwrap().unwrap().0.outcome,
+        decisions.cancel(wait, 6, CancelReason::Ending),
+        Ok(Decision::TimedOut)
+    );
+    assert_eq!(
+        decisions.decision(wait, 6).unwrap().unwrap().0.result().outcome,
         WaitOutcome::TimedOut
     );
     assert_eq!(decisions.retire(wait, 6), Err(WaitError::State));
@@ -187,10 +205,16 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
 
 #[test]
 fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
-    for outcome in [
-        WaitOutcome::Event,
-        WaitOutcome::SourceShut,
-        WaitOutcome::Cancelled,
+    for (candidate, expected) in [
+        (SourceDecision::Event, Decision::Event(SourceIndex(0))),
+        (
+            SourceDecision::SourceShut,
+            Decision::SourceShut(SourceIndex(0)),
+        ),
+        (
+            SourceDecision::Revoked,
+            Decision::Cancelled(CancelReason::Revoked(SourceIndex(0))),
+        ),
     ] {
         let mut decisions = Tocks::<u8, 1>::new();
         let mut deadlines = Deadlines::<_, 1>::new();
@@ -203,13 +227,11 @@ fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
         decisions.bind_deadline(wait, 8, deadline).unwrap();
         let member = Member { wait, index: 0 };
         decisions.bind_members(wait, 8, 1, false);
-        decisions.select_member(member, 8, outcome).unwrap();
-        assert_eq!(
-            decisions.decision(wait, 8).unwrap().unwrap().0.outcome,
-            outcome
-        );
+        decisions.select_member(member, 8, candidate).unwrap();
+        assert_eq!(decisions.decision(wait, 8).unwrap().unwrap().0, expected);
+        assert_eq!(expected.result().source, Some(0));
         decisions.release_member(member, 8);
-        assert_eq!(decisions.expire(wait, 8, deadline, 23), Ok(outcome));
+        assert_eq!(decisions.expire(wait, 8, deadline, 23), Ok(expected));
         assert_eq!(decisions.deadline(wait, 8), Ok(Some(deadline)));
         assert_eq!(decisions.retire(wait, 8), Err(WaitError::State));
         deadlines.withdraw(deadline.registration, wait).unwrap();
@@ -297,7 +319,10 @@ fn finite_observations_retain_one_service_clock_until_the_last_delivery() {
         Err(WaitError::Gone)
     );
     assert_eq!(decisions.deadline(third, 3), Ok(None));
-    assert_eq!(decisions.cancel(first, 1), Ok(WaitOutcome::Cancelled));
+    assert_eq!(
+        decisions.cancel(first, 1, CancelReason::Withdrawn),
+        Ok(Decision::Cancelled(CancelReason::Withdrawn))
+    );
     assert_eq!(decisions.clock(), Some(early.sign));
     index.withdraw(early.registration, 1).unwrap();
     decisions.clear_deadline(first, 1, early).unwrap();
@@ -306,7 +331,10 @@ fn finite_observations_retain_one_service_clock_until_the_last_delivery() {
         decisions.bind_deadline(third, 3, other),
         Err(WaitError::Gone)
     );
-    assert_eq!(decisions.cancel(second, 2), Ok(WaitOutcome::Cancelled));
+    assert_eq!(
+        decisions.cancel(second, 2, CancelReason::Ending),
+        Ok(Decision::Cancelled(CancelReason::Ending))
+    );
     index.withdraw(late.registration, 2).unwrap();
     decisions.clear_deadline(second, 2, late).unwrap();
     assert_eq!(decisions.deadline(first, 1), Ok(None));
@@ -326,4 +354,47 @@ fn finite_observations_retain_one_service_clock_until_the_last_delivery() {
     decisions.bind_deadline(third, 3, other).unwrap();
     assert_eq!(decisions.clock(), Some(other.sign));
     assert_eq!(decisions.service_clock(third, 3), Ok(Some(other.sign)));
+}
+
+#[test]
+fn source_cancellation_retains_its_position_and_cannot_use_the_deadline_bit() {
+    let mut decisions = Tocks::<_, 1>::new();
+    let wait = decisions.arm(WaitSetId(1), 1).unwrap();
+    decisions.bind_members(wait, 1, DEADLINE_MEMBER, false);
+    let member = Member {
+        wait,
+        index: DEADLINE_MEMBER - 1,
+    };
+    let deadline = Member {
+        wait,
+        index: DEADLINE_MEMBER,
+    };
+    assert_eq!(
+        decisions.select_member(deadline, 1, SourceDecision::Event),
+        Err(WaitError::State)
+    );
+    assert_eq!(
+        decisions.cancel(wait, 1, CancelReason::Revoked(SourceIndex(0))),
+        Err(WaitError::State)
+    );
+    assert_eq!(decisions.decision(wait, 1), Ok(None));
+    decisions
+        .select_member(member, 1, SourceDecision::Revoked)
+        .unwrap();
+    let expected = Decision::Cancelled(CancelReason::Revoked(SourceIndex(31)));
+    assert_eq!(
+        decisions.cancel(wait, 1, CancelReason::Ending),
+        Ok(expected)
+    );
+    assert_eq!(decisions.decision(wait, 1), Ok(Some((expected, false))));
+    assert_eq!(expected.result().outcome, WaitOutcome::Cancelled);
+    assert_eq!(expected.result().source, Some(31));
+    assert_eq!(
+        Decision::Cancelled(CancelReason::Ending).result().source,
+        None
+    );
+    assert_eq!(
+        Decision::Cancelled(CancelReason::Withdrawn).result().source,
+        None
+    );
 }

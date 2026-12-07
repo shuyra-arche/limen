@@ -4,7 +4,10 @@ use crate::{
     basis::{
         pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
-        sign::{Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
+        sign::{
+            Decision, Member, ObservationDeadline, Sign, SourceDecision, TockId, WaitOutcome,
+            WaitResult,
+        },
     },
     metal::{
         chrono::treaty::Deadline,
@@ -126,24 +129,23 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             let source = candidate.pending.as_ref().expect("discovered source");
             match source.condition(held, candidate.projection.as_ref())? {
                 Some(WaitOutcome::SourceShut) => {
-                    shut.get_or_insert((index, WaitOutcome::SourceShut));
+                    let decision = Decision::from_source(index as u8, SourceDecision::SourceShut)?;
+                    shut.get_or_insert(decision);
                 }
                 Some(WaitOutcome::Event) => {
-                    event.get_or_insert((index, WaitOutcome::Event));
+                    let decision = Decision::from_source(index as u8, SourceDecision::Event)?;
+                    event.get_or_insert(decision);
                 }
                 None => {}
-                _ => unreachable!("source level"),
+                _ => return Err(Error::State),
             }
         }
-        if let Some((index, outcome)) = shut.or(event) {
-            return Ok(Err(WaitResult {
-                outcome,
-                source: Some(index as u8),
-            }));
+        if let Some(decision) = shut.or(event) {
+            return Ok(Err(decision.result()));
         }
         if let Some((sign, count)) = finite {
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
-                return Ok(Err(WaitOutcome::TimedOut.into()));
+                return Ok(Err(Decision::TimedOut.result()));
             }
             check_index(held, set, sign)?;
             if !held.access(&sign.deadlines).expect("Sign").has_capacity() {

@@ -7,7 +7,7 @@ use crate::{
         nest::projection::{PROJECTION_PINS, PROJECTION_TURNS},
         pend::{self, CHAIN_TURNS, HOLDING_PINS},
         room::{AdmissionId, Occupancy, Room},
-        sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
+        sign::{CancelReason, DEADLINE_MEMBER, Member, Sign, SourceDecision, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
@@ -277,8 +277,13 @@ fn service_source<const C: usize, const M: usize>(
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
-                Ok(_) => link.condition(held, probe.as_ref())?,
-                Err(pend::Error::Revoked) => Some(WaitOutcome::Cancelled),
+                Ok(_) => match link.condition(held, probe.as_ref())? {
+                    Some(WaitOutcome::Event) => Some(SourceDecision::Event),
+                    Some(WaitOutcome::SourceShut) => Some(SourceDecision::SourceShut),
+                    None => None,
+                    _ => return Err(Error::State),
+                },
+                Err(pend::Error::Revoked) => Some(SourceDecision::Revoked),
                 Err(error) => return Err(error.into()),
             };
             let Some(outcome) = candidate else {
@@ -351,7 +356,7 @@ fn settle<const C: usize, const M: usize, const D: usize>(
         let Some((result, true)) = state.tocks.decision(wait, original)? else {
             return Ok(false);
         };
-        if !deliver_result(held, units, room, wait, original, result)? {
+        if !deliver_result(held, units, room, wait, original, result.result())? {
             return Ok(false);
         }
         let state = held.access(&set.state).expect("Tock owner");
@@ -465,10 +470,15 @@ fn cancel_held<const C: usize, const M: usize>(
     } else {
         units.live(unit)?;
     }
+    let reason = if stop {
+        CancelReason::Ending
+    } else {
+        CancelReason::Withdrawn
+    };
     held.access(&set.state)
         .expect("Tock owner")
         .tocks
-        .cancel(wait, original)
+        .cancel(wait, original, reason)
         .expect("preflighted Tock");
     held.access(&room.state)
         .expect("Room")
