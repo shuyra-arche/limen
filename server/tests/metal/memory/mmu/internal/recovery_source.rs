@@ -49,6 +49,7 @@ pub(super) fn closures(
             Fast,
         )
         .unwrap();
+    let mut previous = None;
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);
@@ -102,6 +103,15 @@ pub(super) fn closures(
         let span = owner
             .reserve_recoverable_span(range.into(), grant, &selection, Rights::READ, Fast)
             .unwrap();
+        if let Some(previous) = previous {
+            assert_ne!(span, previous);
+            assert_eq!(
+                owner.settle_recovery_source(previous, Fast),
+                Err(NestError::Gone)
+            );
+            assert_eq!(flat.recovery_span(), Ok(Some(span)));
+        }
+        previous = Some(span);
         let mut revoked = None;
         if i == 2 {
             let (_, revoker) = receivers[1].read(ids[1]).unwrap().unwrap();

@@ -241,14 +241,6 @@ impl Nest {
     }
 }
 impl super::super::super::State {
-    fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery<RegisteredUse>, Error> {
-        self.recovery
-            .sources
-            .iter_mut()
-            .flatten()
-            .find(|r| r.id == id)
-            .ok_or(Error::Gone)
-    }
     pub(in crate::basis::nest) fn revoke_fault_route(
         &mut self,
         nest: NestId,

@@ -28,21 +28,13 @@ impl ContextRef {
         access: Rights,
     ) -> Result<FaultCandidate, Error> {
         self.state().acquire(|state| {
-            let (source, span) = state
-                .recovery
-                .sources
-                .iter()
-                .flatten()
-                .find_map(|source| {
-                    state
-                        .address
-                        .spans
-                        .observe(source.id)
-                        .ok()
-                        .filter(|span| span.range.contains(address))
-                        .map(|span| (source, span))
-                })
+            let id = state
+                .address
+                .spans
+                .containing(address)
                 .ok_or(Error::Scope)?;
+            let source = state.recovery_for(id).map_err(|_| Error::Scope)?;
+            let span = state.address.spans.observe(id)?;
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {

@@ -4,6 +4,7 @@ pub(crate) mod fault;
 pub(super) mod publication;
 pub(crate) mod request;
 mod view;
+use super::address::Source;
 use super::{ContextRef, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
@@ -202,7 +203,7 @@ impl ContextRef {
                 .map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
-        state.address.spans.mark_recoverable(id);
+        state.address.spans.bind_source(id, at);
         state.recovery.sources[at] = Some(Recovery {
             route: None,
             grants,
@@ -220,14 +221,11 @@ impl ContextRef {
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
         let binding = self.nest;
         let (at, original) = binding.state().acquire(|state| {
-            state.address.spans.observe(id)?;
-            state
-                .recovery
-                .sources
-                .iter()
-                .enumerate()
-                .find_map(|(i, r)| r.as_ref().filter(|r| r.id == id).map(|r| (i, r.source)))
-                .ok_or(Error::Gone)
+            let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
+            let source = state.recovery.sources[at]
+                .as_ref()
+                .expect("original source");
+            Ok::<_, Error>((at, source.source))
         })??;
         let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS];
@@ -236,10 +234,7 @@ impl ContextRef {
         original.plan(&mut plan).map_err(Error::Flat)?;
         let pending = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            if state.recovery.sources[at]
-                .as_ref()
-                .is_none_or(|r| r.id != id)
-            {
+            if state.recovery_position(id) != Ok(at) {
                 return Err(Error::Gone);
             }
             let span = state.address.spans.observe(id)?;
@@ -273,10 +268,9 @@ impl ContextRef {
                 .each_ref()
                 .map(pend::RegisteredUse::locator);
             original.unregister(held, id, grants).map_err(Error::Flat)?;
-            held.access(binding.state())
-                .expect("original Nest")
-                .recovery
-                .sources[at] = None;
+            let state = held.access(binding.state()).expect("original Nest");
+            state.address.spans.withdraw_source(id, at);
+            state.recovery.sources[at] = None;
             Ok(SourceExit::Released)
         })??;
         match pending {
@@ -299,13 +293,14 @@ impl super::State {
         span: SpanId,
         grant: pend::Registration,
     ) -> Result<(), Error> {
-        let source = self
-            .recovery
-            .sources
-            .iter_mut()
-            .flatten()
-            .find(|r| r.id == span && r.grants.iter().any(|original| original.locator() == grant))
-            .ok_or(Error::Scope)?;
+        let source = self.recovery_mut(span).map_err(|_| Error::Scope)?;
+        if !source
+            .grants
+            .iter()
+            .any(|original| original.locator() == grant)
+        {
+            return Err(Error::Scope);
+        }
         source.draining = true;
         Ok(())
     }
@@ -328,23 +323,34 @@ impl super::State {
             _ => Ok(None),
         }
     }
+    fn recovery_position(&self, id: SpanId) -> Result<usize, Error> {
+        let Source::Bound(at) = self.address.spans.source(id)? else {
+            return Err(Error::Shut);
+        };
+        self.recovery.sources[at]
+            .as_ref()
+            .filter(|source| source.id == id)
+            .map(|_| at)
+            .ok_or(Error::Shut)
+    }
+
     pub(crate) fn has_recovery_source(&self, id: SpanId) -> bool {
-        self.recovery
-            .sources
-            .iter()
-            .flatten()
-            .any(|source| source.id == id)
+        self.recovery_position(id).is_ok()
+    }
+
+    fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery<pend::RegisteredUse>, Error> {
+        let at = self.recovery_position(id).map_err(|_| Error::Gone)?;
+        Ok(self.recovery.sources[at].as_mut().expect("original source"))
     }
 
     pub(super) fn recovery_for(&self, id: SpanId) -> Result<Recovery, Error> {
-        self.recovery
-            .sources
-            .iter()
-            .flatten()
-            .find(|r| r.id == id)
-            .map(Recovery::locator)
-            .ok_or(Error::Shut)
+        let at = self.recovery_position(id).map_err(|_| Error::Shut)?;
+        Ok(self.recovery.sources[at]
+            .as_ref()
+            .expect("original source")
+            .locator())
     }
+
     pub(super) fn check_recovery_address(
         &mut self,
         terms: RecoveryAddress,

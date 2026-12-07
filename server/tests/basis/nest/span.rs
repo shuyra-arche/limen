@@ -37,3 +37,44 @@ fn span_shutdown_does_not_release_the_reserved_range() {
     spans.settle(next).unwrap();
     assert!(spans.is_empty());
 }
+
+#[test]
+fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
+    use super::Source;
+    let storage = Box::leak(Box::new(SpanStorage::<3>::new()));
+    let mut spans = SpanIndex::new(storage).unwrap();
+    let nest = NestId {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let addr = NestAddress::new;
+    let first = NestRange::new(addr(4096), addr(8192)).unwrap();
+    let second = NestRange::new(addr(8192), addr(12288)).unwrap();
+    let last = NestRange::new(addr(16384), addr(20480)).unwrap();
+    let b = spans.reserve(nest, second).unwrap();
+    let a = spans.reserve(nest, first).unwrap();
+    let c = spans.reserve(nest, last).unwrap();
+
+    assert_eq!(spans.containing(addr(4095)), None);
+    assert_eq!(spans.containing(addr(4096)), Some(a));
+    assert_eq!(spans.containing(addr(8191)), Some(a));
+    assert_eq!(spans.containing(addr(8192)), Some(b));
+    assert_eq!(spans.containing(addr(12288)), None);
+    assert_eq!(spans.containing(addr(16384)), Some(c));
+
+    spans.bind_source(b, 7);
+    assert!(matches!(spans.source(b), Ok(Source::Bound(7))));
+    spans.close(b).unwrap();
+    assert_eq!(spans.settle(b), Err(Error::Busy));
+    spans.withdraw_source(b, 7);
+    assert!(matches!(spans.source(b), Ok(Source::Withdrawn)));
+    assert_eq!(spans.is_recoverable(b), Ok(true));
+    assert_eq!(spans.containing(addr(8192)), Some(b));
+    spans.settle(b).unwrap();
+
+    let replacement = spans.reserve(nest, second).unwrap();
+    assert_ne!(replacement, b);
+    assert_eq!(spans.containing(addr(8192)), Some(replacement));
+    assert!(matches!(spans.source(replacement), Ok(Source::Plain)));
+    assert!(matches!(spans.source(b), Err(Error::Gone)));
+}

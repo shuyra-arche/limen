@@ -12,6 +12,7 @@ pub use exclusion::{Exclusion, ExclusionStorage};
 use mapping::MappingIndex;
 pub(crate) use mapping::MappingSource;
 pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
+pub(super) use span::Source;
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
