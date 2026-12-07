@@ -178,7 +178,7 @@ fn wrong_receiver_type_refuses_before_consuming_a_holding_or_record() {
         }
         let receiver = wrong.prepare(held).unwrap();
         assert!(matches!(
-            super::super::branch::derive(original, held, receiver, 3, funding.supply),
+            crate::basis::pend::branch::derive(original, held, receiver, 3, funding.supply),
             Err(Error::Receiver)
         ));
         let receiver = wrong.prepare(held).unwrap();
