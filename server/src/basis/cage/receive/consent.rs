@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use crate::basis::pend::{
-    Error, Founding, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef,
+    Error, Founding, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef, PositionSeal,
     PreparedUse, RootReceipt, RootRef, Sweep, UseTarget,
 };
 
@@ -555,6 +555,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
+        _seal: PositionSeal,
     ) -> Result<&'a HoldingPosition, Error> {
         if epoch.is_some() || index != 0 {
             return Err(Error::Receiver);
@@ -568,6 +569,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         epoch: Option<Generation>,
         index: usize,
         generation: Generation,
+        _seal: PositionSeal,
     ) -> Result<HeldPend, Error> {
         if epoch.is_some() || index != 0 {
             return Err(Error::Receiver);
@@ -582,6 +584,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         index: usize,
         generation: Generation,
         holding: HeldPend,
+        _seal: PositionSeal,
     ) {
         assert!(epoch.is_none() && index == 0);
         assert!(holding.has_permit::<Permit>());

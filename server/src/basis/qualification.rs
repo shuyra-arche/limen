@@ -5,6 +5,7 @@ mod sealed {
     pub trait Seal<Permit> {}
     pub trait Receive {}
     pub trait PayloadReceive {}
+    pub trait HoldingOwner {}
     pub trait Issue<Permit> {}
     pub trait Publication {}
     pub trait Founding<Object, Permit> {}
@@ -96,3 +97,12 @@ impl sealed::Private<super::cell::CellPermit> for super::copy::PrivateSeal {}
 pub(super) trait PayloadReceive: sealed::PayloadReceive {}
 impl<S: sealed::PayloadReceive> PayloadReceive for S {}
 impl sealed::PayloadReceive for super::cage::PayloadReceiveSeal {}
+
+// Only real installed-position owners may implement the Pend storage contract.
+pub(super) trait HoldingOwner: sealed::HoldingOwner {}
+impl<S: sealed::HoldingOwner> HoldingOwner for S {}
+impl<P: 'static> sealed::HoldingOwner for super::pend::HoldingSlot<P> {}
+impl sealed::HoldingOwner for super::cage::CageStorage {}
+impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
+    for super::cage::consent::ConsentSlot<S, P>
+{}
