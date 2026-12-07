@@ -20,5 +20,8 @@ fn private_and_closing_generations_keep_their_original_history() {
     state.retire();
     assert_eq!(state.instance(), None);
     assert_ne!(state.next().unwrap(), second);
-    assert_eq!(Lifecycle::Vacant(Some(Generation::LAST)).next(), Err(Error::IdentityExhausted));
+    assert_eq!(
+        Lifecycle::Vacant(Some(Generation::LAST)).next(),
+        Err(Error::IdentityExhausted)
+    );
 }

@@ -434,7 +434,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
         object: T,
     ) -> Published<T> {
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
-        home.locked(held).expect("protected directory").objects.entries[index] = Some(Entry {
+        home.locked(held)
+            .expect("protected directory")
+            .objects
+            .entries[index] = Some(Entry {
             origin,
             custody: self,
         });
@@ -486,7 +489,10 @@ impl Entry {
                 return Ok(ObjectProgress::Pending);
             }
             self.custody.detach(held, self.origin)?;
-            home.locked(held).expect("protected directory").objects.entries[index] = None;
+            home.locked(held)
+                .expect("protected directory")
+                .objects
+                .entries[index] = None;
             Ok(ObjectProgress::Detached)
         })?
     }
@@ -557,7 +563,7 @@ impl CageLocator {
         let entry = self.storage.state.acquire(|s| {
             self.check(s)?;
             s.lifecycle.cursor()?;
-            Ok(s.objects.next())
+            Ok::<_, Error>(s.objects.next())
         })??;
         if let Some(entry) = entry {
             let mut work = TurnWorkspace::<2>::new();

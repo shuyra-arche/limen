@@ -7,7 +7,8 @@ use crate::metal::memory::allocator::treaty::pool::{self, Occupied, Pool};
 use super::{
     BINDINGS, CageLocator, CageOwner, CloseProgress, Error, HANDLES, RECEIVES, ReceiveState,
     SUPPLIED_BINDINGS, SUPPLIED_HANDLES, SUPPLIED_RECEIVES, TurnMode, TurnWorkspace,
-    binding::BindingPosition, receive::{Audience, ReceivePosition},
+    binding::BindingPosition,
+    receive::{Audience, ReceivePosition},
 };
 
 use crate::basis::pend::HoldingPosition;
@@ -114,7 +115,11 @@ impl CageLocator {
             {
                 return Err(Error::References);
             }
-            let original = state.positions.supplied.take().expect("validated original segment");
+            let original = state
+                .positions
+                .supplied
+                .take()
+                .expect("validated original segment");
             let segment = match original.take_held(held) {
                 Ok(segment) => segment,
                 Err((original, error)) => {

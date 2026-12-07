@@ -23,9 +23,9 @@ impl Lifecycle {
 
     pub(super) fn instance(self) -> Option<Generation> {
         match self {
-            Self::Preparing(generation) | Self::Open(generation) | Self::Shutting { generation, .. } => {
-                Some(generation)
-            }
+            Self::Preparing(generation)
+            | Self::Open(generation)
+            | Self::Shutting { generation, .. } => Some(generation),
             Self::Vacant(_) => None,
         }
     }
@@ -58,7 +58,10 @@ impl Lifecycle {
     pub(super) fn shut(&mut self) {
         match *self {
             Self::Open(generation) => {
-                *self = Self::Shutting { generation, cursor: 0 };
+                *self = Self::Shutting {
+                    generation,
+                    cursor: 0,
+                };
             }
             Self::Shutting { .. } => {}
             _ => unreachable!("original live Cage"),

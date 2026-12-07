@@ -102,7 +102,8 @@ impl CageStorage {
 impl State {
     pub(super) fn handle_positions(&mut self) -> impl Iterator<Item = &mut HoldingPosition> {
         self.positions.resident.handles.iter_mut().chain(
-            self.positions.supplied
+            self.positions
+                .supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.handles.iter_mut()),
         )

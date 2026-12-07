@@ -12,24 +12,24 @@ use crate::metal::{
 };
 
 use super::pend;
-use lifecycle::Lifecycle;
-use supply::Positions;
 pub(crate) use binding::CageBinding;
 pub(crate) use binding::CageBindingRef;
 pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
+use lifecycle::Lifecycle;
 pub use permit::CageBind;
 pub(super) use permit::DeriveSeal;
 pub(crate) use receive::CopyDelivery;
 pub use receive::CopyReceive;
 pub use receive::PayloadResult;
-pub use receive::consent;
 use receive::ReceiveState;
+pub use receive::consent;
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 pub use retirement::{CageClose, CloseProgress};
+use supply::Positions;
 pub use supply::Segment;
 
 mod binding;
@@ -132,11 +132,8 @@ impl CageStorage {
     }
 
     pub fn prepare_private(&'static self) -> Result<PrivateCage, Error> {
-        self.state.acquire(|state| {
-            self.initialize_open(state)
-                .map(CageOwner)
-                .map(PrivateCage)
-        })?
+        self.state
+            .acquire(|state| self.initialize_open(state).map(CageOwner).map(PrivateCage))?
     }
 
     fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {

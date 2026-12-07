@@ -84,7 +84,10 @@ impl PreparedCage {
         let state = held
             .access(&self.reference.storage.state)
             .expect("prepared Cage Turn");
-        assert_eq!(state.lifecycle, Lifecycle::Preparing(self.reference.generation));
+        assert_eq!(
+            state.lifecycle,
+            Lifecycle::Preparing(self.reference.generation)
+        );
         state
     }
 
@@ -105,7 +108,9 @@ impl PreparedCage {
             CageTarget::Fresh(_) => {
                 let state = self.private(held);
                 assert_eq!(state.positions.bindings, 1);
-                self.reference.storage.open_prepared(state, self.reference.generation);
+                self.reference
+                    .storage
+                    .open_prepared(state, self.reference.generation);
                 Some(CageOwner(self.reference))
             }
         }

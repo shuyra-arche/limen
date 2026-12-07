@@ -3,9 +3,8 @@
 use crate::metal::memory::allocator::treaty::pool::Pool;
 
 use super::{
-    CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, RECEIVES,
-    ReceiveState, SUPPLIED_RECEIVES, Segment, State, TurnMode, TurnWorkspace,
-    handle::HandleRelease,
+    CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, RECEIVES, ReceiveState,
+    SUPPLIED_RECEIVES, Segment, State, TurnMode, TurnWorkspace, handle::HandleRelease,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,12 +71,14 @@ impl CageClose {
                     state.release_reservations(reserved);
                 }
                 state.lifecycle.advance();
-                return Ok(CloseStep::Pending);
+                return Ok::<_, Error>(CloseStep::Pending);
             }
             if state.retire_abandoned_receive() {
                 return Ok(CloseStep::Pending);
             }
-            if state.positions.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {
+            if state.positions.bindings != 0
+                || reference.storage.borrows.load(Ordering::Acquire) != 0
+            {
                 return Ok(CloseStep::Pending);
             }
             let slot = cursor - receive_capacity;

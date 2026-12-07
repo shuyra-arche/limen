@@ -37,17 +37,29 @@ impl BindingPosition {
 impl State {
     pub(super) fn binding_positions(&mut self) -> impl Iterator<Item = &mut BindingPosition> {
         self.positions.resident.binding_slots.iter_mut().chain(
-            self.positions.supplied
+            self.positions
+                .supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.binding_slots.iter_mut()),
         )
     }
 
     pub(super) fn has_binding(&self, binding: CageBindingRef) -> bool {
-        let slot = self.positions.resident.binding_slots.get(binding.slot).or_else(|| {
-            let index = binding.slot.checked_sub(BINDINGS)?;
-            self.positions.supplied.as_ref()?.get().0.binding_slots.get(index)
-        });
+        let slot = self
+            .positions
+            .resident
+            .binding_slots
+            .get(binding.slot)
+            .or_else(|| {
+                let index = binding.slot.checked_sub(BINDINGS)?;
+                self.positions
+                    .supplied
+                    .as_ref()?
+                    .get()
+                    .0
+                    .binding_slots
+                    .get(index)
+            });
         slot.is_some_and(|slot| slot.matches(binding.generation))
     }
 }
@@ -122,7 +134,10 @@ impl CageBinding {
         let state = held
             .access(&binding.reference.storage.state)
             .expect("original bound Cage");
-        assert_eq!(state.lifecycle.instance(), Some(binding.reference.generation));
+        assert_eq!(
+            state.lifecycle.instance(),
+            Some(binding.reference.generation)
+        );
         assert!(state.has_binding(binding));
         // Receipts retain this exact proof. Returning it makes their work
         // discoverable without a second queue or scanning the Unit table.

@@ -153,7 +153,8 @@ pub enum Cancel {
 impl State {
     pub(super) fn receive_positions(&mut self) -> impl Iterator<Item = &mut ReceivePosition> {
         self.positions.resident.receives.iter_mut().chain(
-            self.positions.supplied
+            self.positions
+                .supplied
                 .iter_mut()
                 .flat_map(|segment| segment.get_mut().0.receives.iter_mut()),
         )
