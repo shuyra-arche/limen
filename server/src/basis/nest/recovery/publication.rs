@@ -1,6 +1,5 @@
 //! Withdraw the Mapping selected by an original logical recovery attempt.
-use super::*;
-use crate::basis::nest::MappingId;
+use crate::basis::nest::{Error, MappingId, RecoveryAttempt, RecoveryDecision};
 impl crate::basis::nest::Nest {
     pub fn retract_recovery(
         &self,

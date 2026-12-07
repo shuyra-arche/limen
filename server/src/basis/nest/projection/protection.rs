@@ -1,6 +1,49 @@
 //! Sole admission and completion of an original logical protection revision.
-use super::*;
-use limen_treaty::model::PhysicalRange;
+use super::{
+    EffectPosition, Projection, ProjectionId, ProjectionPhase, ProtectRequest, Protection,
+    TargetAccess,
+};
+use crate::{
+    basis::{
+        cell::{self, AcceptedAccess, PreparedAccess, Rights},
+        nest::{
+            ContextPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
+            Qualification, State,
+        },
+        pend::HoldingAccess,
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use core::ptr;
+use limen_treaty::model::{NestRange, PhysicalRange};
+
+impl State {
+    /// Observe the exact active revision before the provider prepares a
+    /// native protection effect. Final admission repeats these checks.
+    pub(crate) fn protection_position(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        qualification: &'static Qualification,
+    ) -> Result<(EffectPosition, NestRange, Rights), Error> {
+        let view = self.refresh_view(id)?;
+        if view.projection.phase() != ProjectionPhase::Active {
+            return Err(Error::Busy);
+        }
+        if !ptr::eq(view.projection.qualification, qualification) {
+            return Err(Error::Scope);
+        }
+        if view.projection.revision() != revision {
+            return Err(Error::State);
+        }
+        Ok((
+            view.projection.effect_position(),
+            view.range,
+            view.projection.rights(),
+        ))
+    }
+}
+
 impl Nest {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
@@ -224,7 +267,7 @@ impl NestLocator {
 impl Projection {
     /// Commit the fully effective target only after the original provider has
     /// established matching physical rights and completed the old revision.
-    pub(crate) fn apply_protection(
+    pub(super) fn apply_protection(
         &mut self,
         cell: &mut cell::CellTurn<'_>,
         id: ProjectionId,

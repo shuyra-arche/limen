@@ -1,6 +1,20 @@
 //! Exact live projection admission and complete bounded Context discovery.
-use super::*;
-use crate::basis::{flat::BoundSource, nest::MappingObservation, pend::HOLDING_PINS};
+use super::{ProjectionId, ProjectionPhase, ProjectionProgress, View};
+use crate::{
+    basis::{
+        cell::{self, AcceptedAccess, AccessId, Rights},
+        flat::BoundSource,
+        nest::{
+            AssociationId, ContextId, ContextPermit, ContextRef, Error, MappingId,
+            MappingObservation, Nest, NestLocator, Phase, Placement, ProtectOutcome, Qualification,
+            RequesterSlotId, State,
+        },
+        pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use core::ptr;
+use limen_treaty::model::PhysicalRange;
 
 /// The trusted address owner selects both endpoints. The receiving Context
 /// must still join the original Context branch and Cell in the publication.
@@ -99,15 +113,12 @@ impl NestLocator {
     // Order each native step claim and each positive completion against the
     // original Cell and the whole continuous grant. A step claimed before a
     // close stays covered by the retained access until native withdrawal.
-    pub(crate) fn finish_protect(
+    pub(crate) fn finish_protect<F: FnOnce()>(
         self,
         id: ProjectionId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(
-            View<'_>,
-            &mut cell::CellTurn<'_>,
-        ) -> Result<(ProjectionProgress, Option<AcceptedAccess>), Error>,
+        check: impl FnOnce(&View<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
         let completion = self.state().acquire(|state| {
@@ -130,7 +141,16 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             self.require_context(held, id.context())?;
-            let (progress, retired) = admission.with_view(self, held, qualification, operation)?;
+            let (progress, retired) =
+                admission.with_view(self, held, qualification, |view, cell| {
+                    if view.projection.phase() != ProjectionPhase::Protecting {
+                        return Ok((ProjectionProgress::Pending, None));
+                    }
+                    let (physical, rights, finish_native) = check(&view)?;
+                    let retired = view.projection.apply_protection(cell, id, physical, rights)?;
+                    finish_native();
+                    Ok((ProjectionProgress::Active, retired))
+                })?;
             if let Some(original) = retired {
                 assert_eq!(progress, ProjectionProgress::Active);
                 original
@@ -193,7 +213,7 @@ impl NestLocator {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    super::Placement::Reserved(span)
+                    Placement::Reserved(span)
                         if state.address.spans.is_recoverable(span)? =>
                     {
                         Some(self.slot)

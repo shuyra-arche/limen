@@ -339,7 +339,7 @@ impl Custody<'_, '_> {
                 false,
                 held,
                 |held| self.native_held(held),
-                |_, _, projection, _| projection.activate(),
+                |_, _, _| crate::basis::nest::projection::Installation::Complete,
             )
         })?
     }
@@ -382,7 +382,7 @@ impl Custody<'_, '_> {
                 return Err(Error::Scope);
             }
             admission.with_view(binding, held, qualification, |view, _| {
-                let original = view.projection;
+                let original = view.projection();
                 if original.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);
                 }
@@ -424,7 +424,7 @@ impl Custody<'_, '_> {
             self.check(held.access(binding.state()).expect("Nest"))?;
             self.retained_native_held(held)?;
             admission.with_view(binding, held, qualification, |view, _| {
-                Ok(view.projection.phase())
+                Ok(view.projection().phase())
             })
         })??;
         if phase == ProjectionPhase::Active {
@@ -440,7 +440,7 @@ impl Custody<'_, '_> {
             .ok_or(Error::Scope)?;
         let rights = binding
             .state()
-            .acquire(|state| Ok::<_, Error>(state.refresh_view(id)?.projection.rights()))??;
+            .acquire(|state| Ok::<_, Error>(state.projection_observation(id)?.rights))??;
         binding.settle_projection(id, range, None, physical, rights, mode)
     }
 }

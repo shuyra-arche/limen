@@ -1,7 +1,21 @@
 //! Sole logical settlement of an original view and its physical access obligations.
-use super::*;
-use crate::basis::nest::{MappingRetired, ProjectionRetired, ProjectionRetirement};
-use limen_treaty::model::PhysicalRange;
+use super::{Projection, ProjectionId, ProjectionPhase, ProjectionProgress};
+use crate::{
+    basis::{
+        cell::{self, Rights},
+        nest::{
+            ContextPermit, Error, MappingRetired, Nest, NestLocator, ProjectionRetired,
+            ProjectionRetirement, ProtectOutcome,
+        },
+        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+    },
+    metal::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
+};
+use core::ptr;
+use limen_treaty::model::{NestRange, PhysicalRange};
 
 impl NestLocator {
     pub(crate) fn settle_projection(
@@ -151,11 +165,6 @@ impl NestLocator {
         })?
     }
 }
-
-use crate::basis::{
-    nest::{ContextPermit, Nest},
-    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-};
 
 impl Nest {
     /// Withdraw the original projection at its committed revision. The

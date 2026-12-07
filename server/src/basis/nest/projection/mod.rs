@@ -6,10 +6,9 @@ mod protection;
 mod retirement;
 
 use super::{
-    AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId, Nest,
-    NestId, NestLocator, Phase, Placement, ProjectionRetirement, ProtectCompletion, ProtectId,
-    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State,
-    address::mapping::Mapping,
+    AssociationId, ContextId, ContextPermit, CustodyPosition, Error, MappingId, Nest, NestId,
+    NestLocator, Placement, ProjectionRetirement, ProtectCompletion, ProtectId, Qualification,
+    QualificationId, RequesterSlotId, State, address::mapping::Mapping,
 };
 use crate::{
     basis::{
@@ -17,8 +16,7 @@ use crate::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
         },
         pend::{
-            CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration,
-            UseTarget,
+            HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget,
         },
     },
     metal::{
@@ -156,7 +154,7 @@ impl ProjectionId {
     fn accepts_target(nest: NestId, target: UseTarget) -> bool {
         nest.use_identity::<Self>(target).is_some()
     }
-    pub(crate) fn target(self) -> UseTarget {
+    fn target(self) -> UseTarget {
         NestId::use_target::<Self>(Key::new(
             self.mapping.nest(),
             self.position.slot(),
@@ -187,20 +185,20 @@ struct RevisionAccess {
     access: AcceptedAccess,
 }
 
-pub(crate) enum TargetAccess {
+enum TargetAccess {
     RetainCurrent,
     Replace(AcceptedAccess),
 }
 
-pub(crate) struct Protection {
-    pub(crate) completion: Option<&'static ProtectCompletion>,
-    pub(crate) revision: u64,
-    pub(crate) rights: Rights,
-    pub(crate) access: TargetAccess,
+struct Protection {
+    completion: Option<&'static ProtectCompletion>,
+    revision: u64,
+    rights: Rights,
+    access: TargetAccess,
 }
 
 impl Protection {
-    pub(crate) fn replacement(&self) -> Option<&AcceptedAccess> {
+    fn replacement(&self) -> Option<&AcceptedAccess> {
         match &self.access {
             TargetAccess::RetainCurrent => None,
             TargetAccess::Replace(access) => Some(access),
@@ -237,12 +235,20 @@ impl RequesterAudience {
     }
 }
 
+/// Outcome of the infallible handoff of the original native preparation.
+/// Internal installation may still need native work; idle external and
+/// fixed providers can already have a completed effect.
+pub(crate) enum Installation {
+    Pending,
+    Complete,
+}
+
 pub(crate) struct Projection {
     current: RevisionAccess,
     stage: ProjectionStage<Protection>,
-    pub(crate) retirement: Option<&'static ProjectionRetirement>,
+    retirement: Option<&'static ProjectionRetirement>,
     authorization: Option<RegisteredUse>,
-    pub(crate) qualification: &'static Qualification,
+    qualification: &'static Qualification,
     // The owning Context supplies the custody position and the Projection supplies the generation.
     effect: EffectPosition,
 }
@@ -269,7 +275,7 @@ impl Projection {
         }
     }
 
-    pub(crate) fn adopt(
+    pub(crate) fn adopt<'turn>(
         input: &PreparedAccess,
         id: ProjectionId,
         audience: cell::Audience,
@@ -278,7 +284,8 @@ impl Projection {
         span: Option<Registration>,
         custody: CustodyPosition,
         effect: Option<Slot>,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'turn>,
+        install: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'turn>) -> Installation,
     ) -> Result<(Self, Option<RegisteredUse>), Error> {
         if custody.context() != id.context() {
             return Err(Error::Scope);
@@ -313,27 +320,31 @@ impl Projection {
             Some(context) => (Some(context), span),
             None => (span, None),
         };
-        Ok((
-            Self::installing(
-                input.rights(),
-                access,
-                grant,
-                EffectPosition {
-                    custody,
-                    local: effect,
-                    projection: id,
-                },
-                qualification,
-            ),
-            span,
-        ))
+        // All fallible admission is complete. The native owner transfers its
+        // original effect, not a mutable logical Projection.
+        let installation = install(held);
+        let mut projection = Self::installing(
+            input.rights(),
+            access,
+            grant,
+            EffectPosition {
+                custody,
+                local: effect,
+                projection: id,
+            },
+            qualification,
+        );
+        if matches!(installation, Installation::Complete) {
+            projection.activate();
+        }
+        Ok((projection, span))
     }
 
     pub(crate) fn phase(&self) -> ProjectionPhase {
         self.stage.phase()
     }
 
-    pub(crate) fn activate(&mut self) {
+    fn activate(&mut self) {
         self.stage.activate();
     }
 
@@ -341,11 +352,11 @@ impl Projection {
         self.stage.target()
     }
 
-    pub(crate) fn begin_protection(&mut self, target: Protection) {
+    fn begin_protection(&mut self, target: Protection) {
         self.stage.begin_protection(target);
     }
 
-    pub(crate) fn complete_protection(&mut self) -> Protection {
+    fn complete_protection(&mut self) -> Protection {
         self.stage.complete_protection()
     }
 
@@ -365,7 +376,7 @@ impl Projection {
         self.effect.local
     }
 
-    pub(crate) fn protect_completion(
+    fn protect_completion(
         &self,
         id: ProjectionId,
     ) -> Option<(ProtectId, &'static ProtectCompletion)> {
@@ -384,10 +395,20 @@ pub(crate) struct View<'a> {
     mapping: &'a mut Mapping,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
-    pub(crate) projection: &'a mut Projection,
+    projection: &'a mut Projection,
 }
 
 impl View<'_> {
+    pub(crate) fn projection(&self) -> &Projection {
+        self.projection
+    }
+
+    /// The native owner has confirmed this exact effect under the joined
+    /// projection gates. Only the original Installing view can activate.
+    pub(crate) fn activate(&mut self) {
+        self.projection.activate();
+    }
+
     fn mapping_open(&self) -> bool {
         !self.mapping.views.closed()
     }
@@ -400,7 +421,7 @@ impl View<'_> {
 }
 
 impl Projection {
-    pub(crate) fn observation(
+    fn observation(
         &self,
         placement: Placement,
         range: NestRange,
@@ -470,7 +491,7 @@ impl State {
 
     /// Borrow the original view and propagate its Mapping's explicit closure.
     /// This can enter Removing and update K; it is not a read-only lookup.
-    pub(crate) fn refresh_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    pub(in crate::basis::nest) fn refresh_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mut view = self.original_view(id)?;
         if !view.mapping_open() {
             view.remove();
@@ -478,7 +499,7 @@ impl State {
         Ok(view)
     }
 
-    pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
@@ -488,6 +509,15 @@ impl State {
             range,
             projection,
         })
+    }
+
+    pub(crate) fn projection_observation(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<ProjectionObservation, Error> {
+        self.record(id.mapping().nest())?;
+        let view = self.refresh_view(id)?;
+        Ok(view.projection.observation(view.placement, view.range))
     }
 
     pub(crate) fn revoke_projection(
@@ -510,11 +540,8 @@ impl Nest {
     /// the Cell and the original Nest, and a Unit enters via its ExecutionRef.
     /// Observation also propagates an explicitly closed Mapping to this view.
     pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
-        self.state.acquire(|state| {
-            state.record(id.mapping().nest())?;
-            let view = state.refresh_view(id)?;
-            Ok(view.projection.observation(view.placement, view.range))
-        })?
+        self.state
+            .acquire(|state| state.projection_observation(id))?
     }
 
     /// Return K (projections yet to enter Removing) and R (all unsettled projections)

@@ -101,9 +101,9 @@ impl Nest {
                 .map_err(Error::Flat)?;
             binding.require_context(held, id.context())?;
             let ready = admission.with_view(binding, held, qualification, |view, _| {
-                Ok(view.projection.revision() == revision
-                    && view.projection.phase() == ProjectionPhase::Active
-                    && view.projection.rights().covers(r.terms.access))
+                Ok(view.projection().revision() == revision
+                    && view.projection().phase() == ProjectionPhase::Active
+                    && view.projection().rights().covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))
         })?;

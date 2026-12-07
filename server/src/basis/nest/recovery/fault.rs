@@ -1,9 +1,13 @@
 //! Discover and recheck the original logical fault and its selected route.
-use super::*;
+use super::{RecoveryExtent, delivery, request};
 use crate::{
-    basis::nest::{ContextRef, Qualification},
+    basis::{
+        cell::Rights,
+        nest::{ContextRef, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
+    },
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
+use limen_treaty::model::{NestAddress, NestRange};
 
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,

@@ -8,7 +8,7 @@ use crate::basis::{
         AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId,
         NestManagement, Placement, ProjectRequest, ProjectionId, ProjectionPhase,
         ProjectionProgress, Qualification, RequesterSlotId, State,
-        projection::{ProjectPosition, RequesterAudience},
+        projection::{Installation, ProjectPosition, RequesterAudience},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -198,7 +198,7 @@ impl Custody {
                         effect_slot(),
                         held,
                         |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, projection, held| {
+                        |checked, id, held| {
                             // The original idle tree excludes every native walker.
                             let leaf = unsafe { checked.publish(held) };
                             work.borrow().publish(
@@ -212,7 +212,7 @@ impl Custody {
                                     leaf: Some(leaf),
                                 },
                             );
-                            projection.activate();
+                            Installation::Complete
                         },
                     )
                 })?
@@ -261,10 +261,10 @@ impl Custody {
         let qualification = position.retained(id)?.qualification;
         if custody.bound().is_some() {
             let active = binding.with_projection_gates(id, qualification, mode, |view, _| {
-                if view.projection.effect_slot() != effect_slot() {
+                if view.projection().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(view.projection.phase() == ProjectionPhase::Active)
+                Ok(view.projection().phase() == ProjectionPhase::Active)
             })?;
             return Ok(if active {
                 ProjectionProgress::Active
@@ -274,10 +274,10 @@ impl Custody {
         }
         let tree = custody.idle().ok_or(Error::Scope)?;
         let phase = binding.with_projection_gates(id, qualification, mode, |view, _| {
-            if view.projection.effect_slot() != effect_slot() {
+            if view.projection().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }
-            Ok(view.projection.phase())
+            Ok(view.projection().phase())
         })?;
         match phase {
             ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
@@ -410,7 +410,7 @@ impl Custody {
                         false,
                         held,
                         |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, projection, held| {
+                        |checked, id, held| {
                             let leaf = unsafe { checked.publish(held) };
                             work.borrow().publish(
                                 effect.take().expect("original leaf preparation"),
@@ -423,7 +423,7 @@ impl Custody {
                                     leaf: Some(leaf),
                                 },
                             );
-                            projection.activate();
+                            Installation::Complete
                         },
                     )
                 })?

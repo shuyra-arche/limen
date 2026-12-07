@@ -12,7 +12,7 @@ use crate::{
             ProjectRequest, ProjectionId, ProjectionPhase, ProjectionProgress, ProtectCompletion,
             ProtectId, ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision,
             RecoveryInput, SpanId,
-            projection::{PROJECTION_PINS, PROJECTION_TURNS, Projection},
+            projection::{Installation, PROJECTION_PINS, PROJECTION_TURNS, Projection},
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
@@ -424,7 +424,10 @@ impl Editor<'_, '_, '_> {
                 }
                 Ok(work)
             },
-            |work, id, _, _| work.publish_effect(effect, id),
+            |work, id, _| {
+                work.publish_effect(effect, id);
+                Installation::Pending
+            },
         )
     }
 
@@ -584,11 +587,11 @@ impl Editor<'_, '_, '_> {
             if self.work.failed_install {
                 original.remove();
             }
-            if original.projection.phase() == ProjectionPhase::Active {
-                let effect = self.work.effect(effect_ticket(original.projection, id)?)?;
+            if original.projection().phase() == ProjectionPhase::Active {
+                let effect = self.work.effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || NestRange::from(effect.range()) != original.range
-                    || rights(effect.access()) != original.projection.rights()
+                    || rights(effect.access()) != original.projection().rights()
                 {
                     return Err(Error::State);
                 }
@@ -597,8 +600,8 @@ impl Editor<'_, '_, '_> {
                 }
                 return Ok(ProjectionPhase::Active);
             }
-            self.work.lease(effect_ticket(original.projection, id)?)?;
-            Ok(original.projection.phase())
+            self.work.lease(effect_ticket(original.projection(), id)?)?;
+            Ok(original.projection().phase())
         })?;
         if phase == ProjectionPhase::Active {
             return Ok(ProjectionProgress::Active);
@@ -621,8 +624,8 @@ impl Editor<'_, '_, '_> {
             if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return nest.with_projection_gates(id, qualification, mode, |original, _| {
-                if effect_ticket(original.projection, id)?
+            return nest.with_projection_gates(id, qualification, mode, |mut original, _| {
+                if effect_ticket(original.projection(), id)?
                     != self
                         .work
                         .active
@@ -632,9 +635,9 @@ impl Editor<'_, '_, '_> {
                 {
                     return Err(Error::State);
                 }
-                if original.projection.phase() == ProjectionPhase::Installing {
+                if original.projection().phase() == ProjectionPhase::Installing {
                     self.work.complete();
-                    original.projection.activate();
+                    original.activate();
                     Ok(ProjectionProgress::Active)
                 } else {
                     Ok(ProjectionProgress::Pending)
@@ -653,31 +656,20 @@ impl Editor<'_, '_, '_> {
             if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return nest.finish_protect(id, qualification, mode, |original, cell| {
-                if original.projection.phase() != ProjectionPhase::Protecting {
-                    return Ok((ProjectionProgress::Pending, None));
-                }
-                let target = original.projection.target().ok_or(Error::State)?;
-                let translation = self.work.editing(ticket);
-                if effect_ticket(original.projection, id)? != ticket
+            let work = &mut *self.work;
+            return nest.finish_protect(id, qualification, mode, move |original| {
+                let translation = work.editing(ticket);
+                if effect_ticket(original.projection(), id)? != ticket
                     || original.range != translation.range().into()
-                    || original.projection.revision().checked_add(1) != Some(target.revision)
                 {
                     return Err(Error::State);
                 }
-                if translation.phase() != TranslationPhase::Active
-                    || rights(translation.access()) != target.rights
-                {
+                if translation.phase() != TranslationPhase::Active {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                let retired = original.projection.apply_protection(
-                    cell,
-                    id,
-                    translation.physical(),
-                    rights(translation.access()),
-                )?;
-                self.work.complete();
-                Ok((ProjectionProgress::Active, retired))
+                let physical = translation.physical();
+                let rights = rights(translation.access());
+                Ok((physical, rights, move || work.complete()))
             });
         }
 
@@ -844,7 +836,10 @@ impl Editor<'_, '_, '_> {
                         }
                         Ok(work)
                     },
-                    |work, id, _, _| work.publish_effect(effect, id),
+                    |work, id, _| {
+                        work.publish_effect(effect, id);
+                        Installation::Pending
+                    },
                 )?;
                 if let Some(publish) = publish {
                     publish.record(held, id, 1);
@@ -957,23 +952,9 @@ impl Editor<'_, '_, '_> {
             .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
-        let (effect, range, original_rights) = binding.state().acquire(|state| {
-            let original = state.refresh_view(id)?;
-            if original.projection.phase() != ProjectionPhase::Active {
-                return Err(Error::Busy);
-            }
-            if !ptr::eq(original.projection.qualification, qualification) {
-                return Err(Error::Scope);
-            }
-            if original.projection.revision() != revision {
-                return Err(Error::State);
-            }
-            Ok((
-                original.projection.effect_position(),
-                original.range,
-                original.projection.rights(),
-            ))
-        })??;
+        let (effect, range, original_rights) = binding
+            .state()
+            .acquire(|state| state.protection_position(id, revision, qualification))??;
         let leaf = match (original_rights, rights, input.is_some()) {
             (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false) => {
                 LeafAccess::ReadOnly
@@ -1055,12 +1036,12 @@ impl Editor<'_, '_, '_> {
             publish.validate(held, span, range, target)?;
             self.root.installed().ok_or(Error::Scope)?;
             let revision = admission.with_view(binding, held, qualification, |view, _| {
-                if view.projection.phase() != ProjectionPhase::Active
-                    || !view.projection.rights().covers(publish.rights)
+                if view.projection().phase() != ProjectionPhase::Active
+                    || !view.projection().rights().covers(publish.rights)
                 {
                     return Err(Error::Shut);
                 }
-                Ok(view.projection.revision())
+                Ok(view.projection().revision())
             })?;
             publish.record(held, id, revision);
             Ok(id)
