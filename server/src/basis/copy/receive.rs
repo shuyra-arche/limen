@@ -184,7 +184,12 @@ impl<const N: usize> Queue<N> {
         }
     }
 
-    pub(crate) fn accept_claim(&self, held: &mut TurnAccess<'_>, original: MessageId, claim: Claim) {
+    pub(crate) fn accept_claim(
+        &self,
+        held: &mut TurnAccess<'_>,
+        original: MessageId,
+        claim: Claim,
+    ) {
         self.locked(held, original.0.scope())
             .expect("preflighted queue")
             .claim(original.0, claim);

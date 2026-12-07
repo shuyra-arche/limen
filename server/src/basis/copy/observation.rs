@@ -5,7 +5,9 @@ use core::ptr;
 use crate::{
     basis::{
         pend::{HoldingAccess, Registration},
-        sign::{LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome},
+        sign::{
+            LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome,
+        },
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
 };
@@ -63,7 +65,8 @@ impl<const W: usize> CopyWaits<W> {
         local: RegistrationId,
         member: Member,
     ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
-        self.links.acquire(|table| table.linked_grant(local, member))
+        self.links
+            .acquire(|table| table.linked_grant(local, member))
     }
 }
 

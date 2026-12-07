@@ -20,11 +20,11 @@ use limen_server::{
 };
 
 use limen_server::basis::{
-    cage::{CopyDelivery, ObjectSlot},
+    cage::ObjectSlot,
     copy::{PublishedQueue, QueueOwner},
 };
 static HOME: CageStorage = CageStorage::new();
-static OBJECT: ObjectSlot<QueueOwner<1, CopyDelivery>> = ObjectSlot::new();
+static OBJECT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 pub(super) static SET: WaitSet<1, 1> = WaitSet::new();
@@ -42,7 +42,7 @@ struct Endpoints {
 
 struct Channel {
     endpoints: Endpoints,
-    publication: PublishedQueue<1, CopyDelivery>,
+    publication: PublishedQueue<1>,
 }
 
 static CHANNEL: TurnLock<Option<Channel>> = TurnLock::new(None);

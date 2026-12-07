@@ -75,7 +75,11 @@ impl<const N: usize> Queue<N> {
     }
 
     /// Settle one FIFO position or retire the original already closed queue.
-    pub(crate) fn advance_close_local(&self, id: QueueId, mode: TurnMode) -> Result<CloseStep, Error> {
+    pub(crate) fn advance_close_local(
+        &self,
+        id: QueueId,
+        mode: TurnMode,
+    ) -> Result<CloseStep, Error> {
         let step = self.0.acquire(|state| {
             self.check(state, id)?;
             if !state.closing() {

@@ -17,7 +17,7 @@ enum PositionState {
         previous: Option<Slot>,
         next: Option<Slot>,
         bytes: usize,
-        entry: MessageState,
+        message: MessageState,
     },
     Retired,
 }
@@ -79,7 +79,7 @@ impl<const N: usize> Positions<N> {
         slot: Slot,
         generation: Generation,
         bytes: usize,
-        entry: MessageState,
+        message: MessageState,
     ) {
         assert_eq!(self.candidate(), Ok(Some((slot, generation))));
         let position = &mut self.entries[slot.index()];
@@ -93,7 +93,7 @@ impl<const N: usize> Positions<N> {
             previous,
             next: None,
             bytes,
-            entry,
+            message,
         };
         if let Some(previous) = previous {
             let PositionState::Occupied { next, .. } = &mut self.entries[previous.index()].state
@@ -115,18 +115,20 @@ impl<const N: usize> Positions<N> {
         Key::new(
             id,
             slot,
-            self.entries[slot.index()].generation.expect("occupied slot"),
+            self.entries[slot.index()]
+                .generation
+                .expect("occupied slot"),
         )
     }
 
     pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &MessageState)> {
         let position = self.entries.get(index)?;
-        let PositionState::Occupied { entry, .. } = &position.state else {
+        let PositionState::Occupied { message, .. } = &position.state else {
             return None;
         };
         Some((
             self.key(id, Slot::new(index).expect("admitted capacity")),
-            entry,
+            message,
         ))
     }
 
@@ -141,34 +143,39 @@ impl<const N: usize> Positions<N> {
     }
 
     pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &MessageState), Error> {
-        let PositionState::Occupied { bytes, entry, .. } = &self.original(key)?.state else {
+        let PositionState::Occupied { bytes, message, .. } = &self.original(key)?.state else {
             unreachable!("checked occupied position");
         };
-        Ok((*bytes, entry))
+        Ok((*bytes, message))
     }
 
-    pub(super) fn replace(&mut self, key: Key<QueueId>, entry: MessageState) {
+    pub(super) fn replace(&mut self, key: Key<QueueId>, message: MessageState) {
         self.original(key).expect("preflighted original position");
-        let PositionState::Occupied { entry: original, .. } =
-            &mut self.entries[key.slot().index()].state
+        let PositionState::Occupied {
+            message: original, ..
+        } = &mut self.entries[key.slot().index()].state
         else {
             unreachable!("checked occupied position");
         };
-        *original = entry;
+        *original = message;
     }
 
     /// Unlink the exact original position without moving any other message.
     pub(super) fn remove(&mut self, key: Key<QueueId>) -> usize {
         let slot = key.slot();
         let PositionState::Occupied {
-            previous, next, bytes, ..
+            previous,
+            next,
+            bytes,
+            ..
         } = &self.original(key).expect("original FIFO position").state
         else {
             unreachable!("checked occupied position");
         };
         let (previous, next, bytes) = (*previous, *next, *bytes);
         if let Some(previous) = previous {
-            let PositionState::Occupied { next: link, .. } = &mut self.entries[previous.index()].state
+            let PositionState::Occupied { next: link, .. } =
+                &mut self.entries[previous.index()].state
             else {
                 unreachable!("original predecessor");
             };
@@ -179,7 +186,8 @@ impl<const N: usize> Positions<N> {
             self.first = next;
         }
         if let Some(next) = next {
-            let PositionState::Occupied { previous: link, .. } = &mut self.entries[next.index()].state
+            let PositionState::Occupied { previous: link, .. } =
+                &mut self.entries[next.index()].state
             else {
                 unreachable!("original successor");
             };

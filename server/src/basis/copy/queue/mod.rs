@@ -17,8 +17,8 @@ use crate::{
 };
 
 use super::{
-    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights, message::MessageState,
-    receive::Claim,
+    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights,
+    message::MessageState, receive::Claim,
 };
 use index::Positions;
 
@@ -165,9 +165,12 @@ impl<const N: usize> Queue<N> {
         self.with_right(id, producer, Rights::PUSH, mode, |state| {
             let (position, generation, bytes) =
                 state.reservation(length)?.ok_or(Error::Capacity)?;
-            state
-                .positions
-                .append(position, generation, length, MessageState::Reserved(producer));
+            state.positions.append(
+                position,
+                generation,
+                length,
+                MessageState::Reserved(producer),
+            );
             state.bytes = bytes;
             Ok(ReservationId(Key::new(id, position, generation)))
         })
@@ -331,7 +334,8 @@ impl<const N: usize> State<N> {
         length: usize,
     ) -> Result<(), Error> {
         let (bytes, entry) = self.positions.get(key)?;
-        if bytes != length || !matches!(*entry, MessageState::Reserved(found) if found == producer) {
+        if bytes != length || !matches!(*entry, MessageState::Reserved(found) if found == producer)
+        {
             return Err(Error::Conflict);
         }
         Ok(())
@@ -341,7 +345,8 @@ impl<const N: usize> State<N> {
         let (bytes, entry) = self.positions.get(key).expect("preflighted reservation");
         assert_eq!(bytes, message.length());
         assert!(matches!(entry, MessageState::Reserved(_)));
-        self.positions.replace(key, MessageState::Published(message));
+        self.positions
+            .replace(key, MessageState::Published(message));
     }
 
     pub(super) fn promote(&mut self, key: Key<QueueId>, message: Message) {
@@ -349,7 +354,8 @@ impl<const N: usize> State<N> {
         let (bytes, entry) = self.positions.get(key).expect("preflighted head");
         assert_eq!(bytes, message.length());
         assert!(matches!(entry, MessageState::Published(Message::Inline(_))));
-        self.positions.replace(key, MessageState::Published(message));
+        self.positions
+            .replace(key, MessageState::Published(message));
     }
 
     pub(super) fn claim(&mut self, key: Key<QueueId>, claim: Claim) {
@@ -363,11 +369,13 @@ impl<const N: usize> State<N> {
 
     pub(super) fn restore_claim(&mut self, key: Key<QueueId>, request: PullKey) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let MessageState::Claimed(message, claim) = *self.entry(key).expect("original claim") else {
+        let MessageState::Claimed(message, claim) = *self.entry(key).expect("original claim")
+        else {
             unreachable!("preflighted claim");
         };
         assert!(request == claim.request);
-        self.positions.replace(key, MessageState::Published(message));
+        self.positions
+            .replace(key, MessageState::Published(message));
     }
 
     pub(super) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey, length: usize) {

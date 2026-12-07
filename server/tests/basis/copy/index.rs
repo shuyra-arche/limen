@@ -43,8 +43,7 @@ fn final_generation_is_not_recycled() {
     };
     let mut positions = Positions::<1>::new();
     positions.initialize();
-    let previous =
-        Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap()).unwrap();
+    let previous = Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap()).unwrap();
     positions.entries[0].generation = Some(previous);
     let last = append(&mut positions, id, 1);
     assert_eq!(last.slot(), Slot::new(0).unwrap());

@@ -1,4 +1,6 @@
-use super::{CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueObservation, Rights};
+use super::{
+    CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueObservation, Rights,
+};
 use crate::{
     basis::{
         cage::{self, CageStorage},
@@ -117,7 +119,10 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
             length: 4
         })
     );
-    assert_eq!(a.receipts().bytes_result(target), Err(cage::Error::Cancelled));
+    assert_eq!(
+        a.receipts().bytes_result(target),
+        Err(cage::Error::Cancelled)
+    );
     a.receipts().cancel(target).unwrap();
     a.receipts().forget(target).unwrap();
     key.forget().unwrap();
@@ -622,7 +627,11 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
     assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == first));
     assert_eq!(queue.recover(key, Slow), Ok(result));
     assert_eq!(
-        cage.receipts().bytes_result(next).unwrap().unwrap().as_slice(),
+        cage.receipts()
+            .bytes_result(next)
+            .unwrap()
+            .unwrap()
+            .as_slice(),
         b"AB"
     );
     cage.receipts().forget(next).unwrap();
@@ -634,13 +643,19 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
             Ok(QueueObservation::Ready { message, length: 2 })
         );
         let receive = cage.reserve_bytes(id, 2).unwrap();
-        let key = queue.claim(id, permit, &cage, receive, request, Slow).unwrap();
+        let key = queue
+            .claim(id, permit, &cage, receive, request, Slow)
+            .unwrap();
         assert!(matches!(
             queue.receive(key, Slow).unwrap(),
             PullOutcome::Delivered(receipt) if receipt.message == message
         ));
         assert_eq!(
-            cage.receipts().bytes_result(receive).unwrap().unwrap().as_slice(),
+            cage.receipts()
+                .bytes_result(receive)
+                .unwrap()
+                .unwrap()
+                .as_slice(),
             bytes
         );
         cage.receipts().forget(receive).unwrap();
