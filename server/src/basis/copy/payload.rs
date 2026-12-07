@@ -197,19 +197,12 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 producer.resolve(held)?.check(key.scope(), Rights::PUSH)?;
                 let state = self.locked(held, key.scope())?;
                 state.open()?;
-                let position = state.position(key)?;
-                if position.bytes != input.len()
-                    || !matches!(position.entry, Entry::Reserved(found) if found == producer)
-                {
-                    return Err(Error::Conflict);
-                }
+                state.check_reserved(key, producer, input.len())?;
                 let message = MessageId(key);
                 let reference = target.install(held, source, message, &mut pending, input.len())?;
                 self.locked(held, key.scope())
                     .expect("protected queue")
-                    .position(key)
-                    .expect("preflighted slot")
-                    .entry = Entry::Published(Message::Payload(reference));
+                    .publish_reserved(key, Message::Payload(reference));
                 Ok(message)
             })?
         })();
@@ -233,7 +226,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             if state.front(original.scope()) != Some(original) {
                 return Err(Error::Busy);
             }
-            match state.position(original)?.entry {
+            match *state.entry(original)? {
                 Entry::Published(Message::Inline(bytes)) => Ok(bytes),
                 _ => Err(Error::Conflict),
             }
@@ -259,13 +252,13 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 let state = self.locked(held, original.scope())?;
                 state.open()?;
                 if state.front(original.scope()) != Some(original)
-                    || !matches!(state.position(original)?.entry, Entry::Published(Message::Inline(found)) if found == bytes)
+                    || !matches!(*state.entry(original)?, Entry::Published(Message::Inline(found)) if found == bytes)
                 {
                     return Err(Error::Conflict);
                 }
                 let payload = target.install(held, source, message, &mut pending, bytes.as_slice().len())?;
                 self.locked(held, original.scope()).expect("protected queue")
-                    .position(original).expect("preflighted head").entry = Entry::Published(Message::Payload(payload));
+                    .promote(original, Message::Payload(payload));
                 Ok(())
             })?
         })();

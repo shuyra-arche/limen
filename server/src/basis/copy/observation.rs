@@ -65,7 +65,7 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             return Ok(None);
         };
         Ok(
-            matches!(state.position(head)?.entry, Entry::Published(_))
+            matches!(state.entry(head)?, Entry::Published(_))
                 .then_some(WaitOutcome::Event),
         )
     }
