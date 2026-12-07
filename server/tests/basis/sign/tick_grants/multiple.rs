@@ -24,11 +24,11 @@ static QUIET: Tick<1> = Tick::new();
 static OTHER: Tick<1> = Tick::new();
 static SHUT: Tick<2> = Tick::new();
 use limen_server::basis::{
-    cage::{CageStorage, CopyDelivery, ObjectSlot},
+    cage::{CageStorage, ObjectSlot},
     copy::QueueOwner,
 };
 static HOME: CageStorage = CageStorage::new();
-static OBJECTS: [ObjectSlot<QueueOwner<1, CopyDelivery>>; 3] = [const { ObjectSlot::new() }; 3];
+static OBJECTS: [ObjectSlot<QueueOwner<1>>; 3] = [const { ObjectSlot::new() }; 3];
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1> = CopyWaits::new();
 static GRANTS: [HoldingSlot<Permit>; 4] = [const { HoldingSlot::new() }; 4];
@@ -56,7 +56,7 @@ fn copy(input: Input) -> WaitSource<'static> {
 
 fn mixed_queue_capacities(current: &Current, ready: Input) {
     static PEER_HOME: CageStorage = CageStorage::new();
-    static PEER_OBJECT: ObjectSlot<QueueOwner<2, CopyDelivery>> = ObjectSlot::new();
+    static PEER_OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
     static PEER: Queue<2> = Queue::new();
     static PEER_WAITS: CopyWaits<2> = CopyWaits::new();
     static PEER_GRANT: HoldingSlot<Permit> = HoldingSlot::new();

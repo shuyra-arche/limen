@@ -25,10 +25,7 @@ use super::LocalSign;
 
 static SET: WaitSet<1, 4> = WaitSet::new();
 static TICK: Tick<1> = Tick::new();
-use limen_server::basis::{
-    cage::ObjectSlot,
-    copy::QueueOwner,
-};
+use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
 static OBJECT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
 static QUEUE: Queue<1> = Queue::new();
