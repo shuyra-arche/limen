@@ -11,7 +11,7 @@ use core::{marker::PhantomData, num::NonZeroU64};
 use crate::{
     basis::{
         cage::consent::{self, IssueId},
-        cell::{AccessId, MaintenanceId},
+        cell::{CareId, UseId},
         pend,
     },
     metal::{identity::treaty::Key, sync::treaty::TurnAccess},
@@ -45,22 +45,22 @@ pub type ContentVersion = NonZeroU64;
 pub struct ContentDecisionId(Key<FlatId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentPublication {
+pub struct Publication {
     pub decision: ContentDecisionId,
     pub version: ContentVersion,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentDisposition {
+pub enum Residence {
     Candidate,
-    Resident(ContentPublication),
+    Resident(Publication),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentBoundary {
     pub held: HeldAt,
-    pub maintenance: MaintenanceId,
-    pub after: Option<AccessId>,
+    pub maintenance: CareId,
+    pub after: Option<UseId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -156,13 +156,13 @@ pub enum ContentState {
     Prepared,
     Cancelled,
     Preserved(ContentVersion),
-    Restored(ContentPublication),
-    Resumed(ContentPublication),
+    Restored(Publication),
+    Resumed(Publication),
     Discarded,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentDecision {
+pub struct Decision {
     pub id: ContentDecisionId,
     pub spec: ContentSpec,
     pub state: ContentState,
@@ -188,25 +188,25 @@ pub enum ContentError {
 /// Companion state of one exact Recoverable Holding. There is at most one
 /// prepared decision per Holding, while terminal decisions are independent.
 pub(super) struct Data {
-    disposition: ContentDisposition,
+    disposition: Residence,
     prepared: Option<ContentDecisionId>,
 }
 
 impl Data {
     pub(super) fn candidate() -> Self {
         Self {
-            disposition: ContentDisposition::Candidate,
+            disposition: Residence::Candidate,
             prepared: None,
         }
     }
 
-    pub(super) fn disposition(&self) -> ContentDisposition {
+    pub(super) fn disposition(&self) -> Residence {
         self.disposition
     }
 
-    pub(super) fn resident(publication: ContentPublication) -> Self {
+    pub(super) fn resident(publication: Publication) -> Self {
         Self {
-            disposition: ContentDisposition::Resident(publication),
+            disposition: Residence::Resident(publication),
             prepared: None,
         }
     }
@@ -215,9 +215,9 @@ impl Data {
         self.prepared.is_some()
     }
 
-    pub(super) fn settled_publication(&self) -> Option<ContentPublication> {
+    pub(super) fn settled_publication(&self) -> Option<Publication> {
         match self.disposition {
-            ContentDisposition::Resident(publication) if !self.has_pending() => Some(publication),
+            Residence::Resident(publication) if !self.has_pending() => Some(publication),
             _ => None,
         }
     }
@@ -231,24 +231,22 @@ impl Data {
 
 fn admit_action(
     phase: Phase,
-    disposition: ContentDisposition,
+    disposition: Residence,
     action: ContentAction,
 ) -> Result<ContentExit, ContentError> {
     match (phase, disposition, action) {
-        (Phase::Open, ContentDisposition::Candidate, ContentAction::Restore(_)) => {
+        (Phase::Open, Residence::Candidate, ContentAction::Restore(_)) => Ok(ContentExit::Open),
+        (Phase::Open, Residence::Resident(publication), ContentAction::Resume(version))
+            if publication.version == version =>
+        {
             Ok(ContentExit::Open)
         }
         (
-            Phase::Open,
-            ContentDisposition::Resident(publication),
-            ContentAction::Resume(version),
-        ) if publication.version == version => Ok(ContentExit::Open),
-        (
             Phase::Open | Phase::Shutting,
-            ContentDisposition::Resident(publication),
+            Residence::Resident(publication),
             ContentAction::Preserve(version),
         ) if publication.version == version => Ok(ContentExit::Release),
-        (Phase::Shutting, ContentDisposition::Resident(_), ContentAction::Discard) => {
+        (Phase::Shutting, Residence::Resident(_), ContentAction::Discard) => {
             Ok(ContentExit::Release)
         }
         _ => Err(ContentError::Action),

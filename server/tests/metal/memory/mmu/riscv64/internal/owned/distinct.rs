@@ -6,13 +6,12 @@ use limen_server::basis::nest::{ContextClose, ContextPublication, ProjectionStor
 use limen_server::basis::{
     cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
     cell::{
-        AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
-        CellReturn, Rights,
+        CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
     },
     nest::{Placement, ProjectionId, ProjectionProgress},
     pend::HoldingAccess,
 };
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::metal::sync::treaty::TurnLock;
 use limen_treaty::model::{ByteOffset, ByteRange};
 
@@ -30,7 +29,7 @@ struct Data {
     physical: HoldingSlot<CellPermit>,
     allocation: AllocationConstruction,
     spend: InitialSpend,
-    input: AccessPreparation,
+    input: UseReceiver,
 }
 
 struct PublishedData {
@@ -51,7 +50,7 @@ impl Data {
             physical: HoldingSlot::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
-            input: AccessPreparation::new(),
+            input: UseReceiver::new(),
         }
     }
 
@@ -59,12 +58,12 @@ impl Data {
     fn publish<const N: usize>(
         &'static self,
         tree: &Tree<'_>,
-        slot: &'static mut MaybeUninit<CellSlot>,
-        accesses: &'static mut AccessStorage<N>,
+        slot: &'static mut MaybeUninit<CellStorage>,
+        accesses: &'static mut UseStorage<N>,
         start: u64,
         supply: &'static PendPool<CellPermit>,
     ) -> PublishedData {
-        let slot = slot.write(CellSlot::for_ordinary(accesses).unwrap());
+        let slot = slot.write(CellStorage::for_ordinary(accesses).unwrap());
         let physical = extent(start, start + PAGE);
         let home = self.home.create().unwrap();
         let (object, cell, allocation) = unsafe {
@@ -101,7 +100,7 @@ impl Data {
             .issue_access(
                 RootSupply::new(data.supply, &self.physical),
                 bytes,
-                AccessRequest::for_admitted(
+                UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -150,7 +149,7 @@ impl Data {
             .prepare(
                 authority,
                 bytes,
-                AccessRequest::for_admitted(
+                UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -440,16 +439,16 @@ pub(super) fn start(
         )
         .unwrap();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
     let installed = Context::current();
     let domain = nest.observe(next).unwrap();
-    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<3> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static mut EFFECTS: limen_server::cross::custody::internal::Effects<3> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
+    static CLOSED_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     // Reuse one rejected material position on the peer's resident dispatcher.
     // Each failure must leave both the installed tree and its effect supply intact.
@@ -685,8 +684,8 @@ pub(super) fn protect_during_close(
 ) {
     use limen_server::metal::memory::mmu::internal::Peer;
     static DATA: Data = Data::new();
-    static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<1> = UseStorage::new();
     static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
     static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
 
@@ -754,10 +753,10 @@ pub(super) fn check(
     management_supply: &'static PendPool<nest::NestManagement>,
     context_supply: &'static PendPool<nest::ContextPermit>,
 ) {
-    static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut MAJOR_ACCESS: AccessStorage<1> = AccessStorage::new();
-    static mut PEER_ACCESS: AccessStorage<3> = AccessStorage::new();
+    static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut PEER_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut MAJOR_ACCESS: UseStorage<1> = UseStorage::new();
+    static mut PEER_ACCESS: UseStorage<3> = UseStorage::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: 2 * CAPACITY,

@@ -74,7 +74,7 @@ where
 }
 
 /// The Unit's native cooperative entry and placement.
-pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
+pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::custody::internal::Binding>;
 
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;

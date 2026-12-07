@@ -9,7 +9,7 @@ use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, HoldingObservation,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
 };
-use crate::basis::cell::{AccessId, CellSlot, MaintenanceId, conversion};
+use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
 use crate::metal::memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 
@@ -34,8 +34,8 @@ fn replay_attempt<T>(
 #[derive(Clone, Copy)]
 pub struct ConversionSource {
     pub held: HeldAt,
-    pub round: MaintenanceId,
-    pub after: Option<AccessId>,
+    pub round: CareId,
+    pub after: Option<UseId>,
     pub request: MaintenanceRequestId,
     pub control: HoldingAccess<FlatPermit>,
 }
@@ -58,8 +58,8 @@ impl ConversionSource {
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Boundary {
     held: HeldAt,
-    round: MaintenanceId,
-    after: Option<AccessId>,
+    round: CareId,
+    after: Option<UseId>,
     request: MaintenanceRequestId,
     control: HoldingLocator<FlatPermit>,
 }
@@ -95,7 +95,7 @@ impl<const N: usize> Operation<N> {
     fn split(
         source: ConversionSource,
         cuts: &[PageOffset],
-        outputs: [&'static CellSlot; N],
+        outputs: [&'static CellStorage; N],
         authority: HoldingAccess<FlatPermit>,
     ) -> Self {
         Self::Split {
@@ -108,7 +108,7 @@ impl<const N: usize> Operation<N> {
 
     fn merge(
         sources: [ConversionSource; N],
-        output: &'static CellSlot,
+        output: &'static CellStorage,
         authority: HoldingAccess<FlatPermit>,
     ) -> Self {
         Self::Merge {
@@ -218,7 +218,7 @@ impl Flat {
         &self,
         source: ConversionSource,
         cut: PageOffset,
-        outputs: [&'static CellSlot; 2],
+        outputs: [&'static CellStorage; 2],
         authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion,
         mode: TurnMode,
@@ -232,7 +232,7 @@ impl Flat {
         &self,
         source: ConversionSource,
         cuts: &[PageOffset],
-        outputs: [&'static CellSlot; N],
+        outputs: [&'static CellStorage; N],
         authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion<N>,
         mode: TurnMode,
@@ -358,7 +358,7 @@ impl Flat {
     pub fn merge(
         &self,
         sources: [ConversionSource; 2],
-        output: &'static CellSlot,
+        output: &'static CellStorage,
         authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion,
         mode: TurnMode,
@@ -371,7 +371,7 @@ impl Flat {
     pub fn merge_many<const N: usize>(
         &self,
         sources: [ConversionSource; N],
-        output: &'static CellSlot,
+        output: &'static CellStorage,
         authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion<N>,
         mode: TurnMode,

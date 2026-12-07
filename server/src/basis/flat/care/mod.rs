@@ -5,8 +5,8 @@ use limen_treaty::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            AccessId, CellPermit, CellRef, ControlRef, MaintenanceExit, MaintenanceId,
-            MaintenanceMode, maintenance::access::AccessSpec,
+            CareId, CareMode, CellPermit, CellRef, ControlRef, MaintenanceExit, UseId,
+            care::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
@@ -28,10 +28,10 @@ mod zero;
 pub use copy::MaintenanceCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;
-pub use receiver::{MaintenanceOutcome, MaintenanceReceiver};
+pub use receiver::{CareReceiver, MaintenanceOutcome};
 use request::{Active, Duty, Pact};
 pub use request::{
-    MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+    CareRequest, MaintenanceReceipt, MaintenanceRequestId, MaintenanceRequestState,
     MaintenanceResult,
 };
 pub use zero::MaintenanceZero;
@@ -39,7 +39,7 @@ pub use zero::MaintenanceZero;
 #[derive(Clone, Copy)]
 pub(super) struct CareBinding {
     request: MaintenanceRequestId,
-    receiver: Option<MaintenanceReceiver>,
+    receiver: Option<CareReceiver>,
 }
 
 impl CareBinding {
@@ -54,16 +54,16 @@ impl CareBinding {
         self.request
     }
 
-    pub(super) fn receiver(self) -> Option<MaintenanceReceiver> {
+    pub(super) fn receiver(self) -> Option<CareReceiver> {
         self.receiver
     }
 
-    fn attach(&mut self, receiver: MaintenanceReceiver) {
+    fn attach(&mut self, receiver: CareReceiver) {
         assert!(self.receiver.is_none(), "original empty receiver edge");
         self.receiver = Some(receiver);
     }
 
-    fn detach(&mut self, receiver: MaintenanceReceiver) {
+    fn detach(&mut self, receiver: CareReceiver) {
         assert!(self.receiver == Some(receiver), "original receiver edge");
         self.receiver = None;
     }
@@ -86,8 +86,8 @@ pub(super) struct PreparedExit<'held> {
 #[derive(Clone, Copy)]
 struct ObservedSlice {
     held: HeldAt,
-    round: MaintenanceId,
-    after: Option<AccessId>,
+    round: CareId,
+    after: Option<UseId>,
     control: ControlRef,
     authority: HoldingAccess<CellPermit>,
     range: ByteRange,
@@ -109,8 +109,8 @@ impl ObservedSlice {
 #[derive(Clone, Copy)]
 pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub held: HeldAt,
-    pub round: MaintenanceId,
-    pub after: Option<AccessId>,
+    pub round: CareId,
+    pub after: Option<UseId>,
     pub control: C,
     pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
@@ -177,7 +177,7 @@ impl Flat {
         ticket: MaintenanceRequestId,
         current: ControlObservation,
         successor: ControlObservation,
-    ) -> Result<MaintenanceId, Error> {
+    ) -> Result<CareId, Error> {
         let offer = ticket.consented_offer(held, at, cell.id(), current, successor)?;
         self.check_unmaintained(held, at)?;
         let round = cell.begin_maintenance(held, offer.mode, current.physical())?;
@@ -191,7 +191,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellRef,
-        round: MaintenanceId,
+        round: CareId,
         ticket: MaintenanceRequestId,
     ) -> Result<Active, Error> {
         let state = self.locked(held)?;
@@ -213,7 +213,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellRef,
-        round: MaintenanceId,
+        round: CareId,
         ticket: MaintenanceRequestId,
         proposed: ControlObservation,
     ) -> Result<(), Error> {
@@ -234,8 +234,8 @@ impl Flat {
         held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellRef,
-        round: MaintenanceId,
-        after: Option<AccessId>,
+        round: CareId,
+        after: Option<UseId>,
         ticket: MaintenanceRequestId,
         control: MaintenanceControl,
         result: MaintenanceResult,
@@ -261,7 +261,7 @@ impl Flat {
         cell: CellRef,
         active: Active,
         ticket: MaintenanceRequestId,
-        after: Option<AccessId>,
+        after: Option<UseId>,
         result: MaintenanceResult,
     ) -> Result<PreparedExit<'held>, Error> {
         let receipt = active.receipt(after, result);
@@ -311,8 +311,8 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellRef,
-        round: MaintenanceId,
-        after: Option<AccessId>,
+        round: CareId,
+        after: Option<UseId>,
         ticket: MaintenanceRequestId,
         control: MaintenanceControl,
         result: MaintenanceResult,
@@ -329,8 +329,8 @@ impl Flat {
         held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellRef,
-        round: MaintenanceId,
-        after: Option<AccessId>,
+        round: CareId,
+        after: Option<UseId>,
         ticket: MaintenanceRequestId,
         authority: Settlement,
     ) -> Result<PreparedExit<'held>, Error> {
@@ -343,7 +343,7 @@ impl Flat {
                 let state = self.locked(held)?;
                 let owner = state.recovery_return()?;
                 let (_, holding) = state.content_and_holding(at)?;
-                if holding.disposition() != super::ContentDisposition::Candidate {
+                if holding.disposition() != super::Residence::Candidate {
                     return Err(Error::Scope);
                 }
                 delete.check_recovery_withdrawal(held, self.id, owner)?;

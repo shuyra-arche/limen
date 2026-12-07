@@ -3,9 +3,9 @@
 pub(in crate::basis) struct IssueSeal(());
 
 use super::{
-    AccessRequest, ByteRange, Cell, CellId, CellPermit, CellRef, CellReturn, CellSlot, ControlRef,
-    Error, Handle, InitializedCell, MaintenanceId, MappedStorage, Rights, TurnAccess, TurnMode,
-    TurnPlan, TurnWorkspace, maintenance::Maintenance,
+    ByteRange, CareId, Cell, CellId, CellPermit, CellRef, CellReturn, CellStorage, ControlRef,
+    Error, Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan,
+    TurnWorkspace, UseRequest, care::Care,
 };
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
@@ -20,7 +20,7 @@ pub struct PrivateCell {
     permit: CellPermit,
 }
 
-impl CellSlot {
+impl CellStorage {
     /// Construct from a spending holding for this exact allocation. Failed
     /// admission returns the original allocation and preserves the slot.
     pub fn create_private(
@@ -84,7 +84,7 @@ impl CellSlot {
     }
 }
 
-impl CellSlot {
+impl CellStorage {
     /// The recovering Flat owns the initial maintenance boundary. Preflight
     /// every physical and publication position before installing the closed
     /// instance, then publish its actual placed custody and prepaid return.
@@ -97,7 +97,7 @@ impl CellSlot {
         object: &'static ObjectSlot<CellObject>,
         returning: &'static CellReturn,
         control: ControlRef,
-    ) -> Result<(Published<CellObject>, (Cell, MaintenanceId)), Error> {
+    ) -> Result<(Published<CellObject>, (Cell, CareId)), Error> {
         object.publish_with_receipt(destination, held, |held, _| {
             material
                 .as_ref()
@@ -105,7 +105,7 @@ impl CellSlot {
                 .check_spending(issuer, held)?;
             let publication = self.preflight_ordinary(held)?;
             returning.check_empty(held)?;
-            let maintenance = Maintenance::initial(publication.id, control);
+            let maintenance = Care::initial(publication.id, control);
             let round = maintenance.id;
             let (mut cell, permit) = material
                 .take()
@@ -394,7 +394,7 @@ impl Published<CellObject> {
         &self,
         supply: RootSupply<CellPermit>,
         range: ByteRange,
-        request: AccessRequest,
+        request: UseRequest,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
         let cell = self.access_cell(mode)?;
@@ -422,7 +422,7 @@ impl Published<CellObject> {
         held: &mut TurnAccess<'_>,
         cell: CellRef,
         range: ByteRange,
-        request: AccessRequest,
+        request: UseRequest,
     ) -> Result<CellPermit, Error> {
         let original = self.resident(held)?.permit;
         if original.cell.id() != cell.id()

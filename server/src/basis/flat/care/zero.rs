@@ -2,12 +2,12 @@
 
 use super::super::{ContentBoundary, Error, Flat, HeldAt};
 use super::{
-    MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice, ObservedSlice,
+    CareReceiver, MaintenanceControl, MaintenanceOutcome, MaintenanceSlice, ObservedSlice,
     receiver::{Operation, Side},
 };
 use crate::{
     basis::{
-        cell::{AccessId, AccessRequest, CellPermit, CellRef, MaintenanceId, Rights},
+        cell::{CareId, CellPermit, CellRef, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -22,27 +22,27 @@ impl MaintenanceZero {
     }
 
     /// Select this exact zero receiver and maintenance round for WRITE.
-    pub fn access_request(&'static self, round: MaintenanceId) -> AccessRequest {
-        AccessRequest::for_maintenance(round, MaintenanceReceiver::Zero(self).id(), Rights::WRITE)
+    pub fn access_request(&'static self, round: CareId) -> UseRequest {
+        UseRequest::for_maintenance(round, CareReceiver::Zero(self).id(), Rights::WRITE)
     }
 
     pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         self.0.plan(plan);
     }
 
-    pub fn observe(&self) -> Result<Option<AccessId>, Error> {
+    pub fn observe(&self) -> Result<Option<UseId>, Error> {
         Ok(self.0.observe()?.map(|[access]| access))
     }
 
-    pub fn receipt(&self, access: AccessId) -> Result<Option<MaintenanceOutcome>, Error> {
+    pub fn receipt(&self, access: UseId) -> Result<Option<MaintenanceOutcome>, Error> {
         self.0.receipt([access])
     }
 
-    pub fn acknowledge(&self, access: AccessId) -> Result<(), Error> {
+    pub fn acknowledge(&self, access: UseId) -> Result<(), Error> {
         self.0.acknowledge([access])
     }
 
-    fn slice(&self, access: AccessId) -> Result<ObservedSlice, Error> {
+    fn slice(&self, access: UseId) -> Result<ObservedSlice, Error> {
         Ok(self.0.slices([access])?[0])
     }
 
@@ -51,7 +51,7 @@ impl MaintenanceZero {
     /// # Safety
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
-    pub unsafe fn clear(&'static self, access: AccessId) -> Result<(), Error> {
+    pub unsafe fn clear(&'static self, access: UseId) -> Result<(), Error> {
         if let Some(claim) = self.0.claim([access])? {
             unsafe { claim.clear() };
         }
@@ -101,7 +101,7 @@ impl Flat {
         slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
-    ) -> Result<AccessId, Error> {
+    ) -> Result<UseId, Error> {
         let (slice, control) = slice.observe_control();
         self.with_maintenance_authority(
             slice.held,
@@ -121,7 +121,7 @@ impl Flat {
                     [Side::new(self, slice)],
                     [cell],
                     [Rights::WRITE],
-                    MaintenanceReceiver::Zero(receiver),
+                    CareReceiver::Zero(receiver),
                 )?;
                 self.publish_content_access_locked(held, boundary, cancellation);
                 Ok(access)
@@ -134,8 +134,8 @@ impl Flat {
     pub fn accept_zero(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
+        id: CareId,
+        access: UseId,
         control: impl Into<MaintenanceControl>,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
@@ -155,12 +155,9 @@ impl Flat {
             receiver,
             mode,
             |held, cell| {
-                Ok(receiver.0.accept(
-                    held,
-                    [cell],
-                    [access],
-                    MaintenanceReceiver::Zero(receiver),
-                )?)
+                Ok(receiver
+                    .0
+                    .accept(held, [cell], [access], CareReceiver::Zero(receiver))?)
             },
         )
     }
@@ -168,8 +165,8 @@ impl Flat {
     pub fn cancel_zero(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
+        id: CareId,
+        access: UseId,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -178,12 +175,12 @@ impl Flat {
 
     /// Finish the original completed operation even when its grant or
     /// Flat ordinary admission has closed. The next synchronization
-    /// must match this exact AccessId.
+    /// must match this exact UseId.
     pub fn finish_zero(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
+        id: CareId,
+        access: UseId,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -193,8 +190,8 @@ impl Flat {
     fn settle_zero(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
+        id: CareId,
+        access: UseId,
         receiver: &'static MaintenanceZero,
         cancel: bool,
         mode: TurnMode,
@@ -204,7 +201,7 @@ impl Flat {
         }
         receiver.0.settle::<5>(
             [access],
-            MaintenanceReceiver::Zero(receiver),
+            CareReceiver::Zero(receiver),
             cancel,
             mode,
             |[side]| side.held == expected && side.round == id,

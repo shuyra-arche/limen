@@ -1,8 +1,8 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::cross::mapping::external;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::external;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::metal::{
     memory::access::treaty::command::Direction, sync::treaty::TurnAcquireError,
 };
@@ -14,8 +14,8 @@ use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{
-            self, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject, CellPermit,
-            CellReturn, Rights, derive_access,
+            self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest,
+            UseStorage, derive_access,
         },
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
@@ -37,7 +37,7 @@ type Link = TableBranch<CellPage, Sv39>;
 static mut NODES: [MaybeUninit<Table>; 9] = [const { MaybeUninit::uninit() }; 9];
 static mut LINKS: [[Link; 1]; 9] = [const { [Link::EMPTY] }; 9];
 static BUILD: [AllocationConstruction; 9] = [const { AllocationConstruction::new() }; 9];
-static CELLS: [CellSlot; 9] = [const { CellSlot::for_table() }; 9];
+static CELLS: [CellStorage; 9] = [const { CellStorage::for_table() }; 9];
 static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
@@ -125,7 +125,7 @@ fn third_view(
     pend::HoldingAccess<CellPermit>,
 ) {
     static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
-    static ACCESS: AccessPreparation = AccessPreparation::new();
+    static ACCESS: UseReceiver = UseReceiver::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
         external::attach_owned(
@@ -149,7 +149,7 @@ fn third_view(
     .ok()
     .unwrap();
     let context = native.context();
-    let request = AccessRequest::for_requester(context, source.id(), Rights::READ);
+    let request = UseRequest::for_requester(context, source.id(), Rights::READ);
     let (physical, _) = object
         .issue_access(
             RootSupply::new(supply, &THIRD_PHYSICAL),
@@ -193,10 +193,10 @@ pub(super) fn check(
     static PROJECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-    static PRIMARY: AccessPreparation = AccessPreparation::new();
-    static DEVICE: AccessPreparation = AccessPreparation::new();
-    static mut ACCESSES: AccessStorage<4> = AccessStorage::new();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static PRIMARY: UseReceiver = UseReceiver::new();
+    static DEVICE: UseReceiver = UseReceiver::new();
+    static mut ACCESSES: UseStorage<4> = UseStorage::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static RECEIPT: MappingRetirement = MappingRetirement::new();
     static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
     let before = tree.allowance.balance().unwrap();
@@ -237,7 +237,7 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let range = extent(start, start + 2 * PAGE);
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     shared_device::check(
         owner,
@@ -269,7 +269,7 @@ pub(super) fn check(
     let other = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let va = InternalAddress::new(ADDRESS);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let cpu_request = AccessRequest::for_admitted(
+    let cpu_request = UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -286,7 +286,7 @@ pub(super) fn check(
         .issue_access(
             RootSupply::new(supply, &DEVICE_PHYSICAL),
             full,
-            AccessRequest::for_requester(context, source.id(), Rights::READ_WRITE),
+            UseRequest::for_requester(context, source.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -295,7 +295,7 @@ pub(super) fn check(
             .prepare(device_physical, bytes, request, Fast)
             .unwrap()
     };
-    let device_access = |id| AccessRequest::for_requester(context, id, Rights::READ);
+    let device_access = |id| UseRequest::for_requester(context, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
         unsafe { owner.map(Placement::Standalone, va, &DEVICE, wrong_cpu, Fast) },
@@ -364,7 +364,7 @@ pub(super) fn check(
     for (range, request, expected) in [
         (
             bytes,
-            AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
+            UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
             wrong_audience,
         ),
         (bytes, device_access(prior), wrong_audience),
@@ -402,7 +402,7 @@ pub(super) fn check(
     let project = |native: &mut external::Custody, permit, rights| {
         let access = prepare(
             bytes,
-            AccessRequest::for_requester(context, source.id(), rights),
+            UseRequest::for_requester(context, source.id(), rights),
         );
         native
             .project(
@@ -765,36 +765,31 @@ pub(super) fn check(
         core::mem::MaybeUninit::uninit();
     // Exclusive, once-run guest owns and freezes this storage before issuance.
     let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
-    let closed = AccessRequest::for_reservations(
+    let closed = UseRequest::for_reservations(
         context,
         source.qualification().id(),
         members,
         Rights::READ_WRITE,
     )
     .unwrap();
-    let selected = AccessRequest::for_reservations(
+    let selected = UseRequest::for_reservations(
         context,
         source.qualification().id(),
         &members[1..],
         Rights::READ_WRITE,
     )
     .unwrap();
-    let qualified = AccessRequest::for_qualified_requesters(
+    let qualified = UseRequest::for_qualified_requesters(
         context,
         source.qualification().id(),
         Rights::READ_WRITE,
     );
     let foreign =
-        AccessRequest::for_qualified_requesters(context, prior.qualification(), Rights::READ_WRITE);
+        UseRequest::for_qualified_requesters(context, prior.qualification(), Rights::READ_WRITE);
     assert!(qualified.narrow(foreign).is_err());
     assert!(foreign.narrow(selected).is_err());
     assert_eq!(
-        AccessRequest::for_reservations(
-            context,
-            prior.qualification(),
-            members,
-            Rights::READ_WRITE
-        ),
+        UseRequest::for_reservations(context, prior.qualification(), members, Rights::READ_WRITE),
         Err(cell::Error::Scope)
     );
     let (alternate, _) = object
@@ -1040,12 +1035,12 @@ pub(super) fn check(
     static REOPEN_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static REOPEN_SPEND: InitialSpend = InitialSpend::for_cells();
     static REOPEN_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-    static REOPEN_ACCESS: AccessPreparation = AccessPreparation::new();
-    static mut REOPEN_ACCESSES: AccessStorage<1> = AccessStorage::new();
-    static mut REOPEN_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static REOPEN_ACCESS: UseReceiver = UseReceiver::new();
+    static mut REOPEN_ACCESSES: UseStorage<1> = UseStorage::new();
+    static mut REOPEN_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let reopened = unsafe {
         (&mut *(&raw mut REOPEN_SLOT))
-            .write(CellSlot::for_ordinary(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
+            .write(CellStorage::for_ordinary(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
     };
     let home = CELL_HOME.create().unwrap();
     let (object, next_cell, next_allocation) = unsafe {

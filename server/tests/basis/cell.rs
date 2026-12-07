@@ -13,8 +13,8 @@ use crate::{
     },
 };
 
-static FIRST: AccessPreparation = AccessPreparation::new();
-static SECOND: AccessPreparation = AccessPreparation::new();
+static FIRST: UseReceiver = UseReceiver::new();
+static SECOND: UseReceiver = UseReceiver::new();
 
 // These record-level tests exercise a detached index, not a native effect.
 // Their physical source is nevertheless an actually published Cell and its
@@ -31,7 +31,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn publish(slot: &'static CellSlot, allowance: &Allowance) -> Self {
+    fn publish(slot: &'static CellStorage, allowance: &Allowance) -> Self {
         let (material, spending, closing) = one_cell_page(allowance);
         let allocation = material.id();
         let physical = material.physical();
@@ -72,7 +72,7 @@ impl Fixture {
             .issue_access(
                 RootSupply::new(supply, position),
                 range,
-                AccessRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
+                UseRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -122,9 +122,9 @@ impl Fixture {
     }
 }
 
-fn ordinary_slot() -> &'static CellSlot {
+fn ordinary_slot() -> &'static CellStorage {
     Box::leak(Box::new(
-        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<2>::new()))).unwrap(),
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
     ))
 }
 
@@ -144,8 +144,8 @@ fn instance(generation: Generation) -> CellId {
     }
 }
 
-fn access_id(cell: CellId) -> AccessId {
-    AccessId(Key::new(cell, Slot::new(0).unwrap(), Generation::FIRST))
+fn access_id(cell: CellId) -> UseId {
+    UseId(Key::new(cell, Slot::new(0).unwrap(), Generation::FIRST))
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn prepared_access_is_not_an_accepted_access() {
         };
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
-        let (mut record, access) = AccessRecord::prepare(access_id(cell), range, rights, prepared);
+        let (mut record, access) = UseRecord::prepare(access_id(cell), range, rights, prepared);
         let wrong = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
 
         assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
@@ -235,7 +235,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         };
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
-        let (mut old, original) = AccessRecord::prepare(access_id(first), range, rights, prepared);
+        let (mut old, original) = UseRecord::prepare(access_id(first), range, rights, prepared);
         old.accept_ordinary(&original, &FIRST, source, range, rights, consumer)
             .unwrap();
 
@@ -251,7 +251,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             receiver: &FIRST,
             source,
         };
-        let (mut record, current) = AccessRecord::prepare(access_id(next), range, rights, prepared);
+        let (mut record, current) = UseRecord::prepare(access_id(next), range, rights, prepared);
         assert_ne!(current.id, original.id);
         assert_eq!(
             record.accept_ordinary(&original, &FIRST, source, range, rights, consumer),
@@ -281,8 +281,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     std::thread::spawn(|| {
         crate::metal::processor::executor::local::supply::<8>();
-        let mut store =
-            OrdinaryAccesses::new(Box::leak(Box::new(AccessStorage::<2>::new()))).unwrap();
+        let mut store = OrdinaryAccesses::new(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
@@ -337,9 +336,9 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
 #[test]
 fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     let ordinary = Box::leak(Box::new(
-        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
-    let table = Box::leak(Box::new(CellSlot::for_table()));
+    let table = Box::leak(Box::new(CellStorage::for_table()));
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();
     ordinary.plan(&mut plan);
@@ -434,10 +433,10 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     let next = Box::leak(Box::new(HoldingSlot::new()));
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
-    let read = AccessRequest::for_direct_bytes(fixture.consumer, Rights::READ);
-    let write = AccessRequest::for_direct_bytes(fixture.consumer, Rights::WRITE);
+    let read = UseRequest::for_direct_bytes(fixture.consumer, Rights::READ);
+    let write = UseRequest::for_direct_bytes(fixture.consumer, Rights::WRITE);
     let foreign =
-        AccessRequest::for_direct_bytes(Box::leak(Box::new(ByteRequest::new())), Rights::READ);
+        UseRequest::for_direct_bytes(Box::leak(Box::new(ByteRequest::new())), Rights::READ);
     let capacity = funding.records.capacity().unwrap().free;
     assert!(capacity >= 3);
     let (parent, revoke) = fixture
@@ -486,7 +485,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
 
     // Prepare through the complete pooled ancestry, not just derive it.
-    let preparation = Box::leak(Box::new(AccessPreparation::new()));
+    let preparation = Box::leak(Box::new(UseReceiver::new()));
     assert_eq!(
         preparation.prepare(grandchild, full, read, TurnMode::Fast),
         Err(Error::Scope)

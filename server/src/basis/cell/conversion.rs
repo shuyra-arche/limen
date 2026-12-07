@@ -5,8 +5,8 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    AccessId, Cell, CellRef, CellSlot, ControlRef, Error, MaintenanceId, OrdinaryMaterial,
-    OrdinaryPublication, OrdinaryRecord, State, TurnAccess,
+    CareId, Cell, CellRef, CellStorage, ControlRef, Error, OrdinaryMaterial, OrdinaryPublication,
+    OrdinaryRecord, State, TurnAccess, UseId,
 };
 use crate::metal::memory::{
     access::treaty::ram::{RetainedRange, RetainedSnapshot},
@@ -17,8 +17,8 @@ use crate::metal::memory::{
 /// conversion. Flat independently checks the original disposition authority.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct ConversionSource {
-    pub round: MaintenanceId,
-    pub after: Option<AccessId>,
+    pub round: CareId,
+    pub after: Option<UseId>,
     pub control: ControlRef,
 }
 
@@ -177,14 +177,14 @@ pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
 /// The next identity of one distinct prepaid Cell output slot. It is usable
 /// only during the joint Turn in which that slot was preflighted.
 pub(in crate::basis) struct ConversionOutput<'held> {
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     publication: OrdinaryPublication<'held>,
     turn: PhantomData<&'held mut ()>,
 }
 
 pub(in crate::basis) fn check_outputs<'held, const OUT: usize>(
     held: &mut TurnAccess<'held>,
-    slots: [&'static CellSlot; OUT],
+    slots: [&'static CellStorage; OUT],
 ) -> Result<[ConversionOutput<'held>; OUT], Error> {
     let mut outputs = [const { None }; OUT];
     for (index, slot) in slots.iter().copied().enumerate() {

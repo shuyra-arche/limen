@@ -8,17 +8,14 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            self, AccessPreparation, AccessStorage, CellId, CellObject, CellPermit, CellReturn,
-            Rights,
-        },
+        cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage},
         unit::End,
     },
     metal::{
@@ -44,7 +41,7 @@ static SPEND: InitialSpend = InitialSpend::for_cells();
 #[inline(never)]
 fn publish_cell(
     tree: &Tree<'_>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     physical: PhysicalRange,
 ) -> (CageOwner, Published<CellObject>, CellId, AllocationId) {
     let (material, spending, closing) =
@@ -128,7 +125,7 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::ContextPermit>;
 pub(super) struct Peer {
-    pub(super) binding: limen_server::cross::mapping::internal::Binding,
+    pub(super) binding: limen_server::cross::custody::internal::Binding,
     pub(super) original: &'static HartPeer,
     firmware: core::ops::Range<usize>,
     pub(super) permit: Grant,
@@ -244,10 +241,10 @@ pub(super) fn check(
         Placement,
         ProjectionProgress::{Active, Pending, Removed},
     };
-    static ACCESS: AccessPreparation = AccessPreparation::new();
-    static SECOND: AccessPreparation = AccessPreparation::new();
-    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static ACCESS: UseReceiver = UseReceiver::new();
+    static SECOND: UseReceiver = UseReceiver::new();
+    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
     static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
@@ -259,11 +256,11 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let balance = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let physical = extent(start, start + 2 * PAGE);
     let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
-    let request = cell::AccessRequest::for_admitted(
+    let request = cell::UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,

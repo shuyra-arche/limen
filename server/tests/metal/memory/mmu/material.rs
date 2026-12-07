@@ -7,7 +7,7 @@ use std::boxed::Box;
 use crate::{
     basis::{
         cell::{
-            CellSlot, Error as CellError,
+            CellStorage, Error as CellError,
             table::{CellPage, MaterialError, publish},
         },
         pend::initial::{Handle, Initial as InitialPend, InitialSpend},
@@ -47,7 +47,7 @@ type Table = TableStore<CellPage, InternalFormat>;
 
 struct Page {
     table: &'static Table,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     id: TableId,
     allocation: AllocationId,
     address: usize,
@@ -159,7 +159,7 @@ fn prepared_page(allowance: &Allowance, spending: Handle) -> Page {
     let storage = unsafe { MappedStorage::prepare(material, mapping) }
         .ok()
         .unwrap();
-    let slot = Box::leak(Box::new(CellSlot::for_table()));
+    let slot = Box::leak(Box::new(CellStorage::for_table()));
     let table = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let id = publish(table, slot, spending, storage, Fast).ok().unwrap();
     Page {

@@ -1,7 +1,7 @@
 use core::cell::Cell;
 
 use super::{
-    CellSlot, ConversionReceipt, ConversionSource, Error, Flat, FlatConversion, FlatPermit,
+    CellStorage, ConversionReceipt, ConversionSource, Error, Flat, FlatConversion, FlatPermit,
     HoldingAccess, Operation, PageOffset, TurnMode, replay_attempt,
 };
 
@@ -9,7 +9,7 @@ pub(crate) fn interleave_split(
     flat: &Flat,
     source: ConversionSource,
     cut: PageOffset,
-    outputs: [&'static CellSlot; 2],
+    outputs: [&'static CellStorage; 2],
     authority: HoldingAccess<FlatPermit>,
     receipt: &'static FlatConversion,
     mode: TurnMode,
@@ -28,7 +28,7 @@ pub(crate) fn interleave_split(
 pub(crate) fn interleave_merge(
     flat: &Flat,
     sources: [ConversionSource; 2],
-    output: &'static CellSlot,
+    output: &'static CellStorage,
     authority: HoldingAccess<FlatPermit>,
     receipt: &'static FlatConversion,
     mode: TurnMode,

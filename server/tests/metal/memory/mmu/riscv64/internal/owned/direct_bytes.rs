@@ -3,8 +3,8 @@ use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
     cell::{
-        AccessPreparation, AccessRequest, AccessStorage, CellObject, CellPermit, CellReturn, Error,
-        Rights, derive_access,
+        CellObject, CellPermit, CellReturn, Error, Rights, UseReceiver, UseRequest, UseStorage,
+        derive_access,
         direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit},
     },
 };
@@ -28,7 +28,7 @@ pub(super) fn check(
     static WRONG_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static OTHER_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static DERIVED: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static PREPARATION: AccessPreparation = AccessPreparation::new();
+    static PREPARATION: UseReceiver = UseReceiver::new();
     static OWNER: ByteRequest = ByteRequest::new();
     static WRONG: ByteRequest = ByteRequest::new();
     static CLOSING: ByteRequest = ByteRequest::new();
@@ -36,14 +36,14 @@ pub(super) fn check(
     static NEXT: HoldingSlot<Permit> = HoldingSlot::new();
     static LAST: HoldingSlot<Permit> = HoldingSlot::new();
     static CLOSING_CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
-    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<1> = UseStorage::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 
     let before = tree.allowance.balance().unwrap();
     let end = BASE + PAGES as u64 * PAGE;
     assert_eq!(Context::current(), Some(Context::BARE));
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (material, spending, closing) = unsafe {
         allocation::allocate(
@@ -69,7 +69,7 @@ pub(super) fn check(
 
     let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let other_byte = ByteOffset::new(12).range(ByteLength::new(1)).unwrap();
-    let request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ_WRITE);
+    let request = UseRequest::for_direct_bytes(&OWNER, Rights::READ_WRITE);
     let (physical, _) = object
         .issue_access(RootSupply::new(supply, &PHYSICAL), byte, request, Fast)
         .unwrap();
@@ -77,7 +77,7 @@ pub(super) fn check(
         .issue_access(
             RootSupply::new(supply, &WRONG_PHYSICAL),
             byte,
-            AccessRequest::for_direct_bytes(&WRONG, Rights::READ_WRITE),
+            UseRequest::for_direct_bytes(&WRONG, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -85,7 +85,7 @@ pub(super) fn check(
         .issue_access(
             RootSupply::new(supply, &OTHER_PHYSICAL),
             byte,
-            AccessRequest::for_direct_bytes(&CLOSING, Rights::READ_WRITE),
+            UseRequest::for_direct_bytes(&CLOSING, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -123,7 +123,7 @@ pub(super) fn check(
             supply,
             &DERIVED,
             byte,
-            AccessRequest::for_direct_bytes(&WRONG, Rights::READ),
+            UseRequest::for_direct_bytes(&WRONG, Rights::READ),
             Fast
         ),
         Err(Error::Scope)
@@ -134,7 +134,7 @@ pub(super) fn check(
             supply,
             &DERIVED,
             byte,
-            AccessRequest::for_direct_bytes(&OWNER, Rights::READ_EXECUTE),
+            UseRequest::for_direct_bytes(&OWNER, Rights::READ_EXECUTE),
             Fast
         ),
         Err(Error::Scope)
@@ -144,7 +144,7 @@ pub(super) fn check(
         supply,
         &DERIVED,
         byte,
-        AccessRequest::for_direct_bytes(&OWNER, Rights::READ),
+        UseRequest::for_direct_bytes(&OWNER, Rights::READ),
         Fast,
     )
     .unwrap();
@@ -164,7 +164,7 @@ pub(super) fn check(
     assert_eq!(OWNER.advance(write, Fast), Ok(Outcome::Written));
     OWNER.forget(write).unwrap();
 
-    let read_request = AccessRequest::for_direct_bytes(&OWNER, Rights::READ);
+    let read_request = UseRequest::for_direct_bytes(&OWNER, Rights::READ);
     assert_eq!(
         PREPARATION.prepare(derived, byte, request, Fast),
         Err(Error::Scope)

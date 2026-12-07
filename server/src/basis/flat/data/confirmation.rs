@@ -9,9 +9,9 @@ use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveI
 
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
-    ContentAction, ContentDecision, ContentDecisionId, ContentEvidenceConsent,
-    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor,
-    ContentHistoryDiscovery, ContentSpec, RecoveryHolding, RecoveryRole,
+    ContentAction, ContentDecisionId, ContentEvidenceConsent, ContentEvidenceIssuer,
+    ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery,
+    ContentSpec, Decision, RecoveryHolding, RecoveryRole,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
@@ -194,7 +194,7 @@ impl Flat {
         authority: &RecoveryHolding,
         decision: ContentDecisionId,
         mode: TurnMode,
-    ) -> Result<ContentDecision, Error> {
+    ) -> Result<Decision, Error> {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -248,7 +248,7 @@ impl Flat {
     pub fn acknowledge_content(
         &self,
         authority: &RecoveryHolding,
-        expected: ContentDecision,
+        expected: Decision,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();

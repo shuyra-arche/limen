@@ -7,7 +7,7 @@ use crate::{
         unit::{Pool, UnitId, UnitPermit, UnitRights},
     },
     cross::{
-        HoldingSource,
+        holding::HoldingSource,
         holding::SourceError,
         holding::{Admission, CAGE_AUTHORITY_TURNS},
     },

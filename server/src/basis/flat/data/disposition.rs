@@ -4,14 +4,14 @@ use super::super::FlatTurn;
 use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange};
 
 use super::super::{
-    Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingInsertion, MaintenanceControl,
-    MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess,
+    CareRequest, Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingInsertion,
+    MaintenanceControl, MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess,
     TurnMode, TurnWorkspace,
     care::{Settlement, request::Duty},
 };
 use super::{
-    ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
-    ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference, RecoveryRole,
+    ContentBoundary, ContentDecisionId, ContentEvidence, ContentExit, Publication, RecoveryHolding,
+    RecoveryPermit, RecoveryReference, RecoveryRole, Residence,
     index::{ContentCancellation, ContentCommit},
 };
 use crate::{
@@ -21,8 +21,8 @@ use crate::{
             consent::{RECEIPT_PINS, RECEIPT_TURNS},
         },
         cell::{
-            AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellObject, CellPermit,
-            CellRef, CellReturn, CellSlot, MaintenanceId, construction::InitializedCell,
+            CareId, Cell, CellId, CellObject, CellPermit, CellRef, CellReturn, CellStorage, UseId,
+            UseReceiver, UseRequest, construction::InitializedCell,
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, initial::Handle},
     },
@@ -53,7 +53,7 @@ impl State {
         let (index, holding) = self
             .content_and_holding_mut(at)
             .expect("preflighted Candidate withdrawal");
-        assert_eq!(holding.disposition(), ContentDisposition::Candidate);
+        assert_eq!(holding.disposition(), Residence::Candidate);
         if let Some(cancellation) = cancellation {
             index.publish_cancel(turn, at, holding, cancellation);
         }
@@ -108,19 +108,19 @@ impl Flat {
         home: Directory<'_>,
         object: &'static ObjectSlot<CellObject>,
         returning: &'static CellReturn,
-        slot: &'static CellSlot,
+        slot: &'static CellStorage,
         spending: Handle,
         material: MappedStorage<'static>,
         hold: &RecoveryHolding,
         content: &RecoveryHolding,
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
-        request: &'static MaintenanceRequest,
+        request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<
         (
             Published<CellObject>,
-            (HeldAt, MaintenanceId, MaintenanceRequestId),
+            (HeldAt, CareId, MaintenanceRequestId),
         ),
         (MappedStorage<'static>, Error),
     > {
@@ -198,7 +198,7 @@ impl Flat {
         content: &RecoveryHolding,
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
-        request: &'static MaintenanceRequest,
+        request: &'static CareRequest,
     ) -> Result<
         (
             HoldingInsertion<'turn>,
@@ -236,10 +236,10 @@ impl Flat {
         held: &mut TurnAccess<'turn>,
         placement: HoldingInsertion<'turn>,
         cell: Cell,
-        round: MaintenanceId,
+        round: CareId,
         ticket: MaintenanceRequestId,
         current: MaintenanceControl,
-    ) -> (HeldAt, MaintenanceId, MaintenanceRequestId) {
+    ) -> (HeldAt, CareId, MaintenanceRequestId) {
         let turn = FlatTurn::new(held);
         let at = placement.at();
         let id = cell.id();
@@ -255,14 +255,14 @@ impl Flat {
     pub fn select_recoverable_shared(
         &self,
         at: HeldAt,
-        publication: ContentPublication,
+        publication: Publication,
         select: &RecoveryHolding,
         physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: AccessRequest,
-        receiver: &'static AccessPreparation,
+        request: UseRequest,
+        receiver: &'static UseReceiver,
         mode: TurnMode,
-    ) -> Result<AccessId, Error> {
+    ) -> Result<UseId, Error> {
         let cell = self.reference(at)?;
         let mut workspace = TurnWorkspace::<{ 3 + RECEIPT_TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS + HOLDING_PINS];
@@ -281,14 +281,14 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellRef,
-        publication: ContentPublication,
+        publication: Publication,
         select: &RecoveryHolding,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
         state.check_open()?;
         let holding = state.original(at)?;
         if holding.cell.id() != cell.id()
-            || holding.residence() != Some(ContentDisposition::Resident(publication))
+            || holding.residence() != Some(Residence::Resident(publication))
         {
             return Err(Error::Scope);
         }
@@ -484,7 +484,7 @@ impl Flat {
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
-                if !matches!(holding.disposition(), ContentDisposition::Resident(_)) {
+                if !matches!(holding.disposition(), Residence::Resident(_)) {
                     return Err(Error::Scope);
                 }
                 let commit = content.plan_commit(
@@ -545,7 +545,7 @@ impl Flat {
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
-                if holding.disposition() != ContentDisposition::Candidate {
+                if holding.disposition() != Residence::Candidate {
                     return Err(Error::Scope);
                 }
                 let cancellation = content.plan_cancel(turn, boundary.held, holding, boundary)?;

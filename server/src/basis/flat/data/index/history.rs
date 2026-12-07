@@ -1,9 +1,7 @@
 //! Retained decisions, bounded discovery and exact acknowledgement.
 #[cfg(test)]
 use super::ContentSpec;
-use super::{
-    ContentDecision, ContentDecisionId, ContentError, ContentIndex, ContentState, FlatId, Phase,
-};
+use super::{ContentDecisionId, ContentError, ContentIndex, ContentState, Decision, FlatId, Phase};
 use core::num::NonZeroUsize;
 
 /// A bounded scan position in one exact Recoverable Flat generation.
@@ -16,7 +14,7 @@ pub struct ContentHistoryCursor {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentHistoryDiscovery {
     Found {
-        decision: ContentDecision,
+        decision: Decision,
         next: ContentHistoryCursor,
     },
     Continue(ContentHistoryCursor),
@@ -30,7 +28,7 @@ impl ContentIndex {
         &self,
         id: ContentDecisionId,
         phase: Phase,
-    ) -> Result<ContentDecision, ContentError> {
+    ) -> Result<Decision, ContentError> {
         Ok(self.original(id)?.observed(id, phase))
     }
 
@@ -82,7 +80,7 @@ impl ContentIndex {
         id: ContentDecisionId,
         spec: ContentSpec,
         phase: Phase,
-    ) -> Result<ContentDecision, ContentError> {
+    ) -> Result<Decision, ContentError> {
         let decision = self.inspect(id, phase)?;
         if decision.spec != spec {
             return Err(ContentError::Scope);
@@ -92,7 +90,7 @@ impl ContentIndex {
 
     pub(in crate::basis::flat::data) fn acknowledge(
         &mut self,
-        expected: ContentDecision,
+        expected: Decision,
         phase: Phase,
     ) -> Result<(), ContentError> {
         let original = self.inspect(expected.id, phase)?;

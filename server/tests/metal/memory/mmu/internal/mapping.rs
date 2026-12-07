@@ -9,7 +9,7 @@ mod flat_authority;
 mod flat_home;
 #[path = "../../../../basis/nest/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 use limen_server::cross::holding::{CageSource, SourceError};
@@ -17,12 +17,12 @@ use limen_server::metal::memory::mmu::internal::read_private;
 use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
-    delivery::{
-        Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
-    },
-    maintenance::{
+    pact::{
         Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance,
         share_maintenance_to_cage,
+    },
+    span::{
+        Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
     },
 };
 use limen_server::{
@@ -32,20 +32,18 @@ use limen_server::{
         },
         cell::table::{CellPage, TableError},
         cell::{
-            self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellId, CellObject, CellPermit, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
-            MaintenancePhase, Rights,
+            self, AccessCursor, AccessDiscovery, CareId, CareMode, CellId, CellObject, CellPermit,
+            CellReturn, CellStorage, MaintenancePhase, Rights, UseId, UseReceiver, UseStorage,
         },
         flat::MaintenanceSlice,
         flat::{
-            self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
+            self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
         },
         flat::{
-            MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceReceiver,
-            MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
-            MaintenanceZero,
+            CareReceiver, CareRequest, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
+            MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, MaintenanceZero,
         },
         nest::{
             self, NestReserve, ProjectionId, ProjectionPhase, ProjectionProgress,
@@ -93,16 +91,16 @@ static STAGING_HOME: CageStorage = CageStorage::new();
 static STAGING_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static STAGING_RETURN: CellReturn = CellReturn::new();
 static STAGING_EFFECT: HoldingSlot<CellPermit> = HoldingSlot::new();
-static mut STAGING_ACCESSES: AccessStorage<1> = AccessStorage::new();
-static mut STAGING_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-static mut DATA_ACCESSES: AccessStorage<2> = AccessStorage::new();
-static mut DATA_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-static FIRST_ACCESS: AccessPreparation = AccessPreparation::new();
-static SECOND_ACCESS: AccessPreparation = AccessPreparation::new();
+static mut STAGING_ACCESSES: UseStorage<1> = UseStorage::new();
+static mut STAGING_CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+static mut DATA_ACCESSES: UseStorage<2> = UseStorage::new();
+static mut DATA_CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+static FIRST_ACCESS: UseReceiver = UseReceiver::new();
+static SECOND_ACCESS: UseReceiver = UseReceiver::new();
 static mut LEFT_HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
 static mut RIGHT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
-static mut LEFT_FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
-static mut RIGHT_FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut LEFT_FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
+static mut RIGHT_FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static LEFT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static RIGHT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static REISSUE_RETIREMENT: FlatRetirement = FlatRetirement::new();
@@ -121,7 +119,7 @@ static DATA_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static DATA_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static CONTROL_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
 static SUCCESSOR_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
-static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static DATA_MAINTENANCE: CareRequest = CareRequest::new();
 static MAPPING_ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
 static MAPPING_CHILD: HoldingSlot<NestReserve> = HoldingSlot::new();
 static MAINTENANCE_NEST: HoldingSlot<NestReserve> = HoldingSlot::new();
@@ -129,8 +127,8 @@ static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
 static STAGING_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGING_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGING_OLD_PERMIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
-static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static STAGING_MAINTENANCE: CareRequest = CareRequest::new();
+static REISSUE_MAINTENANCE: CareRequest = CareRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
 static MAINTENANCE_ZERO: MaintenanceZero = MaintenanceZero::new();
 
@@ -149,7 +147,7 @@ struct StagingFlat {
     home: CageOwner,
     position: &'static ObjectSlot<flat::FlatObject<()>>,
     publication: Published<flat::FlatObject<()>>,
-    slot: &'static FlatSlot,
+    slot: &'static FlatStorage,
     flat: Flat,
     issuer: FlatIssuer,
     delete: FlatDelete,
@@ -301,7 +299,7 @@ unsafe fn publish_shared(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     spending: &'static InitialSpend,
     construction: &'static AllocationConstruction,
     storage: &'static CageStorage,
@@ -330,8 +328,8 @@ unsafe fn check_denied_audience(
     virtual_address: InternalAddress,
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
-    first: AccessId,
-) -> AccessId {
+    first: UseId,
+) -> UseId {
     // Both Contexts are open. Only the primary has this installed tree.
     // A valid physical grant for the other Context cannot reach it.
     assert_eq!(
@@ -348,7 +346,7 @@ unsafe fn check_denied_audience(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -505,15 +503,15 @@ unsafe fn check_translations(
     read_only: impl Fn(u64, PhysicalAddress, u64),
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-) -> (&'static CellSlot, AccessCursor, CellId) {
+) -> (&'static CellStorage, AccessCursor, CellId) {
     const PAGE: u64 = 4096;
     const LENGTH: u64 = 2 * PAGE;
     assert_eq!(physical.length(), ByteLength::new(LENGTH));
     assert!(physical.start().get().is_multiple_of(LENGTH));
     let balance = allowance.balance().unwrap();
-    let slot: &'static CellSlot = unsafe {
+    let slot: &'static CellStorage = unsafe {
         (&mut *(&raw mut DATA_CELL))
-            .write(CellSlot::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
+            .write(CellStorage::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
     limen_server::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (home, object, cell, allocation) = unsafe {
@@ -532,7 +530,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
-    let request = cell::AccessRequest::for_admitted(
+    let request = cell::UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -542,7 +540,7 @@ unsafe fn check_translations(
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_PHYSICAL),
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_EXECUTE,
@@ -601,11 +599,8 @@ unsafe fn check_translations(
         Err(nest::Error::Conflict)
     );
     let other = other_context.map(|context| {
-        let request = cell::AccessRequest::for_admitted(
-            context,
-            owner.qualification().id(),
-            Rights::READ_WRITE,
-        );
+        let request =
+            cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ_WRITE);
         object
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_OTHER),
@@ -620,7 +615,7 @@ unsafe fn check_translations(
         .prepare(
             other.unwrap_or(authority),
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 other_context.unwrap_or(owner.context()),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -632,7 +627,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
@@ -867,7 +862,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1051,7 +1046,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1391,7 +1386,7 @@ unsafe fn check_cell_closure(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     mut stale: AccessCursor,
     previous: CellId,
     staging: PhysicalRange,
@@ -1428,7 +1423,7 @@ unsafe fn check_cell_closure(
     let interval = range(address, address + 2 * PAGE);
     let reserved = owner.reserve_span(interval.into()).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = cell::AccessRequest::for_admitted(
+    let request = cell::UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -1503,7 +1498,8 @@ unsafe fn check_cell_closure(
     let original = owner.nest().observe_projection(projection).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
     let left_slot = unsafe {
-        (&mut *(&raw mut LEFT_FLAT)).write(FlatSlot::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
+        (&mut *(&raw mut LEFT_FLAT))
+            .write(FlatStorage::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
     };
     let (left_home, left_position) = flat_home::supply!(6);
     let (left, left_issuer, left_publication, left_delete) = left_slot
@@ -1545,7 +1541,8 @@ unsafe fn check_cell_closure(
         )
         .unwrap();
     let right_slot = unsafe {
-        (&mut *(&raw mut RIGHT_FLAT)).write(FlatSlot::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
+        (&mut *(&raw mut RIGHT_FLAT))
+            .write(FlatStorage::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
     };
     let (home, position) = flat_home::supply!(8);
     let (right, issuer, publication, delete) = right_slot
@@ -1819,7 +1816,7 @@ unsafe fn check_cell_closure(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ
@@ -1847,7 +1844,7 @@ unsafe fn check_cell_closure(
             access,
         } = discovery
         else {
-            panic!("original accepted CellAccess");
+            panic!("original accepted Use");
         };
         assert_eq!(found, projection.consumer());
         let other = if access == read {
@@ -1956,7 +1953,7 @@ unsafe fn check_maintenance(
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     mapping: ProjectionId,
-    write: AccessId,
+    write: UseId,
     tables: [Table; 2],
     load: &impl Fn(u64) -> u64,
     staging_flat: &StagingFlat,
@@ -1967,7 +1964,7 @@ unsafe fn check_maintenance(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-) -> (ProjectionId, AccessId, AccessId) {
+) -> (ProjectionId, UseId, UseId) {
     let projection = mapping;
     let original = owner.nest().observe_projection(projection).unwrap();
     let address = original.range.start();
@@ -2037,7 +2034,7 @@ unsafe fn check_maintenance(
             (CageSource::from_owner(&space), nest_handle),
             flat,
             held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             successor.reference(),
             &DATA_MAINTENANCE,
             Fast,
@@ -2104,7 +2101,7 @@ unsafe fn check_maintenance(
             source,
             flat,
             held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             current.reference(),
             &DATA_MAINTENANCE,
             Fast,
@@ -2115,7 +2112,7 @@ unsafe fn check_maintenance(
         source,
         flat,
         held,
-        MaintenanceMode::ReadWrite,
+        CareMode::ReadWrite,
         successor.reference(),
         &DATA_MAINTENANCE,
         Fast,
@@ -2132,7 +2129,7 @@ unsafe fn check_maintenance(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ
@@ -2276,7 +2273,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
@@ -2288,7 +2285,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -2362,7 +2359,7 @@ fn release_maintenance_chain(
 unsafe fn check_copy_and_zero(
     flat: &Flat,
     held: HeldAt,
-    round: MaintenanceId,
+    round: CareId,
     ticket: MaintenanceRequestId,
     control: HoldingAccess<FlatPermit>,
     bytes: ByteRange,
@@ -2374,7 +2371,7 @@ unsafe fn check_copy_and_zero(
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
-) -> AccessId {
+) -> UseId {
     let StagingFlat {
         slot: flat_slot,
         flat: staging_flat,
@@ -2387,9 +2384,9 @@ unsafe fn check_copy_and_zero(
     assert_eq!(physical.length(), ByteLength::new(4096));
     let balance = allowance.balance().unwrap();
     limen_server::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
-    let slot: &'static CellSlot = unsafe {
+    let slot: &'static CellStorage = unsafe {
         (&mut *(&raw mut STAGING_CELL))
-            .write(CellSlot::for_ordinary(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
+            .write(CellStorage::for_ordinary(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
     };
     let (stage_home, stage_object, staging, allocation) = unsafe {
         publish_shared(
@@ -2447,7 +2444,7 @@ unsafe fn check_copy_and_zero(
     let stage_ticket = staging_flat
         .prepare_maintenance(
             staging_held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             stage_control,
             stage_successor.reference(),
             &STAGING_MAINTENANCE,
@@ -2600,19 +2597,19 @@ unsafe fn check_copy_and_zero(
 unsafe fn check_effects(
     flat: &Flat,
     held: HeldAt,
-    round: MaintenanceId,
+    round: CareId,
     ticket: MaintenanceRequestId,
     control: HoldingAccess<FlatPermit>,
     bytes: ByteRange,
     object: &Published<CellObject>,
     staging_flat: &Flat,
     staging_held: HeldAt,
-    stage_round: MaintenanceId,
+    stage_round: CareId,
     stage_ticket: MaintenanceRequestId,
     stage_control: HoldingAccess<FlatPermit>,
     stage_object: &Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
-) -> [AccessId; 2] {
+) -> [UseId; 2] {
     let copy = &MAINTENANCE_COPY;
     let source_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let stage_bytes = ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap();
@@ -2675,7 +2672,7 @@ unsafe fn check_effects(
         .prepare_copy(source, staging_flat, destination, copy, Fast)
         .unwrap();
     assert_eq!(unsafe { copy.copy(canceled) }, Err(flat::Error::Conflict));
-    let MaintenanceReceiver::Copy(recovered) = flat
+    let CareReceiver::Copy(recovered) = flat
         .maintenance_receiver(held, round, canceled[0], Fast)
         .unwrap()
     else {
@@ -2752,7 +2749,7 @@ unsafe fn check_effects(
         ),
         Err(flat::Error::Conflict)
     );
-    let MaintenanceReceiver::Copy(recovered) = staging_flat
+    let CareReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)
         .unwrap()
     else {
@@ -2919,7 +2916,7 @@ unsafe fn check_flat_reuse(
     old_permit: HoldingAccess<FlatPermit>,
     old_cell: CellId,
     old_allocation: AllocationId,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     target: &Flat,
     target_grants: OrdinaryGrants,
     allowance: &Allowance,
@@ -3065,7 +3062,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(
         flat.prepare_maintenance(
             held,
-            MaintenanceMode::ReadOnly,
+            CareMode::ReadOnly,
             old_permit,
             successor.reference(),
             &REISSUE_MAINTENANCE,
@@ -3076,7 +3073,7 @@ unsafe fn check_flat_reuse(
     let ticket = flat
         .prepare_maintenance(
             held,
-            MaintenanceMode::ReadOnly,
+            CareMode::ReadOnly,
             control,
             successor.reference(),
             &REISSUE_MAINTENANCE,
@@ -3172,10 +3169,10 @@ unsafe fn check_expansion(
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     mapping: ProjectionId,
-    second: AccessId,
+    second: UseId,
     tables: [Table; 2],
     address: u64,
-) -> AccessId {
+) -> UseId {
     let projection = mapping;
     let before = owner.nest().observe_projection(projection).unwrap();
     assert_eq!(before.rights, Rights::READ);
@@ -3201,7 +3198,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             short,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3226,7 +3223,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3261,7 +3258,7 @@ unsafe fn check_expansion(
             FIRST_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ
@@ -3300,7 +3297,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ,
@@ -3313,7 +3310,7 @@ unsafe fn check_expansion(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ
@@ -3361,7 +3358,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -3403,7 +3400,7 @@ unsafe fn check_expansion_retirement(
             SECOND_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ
@@ -3448,7 +3445,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ,
@@ -3460,7 +3457,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,

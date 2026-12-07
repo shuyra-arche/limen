@@ -3,9 +3,7 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::cell::{
-        AccessCursor, AccessId, CellId, MaintenanceId, MaintenanceMode, MaintenancePhase,
-    },
+    basis::cell::{AccessCursor, CareId, CareMode, CellId, MaintenancePhase, UseId},
     metal::{
         identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
@@ -17,7 +15,7 @@ use super::control::ControlObservation;
 use crate::metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
-pub struct MaintenanceRequest(TurnLock<Request>);
+pub struct CareRequest(TurnLock<Request>);
 
 struct Request {
     generation: Option<Generation>,
@@ -29,7 +27,7 @@ struct Request {
 pub(in crate::basis::flat) struct Offer {
     held: HeldAt,
     cell: CellId,
-    pub(in crate::basis::flat) mode: MaintenanceMode,
+    pub(in crate::basis::flat) mode: CareMode,
     current: ControlObservation,
     successor: ControlObservation,
 }
@@ -69,14 +67,14 @@ impl Duty {
 pub(in crate::basis::flat) struct Active {
     held: HeldAt,
     cell: CellId,
-    round: MaintenanceId,
+    round: CareId,
     pub(in crate::basis::flat) duty: Duty,
 }
 
 impl Active {
     pub(super) fn receipt(
         self,
-        after: Option<AccessId>,
+        after: Option<UseId>,
         result: MaintenanceResult,
     ) -> MaintenanceReceipt {
         MaintenanceReceipt {
@@ -100,7 +98,7 @@ enum Phase {
 
 #[derive(Clone, Copy)]
 pub struct MaintenanceRequestId {
-    request: &'static MaintenanceRequest,
+    request: &'static CareRequest,
     generation: Generation,
 }
 
@@ -126,7 +124,7 @@ impl fmt::Debug for MaintenanceRequestId {
 pub enum MaintenanceRequestState {
     Offered,
     Consented,
-    Active(MaintenanceId),
+    Active(CareId),
     Done(MaintenanceReceipt),
 }
 
@@ -140,13 +138,13 @@ pub enum MaintenanceResult {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MaintenanceReceipt {
     pub held: HeldAt,
-    pub round: MaintenanceId,
-    pub after: Option<AccessId>,
+    pub round: CareId,
+    pub after: Option<UseId>,
     pub result: MaintenanceResult,
     pub taken_over: bool,
 }
 
-impl MaintenanceRequest {
+impl CareRequest {
     pub const fn new() -> Self {
         Self(TurnLock::new(Request {
             generation: None,
@@ -166,7 +164,7 @@ impl MaintenanceRequest {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        mode: MaintenanceMode,
+        mode: CareMode,
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<MaintenanceRequestId, Error> {
@@ -217,7 +215,7 @@ impl MaintenanceRequest {
     }
 }
 
-impl Default for MaintenanceRequest {
+impl Default for CareRequest {
     fn default() -> Self {
         Self::new()
     }
@@ -299,7 +297,7 @@ impl MaintenanceRequestId {
         self,
         held: &mut TurnAccess<'_>,
         offer: Offer,
-        round: MaintenanceId,
+        round: CareId,
     ) {
         let request = self
             .original(held)
@@ -321,7 +319,7 @@ impl MaintenanceRequestId {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        round: MaintenanceId,
+        round: CareId,
         duty: Duty,
     ) {
         let request = held
@@ -344,7 +342,7 @@ impl MaintenanceRequestId {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        round: MaintenanceId,
+        round: CareId,
     ) -> Result<Active, Error> {
         match self.original(held)?.phase {
             Phase::Active(active)
@@ -481,7 +479,7 @@ impl Flat {
     pub fn maintenance_phase(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
+        id: CareId,
         mode: TurnMode,
     ) -> Result<MaintenancePhase, Error> {
         self.with_holding(expected, mode, |held, cell| {
@@ -493,8 +491,8 @@ impl Flat {
     pub fn observe_quiescence(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
+        id: CareId,
+        after: Option<UseId>,
         mode: TurnMode,
     ) -> Result<crate::basis::cell::MaintenanceObservation, Error> {
         self.with_holding(expected, mode, |held, cell| {
@@ -507,7 +505,7 @@ impl Flat {
     pub fn maintenance_accesses(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
+        id: CareId,
         mode: TurnMode,
     ) -> Result<AccessCursor, Error> {
         self.with_holding(expected, mode, |held, cell| {
@@ -530,7 +528,7 @@ impl Flat {
     pub unsafe fn advance_maintenance(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
+        id: CareId,
         mode: TurnMode,
     ) -> Result<MaintenancePhase, Error> {
         let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {

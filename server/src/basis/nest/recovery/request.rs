@@ -2,8 +2,8 @@
 //! lifetime, independent of the Mapping, native leaf and source reservation.
 use crate::{
     basis::{
-        cell::{AccessId, Rights},
-        flat::{BoundSource, ContentPublication, HeldAt},
+        cell::{Rights, UseId},
+        flat::{BoundSource, HeldAt, Publication},
         nest::{ContextId, ContextPermit, Error, MappingId, Nest, NestId, ProjectionId, SpanId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
@@ -34,8 +34,8 @@ pub struct RecoveryAddress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryInput {
     pub held: HeldAt,
-    pub publication: ContentPublication,
-    pub access: AccessId,
+    pub publication: Publication,
+    pub access: UseId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +79,7 @@ impl Request<RegisteredUse> {
 pub(crate) struct Entry {
     generation: Option<Generation>,
     current: Option<Request<RegisteredUse>>,
-    pub(crate) origin: Option<(MappingId, HeldAt, ContentPublication)>,
+    pub(crate) origin: Option<(MappingId, HeldAt, Publication)>,
 }
 pub struct RecoveryRequests<const N: usize>([Entry; N]);
 

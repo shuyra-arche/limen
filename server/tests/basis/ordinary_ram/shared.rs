@@ -2,7 +2,7 @@
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectSlot, Published},
-        cell::{self, CellId, CellObject, CellReturn, CellSlot},
+        cell::{self, CellId, CellObject, CellReturn, CellStorage},
         pend::initial::InitialSpend,
     },
     metal::{
@@ -25,7 +25,7 @@ pub(crate) unsafe fn publish_shared(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     spending: &'static InitialSpend,
     construction: &'static AllocationConstruction,
     home: &CageOwner,

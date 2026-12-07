@@ -2,8 +2,8 @@
 use super::*;
 use limen_server::basis::nest::Qualification;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::cross::mapping::external;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::external;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::{
@@ -42,7 +42,7 @@ static PRIOR_QUALIFICATION: Qualification = Qualification::new();
 
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static CELL: CellSlot = CellSlot::for_table();
+static CELL: CellStorage = CellStorage::for_table();
 static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 static RECEIVER: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 
@@ -440,7 +440,7 @@ impl Fixture {
         format: Sv39,
         storage: &'static mut MaybeUninit<DeviceTable>,
         construction: &'static AllocationConstruction,
-        cell: &'static CellSlot,
+        cell: &'static CellStorage,
     ) -> Self {
         let material = tree.table_page(TABLE_SLOTS, construction);
         let allocation = material.id();
@@ -587,7 +587,7 @@ pub(super) fn check_binding(
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-    static CELL: CellSlot = CellSlot::for_table();
+    static CELL: CellStorage = CellStorage::for_table();
     static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static BIND: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();

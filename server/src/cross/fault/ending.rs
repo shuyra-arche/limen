@@ -3,7 +3,7 @@ use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
 use crate::cross::continuation::{UnitPool, check_dispatchers};
 use crate::{
     basis::{
-        nest::{self, ContextRef, RecoveryAddress, SpanId, SpanPhase},
+        nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
         room::LeaveDestination,
         sign::{Sign, SignId},
         unit::{End, ExecutionFault, FaultReason},
@@ -16,7 +16,7 @@ use crate::{
 
 pub(super) fn source_shut(
     held: &mut TurnAccess<'_>,
-    binding: ContextRef,
+    binding: DeckLocator,
     span: SpanId,
 ) -> Result<bool, Error> {
     if span.0.scope() != binding.id() {

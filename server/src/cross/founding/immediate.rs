@@ -12,7 +12,7 @@ use crate::{
         room::{Occupancy, Room},
         unit::{KernelProfile, Origin, UnitId},
     },
-    cross::mapping::internal::{Binding, ContextSlot, Custody},
+    cross::custody::internal::{Binding, ContextSlot, Custody},
     metal::{
         processor::treaty::{self, ProcessorId, extension::Supply},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},

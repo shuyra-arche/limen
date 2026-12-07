@@ -5,7 +5,7 @@ use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest,
-    cross::mapping::external,
+    cross::custody::external,
     entry::boot::Boot,
     metal::{
         memory::{

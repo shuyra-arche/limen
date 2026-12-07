@@ -1,7 +1,7 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
 #[path = "../../../../basis/flat/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use limen_server::{
@@ -11,23 +11,22 @@ use limen_server::{
             consent::{ReceiveId, Receiver},
         },
         cell::{
-            self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellId, CellObject,
-            CellPermit, CellReturn, CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase,
-            Rights,
+            self, AccessDiscovery, CareId, CareMode, CellId, CellObject, CellPermit, CellReturn,
+            CellStorage, MaintenancePhase, Rights, UseId, UseReceiver, UseStorage,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
             ContentEvidence, ContentEvidenceIssue, ContentEvidencePermit, ContentEvidenceReceiver,
-            ContentPublication, ContentSpec, ContentState, ContentStorage, Flat, FlatId,
-            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation,
-            HoldingRequest, HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT,
-            RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+            ContentSpec, ContentState, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
+            FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult,
+            HoldingStorage, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding,
+            RecoveryIssue, RecoveryReceiver,
         },
-        flat::{MaintenanceControl, MaintenanceSlice},
         flat::{
-            MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
+            CareRequest, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
+        flat::{MaintenanceControl, MaintenanceSlice},
         nest::{NestReserve, ProjectionId, ProjectionProgress, SpanId, delivery},
         pend::{
             self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -87,10 +86,10 @@ static RECOVERY_ROLES: [RecoveryReceiver; ROLES] = [const { RecoveryReceiver::ne
 static RECOVERY_RETURN: FlatRetirement = FlatRetirement::new();
 static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: [HoldingStorage<1>; 2] = [const { HoldingStorage::new() }; 2];
-static mut FLATS: [MaybeUninit<FlatSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
+static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
-static mut ACCESSES: [AccessStorage<3>; 2] = [const { AccessStorage::new() }; 2];
-static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
+static mut ACCESSES: [UseStorage<3>; 2] = [const { UseStorage::new() }; 2];
+static mut CELLS: [MaybeUninit<CellStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGE_HOME: CageStorage = CageStorage::new();
@@ -101,7 +100,7 @@ static STAGE_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static STAGE_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGE_CONTROL: [HoldingSlot<FlatPermit>; 2] = [const { HoldingSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static STAGE_MAINTENANCE: CareRequest = CareRequest::new();
 static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
 static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
     [const { AllocationConstruction::new() }; 2];
@@ -111,9 +110,9 @@ static RECOVERED_PRIMARY: HoldingSlot<CellPermit> = HoldingSlot::new();
 #[cfg(target_arch = "riscv64")]
 static RECOVERED_PEER: HoldingSlot<CellPermit> = HoldingSlot::new();
 static RECOVERED_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
-static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
+static CANDIDATE_MAINTENANCE: CareRequest = CareRequest::new();
+static RESIDENT_MAINTENANCE: CareRequest = CareRequest::new();
+static NATIVE_ACCESS: UseReceiver = UseReceiver::new();
 static COPY: MaintenanceCopy = MaintenanceCopy::new();
 static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new() }; 6];
 static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
@@ -191,10 +190,10 @@ fn confirm(
 struct NativeView {
     span: SpanId,
     mapping: ProjectionId,
-    access: AccessId,
+    access: UseId,
 }
 
-unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: AccessId) -> NativeView {
+unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> NativeView {
     let span = owner
         .reserve_span(range(address, address + PAGE).into())
         .unwrap();
@@ -232,7 +231,7 @@ unsafe fn drain(
     owner: &mut Custody<'_, '_>,
     flat: &Flat,
     held: HeldAt,
-    round: MaintenanceId,
+    round: CareId,
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -321,7 +320,7 @@ fn cancel_failed_copy(
     (read, write)
 }
 
-unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [AccessId; 2] {
+unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [UseId; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
     let ids = source
@@ -438,7 +437,7 @@ unsafe fn publish_stage(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
 ) -> (CellId, AllocationId, Published<CellObject>) {
     let (spending, closing, allocation, material) = unsafe {
         candidate_input(
@@ -464,20 +463,20 @@ unsafe fn publish_stage(
 // own frames. The resident scenario keeps only the original live handles.
 #[inline(never)]
 unsafe fn initialize_slots() -> (
-    &'static FlatSlot,
-    &'static FlatSlot,
-    &'static CellSlot,
-    &'static CellSlot,
+    &'static FlatStorage,
+    &'static FlatStorage,
+    &'static CellStorage,
+    &'static CellStorage,
 ) {
     let [stage_slot, recovery_slot] = unsafe { &mut *(&raw mut FLATS) };
     let [stage_holdings, recovery_holdings] = unsafe { &mut *(&raw mut HOLDINGS) };
-    let stage_slot = stage_slot.write(FlatSlot::new(stage_holdings).unwrap());
-    let recovery_slot = recovery_slot.write(FlatSlot::new(recovery_holdings).unwrap());
+    let stage_slot = stage_slot.write(FlatStorage::new(stage_holdings).unwrap());
+    let recovery_slot = recovery_slot.write(FlatStorage::new(recovery_holdings).unwrap());
     let [stage_cell_slot, candidate_cell_slot] = unsafe { &mut *(&raw mut CELLS) };
     let [stage_access, candidate_access] = unsafe { &mut *(&raw mut ACCESSES) };
-    let stage_cell_slot = stage_cell_slot.write(CellSlot::for_ordinary(stage_access).unwrap());
+    let stage_cell_slot = stage_cell_slot.write(CellStorage::for_ordinary(stage_access).unwrap());
     let candidate_cell_slot =
-        candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
+        candidate_cell_slot.write(CellStorage::for_ordinary(candidate_access).unwrap());
     (
         stage_slot,
         recovery_slot,
@@ -509,8 +508,8 @@ unsafe fn prepare_stage(
     allowance: &Allowance,
     stage_ram: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    stage_slot: &'static FlatSlot,
-    stage_cell_slot: &'static CellSlot,
+    stage_slot: &'static FlatStorage,
+    stage_cell_slot: &'static CellStorage,
     address: u64,
     bytes: ByteRange,
     store: &impl Fn(u64, u64),
@@ -574,7 +573,7 @@ unsafe fn prepare_stage(
     flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
         .reclaim(Fast)
         .unwrap();
-    let request = cell::AccessRequest::for_admitted(
+    let request = cell::UseRequest::for_admitted(
         owner.context(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -603,7 +602,7 @@ unsafe fn prepare_stage(
     let stage_request = stage
         .prepare_maintenance(
             stage_held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             stage_current,
             stage_successor.reference(),
             &STAGE_MAINTENANCE,
@@ -666,7 +665,7 @@ struct Recovery {
 
 #[inline(never)]
 fn publish_recovery(
-    recovery_slot: &'static FlatSlot,
+    recovery_slot: &'static FlatStorage,
     recovery_pages: PageCount,
     supply: &'static PendPool<flat::RecoveryPermit>,
 ) -> Recovery {
@@ -945,7 +944,7 @@ pub(crate) unsafe fn check(
                 &select,
                 grants.primary,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -962,7 +961,7 @@ pub(crate) unsafe fn check(
         let resident = window.page(held, publication);
         let obsolete = window.page(
             held,
-            ContentPublication {
+            Publication {
                 version: wrong_version,
                 ..publication
             },
@@ -1156,7 +1155,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::AccessRequest::for_admitted(
+                    cell::UseRequest::for_admitted(
                         owner.context(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -1169,7 +1168,7 @@ pub(crate) unsafe fn check(
                 .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ_WRITE, Fast)
                 .unwrap();
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
-            static ACTIVE: AccessPreparation = AccessPreparation::new();
+            static ACTIVE: UseReceiver = UseReceiver::new();
             let terms = RecoveryAddress {
                 context: owner.context(),
                 span: bound,
@@ -1185,7 +1184,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::AccessRequest::for_admitted(
+                    cell::UseRequest::for_admitted(
                         terms.context,
                         owner.qualification().id(),
                         Rights::READ,
@@ -1469,11 +1468,8 @@ pub(crate) unsafe fn check(
     cell_authority::root(supply, &stage_object, stage_bytes.pend_id())
         .reclaim(Fast)
         .unwrap();
-    let request = cell::AccessRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ,
-    );
+    let request =
+        cell::UseRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
     let (stage_physical, _) = stage_object
         .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();

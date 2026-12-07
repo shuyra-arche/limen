@@ -4,7 +4,7 @@ use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput, delivery,
 };
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 
 #[inline(never)]
 pub(super) fn check(
@@ -16,7 +16,7 @@ pub(super) fn check(
     source: &flat::RecoveryWindow<'_>,
     flat: &Flat,
     held: HeldAt,
-    publication: ContentPublication,
+    publication: Publication,
     grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
@@ -71,7 +71,7 @@ pub(super) fn check(
         page,
         |request, inspect| {
             use super::super::super::projections as remote;
-            static RACING: AccessPreparation = AccessPreparation::new();
+            static RACING: UseReceiver = UseReceiver::new();
             let (context, permit) = peer;
             let original = request.unwrap_or_else(|| {
                 nest.request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
@@ -87,7 +87,7 @@ pub(super) fn check(
                         &select,
                         grants.peer,
                         bytes,
-                        cell::AccessRequest::for_admitted(
+                        cell::UseRequest::for_admitted(
                             context,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
@@ -163,7 +163,7 @@ fn check_publication(
     #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
     flat: &Flat,
     held: HeldAt,
-    publication: ContentPublication,
+    publication: Publication,
     grants: NativeGrants,
     select: RecoveryHolding,
     bytes: ByteRange,
@@ -174,8 +174,8 @@ fn check_publication(
     span: SpanId,
     context_supply: &'static PendPool<ContextPermit>,
 ) {
-    static INPUT: AccessPreparation = AccessPreparation::new();
-    static SECOND: AccessPreparation = AccessPreparation::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    static SECOND: UseReceiver = UseReceiver::new();
     let first = nest.request_recovery(terms, pager, Fast).unwrap();
     let second = nest.request_recovery(terms, pager, Fast).unwrap();
     let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();
@@ -200,7 +200,7 @@ fn check_publication(
             &select,
             grants.primary,
             bytes,
-            cell::AccessRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
+            cell::UseRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
             slot,
             Fast,
         )
@@ -212,7 +212,7 @@ fn check_publication(
         access: prepare(&INPUT),
     };
     let stale = RecoveryInput {
-        publication: ContentPublication {
+        publication: Publication {
             version: wrong,
             ..publication
         },
@@ -241,7 +241,7 @@ fn check_publication(
     #[cfg(target_arch = "riscv64")]
     {
         use super::super::super::projections as remote;
-        static PEER_INPUT: AccessPreparation = AccessPreparation::new();
+        static PEER_INPUT: UseReceiver = UseReceiver::new();
         let (context, peer_permit) = peer;
         let peer_attempt = nest
             .request_recovery(RecoveryAddress { context, ..terms }, peer_permit, Fast)
@@ -254,7 +254,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::AccessRequest::for_admitted(
+                    cell::UseRequest::for_admitted(
                         context,
                         owner.qualification().id(),
                         Rights::READ,
@@ -300,11 +300,7 @@ fn check_publication(
                 &select,
                 grants.peer,
                 bytes,
-                cell::AccessRequest::for_admitted(
-                    context,
-                    owner.qualification().id(),
-                    Rights::READ,
-                ),
+                cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
                 &PEER_INPUT,
                 Fast,
             )
@@ -413,7 +409,7 @@ fn check_publication(
     #[cfg(target_arch = "riscv64")]
     {
         use super::super::super::projections as remote;
-        static FIRST_ON_PEER: AccessPreparation = AccessPreparation::new();
+        static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
         let (context, permit) = peer;
         let original = nest
             .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
@@ -426,7 +422,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::AccessRequest::for_admitted(
+                    cell::UseRequest::for_admitted(
                         context,
                         owner.qualification().id(),
                         Rights::READ,

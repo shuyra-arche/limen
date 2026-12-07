@@ -1,9 +1,9 @@
 //! The independently retained DELETE admission and terminal result.
 
 use super::super::{
-    Error, Flat, FlatId, FlatSlot, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    data::DELETE_POSITION,
+    Error, Flat, FlatId, FlatStorage, RecoveryConsent, RecoveryHolding, RecoveryOffer,
+    RecoveryPermit, RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan,
+    TurnWorkspace, data::DELETE_POSITION,
 };
 use super::FlatReturn;
 use crate::basis::{cage::consent, cell::CellReturn};
@@ -14,7 +14,7 @@ pub(super) struct Binding {
     pub(super) id: FlatId,
     pages: PageCount,
     granule: PageSize,
-    slot: &'static FlatSlot,
+    slot: &'static FlatStorage,
 }
 
 impl Binding {

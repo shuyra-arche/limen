@@ -132,7 +132,7 @@ impl super::super::State {
         &mut self,
         mapping: MappingId,
         span: super::super::SpanId,
-        target: crate::basis::cell::CellRegion,
+        target: crate::basis::cell::Slice,
     ) -> Result<
         (
             limen_treaty::model::NestRange,
@@ -166,10 +166,7 @@ impl super::super::State {
     pub(crate) fn content_origin(
         &self,
         mapping: MappingId,
-    ) -> Option<(
-        crate::basis::flat::HeldAt,
-        crate::basis::flat::ContentPublication,
-    )> {
+    ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
         self.recovery.requests.iter().find_map(|e| {
             e.origin
                 .filter(|v| v.0 == mapping)

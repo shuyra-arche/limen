@@ -3,7 +3,7 @@ mod ending;
 mod error;
 mod parked;
 mod qualification;
-use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
+use crate::cross::custody::internal::{Binding, ContextSlot, Custody};
 pub use ending::end_page_fault;
 pub use parked::Parked;
 

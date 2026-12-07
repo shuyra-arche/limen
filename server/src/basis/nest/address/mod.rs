@@ -1,20 +1,14 @@
 //! Logical address ownership: reservations, mappings and retained exclusions.
 
-mod exclusion;
-pub(super) mod memo;
-mod span;
-
-use super::{Error, NestId, Phase, ProjectionId, RequesterSlotId, State};
+use super::{
+    Error, Exclusion, MappingStorage, NestId, Phase, ProjectionId, RequesterSlotId, SpanId,
+    SpanObservation, SpanStorage, State,
+};
 use crate::basis::pend::Registration;
 use limen_treaty::model::NestRange;
 
-pub use exclusion::{Exclusion, ExclusionStorage};
-use memo::MappingIndex;
-pub(crate) use memo::MappingSource;
-pub use memo::{MappingId, MappingObservation, MappingStorage, Placement};
-pub(super) use span::Source;
-use span::SpanIndex;
-pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
+use super::memo::MappingIndex;
+use super::span::SpanIndex;
 
 /// All three independent address facts share the original Nest Turn.
 pub(super) struct Address {

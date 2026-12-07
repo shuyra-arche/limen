@@ -1,4 +1,4 @@
-//! Exploratory RV64 PTE word model; not an installed PageTable or CellAccess.
+//! Exploratory RV64 PTE word model; not an installed PageTable or Use.
 //! Software mutation is externally serialized; a Host atomic models A/D writes.
 use core::{
     fmt,

@@ -4,7 +4,7 @@ use core::sync::atomic::{
     AtomicUsize,
     Ordering::{Acquire, Release},
 };
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::metal::{
     memory::mmu::internal::Peer,
     platform::description::treaty::devicetree::DeviceTree,

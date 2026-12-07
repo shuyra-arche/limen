@@ -13,12 +13,12 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let recovery_delete = owner.claim_recoverable().unwrap();
         let wrong_delete = wrong_owner.claim_recoverable().unwrap();
         let storage = Box::leak(Box::new(HoldingStorage::<2>::new()));
-        let slot = Box::leak(Box::new(FlatSlot::new(storage).unwrap()));
+        let slot = Box::leak(Box::new(FlatStorage::new(storage).unwrap()));
         let content = Box::leak(Box::new(ContentStorage::<2>::new()));
         let pages = PageCount::new(2);
         let granule = PageSize::new(4096).unwrap();
         let (home, object) =
-            crate::basis::flat::FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
+            crate::basis::flat::FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
         let pending = slot
             .prepare_recoverable(home.directory(), object, pages, granule, false, content)
             .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
@@ -247,7 +247,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         );
         // Only the genuine constructor of an ordinary Flat can issue its roles.
         let other = Box::leak(Box::new(
-            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
         ));
         let ordinary_home = Box::leak(Box::new(crate::basis::cage::CageStorage::new()))
             .create()
@@ -367,9 +367,9 @@ fn a_short_original_root_preserves_the_entire_private_group() {
         crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let slot = Box::leak(Box::new(
-            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+            FlatStorage::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
         ));
-        let (home, object) = FlatSlot::recovery_home::<{ RECOVERY_ROLE_COUNT - 1 }>();
+        let (home, object) = FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT - 1 }>();
         let storage = Box::leak(Box::new(ContentStorage::<1>::new()));
         let address = core::ptr::from_mut(&mut *storage).addr();
         let construction = slot

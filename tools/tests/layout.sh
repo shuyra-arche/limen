@@ -21,12 +21,12 @@ grep -q 'api/src/memory.rs' errors
 git rm -q --cached api/src/memory.rs
 bash "$checker"
 # ISA selection and direct provider calls stay in the Metal implementation.
-mkdir -p server/src/{basis/room,cross/mapping,entry/hook,metal/processor}
+mkdir -p server/src/{basis/room,cross/custody,entry/hook,metal/processor}
 printf '%s\n' '#[cfg(target_arch = "riscv64")]' > server/src/metal/processor/native.rs
 git add server/src/metal
 bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
-printf '%s\n' 'use crate::metal::memory::{riscv64::context::Context};' > server/src/cross/mapping/fault.rs
+printf '%s\n' 'use crate::metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
 printf '%s\n' 'use crate::metal::processor::x86_64;' > server/src/entry/hook/mod.rs
 git add server/src
@@ -35,7 +35,7 @@ if bash "$checker" >errors 2>&1; then
 fi
 grep -q 'server/src/basis/room/model.rs' errors
 grep -q 'server/src/basis/room/park.rs' errors
-grep -q 'server/src/cross/mapping/fault.rs' errors
+grep -q 'server/src/cross/custody/fault.rs' errors
 grep -q 'server/src/entry/hook/mod.rs' errors
 git rm -qrf server/src/{basis,cross,entry}
 # Nested guests, spaces and non-Rust directory children are included.

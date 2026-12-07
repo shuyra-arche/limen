@@ -8,13 +8,11 @@ mod retirement;
 use super::{
     AssociationId, ContextId, ContextPermit, CustodyPosition, Error, MappingId, Nest, NestId,
     NestLocator, Placement, ProjectionRetirement, ProtectCompletion, ProtectId, Qualification,
-    QualificationId, RequesterSlotId, State, address::memo::Memo,
+    QualificationId, RequesterSlotId, State, memo::Memo,
 };
 use crate::{
     basis::{
-        cell::{
-            self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, PreparedAccess, Rights,
-        },
+        cell::{self, AccessConsumer, AccessCursor, AdoptedUse, Rights, UseCandidate, UseId},
         pend::{
             HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget,
         },
@@ -172,22 +170,22 @@ pub struct ProjectionObservation {
     pub placement: Placement,
     pub range: NestRange,
     pub rights: Rights,
-    pub access: AccessId,
+    pub access: UseId,
     pub revision: u64,
     pub target: Option<(u64, Rights)>,
-    pub target_access: Option<AccessId>,
+    pub target_access: Option<UseId>,
     pub phase: ProjectionPhase,
 }
 
 struct RevisionAccess {
     revision: u64,
     rights: Rights,
-    access: AcceptedAccess,
+    access: AdoptedUse,
 }
 
 enum TargetAccess {
     RetainCurrent,
-    Replace(AcceptedAccess),
+    Replace(AdoptedUse),
 }
 
 struct Protection {
@@ -198,7 +196,7 @@ struct Protection {
 }
 
 impl Protection {
-    fn replacement(&self) -> Option<&AcceptedAccess> {
+    fn replacement(&self) -> Option<&AdoptedUse> {
         match &self.access {
             TargetAccess::RetainCurrent => None,
             TargetAccess::Replace(access) => Some(access),
@@ -256,7 +254,7 @@ pub(crate) struct View {
 impl View {
     fn installing(
         rights: Rights,
-        access: AcceptedAccess,
+        access: AdoptedUse,
         authorization: Option<RegisteredUse>,
         effect: EffectPosition,
         qualification: &'static Qualification,
@@ -276,7 +274,7 @@ impl View {
     }
 
     pub(crate) fn adopt<'turn>(
-        input: &PreparedAccess,
+        input: &UseCandidate,
         id: ProjectionId,
         audience: cell::Audience,
         qualification: &'static Qualification,
@@ -431,7 +429,7 @@ impl View {
             target: self.target().map(|target| (target.revision, target.rights)),
             target_access: self
                 .target()
-                .and_then(|target| target.replacement().map(AcceptedAccess::id)),
+                .and_then(|target| target.replacement().map(AdoptedUse::id)),
             phase: self.phase(),
         }
     }
@@ -623,7 +621,7 @@ impl Nest {
         nest: NestId,
         cursor: &mut AccessCursor,
         consumer: AccessConsumer,
-        access: AccessId,
+        access: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if !ProjectionId::accepts_target(nest, consumer.0) {
@@ -642,13 +640,13 @@ impl Nest {
                 .check_consumer(&mut cell, consumer, access)
                 .map_err(Error::Cell)?
             {
-                // A live original AccessRecord with no matching Memo
+                // A live original UseRecord with no matching Memo
                 // is an invariant failure, not a Gone completion receipt.
                 let projection = state
                     .projection_target(binding.id(), consumer.0)
                     .ok_or(Error::Scope)?;
                 let mut original = state.refresh_view(projection).map_err(|_| Error::State)?;
-                let owns = |original: &AcceptedAccess| {
+                let owns = |original: &AdoptedUse| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
                 if !owns(&original.projection.current.access)

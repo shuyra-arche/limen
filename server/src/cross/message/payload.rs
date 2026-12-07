@@ -8,7 +8,7 @@ use crate::{
         pend,
     },
     cross::{
-        HoldingSource,
+        holding::HoldingSource,
         holding::{CAGE_HOLDING_TURNS, CageSource, SourceError},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},

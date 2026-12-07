@@ -8,13 +8,13 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellObject,
-            CellPermit, CellReturn, CellSlot, Error as CellError, MaintenanceMode,
-            MaintenancePhase, Rights, direct::ByteRequest,
+            AccessDiscovery, CareMode, CellObject, CellPermit, CellReturn, CellStorage,
+            Error as CellError, MaintenancePhase, Rights, UseReceiver, UseRequest, UseStorage,
+            direct::ByteRequest,
         },
         flat::{
-            self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingOperation, HoldingResult,
-            MaintenanceOutcome, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
+            self, CareRequest, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingOperation,
+            HoldingResult, MaintenanceOutcome, MaintenanceRequestState, MaintenanceResult,
             MaintenanceSlice, MaintenanceZero, RetirementProgress,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
@@ -92,8 +92,8 @@ fn placement<const DELETE: bool>() {
     let material = unsafe { MappedStorage::prepare(material, mapping) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
+    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let slot = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
     let private = slot.create_private(spending, material, Fast).ok().unwrap();
     let id = private.id();
     closing.unwrap().revoke().unwrap();
@@ -217,7 +217,7 @@ fn placement<const DELETE: bool>() {
     let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
     let physical_grant = Box::leak(Box::new(HoldingSlot::new()));
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
-    let access_request = AccessRequest::for_direct_bytes(consumer, Rights::READ);
+    let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
     let (physical_holding, _) = object
         .issue_access(
             RootSupply::new(funding.supply, physical_grant),
@@ -226,7 +226,7 @@ fn placement<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
-    let preparation = Box::leak(Box::new(AccessPreparation::new()));
+    let preparation = Box::leak(Box::new(UseReceiver::new()));
     let access = left
         .select_shared(
             held,
@@ -262,7 +262,7 @@ fn placement<const DELETE: bool>() {
         .unwrap();
 
     assert_eq!(preparation.observe(), Ok(Some(access)));
-    let stale = Box::leak(Box::new(AccessPreparation::new()));
+    let stale = Box::leak(Box::new(UseReceiver::new()));
     assert!(
         left.select_shared(
             held,
@@ -423,17 +423,17 @@ fn check_maintenance(
         .issue_access(
             RootSupply::new(funding.supply, ordinary_slot),
             bytes,
-            AccessRequest::for_direct_bytes(consumer, Rights::WRITE),
+            UseRequest::for_direct_bytes(consumer, Rights::WRITE),
             Fast,
         )
         .unwrap();
     let (ticket, round) = begin_flat_maintenance(
         flat,
         held,
-        MaintenanceMode::ReadWrite,
+        CareMode::ReadWrite,
         current,
         successor,
-        Box::leak(Box::new(MaintenanceRequest::new())),
+        Box::leak(Box::new(CareRequest::new())),
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -461,7 +461,7 @@ fn check_maintenance(
         flat.prepare_zero(slice(ordinary, None), zero, Fast),
         Err(flat::Error::Cell(CellError::Scope))
     );
-    let input = Box::leak(Box::new(AccessPreparation::new()));
+    let input = Box::leak(Box::new(UseReceiver::new()));
     assert_eq!(
         input.prepare(grant, bytes, request, Fast),
         Err(CellError::Access)

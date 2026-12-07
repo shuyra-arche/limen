@@ -20,7 +20,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
-use super::{ContextRef, Error, NestId, SpanId};
+use super::{DeckLocator, Error, NestId, SpanId};
 
 /// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
@@ -32,7 +32,7 @@ pub struct NestReserve {
 
 impl NestReserve {
     pub(crate) fn publish(
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut TurnAccess<'_>,
         supply: RootSupply<Self>,
         window: NestRange,
@@ -51,7 +51,7 @@ impl NestReserve {
     }
 
     pub(crate) fn derive(
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         pool: &'static PendPool<Self>,
@@ -64,7 +64,7 @@ impl NestReserve {
     }
 
     pub(crate) fn derive_to_cage(
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         pool: &'static PendPool<Self>,
@@ -77,7 +77,7 @@ impl NestReserve {
     }
 
     fn narrow_held(
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         window: NestRange,
@@ -179,7 +179,7 @@ impl super::Nest {
     }
 }
 
-impl ContextRef {
+impl DeckLocator {
     pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,

@@ -25,7 +25,7 @@ use crate::{
         room::{Admissions, Class, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
     },
-    cross::mapping::internal::{Binding, Custody},
+    cross::custody::internal::{Binding, Custody},
     metal::{
         processor::treaty::{DispatchSet, Dispatchers, PageFaultCause, ProcessorId},
         sync::treaty::{TurnMode::Fast, TurnWorkspace},

@@ -2,10 +2,10 @@
 use super::{ProjectionId, ProjectionPhase, ProjectionProgress, ViewEdit};
 use crate::{
     basis::{
-        cell::{self, AcceptedAccess, AccessId, Rights},
+        cell::{self, AdoptedUse, Rights, UseId},
         flat::BoundSource,
         nest::{
-            ContextId, ContextPermit, ContextRef, Error, MappingId, MappingObservation, Nest,
+            ContextId, ContextPermit, DeckLocator, Error, MappingId, MappingObservation, Nest,
             NestLocator, Phase, Placement, ProtectOutcome, Qualification, State,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
@@ -205,7 +205,7 @@ impl NestLocator {
                     (
                         target.revision,
                         target.rights,
-                        target.replacement().map(AcceptedAccess::id),
+                        target.replacement().map(AdoptedUse::id),
                     )
                 });
                 let grants = if phase == ProjectionPhase::Removing {
@@ -249,14 +249,14 @@ impl NestLocator {
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectionAdmission {
     id: ProjectionId,
-    slot: &'static cell::CellSlot,
+    slot: &'static cell::CellStorage,
     grants: [Option<Registration>; 4],
     recovery: Option<&'static Nest>,
     revision: u64,
-    access: AccessId,
+    access: UseId,
     phase: ProjectionPhase,
     qualification: &'static Qualification,
-    target: Option<(u64, Rights, Option<AccessId>)>,
+    target: Option<(u64, Rights, Option<UseId>)>,
 }
 
 impl ProjectionAdmission {
@@ -397,7 +397,7 @@ impl ProjectionAdmission {
                 (
                     target.revision,
                     target.rights,
-                    target.replacement().map(AcceptedAccess::id),
+                    target.replacement().map(AdoptedUse::id),
                 )
             }) != self.target
             || !ptr::eq(mapping.projection.current.access.slot(), self.slot)
@@ -406,7 +406,7 @@ impl ProjectionAdmission {
             return Err(Error::Busy);
         }
         let matches_scope =
-            |access: &AcceptedAccess| access.matches_scope(id.context(), qualification.id());
+            |access: &AdoptedUse| access.matches_scope(id.context(), qualification.id());
         if !matches_scope(&mapping.projection.current.access)
             || mapping
                 .projection
@@ -442,7 +442,7 @@ pub(crate) struct ContextViews<const N: usize> {
     qualification: &'static Qualification,
 }
 
-impl ContextRef {
+impl DeckLocator {
     pub(crate) fn unit_views(
         self,
         qualification: &'static Qualification,
@@ -503,7 +503,7 @@ impl<const N: usize> ContextViews<N> {
         Ok(())
     }
 
-    fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
+    fn check_set(&self, binding: DeckLocator, state: &mut State) -> Result<(), Error> {
         if state.projection_count(binding.context())? != self.projections.iter().flatten().count() {
             return Err(Error::Busy);
         }
@@ -524,7 +524,7 @@ impl<const N: usize> ContextViews<N> {
                     (
                         target.revision,
                         target.rights,
-                        target.replacement().map(AcceptedAccess::id),
+                        target.replacement().map(AdoptedUse::id),
                     )
                 }) != candidate.target
                 || state.projection_grants(candidate.id)? != candidate.grants
@@ -544,7 +544,7 @@ impl<const N: usize> ContextViews<N> {
     /// physical audiences; the original member directory is read in this Turn.
     pub(crate) fn validate_shared(
         &self,
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
@@ -575,7 +575,7 @@ impl<const N: usize> ContextViews<N> {
     /// Bind must match the entire logical set, not just a supplied projection.
     pub(crate) fn validate_single_source(
         &self,
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         expected: Option<ProjectionId>,
         association: crate::basis::nest::AssociationId,
@@ -609,7 +609,7 @@ impl<const N: usize> ContextViews<N> {
 
     pub(crate) fn validate(
         &self,
-        binding: ContextRef,
+        binding: DeckLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         unit: crate::basis::unit::UnitId,
     ) -> Result<(), Error> {

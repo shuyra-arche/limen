@@ -1,7 +1,7 @@
 //! The original source worker resumes pending group retirement after caller exit.
 use super::*;
 use core::sync::atomic::Ordering;
-use limen_server::cross::mapping::external;
+use limen_server::cross::custody::external;
 
 #[inline(never)]
 pub(super) fn recover(

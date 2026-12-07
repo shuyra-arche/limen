@@ -1,10 +1,10 @@
 //! Ordinary Holding maintenance admission, control and release.
 use super::{
-    ControlObservation, Error, Flat, FlatPermit, FlatRight, HeldAt, MaintenanceId, MaintenanceMode,
-    MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, PAIR_MAINTENANCE_TURNS, control,
+    CareId, CareMode, CareRequest, ControlObservation, Error, Flat, FlatPermit, FlatRight, HeldAt,
+    MaintenanceRequestId, MaintenanceResult, PAIR_MAINTENANCE_TURNS, control,
 };
 use crate::basis::{
-    cell::{AccessId, CellReturn},
+    cell::{CellReturn, UseId},
     flat::slot::reference::SlotPlan,
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
@@ -36,10 +36,10 @@ impl Flat {
         &self,
         original: SlotPlan,
         held: &mut TurnAccess<'_>,
-        maintenance: MaintenanceMode,
+        maintenance: CareMode,
         current: HoldingAccess<FlatPermit>,
         successor: HoldingLocator<FlatPermit>,
-        request: &'static MaintenanceRequest,
+        request: &'static CareRequest,
     ) -> Result<MaintenanceRequestId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
@@ -54,7 +54,7 @@ impl Flat {
         ticket: MaintenanceRequestId,
         current: HoldingAccess<FlatPermit>,
         successor: HoldingLocator<FlatPermit>,
-    ) -> Result<MaintenanceId, Error> {
+    ) -> Result<CareId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
         let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
@@ -68,10 +68,10 @@ impl Flat {
     pub fn prepare_maintenance(
         &self,
         expected: HeldAt,
-        maintenance: MaintenanceMode,
+        maintenance: CareMode,
         current: HoldingAccess<FlatPermit>,
         successor: HoldingLocator<FlatPermit>,
-        request: &'static MaintenanceRequest,
+        request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
         let original = self.prepare_holding(expected)?;
@@ -125,7 +125,7 @@ impl Flat {
         ticket: MaintenanceRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
-    ) -> Result<MaintenanceId, Error> {
+    ) -> Result<CareId, Error> {
         let successor = control::maintenance_successor(ticket)?;
         let original = self.prepare_holding(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
@@ -145,7 +145,7 @@ impl Flat {
     pub fn takeover_maintenance(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
+        id: CareId,
         ticket: MaintenanceRequestId,
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
@@ -179,8 +179,8 @@ impl Flat {
     pub fn open_maintained(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
+        id: CareId,
+        after: Option<UseId>,
         ticket: MaintenanceRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
@@ -217,8 +217,8 @@ impl Flat {
     pub fn release_maintained(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
+        id: CareId,
+        after: Option<UseId>,
         ticket: MaintenanceRequestId,
         current: HoldingAccess<FlatPermit>,
         release: HoldingAccess<FlatPermit>,

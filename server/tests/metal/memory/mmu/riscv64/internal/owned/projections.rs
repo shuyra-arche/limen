@@ -1,14 +1,11 @@
 //! Two separately granted, actual ordinary views of one address and Cell.
 use super::*;
-use limen_server::cross::mapping::internal::ContextSlot;
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::custody::internal::ContextSlot;
+use limen_server::cross::custody::internal::Custody;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            self, AccessId, AccessPreparation, AccessStorage, CellObject, CellPermit, CellReturn,
-            Rights,
-        },
+        cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
         nest::{MappingRetirement, Placement, ProjectRequest, ProjectionId, ProjectionProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
@@ -26,10 +23,10 @@ static PRIMARY_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static PEER_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static PRIMARY: AccessPreparation = AccessPreparation::new();
-static PEER: AccessPreparation = AccessPreparation::new();
-static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
-static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+static PRIMARY: UseReceiver = UseReceiver::new();
+static PEER: UseReceiver = UseReceiver::new();
+static mut ACCESSES: UseStorage<3> = UseStorage::new();
+static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 static RECEIPT: MappingRetirement = MappingRetirement::new();
 const ADDRESS: u64 = ALIAS + PAGE;
@@ -43,7 +40,7 @@ struct PhysicalGrants {
 #[inline(never)]
 fn publish_cell(
     tree: &Tree<'_>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     start: u64,
 ) -> (CageOwner, Published<CellObject>, cell::CellId, AllocationId) {
     let (material, spending, closing) = unsafe {
@@ -106,18 +103,18 @@ fn return_cell(
 }
 
 enum Command {
-    Project(ProjectRequest, AccessId, &'static AccessPreparation),
+    Project(ProjectRequest, UseId, &'static UseReceiver),
     Publish(
         nest::ContextId,
         nest::RecoveryAttempt,
         nest::RecoveryInput,
-        &'static AccessPreparation,
+        &'static UseReceiver,
         HoldingAccess<nest::ContextPermit>,
     ),
     ReadWord(u64, u64),
     Protect(
         nest::ProtectRequest,
-        Option<AccessId>,
+        Option<UseId>,
         Result<u64, nest::Error>,
     ),
     Advance(ProjectionId, ProjectionProgress),
@@ -136,13 +133,13 @@ fn issue(command: Command) {
     smp::run_projection();
 }
 
-fn project(request: ProjectRequest, access: AccessId) -> Result<ProjectionId, nest::Error> {
+fn project(request: ProjectRequest, access: UseId) -> Result<ProjectionId, nest::Error> {
     project_from(request, access, &PEER)
 }
 pub(super) fn project_from(
     request: ProjectRequest,
-    access: AccessId,
-    receiver: &'static AccessPreparation,
+    access: UseId,
+    receiver: &'static UseReceiver,
 ) -> Result<ProjectionId, nest::Error> {
     issue(Command::Project(request, access, receiver));
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
@@ -152,7 +149,7 @@ pub(super) fn publish(
     context: nest::ContextId,
     attempt: nest::RecoveryAttempt,
     input: nest::RecoveryInput,
-    receiver: &'static AccessPreparation,
+    receiver: &'static UseReceiver,
     permit: HoldingAccess<nest::ContextPermit>,
 ) -> Result<nest::ProjectionId, nest::Error> {
     issue(Command::Publish(context, attempt, input, receiver, permit));
@@ -212,7 +209,7 @@ fn check_shared_project(
     tree: &Tree<'_>,
     context: nest::ContextId,
     project_grant: HoldingAccess<nest::ContextPermit>,
-    slot: &'static CellSlot,
+    slot: &'static CellStorage,
     start: u64,
     supply: &'static PendPool<CellPermit>,
 ) {
@@ -241,8 +238,8 @@ fn check_shared_project(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::AccessRequest::for_admitted(context, qualification, Rights::READ);
+        cell::UseRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::UseRequest::for_admitted(context, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),
@@ -381,21 +378,21 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<nest::ContextPermit>,
-    close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
+    close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, UseId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     let before = tree.allowance.balance().unwrap();
     let cell_slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     check_shared_project(owner, tree, context, grant, cell_slot, start, supply);
     let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary =
-        cell::AccessRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
-    let peer = cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE);
+        cell::UseRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
+    let peer = cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &PRIMARY_PHYSICAL),
@@ -430,7 +427,7 @@ pub(super) fn check(
             .prepare(
                 physical.primary,
                 bytes,
-                cell::AccessRequest::for_admitted(
+                cell::UseRequest::for_admitted(
                     owner.context(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -471,10 +468,9 @@ pub(super) fn check(
                 physical.peer,
                 bytes,
                 if primary_first {
-                    cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
-                        .unwrap()
+                    cell::UseRequest::for_units(context, qualification, &[], Rights::READ).unwrap()
                 } else {
-                    cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
+                    cell::UseRequest::for_admitted(context, qualification, Rights::READ)
                 },
                 Fast,
             )
@@ -591,7 +587,7 @@ pub(super) fn check(
                 .prepare(
                     physical.primary,
                     bytes,
-                    cell::AccessRequest::for_admitted(
+                    cell::UseRequest::for_admitted(
                         owner.context(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -768,7 +764,7 @@ pub(super) fn check(
         .prepare(
             physical.primary,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -791,11 +787,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::AccessRequest::for_admitted(
-                context,
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
+            cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -805,7 +797,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
+            cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -879,7 +871,7 @@ fn check_reserved(
         .prepare(
             physical.primary,
             bytes,
-            cell::AccessRequest::for_admitted(
+            cell::UseRequest::for_admitted(
                 owner.context(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -910,7 +902,7 @@ fn check_reserved(
         PEER.prepare(
             physical.peer,
             bytes,
-            cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
+            cell::UseRequest::for_admitted(context, qualification, Rights::READ),
             Fast,
         )
         .unwrap()
@@ -1036,11 +1028,11 @@ fn writable(
     bytes: ByteRange,
     context: nest::ContextId,
     qualification: nest::QualificationId,
-) -> AccessId {
+) -> UseId {
     PEER.prepare(
         physical,
         bytes,
-        cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+        cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE),
         Fast,
     )
     .unwrap()
@@ -1172,7 +1164,7 @@ fn check_protect(
     parent.release().unwrap();
 }
 
-pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: AccessId) {
+pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: UseId) {
     issue(Command::Protect(
         request,
         Some(input),

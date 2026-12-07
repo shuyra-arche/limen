@@ -1,24 +1,24 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
-use limen_server::cross::mapping::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
+use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::cross::custody::external;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::cross::mapping::external;
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
-use limen_server::cross::delivery::{
+use limen_server::cross::span::{
     Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
 };
 use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::table::{CellPage, TableError, publish as publish_table_cell},
-        cell::{CellPermit, CellSlot},
+        cell::{CellPermit, CellStorage},
         nest::{self, ContextStorage, MappingStorage, Nest, NestReserve, Progress, SpanStorage},
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
@@ -132,10 +132,10 @@ static WITNESS: Witness = Witness([0x51ab_0dcd_1234_abcd; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
 static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
-    limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
-static PEER_SOURCE: limen_server::cross::mapping::internal::Source =
-    limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
+    limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+static PEER_SOURCE: limen_server::cross::custody::internal::Source =
+    limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static ADMIN: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
 static INSPECT: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
@@ -165,7 +165,7 @@ static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; TABLE_SLOTS] =
     [const { AllocationConstruction::new() }; TABLE_SLOTS];
-static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::for_table() }; TABLE_SLOTS];
+static CELLS: [CellStorage; TABLE_SLOTS] = [const { CellStorage::for_table() }; TABLE_SLOTS];
 static mut BRANCHES: [[TableBranch; CAPACITY]; TABLE_SLOTS] =
     [const { [const { TableBranch::EMPTY }; CAPACITY] }; TABLE_SLOTS];
 static mut TABLES: [MaybeUninit<TableStore>; TABLE_SLOTS] =
@@ -775,12 +775,12 @@ fn check_private_image(
     peer_root: PhysicalAddress,
     supply: &'static PendPool<CellPermit>,
 ) {
-    use limen_server::basis::cell::AccessStorage;
+    use limen_server::basis::cell::UseStorage;
     static IMAGE: mapping::image::Image = mapping::image::Image::new();
-    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let address = ALIAS + PAGE;
     let table = tree.find(0, address).unwrap();
@@ -1463,14 +1463,14 @@ pub fn check(boot: &mut Boot<'_>) {
         .unwrap();
     static BOOTSTRAP: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static CLOSE: ContextClose = ContextClose::new();
-    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<SHARE_VIEWS> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static mut EFFECTS: limen_server::cross::custody::internal::Effects<SHARE_VIEWS> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     // A closed original source rejects adoption without consuming the real
     // installed Usage or its prepaid effect positions.
     static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&CLOSED_QUALIFICATION);
+    static CLOSED_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},

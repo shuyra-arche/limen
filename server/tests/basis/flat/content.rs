@@ -9,15 +9,14 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
-            AccessStorage, CellObject, CellPermit, CellReturn, CellSlot, MaintenanceMode,
-            MaintenancePhase,
+            CareMode, CellObject, CellPermit, CellReturn, CellStorage, MaintenancePhase, UseStorage,
         },
         flat::MaintenanceSlice,
+        flat::{CareRequest, MaintenanceZero},
         flat::{
-            FlatPermit, FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest,
+            FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
             HoldingStorage, RetirementProgress,
         },
-        flat::{MaintenanceRequest, MaintenanceZero},
         pend::{
             HoldingSlot, RootSupply,
             initial::{Initial as InitialPend, InitialSpend},
@@ -149,8 +148,8 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
+    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let slot = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
     let private = slot.create_private(spending, storage, Fast).ok().unwrap();
     let cell = private.id();
     closing.unwrap().revoke().unwrap();
@@ -164,7 +163,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .unwrap();
 
     let holdings = Box::leak(Box::new(HoldingStorage::<1>::new()));
-    let slot = Box::leak(Box::new(FlatSlot::new(holdings).unwrap()));
+    let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, delete, flat_home, flat_position, flat_object) = slot
         .publish_test_owner::<4>(
@@ -212,11 +211,11 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .unwrap();
     let current = grant(FlatRight::Maintain);
     let successor = grant(FlatRight::Maintain);
-    let request = Box::leak(Box::new(MaintenanceRequest::new()));
+    let request = Box::leak(Box::new(CareRequest::new()));
     let ticket = flat
         .prepare_maintenance(
             held,
-            MaintenanceMode::ReadWrite,
+            CareMode::ReadWrite,
             current,
             successor.reference(),
             request,
@@ -485,14 +484,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.publish_commit(turn, before.held, &mut holding, plan);
         })
         .unwrap();
-        let publication = ContentPublication {
+        let publication = Publication {
             decision: restored,
             version,
         };
-        assert_eq!(
-            holding.disposition(),
-            ContentDisposition::Resident(publication)
-        );
+        assert_eq!(holding.disposition(), Residence::Resident(publication));
         let opened = index.replay(restored, second, Phase::Open).unwrap();
         assert_eq!(opened.state, ContentState::Restored(publication));
         let wrong_version = ContentVersion::new(version.get() + 1).unwrap();
@@ -625,10 +621,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(discarded, Phase::Shutting).unwrap().state,
             ContentState::Discarded
         );
-        assert_eq!(
-            holding.disposition(),
-            ContentDisposition::Resident(publication)
-        );
+        assert_eq!(holding.disposition(), Residence::Resident(publication));
         for id in [resumed, discarded] {
             let result = index.inspect(id, Phase::Shutting).unwrap();
             index.acknowledge(result, Phase::Shutting).unwrap();

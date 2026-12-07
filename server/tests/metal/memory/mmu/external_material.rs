@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cell::{
-            CellSlot,
+            CellStorage,
             table::{CellPage, publish},
         },
         pend::initial::{Handle, Initial, InitialSpend, Revoker},
@@ -33,7 +33,7 @@ type Link = TableBranch<CellPage, ExternalFormat>;
 
 static SPEND: InitialSpend = InitialSpend::for_page_tables();
 static BUILD: [AllocationConstruction; LEVELS] = [const { AllocationConstruction::new() }; LEVELS];
-static CELLS: [CellSlot; LEVELS] = [const { CellSlot::for_table() }; LEVELS];
+static CELLS: [CellStorage; LEVELS] = [const { CellStorage::for_table() }; LEVELS];
 static mut TABLES: [MaybeUninit<Table>; LEVELS] = [const { MaybeUninit::uninit() }; LEVELS];
 static mut LINKS: [[Link; 1]; LEVELS] = [const { [Link::EMPTY] }; LEVELS];
 

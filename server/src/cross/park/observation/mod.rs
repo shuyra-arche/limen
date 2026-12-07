@@ -24,7 +24,7 @@ use crate::{
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},
     },
-    cross::HoldingSource,
+    cross::holding::HoldingSource,
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 

@@ -24,7 +24,7 @@ use crate::{
             founding::{ISSUE_TURNS, UnitIssues},
         },
     },
-    cross::mapping::internal::Binding,
+    cross::custody::internal::Binding,
     metal::{
         processor::treaty::ProcessorId,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},

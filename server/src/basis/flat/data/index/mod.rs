@@ -6,9 +6,9 @@ use crate::{
 };
 
 use super::{
-    ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
-    ContentError, ContentEvidenceBinding, ContentExit, ContentPublication, ContentSpec,
-    ContentState, Data, FlatId, HeldAt, Phase, ResolvedContentEvidence, admit_action,
+    ContentAction, ContentBoundary, ContentDecisionId, ContentError, ContentEvidenceBinding,
+    ContentExit, ContentSpec, ContentState, Data, Decision, FlatId, HeldAt, Phase, Publication,
+    Residence, ResolvedContentEvidence, admit_action,
 };
 
 use crate::basis::flat::FlatTurn;
@@ -25,7 +25,7 @@ enum State {
 
 struct Record {
     spec: ContentSpec,
-    original: ContentDisposition,
+    original: Residence,
     issue: IssueId,
     state: State,
 }
@@ -42,11 +42,11 @@ impl Record {
     fn committed(&self, id: ContentDecisionId) -> ContentState {
         match self.spec.action {
             ContentAction::Preserve(version) => ContentState::Preserved(version),
-            ContentAction::Restore(version) => ContentState::Restored(ContentPublication {
+            ContentAction::Restore(version) => ContentState::Restored(Publication {
                 decision: id,
                 version,
             }),
-            ContentAction::Resume(version) => ContentState::Resumed(ContentPublication {
+            ContentAction::Resume(version) => ContentState::Resumed(Publication {
                 decision: id,
                 version,
             }),
@@ -54,7 +54,7 @@ impl Record {
         }
     }
 
-    fn observed(&self, id: ContentDecisionId, phase: Phase) -> ContentDecision {
+    fn observed(&self, id: ContentDecisionId, phase: Phase) -> Decision {
         let state = match self.state {
             State::Committed => self.committed(id),
             State::Cancelled => ContentState::Cancelled,
@@ -69,7 +69,7 @@ impl Record {
             }
             State::Prepared => ContentState::Prepared,
         };
-        ContentDecision {
+        Decision {
             id,
             spec: self.spec,
             state,
@@ -105,14 +105,14 @@ pub(in crate::basis::flat) struct ContentIndex {
 pub(super) struct ContentPreparation<'held> {
     _turn: FlatTurn<'held>,
     spec: ContentSpec,
-    original: ContentDisposition,
+    original: Residence,
     previous: Option<ContentDecisionId>,
 }
 
 /// The plan must be consumed under the same protection as its checks.
 pub(super) struct ContentCommit<'held> {
-    decision: ContentDecision,
-    original: ContentDisposition,
+    decision: Decision,
+    original: Residence,
     evidence: ResolvedContentEvidence<'held>,
 }
 
@@ -321,7 +321,7 @@ impl ContentIndex {
         if let ContentState::Restored(publication) | ContentState::Resumed(publication) =
             decision.state
         {
-            holding.disposition = ContentDisposition::Resident(publication);
+            holding.disposition = Residence::Resident(publication);
         }
     }
 

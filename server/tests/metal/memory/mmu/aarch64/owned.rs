@@ -277,10 +277,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         .unwrap();
     static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
-    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},

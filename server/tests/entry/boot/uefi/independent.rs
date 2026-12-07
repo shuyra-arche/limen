@@ -9,7 +9,7 @@ use core::{
 };
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::cross::custody::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::{
     basis::{
         nest::{self, ContextStorage, MappingStorage, Nest, Progress, SpanStorage},
@@ -52,7 +52,7 @@ struct Input {
     id: nest::ContextId,
     address: u64,
     root: PhysicalAddress,
-    source: &'static limen_server::cross::mapping::internal::Source,
+    source: &'static limen_server::cross::custody::internal::Source,
 }
 static INPUT: AtomicPtr<Input> = AtomicPtr::new(core::ptr::null_mut());
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
@@ -217,10 +217,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     };
     static INITIAL: HoldingSlot<nest::ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
-    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},
@@ -265,8 +265,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(id, owner.context());
     assert_eq!(id.nest(), owner.context().nest());
     let cpu = uefi_fixture::target();
-    static PEER_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static PEER_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
     peer_custody.offer(cpu, &PEER_SOURCE).unwrap();
     let input = Input {
         nest,
@@ -280,7 +280,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(
         peer_custody.observe_use(),
         Ok(Some(
-            limen_server::cross::mapping::internal::Use::Installed(cpu)
+            limen_server::cross::custody::internal::Use::Installed(cpu)
         ))
     );
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 101);
@@ -293,7 +293,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     command(3);
     assert_eq!(
         peer_custody.observe_use(),
-        Ok(Some(limen_server::cross::mapping::internal::Use::Returned))
+        Ok(Some(limen_server::cross::custody::internal::Use::Returned))
     );
     for _ in 0..64 {
         if peer_custody.advance_retirement().unwrap() == Progress::Retired {
@@ -337,8 +337,8 @@ pub(super) fn run(cpu: usize) {
     let original = actual_root();
     let (control, _) = unsafe { admit(cpu) };
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
-    static mut PEER_EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static mut PEER_EFFECTS: limen_server::cross::custody::internal::Effects<1> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
     #[cfg(target_arch = "x86_64")]
     let slot = {

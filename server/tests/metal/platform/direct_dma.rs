@@ -9,18 +9,18 @@ use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellObject,
-            CellPermit, CellReturn, CellSlot, Error, Rights,
+            AccessDiscovery, CellId, CellObject, CellPermit, CellReturn, CellStorage, Error,
+            Rights, UseReceiver, UseRequest, UseStorage,
             direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
         },
         flat::{
-            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HeldAt,
+            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
             HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage,
             RetirementProgress,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
-    cross::access::{CoherentWindow, Command, Outcome, Owner},
+    cross::usage::{CoherentWindow, Command, Outcome, Owner},
     entry::boot::Boot,
     metal::{
         memory::{
@@ -136,10 +136,11 @@ fn prepare_closing_flat(
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
     static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
-    static mut SLOT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+    static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     static mut FLAT: MaybeUninit<Flat> = MaybeUninit::uninit();
-    let slot =
-        unsafe { (&mut *(&raw mut SLOT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()) };
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+    };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let pages = PageCount::new(1);
@@ -365,7 +366,7 @@ fn cpu_word(
     write: Option<u32>,
     permit: limen_server::basis::pend::HoldingAccess<Permit>,
 ) -> u32 {
-    static INPUT: AccessPreparation = AccessPreparation::new();
+    static INPUT: UseReceiver = UseReceiver::new();
     let mut bytes = write.unwrap_or_default().to_le_bytes();
     for (i, byte) in bytes.iter_mut().enumerate() {
         let operation = if write.is_some() {
@@ -385,7 +386,7 @@ fn cpu_word(
             .prepare(
                 physical,
                 at,
-                AccessRequest::for_direct_bytes(&CPU, rights),
+                UseRequest::for_direct_bytes(&CPU, rights),
                 Fast,
             )
             .unwrap();
@@ -405,10 +406,10 @@ static CPU: ByteRequest = ByteRequest::new();
 pub(super) fn check(boot: &Boot<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
-    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
-    static INPUT: AccessPreparation = AccessPreparation::new();
-    static OTHER: AccessPreparation = AccessPreparation::new();
+    static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    static OTHER: UseReceiver = UseReceiver::new();
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
         limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(
@@ -477,7 +478,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     };
     let controls = control_funding.pend;
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let home = CELL_HOME.create().unwrap();
     let (object, cell, allocation) = unsafe {
@@ -500,7 +501,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
             extent,
-            AccessRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
+            UseRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -556,7 +557,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .prepare(
             cpu_physical,
             ByteOffset::new(8).range(ByteLength::new(4)).unwrap(),
-            AccessRequest::for_direct_bytes(&CPU, Rights::READ),
+            UseRequest::for_direct_bytes(&CPU, Rights::READ),
             Fast,
         )
         .unwrap();

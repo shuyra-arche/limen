@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
 use limen_server::basis::nest::{Error as NestError, SpanPhase};
-use limen_server::cross::mapping::internal::{Custody, settle_flat_recovery_source};
+use limen_server::cross::custody::internal::{Custody, settle_flat_recovery_source};
 
 struct Funding {
     home: CageStorage,
@@ -13,7 +13,7 @@ struct Funding {
     retire: FlatRetirement,
     content: ContentStorage<1>,
     holdings: HoldingStorage<1>,
-    flat: MaybeUninit<FlatSlot>,
+    flat: MaybeUninit<FlatStorage>,
 }
 impl Funding {
     const fn new() -> Self {
@@ -51,7 +51,9 @@ pub(super) fn closures(
         .unwrap();
     let mut previous = None;
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
-        let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
+        let slot = fund
+            .flat
+            .write(FlatStorage::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);
         let home = fund.home.create().unwrap();
         let object = fund.object.write(ObjectSlot::with_roots(&mut fund.roots));

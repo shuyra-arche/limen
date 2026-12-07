@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{self, AcceptedAccess, PreparedAccess, Rights},
+        cell::{self, AdoptedUse, Rights, UseCandidate},
         nest::{
             ContextPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
             Qualification, State,
@@ -75,7 +75,7 @@ impl NestLocator {
         id: ProjectionId,
         revision: u64,
         rights: Rights,
-        input: Option<&PreparedAccess>,
+        input: Option<&UseCandidate>,
         operation: Option<HoldingAccess<ContextPermit>>,
         completion: Option<&'static ProtectCompletion>,
         qualification: &'static Qualification,
@@ -272,7 +272,7 @@ impl View {
         id: ProjectionId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<Option<AcceptedAccess>, Error> {
+    ) -> Result<Option<AdoptedUse>, Error> {
         if self.phase() != ProjectionPhase::Protecting {
             return Err(Error::State);
         }

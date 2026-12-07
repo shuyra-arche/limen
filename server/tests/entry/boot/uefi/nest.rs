@@ -4,8 +4,8 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::founding::Error as FoundingError;
-use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -21,10 +21,10 @@ use guest::execution::Resident;
 use limen_server::basis::nest::{ContextClose, ContextPermit, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::delivery::{
+use limen_server::cross::holding::{CageSource, SourceError};
+use limen_server::cross::span::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use limen_server::metal::processor::treaty::{ProcessorId, RuntimeEntry};
@@ -696,11 +696,11 @@ fn construct(boot: &Boot<'_>) -> Installed {
     }
     static PAGER: HoldingSlot<ContextPermit> = HoldingSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
-        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
+        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
     // A prepared root is not a real installed Nest.
-    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
-        limen_server::cross::mapping::internal::Effects::new();
+    static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
+        limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},

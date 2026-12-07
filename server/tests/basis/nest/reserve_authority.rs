@@ -4,7 +4,7 @@ use limen_server::{
         nest::NestReserve,
         pend::{PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
     },
-    cross::mapping::internal::Custody,
+    cross::custody::internal::Custody,
 };
 
 pub(crate) fn root(

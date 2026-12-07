@@ -22,7 +22,7 @@ use limen_server::metal::{
     },
 };
 use limen_server::{
-    cross::mapping::external::{RequesterControl, RequesterSlot},
+    cross::custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
 use limen_treaty::model::{InternalAddress, PhysicalAddress};
