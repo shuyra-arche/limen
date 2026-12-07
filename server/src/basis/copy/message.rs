@@ -1,9 +1,6 @@
 //! Exact message identity, immutable payload and production state.
 
-use crate::{
-    basis::pend::HoldingAccess,
-    metal::identity::treaty::Key,
-};
+use crate::{basis::pend::HoldingAccess, metal::identity::treaty::Key};
 
 use super::{Error, Permit, QueueId, receive::Claim};
 

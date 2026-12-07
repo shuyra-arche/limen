@@ -5,7 +5,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{MessageState, Error, Message, MessageId, PullKey, Queue, QueueId, QueueOwner};
+use super::{Error, Message, MessageId, MessageState, PullKey, Queue, QueueId, QueueOwner};
 
 impl<const N: usize> QueueOwner<N> {
     pub fn id(&self) -> QueueId {

@@ -1,5 +1,6 @@
 //! A queue's private lifecycle owner stays in the publishing Cage while
 //! external positions hold scoped PUSH, PULL, PEEK or DELETE rights.
+
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
 use crate::{
     basis::{

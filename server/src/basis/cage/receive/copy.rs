@@ -9,8 +9,7 @@ use crate::{
 use super::LocalHandle;
 use super::{
     Audience, CageLocator, CageOwner, CageReceipts, Cancel, Error, LocalReceive, ReceiveState,
-    Received,
-    Reservation, Shape, State,
+    Received, Reservation, Shape, State,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

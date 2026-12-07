@@ -20,8 +20,7 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 
 use super::super::pend::{HOLDING_TURNS, HoldingAccess};
 use super::{
-    Bytes, Error, Message, MessageId, Permit, Queue, ReservationId, Rights,
-    message::MessageState,
+    Bytes, Error, Message, MessageId, Permit, Queue, ReservationId, Rights, message::MessageState,
 };
 
 /// A trusted, prepaid position that can outlive the Copy queue. The Flat,

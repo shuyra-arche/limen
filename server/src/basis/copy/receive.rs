@@ -8,9 +8,7 @@ use crate::{
     },
 };
 
-use super::{
-    Error, Message, MessageId, Permit, Queue, QueueId, message::MessageState,
-};
+use super::{Error, Message, MessageId, Permit, Queue, QueueId, message::MessageState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Receipt {
@@ -124,7 +122,9 @@ impl PullKey {
         }
     }
     fn check(self, state: &PullRecord) -> Result<State, Error> {
-        if state.generation != Some(self.generation) || matches!(state.state, State::Vacant | State::Retired) {
+        if state.generation != Some(self.generation)
+            || matches!(state.state, State::Vacant | State::Retired)
+        {
             return Err(Error::Gone);
         }
         Ok(state.state)
@@ -188,12 +188,11 @@ impl<const N: usize> Queue<N> {
         &self,
         held: &mut TurnAccess<'_>,
         original: MessageId,
-        payload: Message,
         claim: Claim,
     ) {
         self.locked(held, original.0.scope())
             .expect("preflighted queue")
-            .claim(original.0, payload, claim);
+            .claim(original.0, claim);
         let record = held
             .access(&claim.request.slot.0)
             .expect("preflighted Pull");
@@ -218,10 +217,7 @@ impl<const N: usize> Queue<N> {
         if !self.owns(id) {
             return Err(Error::Gone);
         }
-        let claim = self.0.acquire(|state| {
-            self.check(state, id)?;
-            Self::claim_at(state, message.0, request)
-        })?;
+        let claim = self.inspect(id, |state| Self::claim_at(state, message.0, request))?;
         match claim {
             Ok((payload, claim)) => Ok(PullState::Claimed(message, payload, claim)),
             Err(error) => request.recall()?.map(PullState::Finished).ok_or(error),
@@ -229,8 +225,7 @@ impl<const N: usize> Queue<N> {
     }
 
     pub(crate) fn front_claim(&self, id: QueueId) -> Result<Option<(MessageId, Claim)>, Error> {
-        self.0.acquire(|state| {
-            self.check(state, id)?;
+        self.inspect(id, |state| {
             let Some(head) = state.front(id) else {
                 return Ok(None);
             };
@@ -257,11 +252,10 @@ impl<const N: usize> Queue<N> {
         held: &mut TurnAccess<'_>,
         message: MessageId,
         request: PullKey,
-    ) -> Result<Option<(bool, Message, Claim)>, Error> {
+    ) -> Result<(bool, Message, Claim), Error> {
         let state = self.locked(held, message.queue())?;
-        Ok(Self::claim_at(state, message.0, request)
-            .ok()
-            .map(|(payload, claim)| (state.closing(), payload, claim)))
+        let (payload, claim) = Self::claim_at(state, message.0, request)?;
+        Ok((state.closing(), payload, claim))
     }
 
     pub(crate) fn settle_claim(
@@ -273,7 +267,10 @@ impl<const N: usize> Queue<N> {
     ) {
         let state = self.locked(held, message.queue()).expect("validated queue");
         match result {
-            PullOutcome::Delivered(_) => state.deliver_claim(message.0, request),
+            PullOutcome::Delivered(receipt) => {
+                assert_eq!(receipt.message, message);
+                state.deliver_claim(message.0, request, receipt.length);
+            }
             PullOutcome::Cancelled => {
                 state.restore_claim(message.0, request);
             }
@@ -282,7 +279,7 @@ impl<const N: usize> Queue<N> {
     }
 
     fn claim_at(
-        state: &mut super::queue::State<N>,
+        state: &super::queue::State<N>,
         message: Key<QueueId>,
         request: PullKey,
     ) -> Result<(Message, Claim), Error> {

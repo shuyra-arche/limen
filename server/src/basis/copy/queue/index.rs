@@ -2,7 +2,7 @@
 
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 
-use super::{MessageState, Error, QueueId};
+use super::{Error, MessageState, QueueId};
 
 struct Position {
     generation: Option<Generation>,
@@ -124,7 +124,10 @@ impl<const N: usize> Positions<N> {
         let PositionState::Occupied { entry, .. } = &position.state else {
             return None;
         };
-        Some((self.key(id, Slot::new(index).expect("admitted capacity")), entry))
+        Some((
+            self.key(id, Slot::new(index).expect("admitted capacity")),
+            entry,
+        ))
     }
 
     fn original(&self, key: Key<QueueId>) -> Result<&Position, Error> {

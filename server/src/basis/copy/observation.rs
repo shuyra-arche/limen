@@ -3,22 +3,22 @@
 use core::ptr;
 
 use crate::{
-    basis::{pend::HoldingAccess, sign::{Registrations, SourceId, WaitOutcome}},
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
+    basis::{
+        pend::{HoldingAccess, Registration},
+        sign::{LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome},
+    },
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
 };
 
 use super::{
-    Error, Queue, QueueId,
-    MessageId, Permit, Rights,
-    message::MessageState,
-    queue::State,
+    Error, MessageId, Permit, Queue, QueueId, Rights, message::MessageState, queue::State,
 };
 
 /// Prepaid source registrations for one resident queue at a time. Its capacity is
 /// supplied independently of message slots and remains resident through
 /// source close, revocation and the waiting continuations' actual departure.
 pub struct CopyWaits<const CAPACITY: usize> {
-    pub(crate) links: TurnLock<Registrations<CAPACITY>>,
+    links: TurnLock<Registrations<CAPACITY>>,
 }
 
 impl<const W: usize> CopyWaits<W> {
@@ -28,7 +28,7 @@ impl<const W: usize> CopyWaits<W> {
         }
     }
 
-    pub(crate) fn identity(&self, queue: QueueId) -> SourceId {
+    fn identity(&self, queue: QueueId) -> SourceId {
         SourceId {
             address: queue.position,
             generation: queue.generation.into(),
@@ -37,6 +37,33 @@ impl<const W: usize> CopyWaits<W> {
 
     pub(crate) fn owner(&self) -> usize {
         ptr::from_ref(self).addr()
+    }
+
+    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.links).expect("Copy observation owner");
+    }
+
+    pub(crate) fn reserve(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        member: Member,
+    ) -> Result<RegistrationId, WaitError> {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .reserve(self.identity(id), member)
+    }
+
+    pub(crate) fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
+        held.access(&self.links).expect("Copy observation owner")
+    }
+
+    pub(crate) fn locate(
+        &self,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
+        self.links.acquire(|table| table.linked_grant(local, member))
     }
 }
 
@@ -47,10 +74,6 @@ impl<const W: usize> Default for CopyWaits<W> {
 }
 
 impl<const N: usize> Queue<N> {
-    pub(crate) fn plan_observation<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        self.plan(plan);
-    }
-
     /// Observe only the current FIFO head. A queued successor, unpublished
     /// reservation or an existing Claim does not satisfy a new Pull.
     pub(crate) fn observation(
@@ -66,10 +89,7 @@ impl<const N: usize> Queue<N> {
         let Some(head) = state.front(id) else {
             return Ok(None);
         };
-        Ok(
-            matches!(state.entry(head)?, MessageState::Published(_))
-                .then_some(WaitOutcome::Event),
-        )
+        Ok(matches!(state.entry(head)?, MessageState::Published(_)).then_some(WaitOutcome::Event))
     }
 
     pub(crate) fn push_observation(

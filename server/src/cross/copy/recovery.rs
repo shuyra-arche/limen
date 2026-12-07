@@ -26,9 +26,7 @@ impl<const N: usize> Queue<N> {
             if let Some(result) = request.finished(held, message)? {
                 return Ok(result);
             }
-            let (_, _, current) = self
-                .recovering_claim(held, message, request)?
-                .ok_or(copy::Error::Conflict)?;
+            let (_, _, current) = self.recovering_claim(held, message, request)?;
             current.destination.cancel_original(held)?;
             self.settle_claim(held, message, request, PullOutcome::Cancelled);
             Ok(PullOutcome::Cancelled)
@@ -56,13 +54,10 @@ impl<const N: usize> Queue<N> {
                 Ok(Some(_)) | Err(copy::Error::Gone) => return Ok(false),
                 Err(error) => return Err(error.into()),
             }
-            let Some((shutting, payload, current)) =
-                self.recovering_claim(held, message, claim.request)?
-            else {
-                return Ok(false);
-            };
-            let producer = authority.and_then(|()| current.authority.resolve(held));
-            let admitted = match producer {
+            let (shutting, payload, current) =
+                self.recovering_claim(held, message, claim.request)?;
+            let consumer = authority.and_then(|()| current.authority.resolve(held));
+            let admitted = match consumer {
                 Ok(permit) => {
                     permit.check(id, Rights::PULL)?;
                     true

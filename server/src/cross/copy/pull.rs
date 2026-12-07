@@ -41,7 +41,6 @@ impl<const N: usize> Queue<N> {
             self.accept_claim(
                 held,
                 message,
-                payload,
                 Claim {
                     request: token,
                     destination,

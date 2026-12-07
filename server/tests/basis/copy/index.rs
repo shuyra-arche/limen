@@ -1,4 +1,4 @@
-use super::{MessageState, Generation, Key, PositionState, Positions, QueueId, Slot};
+use super::{Generation, Key, MessageState, PositionState, Positions, QueueId, Slot};
 use crate::basis::copy::{Bytes, Error, Message};
 use core::num::NonZeroU64;
 

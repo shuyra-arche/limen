@@ -25,10 +25,7 @@ use limen_server::{
     },
 };
 
-use limen_server::basis::{
-    cage::ObjectSlot,
-    copy::QueueOwner,
-};
+use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};
 static HOME: limen_server::basis::cage::CageStorage = limen_server::basis::cage::CageStorage::new();
 static OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();

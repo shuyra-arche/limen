@@ -11,9 +11,7 @@ use crate::{
 };
 use std::boxed::Box;
 
-fn publish<const N: usize>(
-    owner: super::QueueOwner<N>,
-) -> super::PublishedQueue<N> {
+fn publish<const N: usize>(owner: super::QueueOwner<N>) -> super::PublishedQueue<N> {
     let home = resident(CageStorage::new()).create().unwrap();
     owner
         .publish_in(home.directory(), resident(cage::ObjectSlot::new()), Slow)
@@ -572,5 +570,86 @@ fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
     assert_eq!(record.pend_id(), revoker.pend_id());
     record.reclaim(Slow).unwrap();
     returned.retire(Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<3>::new());
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 2,
+                queued_bytes: 6,
+            })
+            .unwrap(),
+    );
+    let id = owner.id();
+    let (permit, _) = owner
+        .issue(
+            Rights::ALL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    let first = queue.reserve(id, permit, 2, Slow).unwrap();
+    let middle = queue.reserve(id, permit, 2, Slow).unwrap();
+    let third = queue.reserve(id, permit, 2, Slow).unwrap();
+    assert_eq!(queue.reserve(id, permit, 2, Slow), Err(Error::Capacity));
+    queue.cancel(middle, permit).unwrap();
+    let third = queue.publish(third, permit, b"CD", Slow).unwrap();
+    let tail = queue.reserve(id, permit, 2, Slow).unwrap();
+    assert_ne!(middle, tail);
+    assert_eq!(queue.publish(middle, permit, b"XX", Slow), Err(Error::Gone));
+    let tail = queue.publish(tail, permit, b"EF", Slow).unwrap();
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueObservation::Waiting));
+    let first = queue.publish(first, permit, b"AB", Slow).unwrap();
+
+    let cage = resident(CageStorage::new()).create().unwrap();
+    let request = resident(PullSlot::new());
+    let old = cage.reserve_bytes(id, 2).unwrap();
+    let original = queue.claim(id, permit, &cage, old, request, Slow).unwrap();
+    cage.receipts().cancel(old).unwrap();
+    cage.receipts().forget(old).unwrap();
+    let next = cage.reserve_bytes(id, 2).unwrap();
+    assert_eq!(queue.recover(original, Slow), Ok(PullOutcome::Cancelled));
+    assert_eq!(cage.receipts().bytes_result(next), Ok(None));
+    original.forget().unwrap();
+
+    let key = queue.claim(id, permit, &cage, next, request, Slow).unwrap();
+    let result = queue.receive(key, Slow).unwrap();
+    assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == first));
+    assert_eq!(queue.recover(key, Slow), Ok(result));
+    assert_eq!(
+        cage.receipts().bytes_result(next).unwrap().unwrap().as_slice(),
+        b"AB"
+    );
+    cage.receipts().forget(next).unwrap();
+    key.forget().unwrap();
+
+    for (message, bytes) in [(third, b"CD"), (tail, b"EF")] {
+        assert_eq!(
+            queue.peek(id, permit, Slow),
+            Ok(QueueObservation::Ready { message, length: 2 })
+        );
+        let receive = cage.reserve_bytes(id, 2).unwrap();
+        let key = queue.claim(id, permit, &cage, receive, request, Slow).unwrap();
+        assert!(matches!(
+            queue.receive(key, Slow).unwrap(),
+            PullOutcome::Delivered(receipt) if receipt.message == message
+        ));
+        assert_eq!(
+            cage.receipts().bytes_result(receive).unwrap().unwrap().as_slice(),
+            bytes
+        );
+        cage.receipts().forget(receive).unwrap();
+        key.forget().unwrap();
+    }
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueObservation::Empty));
+    queue.delete(id, permit, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    release(&owner, funding.supply, &[permit]);
     funding.finish();
 }

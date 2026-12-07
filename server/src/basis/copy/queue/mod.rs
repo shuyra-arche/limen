@@ -11,14 +11,14 @@ use core::{num::NonZeroUsize, ptr};
 use crate::{
     basis::pend::HoldingAccess,
     metal::{
-        identity::treaty::{Generation, Key, Slot as Index},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode},
+        identity::treaty::{Generation, Key, Slot},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
     },
 };
 
 use super::{
-    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights,
-    message::MessageState, receive::Claim,
+    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights, message::MessageState,
+    receive::Claim,
 };
 use index::Positions;
 
@@ -90,7 +90,7 @@ impl<const N: usize> Queue<N> {
 
     pub fn create(&'static self, limits: Limits) -> Result<QueueOwner<N>, Error> {
         if N == 0
-            || Index::new(N - 1).is_none()
+            || Slot::new(N - 1).is_none()
             || limits.message_bytes == 0
             || limits.queued_bytes < limits.message_bytes
         {
@@ -131,7 +131,19 @@ impl<const N: usize> Queue<N> {
         Ok(state)
     }
 
-    pub(super) fn check(&self, state: &State<N>, id: QueueId) -> Result<(), Error> {
+    /// Take a checked read of the exact queue without lending its raw lock.
+    pub(super) fn inspect<R>(
+        &self,
+        id: QueueId,
+        inspect: impl FnOnce(&State<N>) -> Result<R, Error>,
+    ) -> Result<Result<R, Error>, TurnAcquireError> {
+        self.0.acquire(|state| {
+            self.check(state, id)?;
+            inspect(state)
+        })
+    }
+
+    fn check(&self, state: &State<N>, id: QueueId) -> Result<(), Error> {
         if !self.owns(id) || state.generation() != Some(id.generation) {
             return Err(Error::Gone);
         }
@@ -221,7 +233,7 @@ impl<const N: usize> State<N> {
     pub(super) fn reservation(
         &self,
         length: usize,
-    ) -> Result<Option<(Index, Generation, usize)>, Error> {
+    ) -> Result<Option<(Slot, Generation, usize)>, Error> {
         let limits = self.open()?;
         if length > limits.message_bytes {
             return Err(Error::Capacity);
@@ -248,31 +260,50 @@ impl<const N: usize> State<N> {
 
     pub(super) fn open(&self) -> Result<Limits, Error> {
         match self.phase {
-            Phase::Occupied { lifecycle: Lifecycle::Open(limits), .. } => Ok(limits),
-            Phase::Occupied { lifecycle: Lifecycle::Shutting, .. } => Err(Error::Shutting),
+            Phase::Occupied {
+                lifecycle: Lifecycle::Open(limits),
+                ..
+            } => Ok(limits),
+            Phase::Occupied {
+                lifecycle: Lifecycle::Shutting,
+                ..
+            } => Err(Error::Shutting),
             Phase::Vacant { .. } | Phase::Retired => Err(Error::Gone),
         }
     }
 
     pub(super) fn closing(&self) -> bool {
-        matches!(self.phase, Phase::Occupied { lifecycle: Lifecycle::Shutting, .. })
+        matches!(
+            self.phase,
+            Phase::Occupied {
+                lifecycle: Lifecycle::Shutting,
+                ..
+            }
+        )
     }
 
     fn close(&mut self) {
         match self.phase {
             Phase::Occupied { generation, .. } => {
-                self.phase = Phase::Occupied { generation, lifecycle: Lifecycle::Shutting };
+                self.phase = Phase::Occupied {
+                    generation,
+                    lifecycle: Lifecycle::Shutting,
+                };
             }
             Phase::Vacant { .. } | Phase::Retired => unreachable!("live queue"),
         }
     }
 
-    pub(super) fn has_observations(&self) -> bool {
+    fn has_observations(&self) -> bool {
         self.observers.is_some()
     }
 
-    pub(super) fn retire(&mut self) {
-        let Phase::Occupied { generation, lifecycle: Lifecycle::Shutting } = self.phase else {
+    fn retire(&mut self) {
+        let Phase::Occupied {
+            generation,
+            lifecycle: Lifecycle::Shutting,
+        } = self.phase
+        else {
             unreachable!("closing queue");
         };
         assert!(self.positions.is_empty() && self.bytes == 0 && !self.has_observations());
@@ -307,29 +338,27 @@ impl<const N: usize> State<N> {
     }
 
     pub(super) fn publish_reserved(&mut self, key: Key<QueueId>, message: Message) {
-        assert!(matches!(
-            self.entry(key).expect("preflighted reservation"),
-            MessageState::Reserved(_)
-        ));
+        let (bytes, entry) = self.positions.get(key).expect("preflighted reservation");
+        assert_eq!(bytes, message.length());
+        assert!(matches!(entry, MessageState::Reserved(_)));
         self.positions.replace(key, MessageState::Published(message));
     }
 
     pub(super) fn promote(&mut self, key: Key<QueueId>, message: Message) {
         assert_eq!(self.front(key.scope()), Some(key));
-        assert!(matches!(
-            self.entry(key).expect("preflighted head"),
-            MessageState::Published(Message::Inline(_))
-        ));
+        let (bytes, entry) = self.positions.get(key).expect("preflighted head");
+        assert_eq!(bytes, message.length());
+        assert!(matches!(entry, MessageState::Published(Message::Inline(_))));
         self.positions.replace(key, MessageState::Published(message));
     }
 
-    pub(super) fn claim(&mut self, key: Key<QueueId>, message: Message, claim: Claim) {
+    pub(super) fn claim(&mut self, key: Key<QueueId>, claim: Claim) {
         assert_eq!(self.front(key.scope()), Some(key));
-        assert!(matches!(
-            self.entry(key).expect("preflighted head"),
-            MessageState::Published(_)
-        ));
-        self.positions.replace(key, MessageState::Claimed(message, claim));
+        let MessageState::Published(message) = *self.entry(key).expect("preflighted head") else {
+            unreachable!("preflighted published head");
+        };
+        self.positions
+            .replace(key, MessageState::Claimed(message, claim));
     }
 
     pub(super) fn restore_claim(&mut self, key: Key<QueueId>, request: PullKey) {
@@ -341,11 +370,12 @@ impl<const N: usize> State<N> {
         self.positions.replace(key, MessageState::Published(message));
     }
 
-    pub(super) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey) {
+    pub(super) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey, length: usize) {
         assert_eq!(self.front(key.scope()), Some(key));
         assert!(matches!(
             self.entry(key).expect("original claim"),
-            MessageState::Claimed(_, claim) if request == claim.request
+            MessageState::Claimed(message, claim)
+                if request == claim.request && length == message.length()
         ));
         self.remove(key);
     }
@@ -355,7 +385,11 @@ impl<const N: usize> State<N> {
     }
 
     pub(super) fn check_observer(&self, owner: usize) -> Result<(), Error> {
-        if self.observers.as_ref().is_some_and(|observers| observers.owner != owner) {
+        if self
+            .observers
+            .as_ref()
+            .is_some_and(|observers| observers.owner != owner)
+        {
             return Err(Error::Busy);
         }
         Ok(())
@@ -365,11 +399,16 @@ impl<const N: usize> State<N> {
         match &mut self.observers {
             Some(observers) => {
                 assert_eq!(observers.owner, owner);
-                observers.retained = observers.retained.checked_add(1)
+                observers.retained = observers
+                    .retained
+                    .checked_add(1)
                     .expect("bounded observer positions");
             }
             vacant @ None => {
-                *vacant = Some(Observers { owner, retained: NonZeroUsize::MIN });
+                *vacant = Some(Observers {
+                    owner,
+                    retained: NonZeroUsize::MIN,
+                });
             }
         }
     }
