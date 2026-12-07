@@ -374,9 +374,9 @@ impl super::State {
     }
 
     fn settle_context(&mut self, id: ContextId, custody: Option<Slot>) -> Result<(), Error> {
-        if self.has_context_exclusions(id) {
-            return Err(Error::Busy);
-        }
+        // The provider settles its own exclusions before returning custody.
+        // A requester's independent exclusion may retain this generation's
+        // range after the External tree and Deck themselves have returned.
         let record = self.context_record(id)?;
         record.gate.check_draining()?;
         record.check_edges_settled()?;
