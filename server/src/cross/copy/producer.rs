@@ -84,11 +84,10 @@ impl<const N: usize> Queue<N> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (source, producer) = capture(current, handle)?;
-        let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; pend::HOLDING_PINS];
-        let mut plan = work.plan_with_pins(&mut pins);
+        let mut work = TurnWorkspace::<3>::new();
+        let mut plan = work.plan();
         self.plan(&mut plan);
-        source.plan(&mut plan)?;
+        source.plan_cage(&mut plan);
         plan.acquire(mode, |held| {
             source.holding(held)?;
             Ok(self.cancel_bound(held, reservation, producer)?)

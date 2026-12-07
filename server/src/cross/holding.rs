@@ -65,6 +65,13 @@ impl<Permit: Copy> Admission<Permit> {
         Ok(self.holding.plan(plan)?)
     }
 
+    /// Only the captured Cage and Unit are needed to settle a reservation.
+    pub(super) fn plan_cage(&self, plan: &mut TurnPlan<'_, '_>) {
+        if let Some(source) = &self.source {
+            source.plan(plan);
+        }
+    }
+
     pub(crate) fn plan_authority(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), SourceError> {
         if let Some(source) = &self.source {
             source.plan(plan);

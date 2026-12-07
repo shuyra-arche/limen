@@ -775,3 +775,79 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
     release(&owner, funding.supply, &[holding]);
     funding.finish();
 }
+
+#[test]
+fn last_grant_closes_after_child_and_transferred_holding_end() {
+    use crate::cross::copy::ServiceProgress;
+
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<2>::new());
+    let (owner, parent, _) = publish(
+        queue
+            .create(Limits {
+                message_bytes: 2,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
+    let id = owner.id();
+    let (child, _) = queue
+        .derive_permit(
+            parent,
+            funding.supply,
+            resident(HoldingSlot::new()),
+            Rights::PUSH,
+            Slow,
+        )
+        .unwrap();
+    let shared = queue
+        .share_permit(child, resident(HoldingSlot::new()), Slow)
+        .unwrap();
+    child.release().unwrap();
+    parent.release().unwrap();
+    assert_eq!(queue.collect_grants(id, 4), Ok(1));
+    let transferred = queue
+        .transfer_permit(shared, resident(HoldingSlot::new()), Slow)
+        .unwrap();
+    assert_eq!(queue.collect_grants(id, 4), Ok(0));
+    let reservation = queue.reserve(id, transferred, 2, Slow).unwrap();
+    queue.publish(reservation, transferred, b"OK", Slow).unwrap();
+
+    transferred.release().unwrap();
+    // Retaining the publication cannot resurrect the zero-holder queue,
+    // even before its weak index has discovered the last withdrawal.
+    assert!(
+        owner
+            .issue(
+                parent,
+                Rights::ALL,
+                RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+                Slow,
+            )
+            .is_err()
+    );
+    assert_eq!(queue.collect_grants(id, 4), Ok(1));
+    assert_eq!(queue.service(id, Slow), Ok(ServiceProgress::Shutting));
+    assert_eq!(queue.service(id, Slow), Ok(ServiceProgress::Retired));
+    assert_eq!(queue.collect_grants(id, 4), Err(Error::Gone));
+
+    let mut cursor = RecordCursor::default();
+    let mut reclaimed = false;
+    for _ in 0..64 {
+        match funding.supply.discover_child(&mut cursor, 64).unwrap() {
+            RecordDiscovery::Found(record) if record.pend_id() == child.pend_id() => {
+                record.reclaim(Slow).unwrap();
+                reclaimed = true;
+                break;
+            }
+            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    assert!(reclaimed);
+    reclaim(owner.publication(), funding.supply, parent.pend_id());
+    funding.finish();
+}

@@ -19,6 +19,8 @@ mod cage_material;
 #[path = "../../unit/control.rs"]
 mod control;
 mod copy;
+#[path = "../../copy/bound_producer.rs"]
+mod copy_producer;
 #[path = "../../copy/material.rs"]
 mod copy_material;
 #[path = "../../unit/creation.rs"]
@@ -705,6 +707,8 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         replaced.processor(),
     ));
     trace_stack("creation returned");
+    copy_producer::check();
+    trace_stack("Copy producer returned");
     queue_material::finish();
     copy_material::finish();
     trace_stack("Copy supply returned");
