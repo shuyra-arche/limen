@@ -11,6 +11,7 @@ mod stack;
 
 pub(crate) use binding::ExecutionMemory;
 pub use binding::KernelBinding;
+pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 pub use stack::Stacks;
 
 use super::{
@@ -99,11 +100,19 @@ impl<Binding: 'static> Units<Binding> {
     pub(crate) fn funded_wait_reply(
         &mut self,
         id: UnitId,
-    ) -> Result<&'static core::sync::atomic::AtomicBool, Error> {
+    ) -> Result<&'static FundedWaitReply, Error> {
         match &self.record(id)?.state {
             State::Live(bound) => Ok(bound.material.stack.funded_wait_reply()),
             _ => Err(Error::NotLive),
         }
+    }
+
+    /// Complete only the checked live Unit's original funded departure.
+    /// The caller retains its Unit and Room Turns through the commit.
+    pub(crate) fn complete_funded_wait(&mut self, id: UnitId, outcome: FundedWaitOutcome) {
+        self.funded_wait_reply(id)
+            .expect("validated live Unit")
+            .publish(outcome);
     }
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {

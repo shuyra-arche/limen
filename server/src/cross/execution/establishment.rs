@@ -4,7 +4,7 @@ use crate::{
     basis::room::{Occupancy, Room},
     metal::{
         processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
-        sync::treaty::turn_capacity,
+        sync::treaty::{TurnAcquireError, turn_capacity},
     },
 };
 
@@ -143,7 +143,7 @@ pub(super) fn qualify_attachment(
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     let local = dispatcher(room, dispatchers)?;
     if turn_capacity().ok_or(Error::Protection)? < room.settlement_nodes {
-        return Err(Error::Capacity);
+        return Err(TurnAcquireError::Capacity.into());
     }
     Ok(local)
 }

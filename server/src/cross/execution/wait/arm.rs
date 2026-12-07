@@ -143,9 +143,9 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
                 return Ok(Err(Decision::TimedOut.result()));
             }
             check_index(held, set, sign)?;
-            if !held.access(&sign.deadlines).expect("Sign").has_capacity() {
-                return Err(Error::Capacity);
-            }
+            held.access(&sign.deadlines)
+                .expect("Sign")
+                .check_capacity()?;
         }
         let wait = arm_wait(
             held,

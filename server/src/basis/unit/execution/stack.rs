@@ -1,6 +1,11 @@
 //! Resident continuation storage supplied by the trusted platform.
 
-use core::{cell::UnsafeCell, mem::MaybeUninit, ptr};
+use core::{
+    cell::UnsafeCell,
+    mem::MaybeUninit,
+    ptr,
+    sync::atomic::{AtomicU8, Ordering},
+};
 
 use crate::metal::processor::treaty::Continuation;
 
@@ -12,7 +17,7 @@ struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
 pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
-    funded_wait_accepted: core::sync::atomic::AtomicBool,
+    funded_wait_reply: FundedWaitReply,
     supplied_range: Option<core::ops::Range<usize>>,
 }
 
@@ -26,7 +31,7 @@ impl Storage {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
-            funded_wait_accepted: core::sync::atomic::AtomicBool::new(false),
+            funded_wait_reply: FundedWaitReply(AtomicU8::new(0)),
             supplied_range: None,
         }
     }
@@ -93,14 +98,43 @@ pub struct StackPool {
     start: extern "C" fn(*const ()) -> !,
 }
 
+/// The result of the original off-stack Fund deadline admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum FundedWaitOutcome {
+    Accepted = 1,
+    Capacity = 2,
+    IdentityExhausted = 3,
+}
+
+/// One prepaid continuation reply. Only Unit's settlement path publishes;
+/// the resumed continuation consumes the result exactly once.
+pub(crate) struct FundedWaitReply(AtomicU8);
+
+impl FundedWaitReply {
+    pub(crate) fn take(&self) -> Option<FundedWaitOutcome> {
+        match self.0.swap(0, Ordering::AcqRel) {
+            0 => None,
+            1 => Some(FundedWaitOutcome::Accepted),
+            2 => Some(FundedWaitOutcome::Capacity),
+            3 => Some(FundedWaitOutcome::IdentityExhausted),
+            _ => unreachable!("original funded wait reply"),
+        }
+    }
+
+    pub(super) fn publish(&self, outcome: FundedWaitOutcome) {
+        assert_eq!(self.0.swap(outcome as u8, Ordering::Release), 0);
+    }
+}
+
 pub(super) struct StackLease {
     index: usize,
     storage: &'static Storage,
 }
 
 impl StackLease {
-    pub(super) fn funded_wait_reply(&self) -> &'static core::sync::atomic::AtomicBool {
-        &self.storage.funded_wait_accepted
+    pub(super) fn funded_wait_reply(&self) -> &'static FundedWaitReply {
+        &self.storage.funded_wait_reply
     }
 
     pub(super) fn range(&self) -> core::ops::Range<usize> {
@@ -133,6 +167,7 @@ impl StackPool {
     pub(super) fn claim(&mut self) -> Option<StackLease> {
         let index = self.free?;
         let storage = &self.supply[index];
+        storage.funded_wait_reply.0.store(0, Ordering::Relaxed);
         // An available slot has no other continuation owner or machine user.
         unsafe {
             storage
@@ -151,3 +186,7 @@ impl StackPool {
         self.free = Some(lease.index);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/unit/funded_reply.rs"]
+mod tests;

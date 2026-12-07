@@ -271,7 +271,12 @@ fn reject_attachment(_: &'static ()) -> ! {
     let prepared = prepare(2);
     let rejected = handoff::attach_fund(&execution.room, &execution.dispatchers, prepared)
         .expect_err("two nodes cannot settle Direct with Cage");
-    assert_eq!(rejected.reason, FundError::Execution(Error::Capacity));
+    assert_eq!(
+        rejected.reason,
+        FundError::Execution(Error::Acquire(
+            limen_server::metal::sync::treaty::TurnAcquireError::Capacity
+        ))
+    );
     let (timer, periods) = rejected.prepared.return_supply();
     assert_eq!(
         core::ptr::from_mut(timer).addr(),
@@ -281,7 +286,9 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert!(matches!(timer.confirmed_deadline(), Ok(None)));
     assert_eq!(
         handoff::attach(&execution.room, &execution.dispatchers),
-        Err(Error::Capacity)
+        Err(Error::Acquire(
+            limen_server::metal::sync::treaty::TurnAcquireError::Capacity
+        ))
     );
     SETTLEMENT_REJECTED.store(1, Release);
     loop {

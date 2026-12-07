@@ -64,6 +64,7 @@ type Entry = fn(&mut Current) -> u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
+    Acquire(TurnAcquireError),
     Busy,
     Capacity,
     IdentityExhausted,
@@ -182,7 +183,7 @@ impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
         match error {
             TurnAcquireError::Busy => Self::Busy,
-            TurnAcquireError::Capacity => Self::Capacity,
+            TurnAcquireError::Capacity => Self::Acquire(error),
             TurnAcquireError::Context | TurnAcquireError::Empty => Self::Protection,
         }
     }

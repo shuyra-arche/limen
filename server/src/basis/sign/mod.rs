@@ -19,7 +19,7 @@ pub(crate) use tock::{TockId, WaitSetId};
 pub use tock::{WaitOutcome, WaitResult};
 
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-pub(crate) use deadlines::{DeadlineId, Deadlines};
+pub(crate) use deadlines::{DeadlineId, Deadlines, Failure as DeadlineFailure};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SignId(usize);

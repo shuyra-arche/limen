@@ -15,6 +15,7 @@ pub struct DeadlineId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Capacity,
+    IdentityExhausted,
     Gone,
     NotDue,
     AlreadyDue,
@@ -91,8 +92,16 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.owner.is_some()
     }
 
-    pub(crate) fn has_capacity(&self) -> bool {
-        self.free.is_some() || self.unused < CAPACITY
+    /// A nonempty supply with no free, unused, or live slots is exhausted.
+    /// Scheduled and Due own all live registrations; no table scan is needed.
+    pub(crate) fn check_capacity(&self) -> Result<(), Failure> {
+        if self.free.is_some() || self.unused < CAPACITY {
+            Ok(())
+        } else if CAPACITY != 0 && self.scheduled == 0 && self.first_due.is_none() {
+            Err(Failure::IdentityExhausted)
+        } else {
+            Err(Failure::Capacity)
+        }
     }
 
     pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<DeadlineId, Failure> {
@@ -132,6 +141,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         deadline: u64,
         observation: Option<TockId>,
     ) -> Result<DeadlineId, Failure> {
+        self.check_capacity()?;
         let slot = match self.free {
             Some(slot) => slot,
             None if self.unused < CAPACITY => {
@@ -139,7 +149,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
                 self.unused += 1;
                 slot
             }
-            None => return Err(Failure::Capacity),
+            None => unreachable!("preflighted deadline capacity"),
         };
         let Slot::Vacant { generation, next } = self.slots[slot] else {
             unreachable!("original free deadline slot");

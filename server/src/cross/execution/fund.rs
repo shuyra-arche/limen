@@ -17,8 +17,8 @@ use crate::{
             ChargeSettlement, Class, FundId, LeaveDestination, Occupancy, PeriodKey, PeriodRecord,
             PeriodSettlement, Room, Schedule,
         },
-        sign::{Sign, SignId},
-        unit::{End, KernelProfile, UnitId},
+        sign::{DeadlineFailure, Sign, SignId},
+        unit::{End, FundedWaitOutcome, FundedWaitReply, KernelProfile, UnitId},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
@@ -39,7 +39,7 @@ pub(super) struct FundEntry {
     pub(super) id: FundId,
     pub(super) sign: SignId,
     pub(super) closes: u64,
-    pub(super) wait_accepted: &'static core::sync::atomic::AtomicBool,
+    pub(super) wait_reply: &'static FundedWaitReply,
 }
 
 pub struct FundConfig<'clock> {
@@ -563,7 +563,7 @@ pub fn enter_funded<const N: usize>(
         let confirmed = timer.coverage()?;
         Ok(with_unit_room(units, room, |units, room| {
             room.check_candidate_ready(candidate)?;
-            let wait_accepted = units.funded_wait_reply(candidate.unit())?;
+            let wait_reply = units.funded_wait_reply(candidate.unit())?;
             let (binding, context) = units.live(candidate.unit())?;
             if binding.class != Class::Funded(fund) {
                 return Err(Error::Gone);
@@ -587,11 +587,11 @@ pub fn enter_funded<const N: usize>(
                 entry,
                 begin..end,
                 binding.extension.is_some(),
-                wait_accepted,
+                wait_reply,
             ))
         })?)
     })();
-    let (occupancy, context, entry, span, segment, wait_accepted) = match prepared {
+    let (occupancy, context, entry, span, segment, wait_reply) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             // No Charge or Start committed. Keep any native effect and
@@ -610,7 +610,7 @@ pub fn enter_funded<const N: usize>(
             id: fund,
             sign: sign.identity(),
             closes,
-            wait_accepted,
+            wait_reply,
         }),
         stoppable: false,
         segment,
@@ -710,33 +710,40 @@ fn settle_funded<const N: usize>(
         plan.insert(&sign.deadlines).expect("Sign owner");
         let result = plan
             .acquire(TurnMode::Slow, |held| {
-                let units = held.access(&units.state).expect("original Unit");
-                if units.live(occupancy.unit())?.0.class != Class::Funded(fund) {
+                if held
+                    .access(&units.state)
+                    .expect("original Unit")
+                    .live(occupancy.unit())?
+                    .0
+                    .class
+                    != Class::Funded(fund)
+                {
                     return Err(Error::Gone);
                 }
-                let wait_accepted = units.funded_wait_reply(occupancy.unit())?;
                 let (room, deadlines) = held
                     .access_pair(&room.state, &sign.deadlines)
                     .expect("Room and Sign");
                 room.check_funded(fund, occupancy)?;
                 let now = sign.clock.sample().ok_or(Error::Timing)?.count();
-                let registration = if now < count && deadlines.has_capacity() {
-                    Some(
-                        deadlines
-                            .arm(occupancy, count)
-                            .map_err(|_| Error::Capacity)?,
-                    )
+                let (registration, outcome) = if now >= count {
+                    (None, FundedWaitOutcome::Accepted)
                 } else {
-                    None
+                    match deadlines.arm(occupancy, count) {
+                        Ok(registration) => (Some(registration), FundedWaitOutcome::Accepted),
+                        Err(DeadlineFailure::Capacity) => (None, FundedWaitOutcome::Capacity),
+                        Err(DeadlineFailure::IdentityExhausted) => {
+                            (None, FundedWaitOutcome::IdentityExhausted)
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
                 };
                 let destination =
                     registration.map_or(LeaveDestination::Ready, LeaveDestination::Wait);
                 match room.settle_funded(fund, leave, &closed.receipt, Some(destination)) {
                     Ok(settled) => {
-                        wait_accepted.store(
-                            now >= count || registration.is_some(),
-                            core::sync::atomic::Ordering::Release,
-                        );
+                        held.access(&units.state)
+                            .expect("original Unit")
+                            .complete_funded_wait(occupancy.unit(), outcome);
                         drop(closed);
                         local.settle_meter(leave);
                         Ok(settled)

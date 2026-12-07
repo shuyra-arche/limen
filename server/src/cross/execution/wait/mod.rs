@@ -216,6 +216,18 @@ impl<const C: usize, const M: usize> Default for WaitSet<C, M> {
     }
 }
 
+impl From<crate::basis::sign::DeadlineFailure> for Error {
+    fn from(error: crate::basis::sign::DeadlineFailure) -> Self {
+        use crate::basis::sign::DeadlineFailure;
+        match error {
+            DeadlineFailure::Capacity => Self::Capacity,
+            DeadlineFailure::IdentityExhausted => Self::IdentityExhausted,
+            DeadlineFailure::Gone => Self::Gone,
+            DeadlineFailure::NotDue | DeadlineFailure::AlreadyDue => Self::State,
+        }
+    }
+}
+
 impl From<crate::basis::sign::WaitError> for Error {
     fn from(error: crate::basis::sign::WaitError) -> Self {
         use crate::basis::sign::WaitError;
