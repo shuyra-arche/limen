@@ -111,7 +111,11 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
     for (space, spending, closing) in [
         (&SPENDING, &mut *spending, &mut *closing),
         (&OTHER, &mut *other_spending, &mut *other_closing),
-        (&METADATA_SPENDING, &mut *metadata_spending, &mut *metadata_closing),
+        (
+            &METADATA_SPENDING,
+            &mut *metadata_spending,
+            &mut *metadata_closing,
+        ),
     ] {
         unsafe {
             space.publish_initial(
@@ -187,7 +191,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             handle.release().unwrap();
             // No table was installed or made reachable; the exclusive local
             // mapping ended above, so this material can return directly.
-            unsafe { original_allocation.retire().begin_return(receipt) }.ok().unwrap();
+            unsafe { original_allocation.retire().begin_return(receipt) }
+                .ok()
+                .unwrap();
             let original_receipt = receipt.take().unwrap();
             assert_eq!(original_receipt.finish(Fast).unwrap().allocation, id);
             original_receipt.acknowledge().unwrap();
