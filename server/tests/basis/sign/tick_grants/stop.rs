@@ -8,6 +8,7 @@ use core::mem::MaybeUninit;
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
@@ -16,7 +17,7 @@ use limen_server::{
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, Error, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 

@@ -12,7 +12,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::{
     basis::room::{Error, Occupancy},
-    cross::execution::Current,
+    cross::continuation::Current,
     metal::sync::treaty::TurnLock,
 };
 

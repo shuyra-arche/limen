@@ -23,8 +23,8 @@ use crate::{
 };
 use core::num::NonZeroUsize;
 
-use super::super::Current;
 use super::super::Error;
+use crate::cross::continuation::{Current, check_dispatchers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
@@ -62,7 +62,7 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     timer: &mut T,
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
-    super::super::check_dispatchers(room, dispatchers).map_err(DeadlineError::Execution)?;
+    check_dispatchers(room, dispatchers).map_err(DeadlineError::Execution)?;
     let processor = dispatchers
         .current_processor()
         .map_err(|error| DeadlineError::Execution(error.into()))?;
@@ -238,7 +238,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
     if count == u64::MAX {
         return Err(Error::Timing);
     }
-    if let Some(fund) = current.funded {
+    if let Some(fund) = current.fund_entry() {
         if !treaty::stop_ready() || local.accounting().observed() != Ok(Some(occupancy)) {
             return Err(Error::Protection);
         }
@@ -250,7 +250,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
             return Err(Error::Timing);
         }
         drop(qualification);
-        if current.dispatchers.len() > 1 {
+        if current.has_multiple_dispatchers() {
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
                 return Ok(());
             }
@@ -284,7 +284,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
     plan.insert(&sign.deadlines).expect("Sign owner");
     let context = plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&units.state).expect("Unit protection");
-        let (binding, context) = units.live(current.unit)?;
+        let (binding, context) = units.live(current.id())?;
         if binding.affinity != Some(processor) {
             return Err(Error::Unsupported);
         }
@@ -292,7 +292,7 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        match (class, current.funded.map(|entry| entry.id)) {
+        match (class, current.fund_entry().map(|entry| entry.id)) {
             (Class::Ordinary, None) => room.check_unfunded(occupancy)?,
             (Class::Funded(id), Some(expected)) if id == expected => {
                 room.check_funded(id, occupancy)?;
@@ -321,4 +321,26 @@ pub(in crate::cross::execution) fn wait_until<const N: usize>(
         current.admit_resumed()?;
     }
     Ok(())
+}
+
+impl Current {
+    /// Wait for a deadline in this fixed processor's Sign clock domain.
+    /// Success follows a trustworthy local sample reaching the original target.
+    ///
+    /// # Safety
+    /// The resident dispatcher retains this exact Sign and its original
+    /// comparator. It must be able to service every accepted wait, even
+    /// while this Unit is off the processor, and keep a valid native wake path.
+    /// In the single-dispatcher funded profile the admitted stop bounds cover
+    /// the masked Arm, including all Turn acquisition, release and failure
+    /// paths. Exclude competing access during that prefix. In a shared scope
+    /// the bounds cover the local Meter handoff and actual machine departure.
+    /// Use the original Sign with `vacate_funded_with_sign` after departure.
+    pub unsafe fn wait_until<const N: usize>(
+        &mut self,
+        sign: &Sign<'_, N, Occupancy>,
+        deadline: Deadline<'_>,
+    ) -> Result<(), Error> {
+        wait_until(self, sign, deadline)
+    }
 }

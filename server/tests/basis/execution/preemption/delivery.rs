@@ -3,6 +3,7 @@
 use super::super::super::copy_material;
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::continuation::Current;
 use limen_server::{
     basis::{
         cage::{self, CageStorage},
@@ -14,7 +15,7 @@ use limen_server::{
     },
     cross::{
         copy::Queue,
-        execution::{self, Current, WaitSet, WaitSource},
+        execution::{self, WaitSet, WaitSource},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };

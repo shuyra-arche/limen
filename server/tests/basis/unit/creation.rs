@@ -19,7 +19,7 @@ use limen_server::{
             },
         },
     },
-    cross::execution::{self as handoff, Error},
+    cross::execution::Error,
     metal::{
         platform::boot::treaty::write, processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow,
     },
@@ -396,7 +396,7 @@ fn publish_group(
 
 #[inline(never)]
 fn exercise_group(
-    units: &'static handoff::UnitPool,
+    units: &'static limen_server::cross::continuation::UnitPool,
     owner: &CageOwner,
     stop_owner: &CageOwner,
     group: IssuedGroup,
@@ -512,7 +512,7 @@ fn reject_short_supply(
     token
 }
 
-fn prepare_and_return(current: &mut handoff::Current) -> u64 {
+fn prepare_and_return(current: &mut limen_server::cross::continuation::Current) -> u64 {
     super::trace_stack("ended creator entered");
     let key = SLOT.key().unwrap();
     let input = direct(ProcessorId::new(current.processor()));

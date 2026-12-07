@@ -6,7 +6,7 @@ use limen_server::{
         unit::{KernelProfile, Stacks, UnitRecord},
     },
     cross::{
-        execution::{KernelBinding, UnitPool},
+        continuation::{KernelBinding, UnitPool},
         participation::establishment::{EstablishFailure, establish_with_stacks},
     },
     metal::processor::treaty::{DispatchSet, Dispatchers, Major, Terminal},

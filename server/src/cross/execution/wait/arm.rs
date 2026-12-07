@@ -12,9 +12,9 @@ use crate::{
     },
 };
 
-use super::super::Current;
 use super::park::check_arm;
 use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, service::check_index};
+use crate::cross::continuation::Current;
 
 impl Current {
     /// Wait on 1 to 32 distinct sources using the given resident Tock supply.
@@ -164,7 +164,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         Ok((wait, continuation)) => {
             // Only the matching native Leave can make this Park settleable.
             unsafe { running.local.leave(original, continuation) };
-            current.resume_with(|units| units.take_wait_result(current.unit, wait))
+            current.resume_with(|units| units.take_wait_result(current.id(), wait))
         }
     }
 }

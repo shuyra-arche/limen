@@ -3,7 +3,8 @@
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{Error, KernelBinding};
+use limen_server::cross::continuation::KernelBinding;
+use limen_server::cross::execution::Error;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 

@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -15,9 +16,7 @@ use limen_server::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
         },
     },
-    cross::execution::{
-        self as handoff, Current, Error, KernelBinding, WaitProgress, WaitSet, WaitSource,
-    },
+    cross::execution::{self as handoff, Error, WaitProgress, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Fast},
 };
 

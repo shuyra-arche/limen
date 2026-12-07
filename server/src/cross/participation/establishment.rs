@@ -2,7 +2,7 @@
 #[cfg(limen_target)]
 use crate::cross::{
     continuation::settlement_nodes,
-    execution::{KernelBinding, UnitPool},
+    continuation::{KernelBinding, UnitPool},
 };
 use crate::metal::{processor::treaty::DispatchSet, sync::treaty::turn_capacity};
 use crate::{

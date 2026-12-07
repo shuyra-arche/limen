@@ -4,6 +4,7 @@ use super::{dispatch, execution};
 use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -17,7 +18,7 @@ use limen_server::{
         unit::{End, Error as UnitError, UnitPermit, UnitRights},
     },
     cross::{
-        execution::{self as handoff, Current, Error, WaitSet, WaitSource},
+        execution::{self as handoff, Error, WaitSet, WaitSource},
         holding::{CageSource, SourceError},
     },
     metal::sync::treaty::{TurnLock, TurnMode::Slow},

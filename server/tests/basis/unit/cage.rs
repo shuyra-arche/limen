@@ -2,16 +2,14 @@
 
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CageTarget, CloseProgress},
         unit::End,
     },
-    cross::{
-        execution::{Current, Error},
-        holding::SourceError,
-    },
+    cross::{execution::Error, holding::SourceError},
     metal::sync::treaty::TurnMode::Fast,
 };
 

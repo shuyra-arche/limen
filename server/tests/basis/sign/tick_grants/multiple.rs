@@ -3,6 +3,7 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::{
@@ -12,7 +13,7 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Current, Error, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitSet, WaitSource},
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},

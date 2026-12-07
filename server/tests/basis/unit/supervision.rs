@@ -2,9 +2,10 @@
 
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::{
     basis::unit::{End, Error as UnitError, Lifecycle, Origin, UnitId},
-    cross::execution::{Current, Error},
+    cross::execution::Error,
     metal::sync::treaty::TurnLock,
 };
 

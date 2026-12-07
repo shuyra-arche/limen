@@ -3,6 +3,7 @@
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -12,7 +13,7 @@ use limen_server::{
         sign::{Tick, TickError, WaitOutcome},
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error, WaitSet, WaitSource},
+    cross::execution::{self as handoff, Error, WaitSet, WaitSource},
 };
 
 static SET: WaitSet<1, 1> = WaitSet::new();

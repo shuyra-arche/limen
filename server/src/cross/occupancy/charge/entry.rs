@@ -1,15 +1,13 @@
 //! Program coverage and enter the exact paid Occupancy.
 use super::{FundError, settlement::vacate_funded};
+use crate::cross::continuation::{UnitPool, current::FundEntry, with_unit_room};
 use crate::{
     basis::{
         room::{Class, FundId, Occupancy, Room},
         sign::Sign,
     },
     cross::{
-        execution::{
-            DeadlineProgress, Error, UnitPool, check_funded_local as check_local,
-            current::FundEntry, with_unit_room,
-        },
+        execution::{DeadlineProgress, Error, check_funded_local as check_local},
         occupancy::entry::{Start, dispatcher},
         park::deadline::service_funded_deadlines,
     },
@@ -17,7 +15,7 @@ use crate::{
 };
 #[cfg(limen_target)]
 use crate::{
-    cross::execution::Current,
+    cross::continuation::Current,
     metal::processor::treaty::{self, MeterExit},
 };
 use core::num::NonZeroUsize;

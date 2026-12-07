@@ -2,6 +2,7 @@
 
 use guest::execution::UnitHome;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
@@ -13,7 +14,7 @@ use limen_server::{
         },
     },
     cross::{
-        execution::{self, Current, KernelBinding},
+        execution::{self},
         inspection::{Inspection, ObservedEnd},
     },
     entry::boot::Boot,

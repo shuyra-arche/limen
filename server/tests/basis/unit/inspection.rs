@@ -2,6 +2,7 @@
 
 use core::mem::MaybeUninit;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding, UnitPool};
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
 };
@@ -43,7 +44,7 @@ use limen_server::{
             first_issue::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
-    cross::execution::{self, Current, KernelBinding, UnitPool},
+    cross::execution::{self},
     entry::boot::Boot,
     metal::{
         processor::treaty::{Dispatchers, ProcessorId},

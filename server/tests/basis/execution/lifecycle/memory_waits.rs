@@ -3,6 +3,7 @@
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
@@ -24,7 +25,7 @@ use limen_server::{
         sign::{WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
+    cross::execution::{self, Error, WaitProgress, WaitSet, WaitSource},
     metal::{
         memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         platform::boot::treaty::write,

@@ -1,5 +1,5 @@
 //! Retain and execute the original Unit's native segment.
-use super::Error;
+use crate::cross::execution::Error;
 use crate::metal::processor::treaty;
 
 impl super::Current {
@@ -26,7 +26,7 @@ impl super::Current {
             return Err(Error::Protection);
         }
         let supply = super::with_unit_room(self.units, self.room, |units, room| {
-            let (binding, _) = units.live(self.unit)?;
+            let (binding, _) = units.live(self.id())?;
             match self.funded.map(|entry| entry.id) {
                 None => room.check_unfunded(occupancy)?,
                 Some(fund) if binding.class == crate::basis::room::Class::Funded(fund) => {

@@ -11,7 +11,7 @@ use crate::{
 
 use super::capture::{BoundUnit, CapturedCageSource};
 use crate::basis::{cage::CageBinding, unit::UnitId};
-use crate::cross::execution::{Current, UnitPool};
+use crate::cross::continuation::{Current, UnitPool};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {
@@ -172,5 +172,21 @@ impl Current {
         Ok(self
             .cage()?
             .map(|reference| CageSource::from_current(self, reference)))
+    }
+}
+
+impl Current {
+    pub fn cage(
+        &self,
+    ) -> Result<Option<crate::basis::cage::CageLocator>, crate::cross::execution::Error> {
+        let occupancy = self.occupancy()?;
+        crate::cross::continuation::with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(occupancy)?;
+            let (binding, _) = units.live(self.id())?;
+            Ok(binding
+                .cage
+                .as_ref()
+                .map(crate::basis::cage::CageBinding::reference))
+        })
     }
 }

@@ -3,8 +3,9 @@
 use core::{arch::asm, hint::black_box, mem::MaybeUninit, num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
+use limen_server::cross::execution::{self as handoff, DeadlineProgress, Error};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;

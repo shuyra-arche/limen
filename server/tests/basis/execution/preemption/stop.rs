@@ -8,6 +8,7 @@ use core::{
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
@@ -18,7 +19,7 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{Current, Error},
+    cross::execution::Error,
     metal::sync::treaty::TurnMode::Slow,
 };
 

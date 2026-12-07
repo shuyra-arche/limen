@@ -1,4 +1,5 @@
 //! Form the appointed Unit against its exact admitted Fund.
+use crate::cross::continuation::{Entry, KernelBinding, UnitPool};
 use core::ops::Range;
 
 use super::immediate::publish_unit;
@@ -7,7 +8,7 @@ use crate::{
         room::{Class, FundId, Room},
         unit::{KernelProfile, UnitId},
     },
-    cross::execution::{Entry, Error, KernelBinding, UnitPool, check_funded_local},
+    cross::execution::{Error, check_funded_local},
     metal::processor::treaty::{
         ProcessorId,
         extension::{ClaimError, Supply},

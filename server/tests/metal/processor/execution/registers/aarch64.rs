@@ -1,7 +1,7 @@
 //! End-to-end AAPCS64 nonvolatile register and control checks through Yield.
 
 use core::arch::{asm, naked_asm};
-use limen_server::cross::execution::Current;
+use limen_server::cross::continuation::Current;
 
 pub(super) fn control() -> u64 {
     let value: u64;

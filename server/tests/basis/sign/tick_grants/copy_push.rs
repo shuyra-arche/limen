@@ -3,6 +3,7 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
@@ -12,7 +13,7 @@ use limen_server::{
         unit::UnitId,
     },
     cross::{
-        execution::{self, Current, Error, WaitSet, WaitSource},
+        execution::{self, Error, WaitSet, WaitSource},
         holding::SourceError,
     },
     metal::{

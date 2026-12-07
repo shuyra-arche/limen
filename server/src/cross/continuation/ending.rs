@@ -1,5 +1,6 @@
 //! Finish the exact Unit after Room has released the admission.
 
+use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
         cage::CageBinding,
@@ -11,7 +12,7 @@ use crate::{
 };
 
 use super::settlement_nodes;
-use crate::cross::execution::{Error, UnitPool, fault::settle_ending, with_unit_room};
+use crate::cross::execution::{Error, fault::settle_ending};
 
 /// Select cancellation for a dormant Unit with an abandonable continuation.
 /// A retained continuation requires its own authorized Stop.

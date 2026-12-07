@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -14,7 +15,7 @@ use limen_server::{
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
+    cross::execution::{self, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
         interrupt::treaty::Reminder,

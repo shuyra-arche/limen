@@ -10,6 +10,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -23,7 +24,7 @@ use limen_server::{
         },
         sign::WaitOutcome,
     },
-    cross::execution::{self, Current},
+    cross::execution::{self},
     metal::sync::treaty::TurnLock,
 };
 use limen_treaty::model::InternalRange;

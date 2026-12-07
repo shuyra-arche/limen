@@ -1,6 +1,7 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -20,7 +21,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::execution::{self as handoff, Error};
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};

@@ -6,9 +6,10 @@ pub(super) mod immediate;
 mod materials;
 mod request;
 
+use crate::cross::continuation::{Current, UnitPool};
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::execution::{Current, Error, UnitPool};
+use super::execution::Error;
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},

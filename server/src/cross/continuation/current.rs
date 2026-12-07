@@ -2,19 +2,16 @@
 
 use crate::{
     basis::{
-        cage::{CageBinding, CageLocator},
         room::{FundId, LeaveDestination, Occupancy, Room},
-        sign::{Sign, SignId},
+        sign::SignId,
         unit::{self, FundedWaitReply, UnitId, Units},
     },
-    metal::{
-        chrono::treaty::Deadline,
-        processor::treaty::{self, DispatchIdentity, Dispatcher, LocalExecution, Terminal},
-    },
+    metal::processor::treaty::{self, DispatchIdentity, Dispatcher, LocalExecution, Terminal},
 };
-use core::{marker::PhantomData, ops::Range};
+use core::marker::PhantomData;
 
-use super::{Error, KernelBinding, UnitPool, local, wait::wait_until, with_unit_room};
+use super::{KernelBinding, UnitPool, local, with_unit_room};
+use crate::cross::execution::Error;
 
 #[derive(Clone, Copy)]
 pub(in crate::cross) struct FundEntry {
@@ -29,8 +26,8 @@ pub struct Current {
     native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(in crate::cross) units: &'static UnitPool,
     pub(in crate::cross) room: &'static Room,
-    pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
-    pub(super) unit: UnitId,
+    dispatchers: &'static [Dispatcher<Occupancy>],
+    unit: UnitId,
     local: PhantomData<*mut ()>,
     stoppable: bool,
     pub(super) funded: Option<FundEntry>,
@@ -104,24 +101,31 @@ impl Current {
         })
     }
 
-    pub(super) fn check_wait_context(&self) -> Result<(), Error> {
+    pub(in crate::cross) fn check_wait_context(&self) -> Result<(), Error> {
         if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
             return Err(Error::Protection);
         }
         Ok(())
     }
 
-    pub fn id(&self) -> UnitId {
-        self.unit
+    pub(in crate::cross) fn has_segment(&self) -> bool {
+        self.segment_terminal.is_some()
     }
 
-    pub fn cage(&self) -> Result<Option<CageLocator>, Error> {
-        let occupancy = self.occupancy()?;
-        with_unit_room(self.units, self.room, |units, room| {
-            room.check_occupied(occupancy)?;
-            let (binding, _) = units.live(self.unit)?;
-            Ok(binding.cage.as_ref().map(CageBinding::reference))
-        })
+    pub(in crate::cross) fn has_native_root(&self) -> bool {
+        self.native.is_some_and(|native| native.root().is_some())
+    }
+
+    pub(in crate::cross) fn has_multiple_dispatchers(&self) -> bool {
+        self.dispatchers.len() > 1
+    }
+
+    pub(in crate::cross) fn fund_entry(&self) -> Option<FundEntry> {
+        self.funded
+    }
+
+    pub fn id(&self) -> UnitId {
+        self.unit
     }
 
     pub(in crate::cross) fn source_unit(&self) -> (&'static UnitPool, UnitId) {
@@ -142,81 +146,6 @@ impl Current {
         self.occupancy().expect("original running Unit").processor()
     }
 
-    /// Allow an accepted local stop interrupt to stop this dispatch while
-    /// executing in the half-open native instruction span. A native return
-    /// outside the span preserves the current Unit; the caller still owns
-    /// ordinary progress and any unsettled timer effects.
-    ///
-    /// # Safety
-    /// Every execution at these resident instruction addresses during the
-    /// original occupancy must allow abandoning its whole Unit stack without
-    /// leaving guards, live external borrows or owed cleanup. The original
-    /// installed handler, native execution profile and processor-local
-    /// controls must remain valid while the permission is live. The native
-    /// unmask must order this publication before an IRQ can be delivered, for
-    /// example by using an assembly unmask with a compiler memory clobber.
-    /// A switch or terminal return closes this permission.
-    pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        if self.funded.is_some() {
-            return Err(Error::Unsupported);
-        }
-        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        // The integer-only stop contract cannot abandon a native segment.
-        if self.segment_terminal.is_some() {
-            return Err(Error::Unsupported);
-        }
-        let running = self.running()?;
-        with_unit_room(self.units, self.room, |units, room| {
-            if units.live(self.unit)?.0.stoppable {
-                return Err(Error::Unsupported);
-            }
-            Ok(room.check_occupied(running.occupancy)?)
-        })?;
-        running
-            .local
-            .allow_stop_in(span)
-            .then_some(running.occupancy)
-            .ok_or(Error::State)
-    }
-
-    /// Admit synchronous page-fault capture for a live, paged Kernel Unit.
-    /// Its original Occupancy remains accountable until the dispatcher handles
-    /// the exact captured fault and settles the native Leave receipt.
-    ///
-    /// # Safety
-    /// Every instruction in the range must permit suspension with the Unit's
-    /// complete integer state and stable stack, or terminal departure if the
-    /// fault is denied. No live lock, outstanding cleanup or borrowed machine
-    /// control may cross that boundary. Keep the native Hook resident.
-    pub unsafe fn allow_page_fault_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        if !treaty::page_fault_supported()
-            || self.funded.is_some()
-            || self.segment_terminal.is_some()
-            || self.native.is_none_or(|n| n.root().is_none())
-        {
-            return Err(Error::Unsupported);
-        }
-        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        let running = self.running()?;
-        let continuation = with_unit_room(self.units, self.room, |units, room| {
-            room.check_occupied(running.occupancy)?;
-            let (binding, continuation) = units.live(self.unit)?;
-            if binding.memory.reference().is_none() || binding.extension.is_some() {
-                return Err(Error::Unsupported);
-            }
-            Ok(continuation)
-        })?;
-        running
-            .local
-            .allow_page_fault_in(span, continuation)
-            .then_some(running.occupancy)
-            .ok_or(Error::State)
-    }
-
     pub(in crate::cross) fn admit_resumed(&self) -> Result<(), Error> {
         if self.stoppable {
             self.resume_with(|_| Ok(()))?;
@@ -227,7 +156,7 @@ impl Current {
     /// A real transfer has put this continuation back on a processor.
     /// Consume any saved result under the same decision which admits its
     /// return to Kernel code. STOP may have won between Occupy and the switch.
-    pub(super) fn resume_with<R>(
+    pub(in crate::cross) fn resume_with<R>(
         &self,
         consume: impl FnOnce(&mut Units<KernelBinding>) -> Result<R, unit::Error>,
     ) -> Result<R, Error> {
@@ -256,25 +185,5 @@ impl Current {
                 unreachable!("terminal Kernel continuation resumed")
             }
         }
-    }
-
-    /// Wait for a deadline in this fixed processor's Sign clock domain.
-    /// Success follows a trustworthy local sample reaching the original target.
-    ///
-    /// # Safety
-    /// The resident dispatcher retains this exact Sign and its original
-    /// comparator. It must be able to service every accepted wait, even
-    /// while this Unit is off the processor, and keep a valid native wake path.
-    /// In the single-dispatcher funded profile the admitted stop bounds cover
-    /// the masked Arm, including all Turn acquisition, release and failure
-    /// paths. Exclude competing access during that prefix. In a shared scope
-    /// the bounds cover the local Meter handoff and actual machine departure.
-    /// Use the original Sign with `vacate_funded_with_sign` after departure.
-    pub unsafe fn wait_until<const N: usize>(
-        &mut self,
-        sign: &Sign<'_, N, Occupancy>,
-        deadline: Deadline<'_>,
-    ) -> Result<(), Error> {
-        wait_until(self, sign, deadline)
     }
 }

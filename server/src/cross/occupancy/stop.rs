@@ -1,6 +1,8 @@
 //! Native Room admission and exact cancellation of an executing Unit.
 
-use crate::cross::execution::{Error, UnitPool, check_dispatchers};
+use crate::cross::continuation::with_unit_room;
+use crate::cross::continuation::{UnitPool, check_dispatchers};
+use crate::cross::execution::Error;
 use crate::cross::holding::unit::with_permit;
 use crate::{
     basis::{
@@ -10,6 +12,7 @@ use crate::{
     cross::HoldingSource,
     metal::{processor::treaty::DispatchSet, sync::treaty::TurnMode},
 };
+use core::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -226,4 +229,43 @@ pub fn stop_funded_ready_with_permit<'a>(
             Ok(Stop::Selected)
         },
     )
+}
+
+impl crate::cross::continuation::Current {
+    /// Allow an accepted local stop interrupt to stop this dispatch while
+    /// executing in the half-open native instruction span. A native return
+    /// outside the span preserves the current Unit; the caller still owns
+    /// ordinary progress and any unsettled timer effects.
+    ///
+    /// # Safety
+    /// Every execution at these resident instruction addresses during the
+    /// original occupancy must allow abandoning its whole Unit stack without
+    /// leaving guards, live external borrows or owed cleanup. The original
+    /// installed handler, native execution profile and processor-local
+    /// controls must remain valid while the permission is live. The native
+    /// unmask must order this publication before an IRQ can be delivered, for
+    /// example by using an assembly unmask with a compiler memory clobber.
+    /// A switch or terminal return closes this permission.
+    pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
+        if self.is_funded() {
+            return Err(Error::Unsupported);
+        }
+        self.check_wait_context()?;
+        // The integer-only stop contract cannot abandon a native segment.
+        if self.has_segment() {
+            return Err(Error::Unsupported);
+        }
+        let running = self.running()?;
+        with_unit_room(self.units, self.room, |units, room| {
+            if units.live(self.id())?.0.stoppable {
+                return Err(Error::Unsupported);
+            }
+            Ok(room.check_occupied(running.occupancy)?)
+        })?;
+        running
+            .local
+            .allow_stop_in(span)
+            .then_some(running.occupancy)
+            .ok_or(Error::State)
+    }
 }

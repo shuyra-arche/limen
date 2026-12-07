@@ -6,6 +6,7 @@ use core::sync::atomic::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -19,7 +20,7 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::execution::{self as handoff, Current},
+    cross::execution::{self as handoff},
     metal::{
         memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
         platform::description::treaty::devicetree::DeviceTree,

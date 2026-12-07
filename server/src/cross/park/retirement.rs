@@ -1,4 +1,5 @@
 //! Stop an exact deadline Park, retiring its original clock registration.
+use crate::cross::continuation::UnitPool;
 use crate::{
     basis::{
         pend::HOLDING_PINS,
@@ -8,7 +9,7 @@ use crate::{
     },
     cross::{
         HoldingSource,
-        execution::{Error, UnitPool},
+        execution::Error,
         holding::{CAGE_HOLDING_TURNS, unit::authorize},
         occupancy::stop::{Stop, prior_stop},
     },

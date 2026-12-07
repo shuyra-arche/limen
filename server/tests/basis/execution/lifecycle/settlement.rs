@@ -1,5 +1,6 @@
 //! Permanent node supply at execution establishment and before Attach.
 
+use limen_server::cross::continuation::KernelBinding;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::participation;
 use limen_server::cross::participation::establishment;
@@ -9,7 +10,7 @@ use limen_server::{
         room::{Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitRecord},
     },
-    cross::execution::{self, KernelBinding},
+    cross::execution::{self},
     entry::boot::Boot,
     metal::processor::treaty::Dispatchers,
     metal::sync::treaty::turn_capacity,
@@ -32,7 +33,7 @@ static CAGE: CageStorage = CageStorage::new();
 fn rejected(
     result: Result<
         (
-            execution::UnitPool,
+            limen_server::cross::continuation::UnitPool,
             limen_server::basis::room::Room,
             limen_server::metal::processor::treaty::DispatchSet<Occupancy>,
         ),

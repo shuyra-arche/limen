@@ -3,12 +3,13 @@ use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    cross::execution::{self as handoff, Current},
+    cross::execution::{self as handoff},
     metal::processor::treaty::PageFaultCause,
 };
 unsafe extern "C" {

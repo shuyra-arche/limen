@@ -9,6 +9,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -17,7 +18,7 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle},
     },
-    cross::execution::{Current, Error, Schedule},
+    cross::execution::{Error, Schedule},
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, TimerReceipt},

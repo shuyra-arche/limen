@@ -4,6 +4,7 @@ use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -22,7 +23,7 @@ use limen_server::{
     },
     cross::{
         HoldingSource,
-        execution::{self, Current, Error, KernelBinding, WaitSet, WaitSource},
+        execution::{self, Error, WaitSet, WaitSource},
         holding::CageSource,
         holding::tick::Error as SignError,
     },

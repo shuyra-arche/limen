@@ -143,9 +143,9 @@ pub fn observe_on_recovery(
 
 #[cfg(contract = "current-construction")]
 pub fn reconstruct_current(
-    original: limen_server::cross::execution::Current,
-) -> limen_server::cross::execution::Current {
-    limen_server::cross::execution::Current { ..original }
+    original: limen_server::cross::continuation::Current,
+) -> limen_server::cross::continuation::Current {
+    limen_server::cross::continuation::Current { ..original }
 }
 
 #[cfg(contract = "room-construction")]

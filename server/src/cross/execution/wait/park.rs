@@ -12,7 +12,8 @@ use crate::{
     },
 };
 
-use super::super::{Current, Error, UnitPool};
+use super::super::Error;
+use crate::cross::continuation::{Current, UnitPool};
 
 pub(super) fn check_arm(
     held: &mut TurnAccess<'_>,
@@ -21,9 +22,9 @@ pub(super) fn check_arm(
     timed: bool,
 ) -> Result<&'static Continuation, Error> {
     let units = held.access(&current.units.state).expect("Unit");
-    units.check_wait_result_slot(current.unit)?;
-    let (binding, continuation) = units.live(current.unit)?;
-    if current.funded.is_some()
+    units.check_wait_result_slot(current.id())?;
+    let (binding, continuation) = units.live(current.id())?;
+    if current.fund_entry().is_some()
         || binding.class != Class::Ordinary
         || (timed && binding.affinity != Some(ProcessorId::new(original.processor())))
     {

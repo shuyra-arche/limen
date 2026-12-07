@@ -6,7 +6,7 @@ use crate::{
         pend::HoldingAccess,
         unit::UnitId,
     },
-    cross::execution::UnitPool,
+    cross::continuation::UnitPool,
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 

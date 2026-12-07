@@ -3,6 +3,7 @@
 use super::{dispatch, execution, finish};
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreatePermits, CreateSlot, CreateStatus, Creation, KernelStart,
 };
@@ -13,7 +14,7 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
-    cross::execution::{Current, Error},
+    cross::execution::Error,
     metal::{
         processor::treaty::ProcessorId,
         sync::treaty::{TurnLock, TurnMode::Fast},

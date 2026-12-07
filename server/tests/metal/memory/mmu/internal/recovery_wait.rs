@@ -3,6 +3,7 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -15,7 +16,7 @@ use limen_server::{
         unit::{End, Lifecycle},
     },
     cross::{
-        execution::{self, Current, WaitProgress, WaitSet, WaitSource},
+        execution::{self, WaitProgress, WaitSet, WaitSource},
         mapping::internal::ContextSlot,
     },
     metal::sync::treaty::TurnLock,

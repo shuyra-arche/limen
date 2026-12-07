@@ -10,8 +10,9 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::room::PeriodRecord;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::execution::{Current, DeadlineProgress, Error};
+use limen_server::cross::execution::{DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::occupancy::leave as occupancy_leave;

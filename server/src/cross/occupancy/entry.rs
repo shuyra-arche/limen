@@ -1,5 +1,8 @@
 //! Joint entry and actual native occupation of a Room opportunity.
 
+use crate::cross::continuation::{
+    Entry, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
+};
 use crate::cross::mapping::internal::Binding;
 use crate::{
     basis::{
@@ -16,10 +19,8 @@ use core::ops::Range;
 #[cfg(limen_target)]
 use super::charge::entry::end;
 #[cfg(limen_target)]
-use crate::cross::execution::{Current, local};
-use crate::cross::execution::{
-    Entry, Error, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
-};
+use crate::cross::continuation::{Current, local};
+use crate::cross::execution::Error;
 use crate::metal::processor::treaty::Dispatcher;
 
 pub(in crate::cross) fn dispatcher(

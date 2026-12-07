@@ -4,6 +4,7 @@ use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::ContextSlot;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -16,7 +17,7 @@ use limen_server::{
             End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId, fault::FaultSlot,
         },
     },
-    cross::execution::{self as handoff, Current, fault::Stopped},
+    cross::execution::{self as handoff, fault::Stopped},
     metal::sync::treaty::TurnLock,
 };
 

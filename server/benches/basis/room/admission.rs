@@ -4,6 +4,7 @@
 use core::hint::black_box;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::continuation::{Current, KernelBinding};
 
 use guest::{Boot, bench, execution::Resident};
 use limen_server::{
@@ -11,7 +12,7 @@ use limen_server::{
         room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
     },
-    cross::execution::{self as handoff, Current, KernelBinding},
+    cross::execution::{self as handoff},
     metal::{chrono::treaty::Clock, processor::treaty::Dispatchers},
 };
 

@@ -15,7 +15,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{room::Occupancy, unit::End},
-    cross::execution::Current,
+    cross::continuation::Current,
     entry::hook::Binding,
     metal::{
         interrupt::{

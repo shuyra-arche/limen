@@ -1,5 +1,6 @@
 //! Confirm and settle the original Charge, Meter and Leave exactly once.
 use super::FundError;
+use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
         room::{ChargeSettlement, Class, FundId, LeaveDestination, Occupancy, Room},
@@ -7,7 +8,7 @@ use crate::{
         unit::{End, FundedWaitOutcome},
     },
     cross::{
-        execution::{Error, UnitPool, check_funded_local as check_local, with_unit_room},
+        execution::{Error, check_funded_local as check_local},
         occupancy::entry::dispatcher,
     },
     metal::{
