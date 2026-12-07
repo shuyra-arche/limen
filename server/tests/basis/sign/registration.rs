@@ -13,10 +13,21 @@ fn rollback_consumes_the_exact_source_registration() {
     };
     let mut registrations = Registrations::<1>::new();
     let original = registrations.reserve(source, member).unwrap();
+    assert!(registrations.use_target(original, member).is_ok());
+    let other = Member { wait, index: 1 };
+    assert!(matches!(
+        registrations.use_target(original, other),
+        Err(WaitError::Gone)
+    ));
     registrations.rollback(original, member);
     assert!(!registrations.has_waits());
 
     let replacement = registrations.reserve(source, member).unwrap();
+    assert!(matches!(
+        registrations.use_target(original, member),
+        Err(WaitError::Gone)
+    ));
+    assert!(registrations.use_target(replacement, member).is_ok());
     assert_eq!(replacement.slot, original.slot);
     assert_ne!(replacement, original);
     assert!(matches!(
@@ -24,6 +35,10 @@ fn rollback_consumes_the_exact_source_registration() {
         Err(WaitError::Gone)
     ));
     registrations.publish(replacement, member, None);
+    assert!(matches!(
+        registrations.use_target(replacement, member),
+        Err(WaitError::Gone)
+    ));
     assert!(matches!(
         registrations.linked_grant(original, member),
         Err(WaitError::Gone)

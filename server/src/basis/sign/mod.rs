@@ -3,7 +3,7 @@
 mod deadlines;
 mod grant;
 mod registration;
-pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
+pub(crate) use registration::{RegistrationId, RegistrationOwner, Registrations, SourceId};
 mod tick;
 mod tock;
 pub use grant::{

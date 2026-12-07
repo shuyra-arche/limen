@@ -4,9 +4,10 @@ use core::ptr;
 
 use crate::{
     basis::{
-        pend::{HoldingAccess, Registration},
+        pend::{HoldingAccess, RegisteredUse, Registration, UseTarget},
         sign::{
-            LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome,
+            Member, RegistrationId, RegistrationOwner, Registrations, SourceId, WaitError,
+            WaitOutcome,
         },
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
@@ -55,18 +56,62 @@ impl<const W: usize> CopyWaits<W> {
             .expect("Copy observation owner")
             .reserve(self.identity(id), member)
     }
+}
 
-    pub(crate) fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
-        held.access(&self.links).expect("Copy observation owner")
+impl<const W: usize> RegistrationOwner for CopyWaits<W> {
+    fn use_target(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<UseTarget, WaitError> {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .use_target(local, member)
     }
 
-    pub(crate) fn locate(
+    fn linked_grant(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Option<Registration>, WaitError> {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .linked_grant(local, member)
+    }
+
+    fn locate(
         &self,
         local: RegistrationId,
         member: Member,
     ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
         self.links
-            .acquire(|table| table.linked_grant(local, member))
+            .acquire(|owner| owner.linked_grant(local, member))
+    }
+
+    fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+        grant: Option<RegisteredUse>,
+    ) {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .publish(local, member, grant);
+    }
+
+    fn rollback(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member) {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .rollback(local, member);
+    }
+
+    fn retire(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member) {
+        held.access(&self.links)
+            .expect("Copy observation owner")
+            .retire(local, member);
     }
 }
 

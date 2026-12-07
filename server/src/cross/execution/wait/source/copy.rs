@@ -3,8 +3,7 @@
 use crate::{
     basis::{
         copy::{CopyWaits, QueueId},
-        pend::Registration,
-        sign::{LocalTable, Member, RegistrationId, WaitOutcome},
+        sign::{Member, RegistrationId, RegistrationOwner, WaitOutcome},
     },
     cross::copy::Queue,
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -81,7 +80,7 @@ pub trait QueueRegistrations: NativeWaits {}
 
 impl<const W: usize> QueueRegistrations for CopyWaits<W> {}
 
-pub(super) trait NativeWaits: Sync {
+pub(super) trait NativeWaits: RegistrationOwner {
     fn owner(&self) -> usize;
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn reserve(
@@ -90,8 +89,6 @@ pub(super) trait NativeWaits: Sync {
         id: QueueId,
         member: Member,
     ) -> Result<RegistrationId, Error>;
-    fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable;
-    fn locate(&self, local: RegistrationId, member: Member) -> Result<Option<Registration>, Error>;
 }
 
 impl<const W: usize> NativeWaits for CopyWaits<W> {
@@ -112,11 +109,4 @@ impl<const W: usize> NativeWaits for CopyWaits<W> {
         Ok(CopyWaits::reserve(self, held, id, member)?)
     }
 
-    fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
-        CopyWaits::local(self, held)
-    }
-
-    fn locate(&self, local: RegistrationId, member: Member) -> Result<Option<Registration>, Error> {
-        Ok(CopyWaits::locate(self, local, member)??)
-    }
 }

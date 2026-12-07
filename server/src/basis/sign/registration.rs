@@ -3,7 +3,10 @@
 use core::{num::NonZeroU64, ptr};
 
 use super::{Member, WaitError};
-use crate::basis::pend::{RegisteredUse, Registration, UseTarget};
+use crate::{
+    basis::pend::{RegisteredUse, Registration, UseTarget},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError},
+};
 
 /// One incarnation of the source using this table. A Copy observation supply
 /// can be attached to a different queue once every original link has settled.
@@ -115,19 +118,25 @@ impl<const N: usize> Registrations<N> {
         Ok(record)
     }
 
-    fn check_reserved(&self, local: RegistrationId, member: Member) {
-        assert!(
-            matches!(self.original(local), Ok(Record { slot: Slot::Reserved(original), .. }) if *original == member)
-        );
+    fn check_reserved(&self, local: RegistrationId, member: Member) -> Result<(), WaitError> {
+        match self.original(local)?.slot {
+            Slot::Reserved(original) if original == member => Ok(()),
+            _ => Err(WaitError::Gone),
+        }
     }
 
-    pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
-        UseTarget::new::<RegistrationId>(
+    pub(crate) fn use_target(
+        &self,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<UseTarget, WaitError> {
+        self.check_reserved(local, member)?;
+        Ok(UseTarget::new::<RegistrationId>(
             ptr::from_ref(self).addr(),
             self.source.expect("reserved source").generation,
             local.slot,
             local.generation,
-        )
+        ))
     }
 
     pub(crate) fn publish(
@@ -136,13 +145,15 @@ impl<const N: usize> Registrations<N> {
         member: Member,
         grant: Option<RegisteredUse>,
     ) {
-        self.check_reserved(local, member);
+        self.check_reserved(local, member)
+            .expect("original private registration");
         self.records[local.slot].slot = Slot::Linked(member, grant);
     }
 
     /// A private reservation consumes its identity even when Arm rolls back.
     pub(crate) fn rollback(&mut self, local: RegistrationId, member: Member) {
-        self.check_reserved(local, member);
+        self.check_reserved(local, member)
+            .expect("original private registration");
         self.recycle(local.slot);
     }
 
@@ -172,43 +183,35 @@ impl<const N: usize> Registrations<N> {
     }
 }
 
-/// Capacity-independent access to a source's exact held registration table.
-pub(crate) trait LocalTable {
-    fn use_target(&self, local: RegistrationId) -> UseTarget;
+/// Operations on one original source-owned registration, independent of its
+/// supplied capacity. The owner never lends its mutable table to Cross.
+pub(crate) trait RegistrationOwner: Sync {
+    fn use_target(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<UseTarget, WaitError>;
     fn linked_grant(
         &self,
+        held: &mut TurnAccess<'_>,
         local: RegistrationId,
         member: Member,
     ) -> Result<Option<Registration>, WaitError>;
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>);
-    fn rollback(&mut self, local: RegistrationId, member: Member);
-    fn retire(&mut self, local: RegistrationId, member: Member);
-}
-
-impl<const N: usize> LocalTable for Registrations<N> {
-    fn use_target(&self, local: RegistrationId) -> UseTarget {
-        self.use_target(local)
-    }
-
-    fn linked_grant(
+    fn locate(
         &self,
         local: RegistrationId,
         member: Member,
-    ) -> Result<Option<Registration>, WaitError> {
-        self.linked_grant(local, member)
-    }
-
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>) {
-        self.publish(local, member, grant);
-    }
-
-    fn rollback(&mut self, local: RegistrationId, member: Member) {
-        self.rollback(local, member);
-    }
-
-    fn retire(&mut self, local: RegistrationId, member: Member) {
-        self.retire(local, member);
-    }
+    ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError>;
+    fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+        grant: Option<RegisteredUse>,
+    );
+    fn rollback(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member);
+    fn retire(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member);
 }
 
 #[cfg(test)]

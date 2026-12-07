@@ -2,9 +2,12 @@
 
 use core::{num::NonZeroU64, ptr};
 
-use super::WaitOutcome;
-use super::registration::{Registrations, SourceId};
-use crate::metal::sync::treaty::{TurnAcquireError, TurnLock};
+use super::registration::{RegistrationId, RegistrationOwner, Registrations, SourceId};
+use super::{Member, WaitError, WaitOutcome};
+use crate::{
+    basis::pend::{RegisteredUse, Registration, UseTarget},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TickError {
@@ -56,6 +59,22 @@ impl<const CAPACITY: usize> Tick<CAPACITY> {
         }
     }
 
+    /// Reserve a private registration only for a live, quiet source.
+    pub(crate) fn reserve_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        member: Member,
+    ) -> Result<RegistrationId, WaitError> {
+        let state = held.access(&self.state).expect("Tick");
+        match state.source.level() {
+            Ok(Level::Quiet) => {}
+            Ok(_) => return Err(WaitError::State),
+            Err(_) => return Err(WaitError::Gone),
+        }
+        let owner = state.identity().source_id();
+        state.links.reserve(owner, member)
+    }
+
     /// Publish one level notification. A subsequent raise coalesces with it.
     pub fn raise(&self) -> Result<(), TickError> {
         self.state.acquire(|state| {
@@ -79,6 +98,68 @@ impl<const CAPACITY: usize> Tick<CAPACITY> {
             state.shut();
             Ok(())
         })?
+    }
+}
+
+impl<const N: usize> RegistrationOwner for Tick<N> {
+    fn use_target(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<UseTarget, WaitError> {
+        held.access(&self.state)
+            .expect("Tick")
+            .links
+            .use_target(local, member)
+    }
+
+    fn linked_grant(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Option<Registration>, WaitError> {
+        held.access(&self.state)
+            .expect("Tick")
+            .links
+            .linked_grant(local, member)
+    }
+
+    fn locate(
+        &self,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
+        self.state
+            .acquire(|owner| owner.links.linked_grant(local, member))
+    }
+
+    fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        local: RegistrationId,
+        member: Member,
+        grant: Option<RegisteredUse>,
+    ) {
+        held.access(&self.state)
+            .expect("Tick")
+            .links
+            .publish(local, member, grant);
+    }
+
+    fn rollback(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member) {
+        held.access(&self.state)
+            .expect("Tick")
+            .links
+            .rollback(local, member);
+    }
+
+    fn retire(&self, held: &mut TurnAccess<'_>, local: RegistrationId, member: Member) {
+        held.access(&self.state)
+            .expect("Tick")
+            .links
+            .retire(local, member);
     }
 }
 
@@ -138,7 +219,7 @@ impl Source {
 /// Tick's level and its source registrations share the original Turn.
 pub(crate) struct Observations<const CAPACITY: usize> {
     pub(super) source: Source,
-    pub(crate) links: Registrations<CAPACITY>,
+    links: Registrations<CAPACITY>,
 }
 
 impl<const CAPACITY: usize> Observations<CAPACITY> {

@@ -249,6 +249,7 @@ fn reserve_members(
         source.prepare_use(
             held,
             candidate.prepared.as_ref().expect("prepared source"),
+            member,
             tock_use,
             earlier.iter().filter_map(|entry| entry.grant.as_ref()),
             &mut candidate.grant,

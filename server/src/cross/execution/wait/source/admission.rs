@@ -10,7 +10,7 @@ use crate::{
         copy::{Permit, QueueId},
         nest::{ContextOperation, ContextPermit, projection::ProjectionAdmission},
         pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
-        sign::{SignPermit, WaitOutcome},
+        sign::{Member, SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
     cross::{execution::control::authorize, holding::Admission},
@@ -210,12 +210,13 @@ impl Pending {
         &self,
         held: &mut TurnAccess<'_>,
         prepared: &Prepared,
+        member: Member,
         tock_use: UseTarget,
         earlier: impl Iterator<Item = &'a PreparedUse>,
         destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
         let grant = self.admit(held)?;
-        let target = prepared.use_target(held, tock_use);
+        let target = prepared.use_target(held, member, tock_use)?;
         grant.prepare(held, target, earlier, destination)
     }
 

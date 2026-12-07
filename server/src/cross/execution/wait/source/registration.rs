@@ -138,14 +138,19 @@ impl Source {
 }
 
 impl Prepared {
-    pub(super) fn use_target(&self, held: &mut TurnAccess<'_>, tock_use: UseTarget) -> UseTarget {
-        match self {
-            Self::Tick { tick, local } => tick.local(held).use_target(*local),
-            Self::Copy { waits, local, .. } => waits.local(held).use_target(*local),
+    pub(super) fn use_target(
+        &self,
+        held: &mut TurnAccess<'_>,
+        member: Member,
+        tock_use: UseTarget,
+    ) -> Result<UseTarget, Error> {
+        Ok(match self {
+            Self::Tick { tick, local } => tick.use_target(held, *local, member)?,
+            Self::Copy { waits, local, .. } => waits.use_target(held, *local, member)?,
             Self::Unit { .. } | Self::Pend(_) | Self::Nest(_) | Self::Flat(_) | Self::Cell(_) => {
                 tock_use
             }
-        }
+        })
     }
 
     pub(in crate::cross::execution::wait) fn publish(
@@ -157,7 +162,7 @@ impl Prepared {
         let grant = grant.map(|grant| grant.publish(held));
         match self {
             Self::Tick { tick, local } => {
-                tick.local(held).publish(local, member, grant);
+                tick.publish(held, local, member, grant);
                 Link::Tick { tick, local }
             }
             Self::Copy {
@@ -167,7 +172,7 @@ impl Prepared {
                 interest,
                 local,
             } => {
-                waits.local(held).publish(local, member, grant);
+                waits.publish(held, local, member, grant);
                 Link::Copy {
                     queue,
                     id,
@@ -207,7 +212,7 @@ impl Prepared {
         member: Member,
     ) {
         match self {
-            Self::Tick { tick, local } => tick.local(held).rollback(local, member),
+            Self::Tick { tick, local } => tick.rollback(held, local, member),
             Self::Copy {
                 queue,
                 id,
@@ -215,7 +220,7 @@ impl Prepared {
                 local,
                 ..
             } => {
-                waits.local(held).rollback(local, member);
+                waits.rollback(held, local, member);
                 queue.release(held, id, waits.owner());
             }
             Self::Unit { .. } | Self::Pend(_) => {}
@@ -353,8 +358,8 @@ impl Route<ShutObservationLocator, Registration> {
         member: Member,
     ) -> Result<Option<Registration>, Error> {
         Ok(match *self {
-            Self::Tick { tick, local } => tick.locate(local, member)?,
-            Self::Copy { waits, local, .. } => waits.locate(local, member)?,
+            Self::Tick { tick, local } => tick.locate(local, member)??,
+            Self::Copy { waits, local, .. } => waits.locate(local, member)??,
             Self::Unit { units, unit, slot } => Some(
                 units
                     .state
@@ -374,8 +379,8 @@ impl Route<ShutObservationLocator, Registration> {
         grant: Option<Registration>,
     ) -> Result<(), Error> {
         let exact = match *self {
-            Self::Tick { tick, local } => tick.local(held).linked_grant(local, member)?,
-            Self::Copy { waits, local, .. } => waits.local(held).linked_grant(local, member)?,
+            Self::Tick { tick, local } => tick.linked_grant(held, local, member)?,
+            Self::Copy { waits, local, .. } => waits.linked_grant(held, local, member)?,
             Self::Unit { units, unit, slot } => Some(
                 held.access(&units.state)
                     .expect("Unit")
@@ -411,7 +416,7 @@ impl Route<ShutObservation, RegisteredUse> {
             grant.unregister(held).expect("original linked branch");
         }
         match self {
-            Self::Tick { tick, local } => tick.local(held).retire(local, member),
+            Self::Tick { tick, local } => tick.retire(held, local, member),
             Self::Copy {
                 queue,
                 id,
@@ -419,7 +424,7 @@ impl Route<ShutObservation, RegisteredUse> {
                 local,
                 ..
             } => {
-                waits.local(held).retire(local, member);
+                waits.retire(held, local, member);
                 queue.release(held, id, waits.owner());
             }
             Self::Unit { units, unit, slot } => {
