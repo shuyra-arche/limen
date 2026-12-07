@@ -25,6 +25,7 @@ pub(in crate::basis) mod snapshot;
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 pub(crate) use content::BoundSource;
+pub(super) use content::{EvidenceIssueSeal, FoundingSeal};
 use content::RecoveryContract;
 pub use content::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,

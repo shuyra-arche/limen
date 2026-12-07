@@ -5,6 +5,9 @@ mod sealed {
     pub trait Seal<Permit> {}
     pub trait Receive {}
     pub trait Issue<Permit> {}
+    pub trait Publication {}
+    pub trait Founding<Object, Permit> {}
+    pub trait Private<Permit> {}
 }
 
 // A qualification is not a Permit trait. Only the listed private constructor
@@ -44,3 +47,46 @@ impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
 
 impl sealed::Issue<super::nest::delivery::Push> for super::nest::delivery::IssueSeal {}
 impl sealed::Issue<super::nest::delivery::Pull> for super::nest::delivery::IssueSeal {}
+
+// Only Cage creates the lexical founding scope of its exact Origin.
+pub(super) trait Publication: sealed::Publication {}
+impl<S: sealed::Publication> Publication for S {}
+impl sealed::Publication for super::cage::PublicationSeal {}
+
+// Founding is qualified by both the actual object and its permit family.
+pub(super) trait Founding<Object, Permit>: sealed::Founding<Object, Permit> {}
+impl<Object, Permit, S: sealed::Founding<Object, Permit>> Founding<Object, Permit> for S {}
+
+impl<const N: usize> sealed::Founding<super::copy::QueueOwner<N>, super::copy::Permit>
+    for super::copy::FoundingSeal
+{
+}
+impl<const N: usize> sealed::Founding<super::sign::TickOwner<N>, super::sign::SignPermit>
+    for super::sign::FoundingSeal
+{
+}
+impl sealed::Founding<super::nest::NestOwner, super::nest::NestManagement>
+    for super::nest::FoundingSeal
+{
+}
+impl sealed::Founding<super::nest::NestOwner, super::nest::ContextPermit>
+    for super::nest::ContextFoundingSeal
+{
+}
+impl sealed::Founding<super::unit::UnitCustody, super::unit::UnitPermit>
+    for super::unit::first_issue::FoundingSeal
+{
+}
+impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermit>
+    for super::flat::FoundingSeal
+{
+}
+
+impl sealed::Receive for super::cage::consent::ReceiveSeal {}
+impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
+
+// Private roots belong to the exact owner retaining their retirement duty.
+pub(super) trait Private<Permit>: sealed::Private<Permit> {}
+impl<Permit, S: sealed::Private<Permit>> Private<Permit> for S {}
+impl sealed::Private<super::flat::FlatPermit> for super::copy::PrivateSeal {}
+impl sealed::Private<super::cell::CellPermit> for super::copy::PrivateSeal {}

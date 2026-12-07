@@ -3,6 +3,7 @@
 
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
+pub(in crate::basis) struct FoundingSeal(());
 
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
 use crate::basis::pend::Derivation;
@@ -45,16 +46,22 @@ impl<const N: usize> QueueOwner<N> {
         supply.plan(&mut plan);
         let result = plan.acquire(mode, |held| {
             queue.locked(held, id)?.check_publication()?;
-            let (object, (holding, revoker)) =
-                slot.publish_group(destination, held, 1, |held, origin| {
-                    let first = supply.install(held, origin, Permit { queue: id, rights })?;
-                    Ok::<_, Error>((owner.take().expect("private queue"), first))
-                })?;
-            object.origin().attach_first(held, holding);
-            queue
-                .locked(held, id)
-                .expect("preflighted queue")
-                .publish_first(holding);
+            supply.preflight(held)?;
+            let (object, (holding, revoker)) = slot.publish_group(
+                destination,
+                held,
+                1,
+                |_, _| Ok::<_, Error>(owner.take().expect("private queue")),
+                |held, group, _, owner| {
+                    let result = group.install(held, supply, Permit { queue: id, rights });
+                    queue
+                        .locked(held, id)
+                        .expect("preflighted queue")
+                        .publish_first(result.0);
+                    (owner, result)
+                },
+                FoundingSeal(()),
+            )?;
             Ok((PublishedQueue { queue, id, object }, holding, revoker))
         });
         result

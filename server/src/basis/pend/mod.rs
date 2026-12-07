@@ -30,7 +30,7 @@ pub(super) use holding::{
     ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, RootReceipt,
 };
 pub use holding::{HoldingAccess, HoldingSlot};
-pub(super) use issue::Derivation;
+pub(super) use issue::{Derivation, Founding};
 pub use location::{PendId, PendPool};
 pub use record::Pend;
 pub(super) use reference::HoldingIdentity;

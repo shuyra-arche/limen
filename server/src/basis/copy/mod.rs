@@ -8,12 +8,13 @@ mod producer;
 mod queue;
 mod receive;
 
-pub(super) use authority::{DeriveSeal, IssueSeal};
+pub(super) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
 pub use authority::{Permit, PublishedQueue, Rights};
 pub(crate) use message::Message;
 pub use message::{Bytes, INLINE_BYTES, MessageId, ReservationId};
 pub use observation::{CopyWaits, QueueObservation};
 pub(in crate::basis) use payload::PayloadRef;
+pub(super) use payload::PrivateSeal;
 pub use payload::PayloadSlot;
 pub(crate) use producer::Producer;
 pub(crate) use queue::CloseStep;

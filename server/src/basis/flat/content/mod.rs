@@ -28,8 +28,10 @@ mod source;
 pub(crate) use source::BoundSource;
 pub use source::{RecoveryWindow, ResidentPage};
 
+pub(in crate::basis) use confirmation::IssueSeal as EvidenceIssueSeal;
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
 pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};
+pub(in crate::basis) use recoverable::FoundingSeal;
 pub(super) use recoverable::{DELETE_POSITION, RecoveryContract};
 pub use recoverable::{
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,

@@ -1,6 +1,8 @@
 //! Content decisions from a real Recoverable Flat's source authority.
 
 use core::num::NonZeroUsize;
+
+pub(in crate::basis) struct IssueSeal(());
 use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
@@ -164,26 +166,24 @@ impl Flat {
             let preparation =
                 content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
             let origin = self.locked(held)?.recovery_contract()?.origin;
-            origin.issue_with(held, |held| {
-                let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-                let (_, result) = issue_plan.publish(origin, |held, issue, [grant]| {
-                    let state = self.locked(held).expect("preflighted content owner");
-                    let (content, holding) = state
-                        .content_and_holding_mut(boundary.held)
-                        .expect("preflighted content and Holding");
-                    let decision =
-                        content.publish_prepared(turn, boundary.held, holding, preparation, issue);
-                    let result = ContentConfirmationReceipt {
-                        issue,
-                        spec,
-                        decision,
-                        evidence,
-                    };
-                    *receipt.locked(held) = Some(result);
-                    (grant, result)
-                });
-                Ok(result)
-            })
+            let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
+            let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
+                let state = self.locked(held).expect("preflighted content owner");
+                let (content, holding) = state
+                    .content_and_holding_mut(boundary.held)
+                    .expect("preflighted content and Holding");
+                let decision =
+                    content.publish_prepared(turn, boundary.held, holding, preparation, issue);
+                let result = ContentConfirmationReceipt {
+                    issue,
+                    spec,
+                    decision,
+                    evidence,
+                };
+                *receipt.locked(held) = Some(result);
+                result
+            })?;
+            Ok(result)
         })?
     }
 

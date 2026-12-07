@@ -3,7 +3,7 @@
 use core::{num::NonZeroU64, ptr};
 
 mod grant;
-pub(in crate::basis) use grant::DeriveSeal;
+pub(in crate::basis) use grant::{DeriveSeal, FoundingSeal};
 
 pub use grant::{
     GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,

@@ -16,6 +16,7 @@ mod index;
 mod publication;
 use index::GrantIndex;
 pub use index::TickGrants;
+pub(in crate::basis) use publication::FoundingSeal;
 pub use publication::{TickOwner, TickPublication, TickSupply};
 
 /// Operations on the exact Tick named in a held Sign permit.

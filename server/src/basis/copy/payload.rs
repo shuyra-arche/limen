@@ -2,6 +2,9 @@
 
 use core::ptr;
 
+/// The Payload retains the two exact private branch retirement duties.
+pub(in crate::basis) struct PrivateSeal(());
+
 use crate::{
     basis::{
         cell::{CellPermit, CellSlot, InitializedCell},
@@ -364,12 +367,12 @@ impl PayloadRef {
         let select = self
             .slot
             .select
-            .issue_private_root(held, select, logical)
+            .issue_private_root(held, select, logical, PrivateSeal(()))
             .expect("preflighted Flat grant supply");
         let read = self
             .slot
             .read
-            .issue_private_root(held, read, physical)
+            .issue_private_root(held, read, physical, PrivateSeal(()))
             .expect("preflighted Cell grant supply");
         Ok(PublishedGrants {
             select: Some(select),

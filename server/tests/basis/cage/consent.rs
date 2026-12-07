@@ -37,18 +37,17 @@ fn issue_group(
             return Err(Error::Installed);
         }
         owner.check_capacity(held, 2)?;
-        let candidate = owner.candidate(held)?;
-        let issue = issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
-        Ok(issue
-            .publish(candidate, |held, id, roots| {
-                let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
-                assert!(origin == candidate);
-                for (index, root) in roots.into_iter().enumerate() {
-                    origin.attach_initial(held, root, index);
-                }
-                *held.access(domain).expect("joint resource Turn") = Some(id)
-            })
-            .0)
+        issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
+        let origin = owner.publish(held, gate, Generation::FIRST)?;
+        Ok(origin.fixture_found(held, 2, |held, group| {
+            issuer
+                .preflight(held, offer, SOURCE, PERMITS, consents)
+                .unwrap()
+                .publish_founding(group, |held, id, _| {
+                    *held.access(domain).expect("joint resource Turn") = Some(id)
+                })
+                .0
+        }))
     })?
 }
 
@@ -407,16 +406,16 @@ fn independent_pool_return_precedes_original_receipt_acknowledgement() {
             issuer.plan(offer, &accepted, &mut plan).unwrap();
             let (receipts, origin) = plan
                 .acquire(TurnMode::Fast, |held| {
-                    let candidate = owner.candidate(held).unwrap();
                     issuer
                         .preflight(held, offer, SOURCE, terms, accepted)
-                        .unwrap()
-                        .publish(candidate, |held, _, [root]| {
-                            let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
-                            assert!(origin == candidate);
-                            origin.attach_first(held, root);
-                            origin
-                        })
+                        .unwrap();
+                    let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
+                    origin.fixture_found(held, 1, |held, group| {
+                        issuer
+                            .preflight(held, offer, SOURCE, terms, accepted)
+                            .unwrap()
+                            .publish_founding(group, |_, _, _| origin)
+                    })
                 })
                 .unwrap();
             issuer.acknowledge(offer, receipts).unwrap();

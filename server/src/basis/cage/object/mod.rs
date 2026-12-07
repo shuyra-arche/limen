@@ -2,6 +2,7 @@
 //! position has accepted it. Old direct Pend branches retain only the authorization Root.
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
+pub(in crate::basis) struct PublicationSeal(());
 
 use super::{CageLocator, CageOwner, CageStorage, Error, Phase};
 use crate::{
@@ -336,10 +337,39 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         construct: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<(T, R), E>,
     ) -> Result<(Published<T>, R), E> {
-        self.publish_group(destination, held, 0, construct)
+        self.publish_object(destination, held, 0, construct)
     }
 
-    pub(in crate::basis) fn publish_group<R, E: From<Error>>(
+    /// The original constructor appoints both object construction and the
+    /// entire preflighted founding group. No partial group result can escape.
+    pub(in crate::basis) fn publish_group<Permit, R, O, E: From<Error>>(
+        &'static self,
+        destination: Directory<'_>,
+        held: &mut TurnAccess<'_>,
+        grants: usize,
+        prepare: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<R, E>,
+        complete: impl FnOnce(&mut TurnAccess<'_>, &mut crate::basis::pend::Founding<Permit>, RootRef, R) -> (T, O),
+        _seal: impl crate::basis::qualification::Founding<T, Permit>,
+    ) -> Result<(Published<T>, O), E>
+    where
+        Permit: Copy + Send + Sync + 'static,
+    {
+        let index = self.check_publication(destination, held, grants)?;
+        let home = destination.home;
+        let candidate = self.origin.candidate(held).map_err(Error::from)?;
+        let prepared = prepare(held, candidate)?;
+        let origin = self
+            .origin
+            .publish(held, &home.storage.distribution, home.generation)
+            .expect("preflighted Root");
+        assert!(origin == candidate);
+        let (object, result) = origin.found(held, grants, PublicationSeal(()), |held, group| {
+            complete(held, group, origin, prepared)
+        });
+        Ok((self.install_publication(held, home, index, origin, object), result))
+    }
+
+    fn publish_object<R, E: From<Error>>(
         &'static self,
         destination: Directory<'_>,
         held: &mut TurnAccess<'_>,
@@ -355,19 +385,27 @@ impl<T: Send + 'static> ObjectSlot<T> {
             .publish(held, &home.storage.distribution, home.generation)
             .expect("preflighted Root");
         assert!(origin == candidate);
+        Ok((self.install_publication(held, home, index, origin, object), receipt))
+    }
+
+    fn install_publication(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        home: CageLocator,
+        index: usize,
+        origin: RootRef,
+        object: T,
+    ) -> Published<T> {
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
         home.locked(held).expect("protected directory").objects[index] = Some(Entry {
             origin,
             custody: self,
         });
-        Ok((
-            Published {
-                home,
-                slot: self,
-                origin,
-            },
-            receipt,
-        ))
+        Published {
+            home,
+            slot: self,
+            origin,
+        }
     }
 }
 

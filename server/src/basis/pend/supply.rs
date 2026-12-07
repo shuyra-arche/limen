@@ -1,6 +1,6 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
-use crate::basis::qualification::Issue;
+use crate::basis::qualification::{Issue, Private, Receive};
 use crate::metal::{
     memory::allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -52,10 +52,15 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         Ok(result)
     }
 
-    /// Install the first root of a preflighted publishing Origin, or a
-    /// subsequent root whose existing Origin has reserved its index entry.
-    /// The publishing owner attaches the exact root in the same Turn.
-    pub(in crate::basis) fn install(
+    /// Check the exact typed receiver and record supply without publishing.
+    pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.receiver.prepare(held)?.check::<Permit>(held)?;
+        self.records.check_publications(held, 1)
+    }
+
+    /// Raw installation is only available inside Pend, where the Origin index
+    /// is updated as part of the same publication.
+    pub(super) fn install(
         self,
         held: &mut TurnAccess<'_>,
         origin: RootRef,
@@ -138,7 +143,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
 
     /// Install one root of a domain's already preflighted founding group.
     /// The original publisher attaches the resulting root in this Turn.
-    pub(in crate::basis) fn issue_root(
+    pub(super) fn issue_root(
         &'static self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,
@@ -151,7 +156,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
 
     /// The exact founding receipt is a projection of the installed holding,
     /// not a second record or an independently constructible revoker.
-    pub(in crate::basis) fn issue_root_receipt(
+    pub(super) fn issue_root_receipt(
         &'static self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,
@@ -169,6 +174,16 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     /// backing record. The caller preflights the actual typed supply and
     /// the receiving position before publishing the joint delivery.
     pub(in crate::basis) fn issue_private_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        permit: Permit,
+        _seal: impl Private<Permit>,
+    ) -> Result<PendLocator, Error> {
+        self.install_private(held, receiver, permit)
+    }
+
+    pub(super) fn install_private(
         &'static self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,
@@ -382,3 +397,22 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
 #[cfg(test)]
 #[path = "../../../tests/basis/pend/shared_supply.rs"]
 mod tests;
+
+impl RootRef {
+    /// Issue one independently admitted root into the actual consenting owner.
+    /// The receiving owner cannot omit the original Origin index.
+    pub(in crate::basis) fn issue_received<Permit: Copy + Send + Sync>(
+        self,
+        held: &mut TurnAccess<'_>,
+        supply: &'static PendPool<Permit>,
+        receiver: PreparedPosition,
+        permit: Permit,
+        _issuer: impl Issue<Permit>,
+        _receiver: impl Receive,
+    ) -> Result<RootReceipt<Permit>, Error> {
+        self.issue_with(held, |held| {
+            let receipt = supply.issue_root_receipt(held, receiver, permit, self)?;
+            Ok((receipt.holding(), receipt))
+        })
+    }
+}

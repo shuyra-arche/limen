@@ -31,6 +31,7 @@ pub use completion::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
 };
+pub(super) use construction::FoundingSeal;
 pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
 use context::Contexts;
 pub use context::{
@@ -38,7 +39,9 @@ pub use context::{
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
 pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
-pub(super) use context::{DeriveSeal as ContextDeriveSeal, IssueSeal as ContextIssueSeal};
+pub(super) use context::{
+    DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal, IssueSeal as ContextIssueSeal,
+};
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
