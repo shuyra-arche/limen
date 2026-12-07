@@ -5,7 +5,7 @@ use crate::{
         nest::{
             ContextPermit, ContextRef, CustodyPosition, Error, MappingObservation, Placement,
             ProjectRequest, ProjectionId, Qualification, State,
-            projection::{Installation, Projection, RequesterAudience},
+            view::{Installation, RequesterAudience, View},
         },
         pend::{HoldingAccess, Registration},
     },
@@ -73,7 +73,7 @@ pub(crate) fn publish_map<'turn, Native>(
     }
     let audience = audience(state, binding, qualification, input, requester)?;
     let native = check(held)?;
-    let (projection, span_registration) = Projection::adopt(
+    let (projection, span_registration) = View::adopt(
         input,
         id,
         audience,
@@ -152,7 +152,7 @@ pub(crate) fn publish_project<'turn, Native>(
         }
     }
     let native = check(held)?;
-    let (projection, span_registration) = Projection::adopt(
+    let (projection, span_registration) = View::adopt(
         input,
         id,
         audience,

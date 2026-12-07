@@ -6,7 +6,7 @@ use super::{
 
 use crate::basis::{
     flat::BoundSource,
-    nest::projection::PROJECTION_TURNS,
+    nest::view::PROJECTION_TURNS,
     unit::{End, ExecutionFault, FaultReason},
 };
 

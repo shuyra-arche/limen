@@ -39,7 +39,6 @@ impl Custody {
         binding.state().acquire(|state| {
             self.check(state)?;
             state.finish_context_custody(context, self.position())?;
-            state.settle_context(context)?;
             Ok(Progress::Retired)
         })?
     }

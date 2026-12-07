@@ -3,9 +3,9 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::{
-    Error, Flat, HeldAt, Holding, MaintenanceReceiver, State, TurnMode, TurnWorkspace,
-    content::{ContentBoundary, ContentDisposition},
-    holding::reference::{HoldingPlan, HoldingRef},
+    Error, Flat, HeldAt, MaintenanceReceiver, SlotRecord, State, TurnMode, TurnWorkspace,
+    data::{ContentBoundary, ContentDisposition},
+    slot::reference::{SlotLocator, SlotPlan},
 };
 use crate::basis::cell::{CellId, CellReturn, MaintenanceId, MaintenancePhase};
 
@@ -18,7 +18,7 @@ pub use returning::FlatReturn;
 struct Candidate {
     range: PageRange,
     next: PageOffset,
-    holding: HoldingPlan,
+    holding: SlotPlan,
     recoverable: bool,
     returning: Option<&'static CellReturn>,
 }
@@ -30,11 +30,11 @@ pub enum RetirementProgress {
     LocalReturn(CellId),
     /// The exact Cell was received by its independently prepaid CellReturn.
     OriginalReturn(CellId),
-    /// No Holding remains to be withdrawn; original source refunds may continue.
+    /// No SlotRecord remains to be withdrawn; original source refunds may continue.
     Retired,
 }
 
-/// Maintenance still owed by the Holding at the accepted DELETE cursor.
+/// Maintenance still owed by the SlotRecord at the accepted DELETE cursor.
 /// Observing an accepted receiver does not prove its effect has completed.
 pub struct RetirementMaintenance {
     pub held: HeldAt,
@@ -88,7 +88,7 @@ impl State {
         cell
     }
 
-    fn retirement_holding(&self) -> Option<(HeldAt, &Holding)> {
+    fn retirement_holding(&self) -> Option<(HeldAt, &SlotRecord)> {
         self.holdings.lower_bound(self.retirement_cursor()?)
     }
 
@@ -106,7 +106,7 @@ impl State {
 
 impl Flat {
     /// Rediscover maintenance from the accepted DELETE record without a
-    /// caller's request, controller or saved copy of either Holding.
+    /// caller's request, controller or saved copy of either SlotRecord.
     pub fn retirement_maintenance(
         &self,
         delete: FlatDelete,
@@ -136,7 +136,7 @@ impl Flat {
             |held, cell| {
                 delete.check_accepted(held, self.id)?;
                 self.locked(held)?.check_retirement_cursor(expected)?;
-                let binding = self.locked(held)?.original(expected)?.maintenance;
+                let binding = self.locked(held)?.original(expected)?.care();
                 let Some((round, phase)) = cell.current_maintenance(held)? else {
                     return if binding.is_none() {
                         Ok(None)
@@ -245,13 +245,7 @@ impl Flat {
                 return Ok(None);
             };
             let recoverable = state.check_ordinary().is_err();
-            if recoverable
-                && holding
-                    .content
-                    .as_ref()
-                    .map(|content| content.disposition())
-                    != Some(ContentDisposition::Candidate)
-            {
+            if recoverable && holding.residence() != Some(ContentDisposition::Candidate) {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
@@ -260,7 +254,7 @@ impl Flat {
             Ok(Some(Candidate {
                 range: holding.range,
                 next,
-                holding: HoldingRef::new(self, at).candidate(holding.cell.reference()),
+                holding: SlotLocator::new(self, at).candidate(holding.cell.reference()),
                 recoverable,
                 returning,
             }))
@@ -271,7 +265,7 @@ impl Flat {
 
         let at = candidate.holding.at();
         let maintenance = self.with_holding(at, mode, |held, cell| {
-            let binding = self.locked(held)?.original(at)?.maintenance;
+            let binding = self.locked(held)?.original(at)?.care();
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
                 (Some(binding), Some((round, MaintenancePhase::Quiescent { after }))) => {
@@ -329,22 +323,26 @@ impl Flat {
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
             if let Some((ticket, round, after)) = maintenance {
-                self.finish_settlement(
+                let exit = self.check_settlement(
                     held,
                     at,
                     cell,
                     round,
                     after,
                     ticket,
-                    super::maintenance::Settlement::Delete(delete),
+                    super::care::Settlement::Delete(delete),
                 )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
+                if let Some((boundary, cancellation)) = content {
+                    self.locked(held)
+                        .expect("original Flat still protected")
+                        .finish_candidate_withdrawal(turn, boundary.held, cancellation);
+                }
+                self.finish_request(held, exit);
             } else {
                 cell.check_open(held)?;
             }
             let state = self.locked(held).expect("original Flat still protected");
-            if let Some((boundary, cancellation)) = content {
-                state.finish_candidate_withdrawal(turn, boundary.held, cancellation);
-            }
             let disposition = state.settle_retirement_holding(at, candidate.range);
             if maintenance.is_none() {
                 disposition

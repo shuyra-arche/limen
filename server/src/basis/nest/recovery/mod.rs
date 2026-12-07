@@ -4,7 +4,8 @@ pub(crate) mod fault;
 pub(super) mod publication;
 pub(crate) mod request;
 mod view;
-use super::{ContextRef, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::address::Source;
+use super::{ContextRef, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -157,6 +158,23 @@ impl Nest {
     }
 }
 
+/// Reverse discovery of one original Span in its actual resident Nest.
+#[derive(Clone, Copy)]
+pub(crate) struct SpanLocator {
+    nest: &'static Nest,
+    span: SpanId,
+}
+
+impl SpanLocator {
+    pub(crate) fn span(self) -> SpanId {
+        self.span
+    }
+
+    pub(crate) fn matches(self, nest: &Nest, span: SpanId) -> bool {
+        core::ptr::eq(self.nest, nest) && self.span == span
+    }
+}
+
 enum SourceExit {
     Released,
     Cancel(RecoveryAttempt),
@@ -198,11 +216,19 @@ impl ContextRef {
             .ok_or(Error::Capacity)?;
         let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
             source
-                .register(held, id, NestId::use_target::<SpanId>(id.0), span)
+                .register(
+                    held,
+                    SpanLocator {
+                        nest: self.nest.slot,
+                        span: id,
+                    },
+                    NestId::use_target::<SpanId>(id.0),
+                    span,
+                )
                 .map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
-        state.address.spans.mark_recoverable(id);
+        state.address.spans.bind_source(id, at);
         state.recovery.sources[at] = Some(Recovery {
             route: None,
             grants,
@@ -214,20 +240,33 @@ impl ContextRef {
         Ok(id)
     }
 
-    /// Independent source owner advances one original binding. Once the
-    /// source or Span closes, its address stays reserved even after its roles
-    /// and Flat slot are returned. Existing physical accesses must exit first.
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        let binding = self.nest;
+        if id.0.scope() != self.nest.id() {
+            return Err(Error::Gone);
+        }
+        SpanLocator {
+            nest: self.nest.slot,
+            span: id,
+        }
+        .settle(None, mode)
+    }
+}
+
+impl SpanLocator {
+    /// Either end can progress the original binding without borrowing a
+    /// Context or native custody from the other end.
+    pub(crate) fn settle(self, expected_flat: Option<FlatId>, mode: TurnMode) -> Result<(), Error> {
+        let id = self.span;
+        let binding = NestLocator::new(self.nest, id.0.scope());
         let (at, original) = binding.state().acquire(|state| {
-            state.address.spans.observe(id)?;
-            state
-                .recovery
-                .sources
-                .iter()
-                .enumerate()
-                .find_map(|(i, r)| r.as_ref().filter(|r| r.id == id).map(|r| (i, r.source)))
-                .ok_or(Error::Gone)
+            let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
+            let source = state.recovery.sources[at]
+                .as_ref()
+                .expect("original source");
+            if expected_flat.is_some_and(|flat| flat != source.source.flat_id()) {
+                return Err(Error::Gone);
+            }
+            Ok::<_, Error>((at, source.source))
         })??;
         let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS];
@@ -236,10 +275,7 @@ impl ContextRef {
         original.plan(&mut plan).map_err(Error::Flat)?;
         let pending = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            if state.recovery.sources[at]
-                .as_ref()
-                .is_none_or(|r| r.id != id)
-            {
+            if state.recovery_position(id) != Ok(at) {
                 return Err(Error::Gone);
             }
             let span = state.address.spans.observe(id)?;
@@ -249,6 +285,9 @@ impl ContextRef {
                 .as_ref()
                 .expect("original source")
                 .draining;
+            original
+                .check_bound(held, self.nest, id)
+                .map_err(Error::Flat)?;
             if open && !draining && original.open(held).map_err(Error::Flat)? {
                 return Err(Error::Busy);
             }
@@ -272,11 +311,12 @@ impl ContextRef {
                 .grants
                 .each_ref()
                 .map(pend::RegisteredUse::locator);
-            original.unregister(held, id, grants).map_err(Error::Flat)?;
-            held.access(binding.state())
-                .expect("original Nest")
-                .recovery
-                .sources[at] = None;
+            original
+                .unregister(held, self.nest, id, grants)
+                .map_err(Error::Flat)?;
+            let state = held.access(binding.state()).expect("original Nest");
+            state.address.spans.withdraw_source(id, at);
+            state.recovery.sources[at] = None;
             Ok(SourceExit::Released)
         })??;
         match pending {
@@ -299,13 +339,14 @@ impl super::State {
         span: SpanId,
         grant: pend::Registration,
     ) -> Result<(), Error> {
-        let source = self
-            .recovery
-            .sources
-            .iter_mut()
-            .flatten()
-            .find(|r| r.id == span && r.grants.iter().any(|original| original.locator() == grant))
-            .ok_or(Error::Scope)?;
+        let source = self.recovery_mut(span).map_err(|_| Error::Scope)?;
+        if !source
+            .grants
+            .iter()
+            .any(|original| original.locator() == grant)
+        {
+            return Err(Error::Scope);
+        }
         source.draining = true;
         Ok(())
     }
@@ -328,23 +369,34 @@ impl super::State {
             _ => Ok(None),
         }
     }
+    fn recovery_position(&self, id: SpanId) -> Result<usize, Error> {
+        let Source::Bound(at) = self.address.spans.source(id)? else {
+            return Err(Error::Shut);
+        };
+        self.recovery.sources[at]
+            .as_ref()
+            .filter(|source| source.id == id)
+            .map(|_| at)
+            .ok_or(Error::Shut)
+    }
+
     pub(crate) fn has_recovery_source(&self, id: SpanId) -> bool {
-        self.recovery
-            .sources
-            .iter()
-            .flatten()
-            .any(|source| source.id == id)
+        self.recovery_position(id).is_ok()
+    }
+
+    fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery<pend::RegisteredUse>, Error> {
+        let at = self.recovery_position(id).map_err(|_| Error::Gone)?;
+        Ok(self.recovery.sources[at].as_mut().expect("original source"))
     }
 
     pub(super) fn recovery_for(&self, id: SpanId) -> Result<Recovery, Error> {
-        self.recovery
-            .sources
-            .iter()
-            .flatten()
-            .find(|r| r.id == id)
-            .map(Recovery::locator)
-            .ok_or(Error::Shut)
+        let at = self.recovery_position(id).map_err(|_| Error::Shut)?;
+        Ok(self.recovery.sources[at]
+            .as_ref()
+            .expect("original source")
+            .locator())
     }
+
     pub(super) fn check_recovery_address(
         &mut self,
         terms: RecoveryAddress,
@@ -371,6 +423,9 @@ impl super::State {
             return Err(Error::Shut);
         }
         let source = self.recovery_for(terms.span)?;
+        if source.draining {
+            return Err(Error::Shut);
+        }
         if !source.ceiling.covers(terms.access) {
             return Err(Error::Scope);
         }

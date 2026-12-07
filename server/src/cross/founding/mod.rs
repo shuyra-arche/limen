@@ -14,7 +14,7 @@ use crate::{
         cage::{self, CageBind, CageTarget},
         nest::{
             self, ContextPermit,
-            projection::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
+            view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, ContextViews, UNIT_VIEW_LIMIT},
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},

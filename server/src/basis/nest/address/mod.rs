@@ -1,7 +1,7 @@
 //! Logical address ownership: reservations, mappings and retained exclusions.
 
 mod exclusion;
-pub(super) mod mapping;
+pub(super) mod memo;
 mod span;
 
 use super::{Error, NestId, Phase, ProjectionId, RequesterSlotId, State};
@@ -9,9 +9,10 @@ use crate::basis::pend::Registration;
 use limen_treaty::model::NestRange;
 
 pub use exclusion::{Exclusion, ExclusionStorage};
-use mapping::MappingIndex;
-pub(crate) use mapping::MappingSource;
-pub use mapping::{MappingId, MappingObservation, MappingStorage, Placement};
+use memo::MappingIndex;
+pub(crate) use memo::MappingSource;
+pub use memo::{MappingId, MappingObservation, MappingStorage, Placement};
+pub(super) use span::Source;
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 

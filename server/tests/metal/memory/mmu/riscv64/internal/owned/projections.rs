@@ -638,6 +638,18 @@ pub(super) fn check(
                 Ok(None)
             );
             check_unproject(owner, additional, grant, admin, context_supply);
+            assert_eq!(
+                owner.nest().mapping_projection_counts(mapping.mapping()),
+                Ok((0, 1))
+            );
+            assert_eq!(
+                owner
+                    .nest()
+                    .mapping_at(owner.id(), address.into())
+                    .map(|observed| observed.map(|relation| relation.id)),
+                Ok(Some(mapping.mapping()))
+            );
+            assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
             assert!(matches!(
                 owner
                     .nest()
@@ -829,7 +841,7 @@ pub(super) fn check(
     return_cell(home, object, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1\n",
+        "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1 last-view-range-retained=1\n",
     );
 }
 

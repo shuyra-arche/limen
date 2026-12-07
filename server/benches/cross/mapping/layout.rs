@@ -168,6 +168,11 @@ pub fn report() {
         "FlatSlot" => flat::FlatSlot,
         "Flat" => flat::Flat,
         "HoldingStorage<1>" => flat::HoldingStorage<1>,
+        // Keep the single-slot series for historical comparisons and report
+        // a multi-slot pool for the S2 Data/Care representation.
+        "SlotId" => flat::SlotId,
+        "HeldAt" => flat::HeldAt,
+        "HoldingStorage<8>" => flat::HoldingStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
         "HoldingRequest" => flat::HoldingRequest,
         "MaintenanceRequest" => flat::MaintenanceRequest,

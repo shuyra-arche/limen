@@ -196,9 +196,6 @@ impl Custody<'_, '_> {
             self.payload.source.release(held);
             let state = held.access(logical.state()).expect("original Nest");
             state.finish_context_custody(context, self.position())?;
-            state
-                .settle_context(context)
-                .expect("preflighted original Context return");
             Ok(Progress::Retired)
         })?
     }
@@ -322,7 +319,7 @@ impl Custody<'_, '_> {
             if state.context_unit_count(context)? != 0 {
                 return Err(Error::Busy);
             }
-            if state.projection_count(context)? >= crate::basis::nest::projection::UNIT_VIEW_LIMIT {
+            if state.projection_count(context)? >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             super::projection::publish_map(
@@ -339,7 +336,7 @@ impl Custody<'_, '_> {
                 false,
                 held,
                 |held| self.native_held(held),
-                |_, _, _| crate::basis::nest::projection::Installation::Complete,
+                |_, _, _| crate::basis::nest::view::Installation::Complete,
             )
         })?
     }

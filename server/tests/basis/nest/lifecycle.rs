@@ -1,5 +1,8 @@
 use super::{ProjectionPhase, ProjectionStage};
-use crate::basis::nest::address::mapping::MappingViews;
+use crate::basis::nest::{
+    Error,
+    address::memo::{MappingViews, MemoPhase},
+};
 use std::boxed::Box;
 
 #[test]
@@ -25,22 +28,22 @@ fn protection_commit_returns_the_original_material() {
 
 #[test]
 fn mapping_closure_keeps_interrupted_protection_until_settlement() {
-    let mut views = MappingViews::new();
+    let mut views = MappingViews::first();
     let mut first = ProjectionStage::Installing;
     let mut second = ProjectionStage::<Box<u64>>::Installing;
     let material = Box::new(11_u64);
     let original = core::ptr::from_ref(material.as_ref());
 
-    assert!(!views.admits_project());
-    views.retain();
-    views.retain();
+    assert_eq!(views.phase(), MemoPhase::Open);
+    views.retain().unwrap();
     assert_eq!(views.counts(), (2, 2));
     assert!(views.admits_project());
     first.activate();
     first.begin_protection(material);
 
     views.close();
-    assert!(views.closed());
+    assert_eq!(views.phase(), MemoPhase::Closing);
+    assert_eq!(views.retain(), Err(Error::Shut));
     assert!(!views.admits_project());
     assert_eq!(views.counts(), (2, 2));
 
@@ -69,21 +72,23 @@ fn mapping_closure_keeps_interrupted_protection_until_settlement() {
     drop(first);
     views.settle();
     assert_eq!(views.counts(), (0, 0));
-    assert!(views.closed());
+    assert_eq!(views.phase(), MemoPhase::Settled);
 }
 
 #[test]
 fn removing_the_last_view_closes_admission_before_retirement() {
-    let mut views = MappingViews::new();
-    views.retain();
+    let mut views = MappingViews::first();
     let mut stage = ProjectionStage::<()>::Installing;
 
     assert!(views.admits_project());
     assert!(stage.remove());
     views.begin_removal();
-    assert!(!views.closed());
+    assert_eq!(views.phase(), MemoPhase::Retiring);
+    assert_eq!(views.retain(), Err(Error::Shut));
     assert!(!views.admits_project());
     assert_eq!(views.counts(), (0, 1));
     views.settle();
     assert_eq!(views.counts(), (0, 0));
+    assert_eq!(views.phase(), MemoPhase::Settled);
+    assert_eq!(views.retain(), Err(Error::Shut));
 }

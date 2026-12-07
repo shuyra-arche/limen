@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         copy::QueueId,
-        nest::projection::ProjectionAdmission,
+        nest::view::ProjectionAdmission,
         pend::{
             self, PreparedShutObservation, PreparedUse, RegisteredUse, Registration,
             ShutObservation, ShutObservationLocator, UseTarget,

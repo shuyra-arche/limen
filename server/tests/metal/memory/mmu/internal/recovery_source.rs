@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
 use limen_server::basis::nest::{Error as NestError, SpanPhase};
-use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::mapping::internal::{Custody, settle_flat_recovery_source};
 
 struct Funding {
     home: CageStorage,
@@ -49,6 +49,7 @@ pub(super) fn closures(
             Fast,
         )
         .unwrap();
+    let mut previous = None;
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);
@@ -102,6 +103,23 @@ pub(super) fn closures(
         let span = owner
             .reserve_recoverable_span(range.into(), grant, &selection, Rights::READ, Fast)
             .unwrap();
+        if let Some(previous) = previous {
+            assert_ne!(span, previous);
+            assert_eq!(
+                owner.settle_recovery_source(previous, Fast),
+                Err(NestError::Gone)
+            );
+            assert_eq!(
+                settle_flat_recovery_source(&flat, previous, Fast),
+                Err(NestError::Gone)
+            );
+            assert_eq!(flat.recovery_span(), Ok(Some(span)));
+        }
+        previous = Some(span);
+        assert_eq!(
+            settle_flat_recovery_source(&flat, span, Fast),
+            Err(NestError::Busy)
+        );
         let mut revoked = None;
         if i == 2 {
             let (_, revoker) = receivers[1].read(ids[1]).unwrap().unwrap();
@@ -134,7 +152,15 @@ pub(super) fn closures(
             );
         }
         assert_eq!(flat.recovery_span(), Ok(Some(span)));
-        owner.settle_recovery_source(span, Fast).unwrap();
+        if i == 1 {
+            owner.settle_recovery_source(span, Fast).unwrap();
+        } else {
+            settle_flat_recovery_source(&flat, span, Fast).unwrap();
+        }
+        assert_eq!(
+            settle_flat_recovery_source(&flat, span, Fast),
+            Err(NestError::Gone)
+        );
         assert_eq!(
             owner.settle_recovery_source(span, Fast),
             Err(NestError::Gone)
@@ -170,6 +196,6 @@ pub(super) fn closures(
         .reclaim(Fast)
         .unwrap();
     write(
-        "PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1 source-sweep=1\n",
+        "PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1 source-sweep=1 reverse-discovery=1\n",
     );
 }

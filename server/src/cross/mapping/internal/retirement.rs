@@ -339,10 +339,9 @@ impl RootCustody {
                 {
                     return Ok(Progress::Pending);
                 }
-                locator.state().acquire(|state| {
-                    state.finish_context_custody(id, position)?;
-                    state.settle_context(id)
-                })??;
+                locator
+                    .state()
+                    .acquire(|state| state.finish_context_custody(id, position))??;
                 self.payload.phase = RootPhase::Retired;
                 Ok(Progress::Retired)
             }
@@ -484,7 +483,6 @@ impl Custody<'_, '_> {
             state
                 .finish_context_custody(id, self.position())
                 .expect("closed exact native custody with no outstanding relationships");
-            state.settle_context(id).expect("returned exact custody");
             self.payload.source.release(held);
             self.payload.retired = true;
             Ok(Progress::Retired)

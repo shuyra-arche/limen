@@ -926,8 +926,18 @@ fn resume_after_takeover(
     let maintenance = flat
         .begin_resident_maintenance(held, ticket, current, Fast)
         .unwrap();
+    assert_eq!(
+        ticket.observe(),
+        Ok(MaintenanceRequestState::Active(maintenance))
+    );
+    assert_eq!(ticket.takeover_recorded(), Ok(false));
     flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
         .unwrap();
+    assert_eq!(
+        ticket.observe(),
+        Ok(MaintenanceRequestState::Active(maintenance))
+    );
+    assert_eq!(ticket.takeover_recorded(), Ok(true));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, maintenance, Fast) },
         Ok(MaintenancePhase::Synchronizing { after: None })
@@ -991,7 +1001,15 @@ fn resume_after_takeover(
     };
     assert_eq!(opened.result, MaintenanceResult::Opened);
     assert!(opened.taken_over);
+    // The publication persists without an outstanding Cell Care. Acknowledging
+    // its content history does not reattach or close the original round.
+    assert_eq!(
+        flat.maintenance_phase(held, maintenance, Fast),
+        Err(flat::Error::Cell(CellError::Scope))
+    );
+    assert_eq!(ticket.takeover_recorded(), Ok(true));
     ticket.acknowledge(opened).unwrap();
+    assert_eq!(ticket.takeover_recorded(), Err(flat::Error::Scope));
     flat.acknowledge_content(authority, resumed, Fast).unwrap();
     confirmation.acknowledge(confirmed).unwrap();
     accepted.release().unwrap();

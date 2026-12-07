@@ -29,8 +29,15 @@ pub struct SpanObservation {
     pub phase: SpanPhase,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::basis::nest) enum Source {
+    Plain,
+    Bound(usize),
+    Withdrawn,
+}
+
 struct Span {
-    recoverable: bool,
+    source: Source,
     mapping_cursor: usize,
     id: SpanId,
     range: NestRange,
@@ -130,7 +137,7 @@ impl SpanIndex {
         assert_eq!(id.0.slot(), key.slot());
         assert_eq!(id.0.generation(), key.generation());
         let span = Span {
-            recoverable: false,
+            source: Source::Plain,
             mapping_cursor: 0,
             id,
             range,
@@ -175,11 +182,51 @@ impl SpanIndex {
             .map(RegisteredUse::locator))
     }
 
-    pub(crate) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {
-        Ok(self.original(id)?.recoverable)
+    pub(in crate::basis::nest) fn containing(&self, address: NestAddress) -> Option<SpanId> {
+        let slot = self.tree.find(|slot| {
+            let (_, span) = self
+                .entries
+                .published_at(slot.index())
+                .expect("original Span index member");
+            if address < span.range.start() {
+                Ordering::Less
+            } else if address >= span.range.end() {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        })?;
+        Some(
+            self.entries
+                .published_at(slot.index())
+                .expect("original Span index member")
+                .1
+                .id,
+        )
     }
-    pub(crate) fn mark_recoverable(&mut self, id: SpanId) {
-        self.original(id).expect("new Span").recoverable = true;
+
+    pub(in crate::basis::nest) fn source(&self, id: SpanId) -> Result<Source, Error> {
+        self.entries
+            .get(self.key(id))
+            .filter(|span| span.id == id)
+            .map(|span| span.source)
+            .ok_or(Error::Gone)
+    }
+
+    pub(crate) fn is_recoverable(&self, id: SpanId) -> Result<bool, Error> {
+        Ok(!matches!(self.source(id)?, Source::Plain))
+    }
+
+    pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: usize) {
+        let span = self.original(id).expect("new Span");
+        assert!(matches!(span.source, Source::Plain));
+        span.source = Source::Bound(position);
+    }
+
+    pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: usize) {
+        let span = self.original(id).expect("original Span");
+        assert!(matches!(span.source, Source::Bound(at) if at == position));
+        span.source = Source::Withdrawn;
     }
 
     pub(crate) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
@@ -205,6 +252,9 @@ impl SpanIndex {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
+        }
+        if matches!(span.source, Source::Bound(_)) {
+            return Err(Error::Busy);
         }
         let key = self.key(id);
         self.tree.remove(key.slot());

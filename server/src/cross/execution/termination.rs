@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::CageBinding,
-        nest::ExecutionRef,
+        nest::Seat,
         room::Room,
         unit::{self, End, ExecutionMemory, UnitId},
     },
@@ -73,7 +73,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.memory.reference().map(ExecutionRef::binding),
+                binding.memory.reference().map(Seat::binding),
                 binding.cage.as_ref().map(CageBinding::reference),
             )
         }))
@@ -97,7 +97,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
             return Err(Error::Busy);
         }
         // The same joint commit publishes Ended, returns the native
-        // continuation, and releases its one recoverable ExecutionRef.
+        // continuation, and releases its one recoverable Seat.
         let binding = unsafe { units.finish_end(unit) }?;
         if let Some(binding) = binding {
             if let ExecutionMemory::Context { reference, .. } = binding.memory {

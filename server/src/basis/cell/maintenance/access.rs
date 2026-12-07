@@ -196,11 +196,7 @@ fn check_record(
     let store = &state.accesses;
     let exception = store.exception.original(id, receiver)?;
     let record = &exception.record;
-    if !store.ordinary_empty()
-        || record.state != spec.authority
-        || record.range != spec.range
-        || record.rights != rights
-    {
+    if record.state != spec.authority || record.range != spec.range || record.rights != rights {
         return Err(Error::Access);
     }
     Ok(())
@@ -220,6 +216,37 @@ fn check_mode(state: &OrdinarySlot, rights: Rights) -> Result<(), Error> {
     Ok(())
 }
 
+/// Project the one exception from the actual material owner, not from a
+/// second progress field. Returning a mapping is a different event from
+/// publishing that its byte effect has completed.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CareUse {
+    Issued(AccessId),
+    Adopted(AccessId),
+}
+
+fn care_use(state: &OrdinarySlot) -> Result<Option<CareUse>, Error> {
+    let cell = state.record()?;
+    let Some(exception) = state.accesses.exception.current() else {
+        return match cell.storage {
+            OrdinaryMaterial::Retained(_) => Ok(None),
+            OrdinaryMaterial::WithMaintenanceReceiver => Err(Error::Access),
+        };
+    };
+    let super::Admission::Maintaining(maintenance) = cell.admission else {
+        return Err(Error::Access);
+    };
+    if !matches!(maintenance.progress, super::RoundProgress::Quiescent { .. })
+        || !state.accesses.ordinary_empty()
+    {
+        return Err(Error::Access);
+    }
+    Ok(Some(match cell.storage {
+        OrdinaryMaterial::Retained(_) => CareUse::Issued(exception.id()),
+        OrdinaryMaterial::WithMaintenanceReceiver => CareUse::Adopted(exception.id()),
+    }))
+}
+
 impl CellRef {
     pub(in crate::basis) fn plan_access<'held>(
         self,
@@ -236,7 +263,8 @@ impl CellRef {
         check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
         if phase(state) != (MaintenancePhase::Quiescent { after: spec.after })
-            || !state.accesses.is_empty()
+            || care_use(state)?.is_some()
+            || !state.accesses.ordinary_empty()
         {
             return Err(Error::Access);
         }
@@ -286,7 +314,7 @@ impl CellRef {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, access.rights, access.receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if phase(state) != (MaintenancePhase::Accessing { access: access.id }) {
+        if care_use(state)? != Some(CareUse::Issued(access.id)) {
             return Err(Error::Access);
         }
         check_record(state, access)?;
@@ -323,14 +351,12 @@ impl CellRef {
         expected: AccessPhase,
     ) -> Result<(), Error> {
         let state = self.maintained(held, access.spec.round)?;
-        let id = access.id;
-        if phase(state) != (MaintenancePhase::Accessing { access: id }) {
+        let expected = match expected {
+            AccessPhase::Prepared => CareUse::Issued(access.id),
+            AccessPhase::Accepted => CareUse::Adopted(access.id),
+        };
+        if care_use(state)? != Some(expected) {
             return Err(Error::Access);
-        }
-        match (expected, &state.record().expect("live Cell").storage) {
-            (AccessPhase::Prepared, OrdinaryMaterial::Retained(_)) => {}
-            (AccessPhase::Accepted, OrdinaryMaterial::WithMaintenanceReceiver) => {}
-            _ => return Err(Error::Access),
         }
         check_record(state, access)
     }
@@ -390,7 +416,10 @@ impl CellRef {
         receiver: ReceiverId,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
-        if phase(state) != (MaintenancePhase::Accessing { access }) {
+        if !matches!(
+            care_use(state)?,
+            Some(CareUse::Issued(id) | CareUse::Adopted(id)) if id == access
+        ) {
             return Err(Error::Scope);
         }
         state.accesses.exception.original(access, receiver)?;

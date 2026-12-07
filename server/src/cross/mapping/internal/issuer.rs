@@ -233,3 +233,18 @@ impl super::Custody<'_, '_> {
         self.binding().settle_recovery_source(id, mode)
     }
 }
+
+/// Progress the original binding from its Flat-side record. The locator
+/// does not authorize new recovery or access to the protected contents.
+pub fn settle_flat_recovery_source(
+    flat: &crate::basis::flat::Flat,
+    span: SpanId,
+    mode: TurnMode,
+) -> Result<(), Error> {
+    let original = flat
+        .recovery_locator()
+        .map_err(Error::Flat)?
+        .filter(|original| original.span() == span)
+        .ok_or(Error::Gone)?;
+    original.settle(Some(flat.id()), mode)
+}

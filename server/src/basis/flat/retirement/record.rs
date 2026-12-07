@@ -3,7 +3,7 @@
 use super::super::{
     Error, Flat, FlatId, FlatSlot, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
     RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    content::DELETE_POSITION,
+    data::DELETE_POSITION,
 };
 use super::FlatReturn;
 use crate::basis::{cage::consent, cell::CellReturn};

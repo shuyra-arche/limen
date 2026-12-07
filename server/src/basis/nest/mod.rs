@@ -4,13 +4,13 @@ mod address;
 mod authority;
 mod completion;
 mod construction;
-pub(crate) mod context;
+pub(crate) mod deck;
 mod error;
 pub(crate) mod identity;
-pub(crate) mod projection;
 mod qualification;
 pub(crate) mod recovery;
 mod retirement;
+pub(crate) mod view;
 
 use crate::basis::pend::UseTarget;
 use crate::metal::{
@@ -33,29 +33,30 @@ pub use completion::{
 };
 pub(super) use construction::FoundingSeal;
 pub use construction::{NestClose, NestDestination, NestManagement, NestOwner, NestPublication};
-use context::Contexts;
-pub use context::{
+use deck::Contexts;
+pub use deck::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
 };
-pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
-pub(super) use context::{
+pub(crate) use deck::{ContextRef, PreparedSeat, Seat};
+pub(super) use deck::{
     DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal,
     IssueSeal as ContextIssueSeal,
 };
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
-use projection::ProjectionIndex;
-pub use projection::{
-    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
-    ProjectionStorage, ProtectRequest,
-};
 pub use qualification::Qualification;
 use recovery::RecoveryState;
+pub(crate) use recovery::SpanLocator;
 pub use recovery::{
     FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
+};
+use view::ProjectionIndex;
+pub use view::{
+    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
+    ProjectionStorage, ProtectRequest,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

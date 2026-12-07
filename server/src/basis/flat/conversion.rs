@@ -7,7 +7,7 @@ use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 use super::MaintenanceRequestId;
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, HoldingObservation,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, maintenance::control,
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
 };
 use crate::basis::cell::{AccessId, CellSlot, MaintenanceId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
