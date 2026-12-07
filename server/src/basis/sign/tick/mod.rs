@@ -193,7 +193,7 @@ impl Level {
 
 /// The source policy is fixed at construction. A managed source has a level
 /// only while its exact generation is published; vacant storage is not shut.
-pub(super) enum Source {
+enum Source {
     Trusted(Level),
     Managed(grant::Grants),
 }
@@ -223,7 +223,7 @@ impl Source {
 
 /// Tick's level and its source registrations share the original Turn.
 pub(crate) struct Observations<const CAPACITY: usize> {
-    pub(super) source: Source,
+    source: Source,
     links: Registrations<CAPACITY>,
 }
 
