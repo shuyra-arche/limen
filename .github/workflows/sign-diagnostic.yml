@@ -25,7 +25,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential jq
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e466cd78d81c8b360f959d4754bfa8326fcd7dfd
+          ref: cca800571866b25de771a0d7603bfa039f78d68e
           persist-credentials: false
       - name: Prepare emulator
         shell: bash

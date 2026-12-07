@@ -11,7 +11,7 @@ use crate::{
     metal::identity::treaty::Slot,
 };
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Park {
     Deadline(DeadlineId),
     Observed(TockId),
@@ -141,9 +141,24 @@ impl RoomState {
     }
 
     fn settle_wait(&mut self, occupancy: Occupancy, park: Park) -> Result<(), Error> {
-        let slot = self.admission_slot(occupancy.unit, occupancy.admission)?;
+        let slot = match self.admission_slot(occupancy.unit, occupancy.admission) {
+            Ok(slot) => slot,
+            Err(error) => {
+                #[cfg(limen_target)]
+                if let Some(mut c) = crate::metal::platform::boot::treaty::console() {
+                    use core::fmt::Write;
+                    let _ = writeln!(c, "TRACE D: admission missing: {occupancy:?} {park:?}");
+                }
+                return Err(error);
+            }
+        };
         let entry = self.admissions.get(slot);
         if entry.placement.park() != Some((occupancy, park)) {
+            #[cfg(limen_target)]
+            if let Some(mut c) = crate::metal::platform::boot::treaty::console() {
+                use core::fmt::Write;
+                let _ = writeln!(c, "TRACE D: expected {occupancy:?} {park:?}, stored {:?}", entry.placement.park());
+            }
             return Err(Error::Gone);
         }
         let Placement::Waiting { next, .. } = entry.placement else {
