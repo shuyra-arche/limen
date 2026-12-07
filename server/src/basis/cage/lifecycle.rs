@@ -6,8 +6,8 @@ use super::{Error, Generation};
 pub(super) enum Lifecycle {
     Vacant(Option<Generation>),
     Preparing(Generation),
-    Open(Generation),
-    Shutting {
+    Living(Generation),
+    Retiring {
         generation: Generation,
         cursor: usize,
     },
@@ -24,30 +24,30 @@ impl Lifecycle {
     pub(super) fn instance(self) -> Option<Generation> {
         match self {
             Self::Preparing(generation)
-            | Self::Open(generation)
-            | Self::Shutting { generation, .. } => Some(generation),
+            | Self::Living(generation)
+            | Self::Retiring { generation, .. } => Some(generation),
             Self::Vacant(_) => None,
         }
     }
 
     pub(super) fn live(self) -> Option<Generation> {
         match self {
-            Self::Open(generation) | Self::Shutting { generation, .. } => Some(generation),
+            Self::Living(generation) | Self::Retiring { generation, .. } => Some(generation),
             _ => None,
         }
     }
 
     pub(super) fn check_open(self) -> Result<(), Error> {
         match self {
-            Self::Open(_) => Ok(()),
-            Self::Shutting { .. } => Err(Error::Shutting),
+            Self::Living(_) => Ok(()),
+            Self::Retiring { .. } => Err(Error::Shutting),
             _ => Err(Error::Gone),
         }
     }
 
     pub(super) fn publish(&mut self, generation: Generation) {
         assert_eq!(*self, Self::Preparing(generation));
-        *self = Self::Open(generation);
+        *self = Self::Living(generation);
     }
 
     pub(super) fn cancel(&mut self, generation: Generation) {
@@ -57,33 +57,33 @@ impl Lifecycle {
 
     pub(super) fn shut(&mut self) {
         match *self {
-            Self::Open(generation) => {
-                *self = Self::Shutting {
+            Self::Living(generation) => {
+                *self = Self::Retiring {
                     generation,
                     cursor: 0,
                 };
             }
-            Self::Shutting { .. } => {}
+            Self::Retiring { .. } => {}
             _ => unreachable!("original live Cage"),
         }
     }
 
     pub(super) fn closing(self) -> Option<Generation> {
         match self {
-            Self::Shutting { generation, .. } => Some(generation),
+            Self::Retiring { generation, .. } => Some(generation),
             _ => None,
         }
     }
 
     pub(super) fn cursor(self) -> Result<usize, Error> {
         match self {
-            Self::Shutting { cursor, .. } => Ok(cursor),
+            Self::Retiring { cursor, .. } => Ok(cursor),
             _ => Err(Error::NotShutting),
         }
     }
 
     pub(super) fn advance(&mut self) {
-        let Self::Shutting { cursor, .. } = self else {
+        let Self::Retiring { cursor, .. } = self else {
             unreachable!("original closing Cage");
         };
         *cursor += 1;
