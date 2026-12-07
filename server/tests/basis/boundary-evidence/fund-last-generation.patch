@@ -13,31 +13,36 @@ diff --git a/server/src/basis/sign/deadlines.rs b/server/src/basis/sign/deadline
 diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execution/fund_smp.rs
 --- a/server/tests/basis/execution/fund_smp.rs
 +++ b/server/tests/basis/execution/fund_smp.rs
-@@ -51,8 +51,6 @@
+@@ -51,8 +51,4 @@
      },
  };
  
 -#[path = "fund_retirement.rs"]
 -mod retire;
- #[path = "../unit/standalone.rs"]
- mod unit_material;
+-#[path = "../unit/standalone.rs"]
+-mod unit_material;
  
-@@ -249,7 +247,7 @@
+@@ -171,7 +167,6 @@
+ }
+ 
+ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
+-    unit_material::prepare(&boot);
+     let major = boot.processor();
+     let mut peers = (0..3)
+         .filter(|processor| *processor != major)
+@@ -249,7 +244,6 @@
      await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
-     unit_material::finish();
+-    unit_material::finish();
      write(
 -        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=3 capacity-replies=2 retired-funds=6 low-supply-rejections=2 terminal-stacks=3 renewed-units=2\n",
 +        "PASS e3-fund-terminal-generation processors=2 accepted-last=2 capacity-replies=2 exhausted-replies=2 charges-settled=2\n",
      );
      complete()
  }
-@@ -562,13 +560,30 @@
+@@ -562,13 +556,30 @@
          execution.units.reap(contender),
          Ok(End::Returned { value: RETURNED })
      );
--    let returned = enter();
--    assert_eq!(returned.unit(), unit);
--    let final_charge = settle(execution, fund, returned, counter);
 +    // The accepted wait retired the original last-generation registration.
 +    // Its resumed Unit now requests another deadline and actually departs.
 +    let refused = enter();
@@ -53,11 +58,11 @@ diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execu
 +    );
 +    assert_eq!(rejected_charge.spent + rejected_charge.free, quota(index));
 +    assert_eq!(rejected_charge.excess, Duration::ZERO);
-+    let returned = enter();
-+    assert_eq!(returned.unit(), unit);
+     let returned = enter();
+     assert_eq!(returned.unit(), unit);
 +    assert_eq!(returned.admission(), admission);
 +    assert_ne!(returned, refused);
-+    let final_charge = settle(execution, fund, returned, counter);
+     let final_charge = settle(execution, fund, returned, counter);
      assert_eq!(final_charge.period, period);
      assert_eq!(
          final_charge.spent,
@@ -66,7 +71,7 @@ diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execu
      );
      handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
      assert_eq!(
-@@ -609,19 +624,6 @@
+@@ -609,19 +620,6 @@
          assert_eq!(retained, closed);
      }
      assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
@@ -86,7 +91,7 @@ diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execu
      handoff::attach(&execution.room, &execution.dispatchers).unwrap();
      assert!(matches!(
          handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
-@@ -630,42 +632,6 @@
+@@ -630,42 +628,6 @@
      local.done.store(1, Release);
  }
  
@@ -129,19 +134,17 @@ diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execu
  fn settle(
      execution: &Resident,
      fund: FundId,
-@@ -766,8 +732,13 @@
+@@ -766,8 +728,13 @@
      assert_eq!(value, RETURNED, "original native continuation");
      let wait_at = clock.sample().unwrap().count() + clock.frequency().get() * 3 / 4;
      unsafe { current.wait_until(local.sign(), clock.deadline(wait_at)) }.unwrap();
--    assert!(clock.sample().unwrap().count() >= wait_at);
--    value
-+    assert!(clock.sample().unwrap().count() >= wait_at);
+     assert!(clock.sample().unwrap().count() >= wait_at);
 +    let exhausted_at = clock.sample().unwrap().count() + hertz / 2;
 +    assert_eq!(
 +        unsafe { current.wait_until(local.sign(), clock.deadline(exhausted_at)) },
 +        Err(Error::IdentityExhausted)
 +    );
-+    value
+     value
  }
  
  #[unsafe(naked)]
