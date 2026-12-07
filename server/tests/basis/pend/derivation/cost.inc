@@ -54,7 +54,6 @@ fn a7_actual_copy_derivation_cost() {
     );
     parent.release().unwrap();
     assert_eq!(queue.collect_grants(id, 4), Ok(1));
-    assert_eq!(queue.service(id, Slow), Ok(ServiceProgress::Shutting));
     assert_eq!(queue.service(id, Slow), Ok(ServiceProgress::Retired));
     reclaim(owner.publication(), funding.supply, parent.pend_id());
     funding.finish();

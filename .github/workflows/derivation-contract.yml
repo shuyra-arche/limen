@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0100ea0b3c04998dd967001e079b01bc0201331c
+          ref: d9f21b4fef1b63c5d4f147f1a852e81a2720c9bb
           path: production
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0100ea0b3c04998dd967001e079b01bc0201331c
+          ref: d9f21b4fef1b63c5d4f147f1a852e81a2720c9bb
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -118,11 +118,12 @@ jobs:
               git rev-parse HEAD > "$root/.integration/$source.sha"
               rustc -Vv > "$root/.integration/$source.rustc"
               cat "$root/evidence/server/tests/basis/pend/derivation/cost.inc" >> server/tests/basis/copy/mod.rs
-              cargo test --release --locked -p limen-server --lib a7_actual_copy_derivation_cost -- --nocapture --test-threads=1 2>&1 | tee "$root/.integration/$source.build.log"
+              CARGO_TERM_COLOR=never cargo test --release --locked -p limen-server --lib a7_actual_copy_derivation_cost -- --nocapture --test-threads=1 2>&1 | tee "$root/.integration/$source.build.log"
               git restore server/tests/basis/copy/mod.rs
               git diff --exit-code
-              find target/release/deps -maxdepth 1 -type f -executable -name 'limen_server-*' > "$root/.integration/$source.binary"
+              sed -nE 's/^ *Running unittests .* \(([^()]*)\)$/\1/p' "$root/.integration/$source.build.log" > "$root/.integration/$source.binary"
               test "$(wc -l < "$root/.integration/$source.binary")" -eq 1
+              test -x "$(cat "$root/.integration/$source.binary")"
             )
           done
           for round in 1 2 3 4 5 6 7; do

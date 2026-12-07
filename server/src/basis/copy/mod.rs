@@ -38,6 +38,7 @@ pub enum Error {
     IdentityExhausted,
     Gone,
     Scope,
+    Rights,
     Shutting,
 }
 

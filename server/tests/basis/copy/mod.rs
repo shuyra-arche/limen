@@ -96,7 +96,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
             Slow,
         )
         .unwrap();
-    assert_eq!(queue.delete(id, push, Slow), Err(Error::Scope));
+    assert_eq!(queue.delete(id, push, Slow), Err(Error::Rights));
     let first = queue.reserve(id, push, 4, Slow).unwrap();
     assert_eq!(queue.reserve(id, push, 3, Slow), Err(Error::Capacity));
     let second = queue.reserve(id, push, 2, Slow).unwrap();
