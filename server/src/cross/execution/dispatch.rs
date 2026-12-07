@@ -219,10 +219,10 @@ unsafe fn enter_with_stop(
         return Err(Error::Unsupported);
     }
     let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {
-        let Some(unit) = room.candidate(id)? else {
+        let Some(candidate) = room.nominate(id)? else {
             return Ok(None);
         };
-        let (binding, context) = units.live(unit)?;
+        let (binding, context) = units.live(candidate.unit())?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
         if binding.stoppable
             || binding.span.is_some()
@@ -234,7 +234,7 @@ unsafe fn enter_with_stop(
             return Err(Error::Unsupported);
         }
         Ok(Some((
-            room.occupy_recoverable(id, unit)?,
+            room.occupy_candidate(candidate, true)?,
             context,
             binding.entry,
             segment.is_some(),

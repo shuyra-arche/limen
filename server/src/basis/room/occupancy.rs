@@ -1,12 +1,6 @@
 //! Exact bilateral occupancy, original departure and its software settlement.
 
-use crate::{
-    basis::unit::UnitId,
-    metal::{
-        identity::treaty::Slot,
-        processor::treaty::{LeaveReceipt, ProcessorId},
-    },
-};
+use crate::metal::{identity::treaty::Slot, processor::treaty::LeaveReceipt};
 
 use super::{
     Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
@@ -34,18 +28,6 @@ impl RoomState {
         self.commit_occupancy(candidate.slot, candidate.occupancy, will_resume)
     }
 
-    pub(crate) fn occupy_recoverable(
-        &mut self,
-        processor: ProcessorId,
-        unit: UnitId,
-    ) -> Result<Occupancy, Error> {
-        let candidate = self.nominate(processor)?.ok_or(Error::State)?;
-        if candidate.unit() != unit {
-            return Err(Error::State);
-        }
-        self.commit_occupancy(candidate.slot, candidate.occupancy, true)
-    }
-
     fn commit_occupancy(
         &mut self,
         slot: Slot,
@@ -55,13 +37,16 @@ impl RoomState {
         if will_resume && occupancy.id.0.checked_add(1).is_none() {
             return Err(Error::IdentityExhausted);
         }
+        // The exact nomination and successor capacity have been checked
+        // under this uninterrupted Turn. Neither side can now reject the commit.
         self.unlink_ready(slot);
         self.admissions.get_mut(slot).placement = Placement::Occupied {
             occupancy,
             leave: None,
         };
         self.participants
-            .original_mut(occupancy.participation)?
+            .original_mut(occupancy.participation)
+            .expect("participant validated by exact nomination")
             .occupied = Some(slot);
         Ok(occupancy)
     }
@@ -185,7 +170,8 @@ impl RoomState {
             }
         }
         self.participants
-            .original_mut(occupancy.participation)?
+            .original_mut(occupancy.participation)
+            .expect("participant validated by active occupancy")
             .occupied = None;
         Ok(())
     }

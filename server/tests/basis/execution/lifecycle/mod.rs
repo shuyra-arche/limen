@@ -130,6 +130,26 @@ fn trace_storage() {
     }
 }
 
+// Observe actual compiled resident supplies, not an estimate of their fields.
+#[inline(never)]
+fn trace_layout() {
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        for (name, bytes) in [
+            ("Room", size_of::<limen_server::basis::room::Room>()),
+            ("Admissions<2>", size_of::<Admissions<2>>()),
+            ("Participants<1>", size_of::<Participants<1>>()),
+            (
+                "UnitRecord<KernelBinding>",
+                size_of::<UnitRecord<KernelBinding>>(),
+            ),
+            ("UnitPool", size_of::<handoff::UnitPool>()),
+            ("Occupancy", size_of::<Occupancy>()),
+        ] {
+            let _ = writeln!(console, "layout,{name},bytes={bytes}");
+        }
+    }
+}
+
 fn stack_address(value: &usize) -> usize {
     let address = core::ptr::from_ref(black_box(value)).addr();
     let base = (&raw const STACKS).addr();
@@ -494,6 +514,7 @@ fn schedule(initial: &'static Initial) -> ! {
     initial.major_watermark.report("execution-lifecycle-major");
     let (allowance, region, physical, cell_supply, flat_supply) = initial.scratch.settle();
     trace_storage();
+    trace_layout();
     run_lifecycle(execution, initial);
     trace_stack("lifecycle returned");
     memory_waits::check(

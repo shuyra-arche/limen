@@ -89,7 +89,9 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     assert_ne!(replacement, original);
     assert_eq!(state.begin_detach(original), Err(Error::Gone));
 
-    let resumed = state.occupy_recoverable(first, unit).unwrap();
+    let candidate = state.nominate(first).unwrap().unwrap();
+    assert_eq!(candidate.unit(), unit);
+    let resumed = state.occupy_candidate(candidate, true).unwrap();
     assert_ne!(resumed, occupancy);
     assert_eq!(resumed.admission(), admission);
     assert_eq!(state.check_occupied(occupancy), Err(Error::Gone));
@@ -277,7 +279,9 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
     assert_eq!(state.begin_detach(round), Ok(None));
     state.check_detach(round, processor).unwrap();
     state.commit_detach(round);
+    assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
     state.attach(processor).unwrap();
+    assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
     assert_eq!(state.occupy_candidate(candidate, false), Err(Error::Busy));
 
     let candidate = state.nominate(processor).unwrap().unwrap();

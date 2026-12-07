@@ -225,7 +225,11 @@ impl<'a> Parked<'a> {
                     let (units, room) = held
                         .access_pair(&self.units.state, &self.room.state)
                         .expect("Unit and Room");
-                    if !room.ready_after(original) || room.candidate(id)? != Some(original.unit()) {
+                    if !room.ready_after(original) {
+                        return Err(Error::Busy);
+                    }
+                    let candidate = room.nominate(id)?.ok_or(Error::Busy)?;
+                    if candidate.unit() != original.unit() {
                         return Err(Error::Busy);
                     }
                     let (b, frame) = units.live(original.unit())?;
@@ -240,7 +244,7 @@ impl<'a> Parked<'a> {
                     {
                         return Err(Error::Protection);
                     }
-                    let occupancy = room.occupy_recoverable(id, original.unit())?;
+                    let occupancy = room.occupy_candidate(candidate, true)?;
                     self.slot.restore(held, self.wait, occupancy);
                     Ok::<_, Error>((occupancy, frame))
                 },

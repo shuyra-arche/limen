@@ -500,6 +500,7 @@ pub fn enter_funded<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<Occupancy>, FundError> {
+    room.check_scope(units.scope).map_err(Error::from)?;
     let (processor, local) = dispatcher(room, dispatchers)?;
     check_local()?;
     if !local.accounting().idle() {
@@ -617,14 +618,14 @@ pub fn enter_funded<const N: usize>(
     // A queued Turn release can wait on a remote successor. Recheck after
     // all ordinary protection has ended so that latency cannot silently
     // consume the certified final entry margin.
-    let opening = {
-        let mut timer = local.accounting().timer().ok_or(Error::State)?;
-        let confirmed = timer.coverage().ok();
-        timing.sample().filter(|sample| {
-            confirmed
-                .is_some_and(|target| timing.can_start(*sample, opens, planned, target, stop.start))
-        })
-    };
+    // Once Charge and Armed Meter are published, every failed final check
+    // must take the unused-departure path rather than return early.
+    let opening = local.accounting().timer().and_then(|mut timer| {
+        let confirmed = timer.coverage().ok()?;
+        timing
+            .sample()
+            .filter(|sample| timing.can_start(*sample, opens, planned, confirmed, stop.start))
+    });
     if !unsafe { local.start_meter(occupancy, context, opening) } {
         // On an unsettled timer effect the exact unused receipts remain
         // pending and the dispatcher can retry vacate_funded.

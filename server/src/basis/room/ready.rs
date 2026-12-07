@@ -220,8 +220,9 @@ impl RoomState {
         self.nominate_for(processor, Class::Ordinary)
     }
 
-    /// Prove the original continuation is inactive before inspecting native
-    /// material. The caller keeps this Room Turn until it commits or declines.
+    /// Recheck the exact Ready and its original eligible participant before
+    /// inspecting native material. The caller keeps this Room Turn until
+    /// it commits or declines. Final nomination still checks FIFO order.
     pub(crate) fn check_candidate_ready(&self, candidate: DispatchCandidate) -> Result<(), Error> {
         let original = candidate.occupancy;
         let Some(AdmissionEntry::Active(entry)) =
@@ -229,10 +230,19 @@ impl RoomState {
         else {
             return Err(Error::Busy);
         };
+        let participant = self
+            .participants
+            .original(original.participation)
+            .map_err(|_| Error::Busy)?;
         if entry.unit == original.unit
             && entry.admission == original.admission
             && entry.gate == Gate::Open
             && matches!(entry.placement, Placement::Ready(ready) if ready.id == original.id)
+            && participant.processor == original.processor
+            && participant.gate == Gate::Open
+            && participant.occupied.is_none()
+            && participant.class() == entry.class()
+            && entry.processors.permits(original.processor)
         {
             Ok(())
         } else {

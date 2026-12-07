@@ -240,9 +240,8 @@ impl Current {
         &self,
         consume: impl FnOnce(&mut Units<KernelBinding>) -> Result<R, unit::Error>,
     ) -> Result<R, Error> {
-        if !self.stoppable {
-            return Ok(self.units.state.acquire(consume)??);
-        }
+        // An ordinary observation result belongs to the newly running
+        // Occupancy even when this entry has no external Stop cutpoint.
         let running = self.running()?;
         let occupancy = running.occupancy;
         let decision = with_unit_room(self.units, self.room, |units, room| {
