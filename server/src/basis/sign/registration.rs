@@ -155,7 +155,9 @@ impl<const N: usize> Registrations<N> {
     ) {
         self.check_reserved(local, member);
         assert!(
-            grant.as_ref().is_none_or(|grant| grant.locator().target() == self.use_target(local)),
+            grant
+                .as_ref()
+                .is_none_or(|grant| grant.locator().target() == self.use_target(local)),
             "original registration use target"
         );
         self.records[local.slot].slot = Slot::Linked(member, grant);

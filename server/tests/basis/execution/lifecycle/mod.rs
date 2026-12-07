@@ -167,6 +167,23 @@ fn trace_layout() {
                 "CopyWaits<1>",
                 size_of::<limen_server::basis::copy::CopyWaits<1>>(),
             ),
+            ("Tick<1>", size_of::<limen_server::basis::sign::Tick<1>>()),
+            ("Tick<32>", size_of::<limen_server::basis::sign::Tick<32>>()),
+            (
+                "TickGrants<4>",
+                size_of::<limen_server::basis::sign::TickGrants<4>>(),
+            ),
+            ("WaitSet<1,1>", size_of::<handoff::WaitSet<1, 1>>()),
+            ("WaitSet<2,2>", size_of::<handoff::WaitSet<2, 2>>()),
+            ("WaitSet<1,32>", size_of::<handoff::WaitSet<1, 32>>()),
+            (
+                "Sign<1>",
+                size_of::<limen_server::basis::sign::Sign<'static, 1, Occupancy>>(),
+            ),
+            (
+                "Sign<32>",
+                size_of::<limen_server::basis::sign::Sign<'static, 32, Occupancy>>(),
+            ),
         ] {
             let _ = writeln!(console, "layout,{name},bytes={bytes}");
         }

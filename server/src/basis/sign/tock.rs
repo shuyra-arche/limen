@@ -480,7 +480,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) fn cancel(&mut self, id: TockId, target: Target) -> Result<WaitOutcome, WaitError> {
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                self.resolve(id.slot, observation, Decision::Cancelled(Cancellation::Target));
+                self.resolve(
+                    id.slot,
+                    observation,
+                    Decision::Cancelled(Cancellation::Target),
+                );
                 Ok(WaitOutcome::Cancelled)
             }
             Slot::Resolved(_, decision) => Ok(decision.result().outcome),

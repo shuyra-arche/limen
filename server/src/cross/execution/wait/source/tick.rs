@@ -22,7 +22,11 @@ impl<const N: usize> TickSource for Tick<N> {}
 pub(super) trait NativeTick: Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn check_trusted(&self, held: &mut TurnAccess<'_>) -> Result<(), Error>;
-    fn listen(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<(), Error>;
+    fn listen(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<(), Error>;
     fn condition(&self, held: &mut TurnAccess<'_>) -> Result<Option<WaitOutcome>, Error>;
     fn reserve(&self, held: &mut TurnAccess<'_>, member: Member) -> Result<RegistrationId, Error>;
     fn local<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable;
@@ -39,7 +43,11 @@ impl<const N: usize> NativeTick for Tick<N> {
         Ok(self.check_trusted_held(held)?)
     }
 
-    fn listen(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<(), Error> {
+    fn listen(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<(), Error> {
         Ok(self.authorize_held(held, holding, Some(SignRights::LISTEN))?)
     }
 

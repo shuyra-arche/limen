@@ -75,7 +75,10 @@ impl<const CAPACITY: usize> Tick<CAPACITY> {
         held.access(&self.state).expect("Tick").check_trusted()
     }
 
-    pub(crate) fn condition_held(&self, held: &mut TurnAccess<'_>) -> Result<Option<WaitOutcome>, TickError> {
+    pub(crate) fn condition_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<WaitOutcome>, TickError> {
         held.access(&self.state).expect("Tick").immediate()
     }
 
@@ -92,29 +95,49 @@ impl<const CAPACITY: usize> Tick<CAPACITY> {
             .authorize(permit, required.unwrap_or(permit.rights()))
     }
 
-    pub(crate) fn raise_held(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<(), GrantError> {
+    pub(crate) fn raise_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<(), GrantError> {
         self.authorize_held(held, holding, Some(SignRights::RAISE))?;
         Ok(held.access(&self.state).expect("Tick").raise()?)
     }
 
-    pub(crate) fn lower_held(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<bool, GrantError> {
+    pub(crate) fn lower_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+    ) -> Result<bool, GrantError> {
         self.authorize_held(held, holding, Some(SignRights::LOWER))?;
         Ok(held.access(&self.state).expect("Tick").lower()?)
     }
 
-    pub(crate) fn reserve_observation(&self, held: &mut TurnAccess<'_>, member: Member) -> Result<RegistrationId, WaitError> {
+    pub(crate) fn reserve_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        member: Member,
+    ) -> Result<RegistrationId, WaitError> {
         let state = held.access(&self.state).expect("Tick");
         let source = state.identity().source_id();
         state.links.reserve(source, member)
     }
 
     /// Only exact registration operations, never the level or index fields.
-    pub(crate) fn observation_table<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
+    pub(crate) fn observation_table<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> &'a mut dyn LocalTable {
         &mut held.access(&self.state).expect("Tick").links
     }
 
-    pub(crate) fn locate_observation(&self, local: RegistrationId, member: Member) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
-        self.state.acquire(|state| state.links.linked_grant(local, member))
+    pub(crate) fn locate_observation(
+        &self,
+        local: RegistrationId,
+        member: Member,
+    ) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
+        self.state
+            .acquire(|state| state.links.linked_grant(local, member))
     }
 
     /// Publish one level notification. A subsequent raise coalesces with it.
@@ -168,7 +191,7 @@ impl Level {
 
 /// The source policy is fixed at construction. A managed source has a level
 /// only while its exact generation is published; vacant storage is not shut.
-pub(super) enum Source {
+enum Source {
     Trusted(Level),
     Managed(grant::Grants),
 }
@@ -198,7 +221,7 @@ impl Source {
 
 /// Tick's level and its source registrations share the original Turn.
 struct State<const CAPACITY: usize> {
-    pub(super) source: Source,
+    source: Source,
     links: Registrations<CAPACITY>,
 }
 

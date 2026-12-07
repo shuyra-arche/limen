@@ -6,14 +6,14 @@ pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceI
 mod tick;
 mod tock;
 pub use tick::{
-    GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickId, TickOwner, TickPublication,
-    TickSupply,
+    GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickId, TickOwner,
+    TickPublication, TickSupply,
 };
-pub(crate) use tock::{DEADLINE_MEMBER, Decision};
 pub(crate) use tock::Member;
 pub(crate) use tock::ObservationDeadline;
 pub(crate) use tock::Tocks;
 pub(crate) use tock::WaitError;
+pub(crate) use tock::{DEADLINE_MEMBER, Decision};
 pub(crate) use tock::{TockId, WaitSetId};
 pub use tock::{WaitOutcome, WaitResult};
 

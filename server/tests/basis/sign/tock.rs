@@ -70,8 +70,13 @@ fn source_selection_cannot_forge_a_deadline_or_a_source_index() {
         Err(WaitError::Gone)
     );
     assert_eq!(decisions.decision(wait, 5), Ok(None));
-    decisions.select_member(source, 5, WaitOutcome::Cancelled).unwrap();
-    assert_eq!(decisions.decision(wait, 5).unwrap().unwrap().0.source, Some(0));
+    decisions
+        .select_member(source, 5, WaitOutcome::Cancelled)
+        .unwrap();
+    assert_eq!(
+        decisions.decision(wait, 5).unwrap().unwrap().0.source,
+        Some(0)
+    );
 }
 
 #[test]

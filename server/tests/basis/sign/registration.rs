@@ -24,8 +24,14 @@ fn rollback_consumes_source_generation_and_final_slot() {
     assert_ne!(last, first);
     assert_ne!(last.target(), target);
     assert_eq!(last.generation, NonZeroU64::MAX);
-    assert!(matches!(table.linked_grant(first, member), Err(WaitError::Gone)));
+    assert!(matches!(
+        table.linked_grant(first, member),
+        Err(WaitError::Gone)
+    ));
     table.rollback(last, member);
-    assert_eq!(table.reserve(next_source, member), Err(WaitError::IdentityExhausted));
+    assert_eq!(
+        table.reserve(next_source, member),
+        Err(WaitError::IdentityExhausted)
+    );
     assert!(!table.has_waits());
 }
