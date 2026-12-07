@@ -89,7 +89,7 @@ impl From<crate::basis::copy::Error> for Error {
     fn from(error: crate::basis::copy::Error) -> Self {
         match error {
             crate::basis::copy::Error::Acquire(error) => error.into(),
-            crate::basis::copy::Error::Scope => Self::Denied,
+            crate::basis::copy::Error::Scope | crate::basis::copy::Error::Rights => Self::Denied,
             crate::basis::copy::Error::Gone => Self::Gone,
             crate::basis::copy::Error::Busy => Self::Busy,
             other => Self::Copy(other),

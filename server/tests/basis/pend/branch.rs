@@ -6,7 +6,10 @@ use crate::{basis::pend::RecordObservation, metal::identity::treaty::Generation}
 
 use crate::{
     basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
-    metal::{memory::allocator::fund_pend_pool, processor::executor::local},
+    metal::{
+        memory::allocator::fund_pend_pool, processor::executor::local,
+        sync::treaty::TurnAcquireError,
+    },
 };
 
 fn place() -> &'static HoldingSlot<u8> {
@@ -124,13 +127,27 @@ fn physical_receivers_share_and_move_the_original_ledger() {
         })
         .unwrap();
     let branch = first.pend_id();
+    let free = funding.records.capacity().unwrap().free;
     let other = std::thread::spawn(move || reclaim(pool, branch, TurnMode::Slow));
     let local = reclaim(pool, branch, TurnMode::Slow);
     let remote = other.join().unwrap();
-    assert!(matches!(
-        (local, remote),
-        (Ok(()), Err(Error::Receiver)) | (Err(Error::Receiver), Ok(()))
-    ));
+    // Discovery and the reserved plan pin can report Busy. Detached
+    // return can also await the original pin. Neither refusal establishes
+    // that the record has actually been returned.
+    let mut reclaimed = 0;
+    for result in [local, remote] {
+        match result {
+            Ok(()) => reclaimed += 1,
+            Err(Error::Receiver | Error::Acquire(TurnAcquireError::Busy) | Error::References) => {}
+            Err(error) => panic!("unexpected concurrent reclaim refusal: {error:?}"),
+        }
+    }
+    assert!(reclaimed <= 1);
+    if reclaimed == 0 {
+        reclaim(pool, branch, TurnMode::Slow).unwrap();
+    }
+    assert_eq!(reclaim(pool, branch, TurnMode::Slow), Err(Error::Receiver));
+    assert_eq!(funding.records.capacity().unwrap().free, free + 1);
     let (next, _) = issue(pool, original).unwrap();
     assert_ne!(next.pend_id(), moved.pend_id());
     assert!(matches!(revoker.revoke(), Err(Error::Receiver)));
