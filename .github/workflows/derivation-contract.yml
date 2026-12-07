@@ -1,0 +1,86 @@
+# Evidence only. All compiler mutations happen in a disposable checkout.
+name: Basis derivation compiler evidence
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/derivation-contract.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 61a75078156a4d74fc8cac0a4832d05baf7b6afc
+          path: production
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: evidence
+          persist-credentials: false
+      - name: Check actual internal Rust privacy and lifetime contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          cd production
+          mkdir -p "$root/.integration"
+          git rev-parse HEAD > "$root/.integration/source.txt"
+          rustc -Vv > "$root/.integration/rustc.txt"
+          export RUSTFLAGS="-Dwarnings"
+          fixture="$root/evidence/server/tests/basis/pend/derivation/"
+          module=server/src/basis/mod.rs
+          authority=server/src/basis/copy/authority.rs
+          probe=server/src/basis/derivation_probe.rs
+          cp "$module" "$root/.integration/original-mod.rs"
+          cp "$authority" "$root/.integration/original-authority.rs"
+          restore() {
+            cp "$root/.integration/original-mod.rs" "$module"
+            cp "$root/.integration/original-authority.rs" "$authority"
+            rm -f "$probe"
+          }
+          trap restore EXIT
+          compile() {
+            cargo check --locked -p limen-server --lib --message-format=json > "$root/.integration/$1.jsonl" 2> "$root/.integration/$1.stderr"
+          }
+          prepare_peer() {
+            restore
+            cp "$fixture/$1.rs" "$probe"
+            printf '\nmod derivation_probe;\n' >> "$module"
+          }
+          prepare_peer positive
+          compile positive
+          reject() {
+            local name=$1 pattern=$2
+            if compile "$name"; then
+              echo "Contract $name unexpectedly compiled" >&2
+              exit 1
+            fi
+            jq -es --arg pattern "$pattern" 'any(.[]; .reason == "compiler-message" and .message.level == "error" and ((.message.code.code // .message.message) | test($pattern)))' "$root/.integration/$name.jsonl"
+            echo "PASS $name"
+          }
+          for pair in raw:E0061 unqualified:E0277 foreign-seal:E0423 implement-seal:E0277 fixture:E0599; do
+            name="${pair%:*}"
+            prepare_peer "$name"
+            reject "$name" "${pair#*:}"
+          done
+          restore
+          cat "$fixture/wrong-domain.inc" >> "$authority"
+          reject wrong-domain E0277
+          restore
+          cat "$fixture/escape.inc" >> "$authority"
+          reject escape 'lifetime may not live long enough|E0521|E0597'
+          restore
+          git diff --exit-code
+      - name: Preserve compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: derivation-compiler-contracts
+          path: .integration/
+          include-hidden-files: true
