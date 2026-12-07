@@ -75,7 +75,7 @@ pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
     program_deadlines(sign, timer, next, due)
 }
 
-pub(in crate::cross::execution) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
+pub(in crate::cross) fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     timer: &mut T,
     next: Option<u64>,
@@ -103,7 +103,7 @@ pub(in crate::cross::execution) fn program_deadlines<T: Reminder + ?Sized, const
     })
 }
 
-pub(in crate::cross::execution) fn settle_deadlines<const N: usize>(
+pub(in crate::cross) fn settle_deadlines<const N: usize>(
     room: &Room,
     sign: &Sign<'_, N, Occupancy>,
     budget: usize,

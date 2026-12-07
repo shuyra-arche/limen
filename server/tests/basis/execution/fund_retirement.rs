@@ -3,6 +3,10 @@
 use super::*;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::charge::FundError;
+use limen_server::cross::occupancy::charge::entry as charge_entry;
+use limen_server::cross::park::deadline as funded_deadlines;
+use limen_server::cross::participation::funded;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
@@ -86,7 +90,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     });
     let period = room.funded_period(dispatchers, fund).unwrap();
     let enter = || {
-        handoff::enter_funded(
+        charge_entry::enter_funded(
             units,
             room,
             dispatchers,
@@ -107,7 +111,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     };
     let first = enter().unwrap().unwrap();
     assert_eq!(first.unit(), unit);
-    handoff::begin_fund_detach(room, fund).unwrap();
+    funded::begin_fund_detach(room, fund).unwrap();
     assert_eq!(stop(fund, proof(first), control), Err(Error::Busy));
     assert_eq!(dispatchers.pending_leave(), Ok(Some(first)));
     let paid = settle(execution, fund, first, counter);
@@ -144,7 +148,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     while clock.sample().unwrap().count() <= shuts {
         spin_loop();
     }
-    let closed = handoff::advance_funded_period(room, dispatchers, fund, period).unwrap();
+    let closed = funded::advance_funded_period(room, dispatchers, fund, period).unwrap();
     let spent = denied.map_or(paid.spent, |(_, spent)| spent);
     assert_eq!(closed.spent, spent);
     assert!(room.funded_period(dispatchers, fund).is_err());
@@ -172,7 +176,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     assert_eq!(stop(fund, wrong_kind, control), Err(Error::Busy));
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
     assert!(matches!(
-        handoff::detach_fund(room, dispatchers, fund, local.sign()),
+        funded::detach_fund(room, dispatchers, fund, local.sign()),
         Err(FundError::Execution(Error::Busy))
     ));
     assert_eq!(stop(fund, proof(first), control), Ok(Stop::Selected));
@@ -236,8 +240,8 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
             Err(Error::Gone)
         );
     }
-    handoff::begin_fund_detach(room, fund).unwrap();
-    let next = handoff::enter_funded(
+    funded::begin_fund_detach(room, fund).unwrap();
+    let next = charge_entry::enter_funded(
         units,
         room,
         dispatchers,
@@ -261,7 +265,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     // This short entry returned while its original stop comparison was still
     // armed. The owner must settle that effect before releasing the timer.
     drain(local, fund);
-    let detached = handoff::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
+    let detached = funded::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
     assert_eq!(detached.periods[0].settlement().unwrap().spent, paid.spent);
 }
 
@@ -269,7 +273,7 @@ fn drain(local: &'static Local, fund: FundId) {
     let execution = execution();
     let (room, dispatchers) = (&execution.room, &execution.dispatchers);
     loop {
-        match handoff::service_funded_deadlines(
+        match funded_deadlines::service_funded_deadlines(
             room,
             dispatchers,
             fund,

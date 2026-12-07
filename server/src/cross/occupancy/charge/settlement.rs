@@ -1,0 +1,175 @@
+//! Confirm and settle the original Charge, Meter and Leave exactly once.
+use super::FundError;
+use crate::{
+    basis::{
+        room::{ChargeSettlement, Class, FundId, LeaveDestination, Occupancy, Room},
+        sign::{DeadlineFailure, Sign},
+        unit::{End, FundedWaitOutcome},
+    },
+    cross::{
+        execution::{Error, UnitPool, check_funded_local as check_local, with_unit_room},
+        occupancy::entry::dispatcher,
+    },
+    metal::{
+        processor::treaty::{DispatchSet, LocalExecution, MeterExit},
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
+};
+
+fn confirm_timer(local: &LocalExecution<'_, Occupancy>) -> Result<(), FundError> {
+    let mut timer = local.accounting().timer().ok_or(Error::State)?;
+    if timer.pending_effect()?.is_some() {
+        timer.confirm_effect()?;
+    }
+    Ok(())
+}
+
+pub fn vacate_funded(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+) -> Result<ChargeSettlement, FundError> {
+    settle_funded::<0>(units, room, dispatchers, fund, occupancy, None)
+}
+
+/// Settle the original Charge, Meter and Leave, using the original Sign for
+/// a deferred funded wait. A deferred wait with the wrong Sign leaves the receipts available.
+pub fn vacate_funded_with_sign<const N: usize>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+    sign: &Sign<'_, N, Occupancy>,
+) -> Result<ChargeSettlement, FundError> {
+    settle_funded(units, room, dispatchers, fund, occupancy, Some(sign))
+}
+
+fn settle_funded<const N: usize>(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+    sign: Option<&Sign<'_, N, Occupancy>>,
+) -> Result<ChargeSettlement, FundError> {
+    check_local()?;
+    room.check_scope(units.scope).map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers)?;
+    let leave = local
+        .stopped()
+        .filter(|leave| leave.occupancy() == occupancy)
+        .ok_or(Error::Gone)?;
+    let closed = local.accounting().closed(occupancy).ok_or(Error::Gone)?;
+    if let Some(MeterExit::Deadline(count)) = closed.result {
+        let sign = sign.ok_or(Error::Unsupported)?;
+        if leave.suspended() || leave.unused() || leave.discarded() {
+            return Err(Error::State.into());
+        }
+        // A retry may supply different identifiers. Do not change its timer
+        // or Sign before checking the original local owners.
+        room.state
+            .acquire(|room| {
+                room.check_funded(fund, occupancy)?;
+                if room.fund(processor, fund)?.sign != sign.identity() {
+                    return Err(crate::basis::room::Error::Timing);
+                }
+                Ok(())
+            })
+            .map_err(Error::from)?
+            .map_err(Error::from)?;
+        confirm_timer(&local)?;
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&units.state).expect("Unit owner");
+        plan.insert(&room.state).expect("Room owner");
+        plan.insert(&sign.deadlines).expect("Sign owner");
+        let result = plan
+            .acquire(TurnMode::Slow, |held| {
+                if held
+                    .access(&units.state)
+                    .expect("original Unit")
+                    .live(occupancy.unit())?
+                    .0
+                    .class
+                    != Class::Funded(fund)
+                {
+                    return Err(Error::Gone);
+                }
+                let (room, deadlines) = held
+                    .access_pair(&room.state, &sign.deadlines)
+                    .expect("Room and Sign");
+                room.check_funded(fund, occupancy)?;
+                let now = sign.clock.sample().ok_or(Error::Timing)?.count();
+                let (registration, outcome) = if now >= count {
+                    (None, FundedWaitOutcome::Accepted)
+                } else {
+                    match deadlines.arm(occupancy, count) {
+                        Ok(registration) => (Some(registration), FundedWaitOutcome::Accepted),
+                        Err(DeadlineFailure::Capacity) => (None, FundedWaitOutcome::Capacity),
+                        Err(DeadlineFailure::IdentityExhausted) => {
+                            (None, FundedWaitOutcome::IdentityExhausted)
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                };
+                let destination =
+                    registration.map_or(LeaveDestination::Ready, LeaveDestination::Wait);
+                match room.settle_funded(fund, leave, &closed.receipt, Some(destination)) {
+                    Ok(settled) => {
+                        held.access(&units.state)
+                            .expect("original Unit")
+                            .complete_funded_wait(occupancy.unit(), outcome);
+                        drop(closed);
+                        local.settle_meter(leave);
+                        Ok(settled)
+                    }
+                    Err(error) => {
+                        if let Some(registration) = registration {
+                            deadlines
+                                .unarm(registration, occupancy)
+                                .expect("just reserved");
+                        }
+                        Err(error.into())
+                    }
+                }
+            })
+            .map_err(Error::from)??;
+        return Ok(result);
+    }
+    let destination = match (
+        closed.result,
+        leave.suspended() || leave.unused(),
+        leave.discarded(),
+    ) {
+        (None, true, false) => Some(LeaveDestination::Ready),
+        (Some(MeterExit::Returned(_)), false, false) => Some(LeaveDestination::Release),
+        // Cooperative Wait already published its exact destination with
+        // Sign before physically leaving the Unit.
+        (None, false, false) => None,
+        _ => return Err(Error::State.into()),
+    };
+    room.state
+        .acquire(|room| room.check_funded(fund, occupancy))
+        .map_err(Error::from)?
+        .map_err(Error::from)?;
+    confirm_timer(&local)?;
+    let result = with_unit_room(units, room, |units, room| {
+        let (binding, _) = units.live(occupancy.unit())?;
+        if binding.class != Class::Funded(fund) {
+            return Err(Error::Gone);
+        }
+        let result = room.settle_funded(fund, leave, &closed.receipt, destination)?;
+        if let Some(MeterExit::Returned(value)) = closed.result {
+            units
+                .begin_end(occupancy.unit(), End::Returned { value })
+                .expect("original live Unit");
+        }
+        drop(closed);
+        local.settle_meter(leave);
+        Ok(result)
+    })?;
+    Ok(result)
+}

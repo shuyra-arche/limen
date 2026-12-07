@@ -14,9 +14,11 @@ use crate::{
 use core::ops::Range;
 
 #[cfg(limen_target)]
-use crate::cross::execution::{Current, fund, local};
+use super::charge::entry::end;
+#[cfg(limen_target)]
+use crate::cross::execution::{Current, local};
 use crate::cross::execution::{
-    Entry, Error, UnitPool, check_dispatchers, fund::FundEntry, with_unit_room,
+    Entry, Error, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
 };
 use crate::metal::processor::treaty::Dispatcher;
 
@@ -317,7 +319,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     }
     let value = (start.entry)(&mut current);
     if start.funded.is_some() {
-        fund::end(&current, start.terminal, value);
+        end(&current, start.terminal, value);
     }
     if let Err(error) = current.leave(Some(value)) {
         start.terminal.reject(format_args!(

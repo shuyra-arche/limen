@@ -2,20 +2,14 @@
 
 pub(in crate::cross) mod current;
 pub mod fault;
-pub(in crate::cross) mod fund;
 mod schedule;
 #[cfg(limen_target)]
 mod segment;
 mod stop;
 pub(in crate::cross) mod termination;
-mod wait;
+pub(in crate::cross) mod wait;
 pub use current::Current;
 pub use fault::end_page_fault;
-pub use fund::{
-    DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
-    advance_funded_period, attach_fund, begin_fund_detach, detach_fund, enter_funded,
-    service_funded_deadlines, vacate_funded, vacate_funded_with_sign,
-};
 pub use schedule::{Schedule, schedule};
 pub use stop::{
     FundedStackRelease, Stop, stop_deadline_with_permit, stop_funded_ready_with_permit,

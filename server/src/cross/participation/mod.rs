@@ -1,6 +1,7 @@
 //! The original Executor's attachment to an existing Room.
 #[cfg(limen_target)]
 pub mod establishment;
+pub mod funded;
 
 use crate::cross::{execution::Error, occupancy::entry::dispatcher};
 use crate::{

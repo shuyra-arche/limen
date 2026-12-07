@@ -3,9 +3,9 @@
 use crate::{
     basis::{
         cage::{CageBinding, CageLocator},
-        room::{LeaveDestination, Occupancy, Room},
-        sign::Sign,
-        unit::{self, UnitId, Units},
+        room::{FundId, LeaveDestination, Occupancy, Room},
+        sign::{Sign, SignId},
+        unit::{self, FundedWaitReply, UnitId, Units},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -14,9 +14,15 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-use super::{
-    Error, KernelBinding, UnitPool, fund::FundEntry, local, wait::wait_until, with_unit_room,
-};
+use super::{Error, KernelBinding, UnitPool, local, wait::wait_until, with_unit_room};
+
+#[derive(Clone, Copy)]
+pub(in crate::cross) struct FundEntry {
+    pub(in crate::cross) id: FundId,
+    pub(in crate::cross) sign: SignId,
+    pub(in crate::cross) closes: u64,
+    pub(in crate::cross) wait_reply: &'static FundedWaitReply,
+}
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
