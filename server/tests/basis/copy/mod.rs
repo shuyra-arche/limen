@@ -892,3 +892,63 @@ fn last_grant_closes_after_child_and_transferred_holding_end() {
     reclaim(owner.publication(), funding.supply, parent.pend_id());
     funding.finish();
 }
+
+#[test]
+fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<3>::new());
+    let (owner, grant, _) = publish(
+        queue
+            .create(Limits {
+                message_bytes: usize::MAX,
+                queued_bytes: usize::MAX,
+            })
+            .unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
+    let id = owner.id();
+    let empty = queue.reserve(id, grant, 0, Slow).unwrap();
+    let empty = queue.publish(empty, grant, &[], Slow).unwrap();
+    let large = queue
+        .reserve(id, grant, super::INLINE_BYTES + 1, Slow)
+        .unwrap();
+    let out_of_line = [0xa5; super::INLINE_BYTES + 1];
+    assert_eq!(
+        queue.publish(large, grant, &out_of_line, Slow),
+        Err(Error::Capacity)
+    );
+    // A rejected inline publication neither removes its reservation nor
+    // returns that slot. There is exactly one unused position.
+    let spare = queue.reserve(id, grant, 1, Slow).unwrap();
+    assert_eq!(queue.reserve(id, grant, 1, Slow), Err(Error::Capacity));
+    queue.cancel(spare, grant).unwrap();
+    queue.cancel(large, grant).unwrap();
+    let full = queue.reserve(id, grant, super::INLINE_BYTES, Slow).unwrap();
+    assert_eq!(
+        queue.reserve(id, grant, usize::MAX, Slow),
+        Err(Error::Capacity)
+    );
+    let bytes = [0x59; super::INLINE_BYTES];
+    queue.publish(full, grant, &bytes, Slow).unwrap();
+    assert_eq!(
+        queue.peek(id, grant, Slow),
+        Ok(QueueObservation::Ready {
+            message: empty,
+            length: 0
+        })
+    );
+    queue.delete(id, grant, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    let mut retired = false;
+    for _ in 0..4 {
+        if queue.advance_close(id, Slow).unwrap() == CloseProgress::Retired {
+            retired = true;
+            break;
+        }
+    }
+    assert!(retired);
+    release(&owner, funding.supply, &[grant]);
+    funding.finish();
+}

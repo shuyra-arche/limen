@@ -33,6 +33,12 @@ static ORIGINAL: TurnLock<Option<ReservationId>> = TurnLock::new(None);
 
 fn abandoned(current: &mut Current) -> u64 {
     let (id, handle) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    for length in [0, limen_server::basis::copy::INLINE_BYTES + 1] {
+        assert_eq!(
+            QUEUE.reserve_inline_from(current, handle, id, length, Fast),
+            Err(Error::Copy(CopyError::Capacity))
+        );
+    }
     let reservation = QUEUE
         .reserve_inline_from(current, handle, id, 2, Fast)
         .unwrap();
