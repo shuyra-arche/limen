@@ -1,7 +1,9 @@
 //! Receipt identities, audiences and protected delivery.
 
 use super::{CageBindingRef, TurnAccess};
-use super::{CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, State};
+use super::{
+    CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, State, SUPPLIED_HANDLES, pend,
+};
 
 pub mod consent;
 mod copy;
@@ -194,41 +196,34 @@ impl State {
         // Make one abandoned obligation progress even when no separate
         // worker is running. The original receive table is the work index.
         self.retire_abandoned_receive();
-        let (slot, generation) = self
+        // An absent Segment can still supply fresh Receive identities.
+        // A retained receipt is capacity until its exact obligation settles.
+        let mut reusable = self.positions.supplied.is_none();
+        let position = self
             .receive_positions()
             .enumerate()
-            .filter(|(_, entry)| matches!(entry.state, ReceiveState::Vacant))
             .find_map(|(slot, entry)| {
-                Generation::next(entry.generation).map(|generation| (slot, generation))
-            })
-            .ok_or(Error::Capacity)?;
-        let reserved = {
-            let mut positions = self
-                .handle_positions()
-                .enumerate()
-                .filter_map(|(slot, entry)| {
-                    let generation = entry.next_generation().ok()?;
-                    Some(LocalHandle {
-                        cage,
-                        slot,
-                        generation,
-                    })
-                });
-            let mut next = || positions.next().ok_or(Error::Capacity);
-            match shape {
-                Shape::Grant => Reservation::Grant(next()?),
-                Shape::Initial(count) => {
-                    let mut handles = [next()?; INITIAL_LIMIT];
-                    for handle in &mut handles[1..count] {
-                        *handle = next()?;
-                    }
-                    Reservation::Initial(InitialHandles { handles, count })
+                if !matches!(entry.state, ReceiveState::Vacant) {
+                    reusable = true;
+                    return None;
                 }
-                Shape::Bytes(target) => Reservation::Bytes(target),
-                Shape::Payload(target) => Reservation::Payload(PayloadPositions {
+                Generation::next(entry.generation).map(|generation| (slot, generation))
+            });
+        let (slot, generation) = position.ok_or(if reusable {
+            Error::Capacity
+        } else {
+            Error::IdentityExhausted
+        })?;
+        let reserved = match shape {
+            Shape::Grant => Reservation::Grant(self.select_handles(cage, 1)?.handles[0]),
+            Shape::Initial(count) => Reservation::Initial(self.select_handles(cage, count)?),
+            Shape::Bytes(target) => Reservation::Bytes(target),
+            Shape::Payload(target) => {
+                let [select, read, ..] = self.select_handles(cage, 2)?.handles;
+                Reservation::Payload(PayloadPositions {
                     target,
-                    handles: [next()?, next()?],
-                }),
+                    handles: [select, read],
+                })
             }
         };
         for handle in reserved.as_slice() {
@@ -249,6 +244,47 @@ impl State {
             cage,
             slot,
             generation,
+        })
+    }
+
+    /// Select the complete group without consuming any generation. On
+    /// refusal distinguish occupied positions and the optional fresh Segment
+    /// from positions whose last generation has already settled.
+    fn select_handles(&mut self, cage: CageId, count: usize) -> Result<InitialHandles, Error> {
+        let mut possible = if self.positions.supplied.is_none() {
+            SUPPLIED_HANDLES
+        } else {
+            0
+        };
+        let mut handles = None;
+        let mut available = 0;
+        for (slot, entry) in self.handle_positions().enumerate() {
+            match entry.next_generation() {
+                Ok(generation) => {
+                    let handle = LocalHandle {
+                        cage,
+                        slot,
+                        generation,
+                    };
+                    handles.get_or_insert([handle; INITIAL_LIMIT])[available] = handle;
+                    available += 1;
+                    possible += 1;
+                    if available == count {
+                        return Ok(InitialHandles {
+                            handles: handles.expect("complete handle group"),
+                            count,
+                        });
+                    }
+                }
+                Err(pend::Error::Installed) => possible += 1,
+                Err(pend::Error::IdentityExhausted) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(if possible < count {
+            Error::IdentityExhausted
+        } else {
+            Error::Capacity
         })
     }
 

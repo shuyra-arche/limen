@@ -410,3 +410,106 @@ fn nested_publication_requires_the_current_directory_owner_and_fresh_child_stora
     second_return.take().unwrap();
     second_return.retire(Slow).unwrap();
 }
+
+#[test]
+fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
+    use crate::basis::pend::HoldingPosition;
+
+    let storage = Box::leak(Box::new(CageStorage::new()));
+    let owner = storage.create().unwrap();
+    storage
+        .state
+        .acquire(|state| {
+            for handle in &mut state.positions.resident.handles[..3] {
+                *handle = HoldingPosition::EXHAUSTED;
+            }
+        })
+        .unwrap();
+
+    // The one remaining resident position plus a possible two-position
+    // Segment cannot ever supply four distinct handles in this generation.
+    assert_eq!(owner.reserve_initial(4), Err(Error::IdentityExhausted));
+    assert_eq!(owner.reserve_initial(3), Err(Error::Capacity));
+    storage
+        .state
+        .acquire(|state| {
+            assert!(
+                state
+                    .receive_positions()
+                    .all(|entry| entry.generation.is_none())
+            );
+            assert_eq!(
+                state.positions.resident.handles[3].next_generation(),
+                Ok(super::Generation::FIRST)
+            );
+        })
+        .unwrap();
+    let receive = owner.reserve().unwrap();
+    let receipts = owner.receipts();
+    assert_eq!(receipts.cancel(receive), Ok(Cancel::Cancelled));
+    receipts.forget(receive).unwrap();
+}
+
+#[test]
+fn the_original_segment_changes_capacity_but_not_retired_generations() {
+    use super::{Generation, binding::BindingPosition};
+    use crate::basis::pend::HoldingPosition;
+    use crate::metal::memory::allocator::with_cage_segment_pool;
+
+    crate::metal::processor::executor::local::supply::<8>();
+    with_cage_segment_pool(|pool| {
+        let storage = Box::leak(Box::new(CageStorage::new()));
+        let owner = storage.create().unwrap();
+        let cage = owner.reference();
+        storage
+            .state
+            .acquire(|state| {
+                for handle in state.handle_positions() {
+                    *handle = HoldingPosition::EXHAUSTED;
+                }
+            })
+            .unwrap();
+        assert_eq!(owner.reserve_initial(2), Err(Error::Capacity));
+        owner.supply(pool, Slow).unwrap();
+        let group = owner.reserve_initial(2).unwrap();
+        assert_eq!(owner.reserve(), Err(Error::Capacity));
+        let receipts = owner.receipts();
+        assert_eq!(receipts.cancel(group), Ok(Cancel::Cancelled));
+        receipts.forget(group).unwrap();
+
+        storage
+            .state
+            .acquire(|state| {
+                for handle in state.handle_positions() {
+                    *handle = HoldingPosition::EXHAUSTED;
+                }
+            })
+            .unwrap();
+        assert_eq!(owner.reserve(), Err(Error::IdentityExhausted));
+
+        storage
+            .state
+            .acquire(|state| {
+                for receive in state.receive_positions() {
+                    receive.generation = Some(Generation::LAST);
+                }
+                for binding in state.binding_positions() {
+                    *binding = BindingPosition::Retired;
+                }
+                assert_eq!(
+                    cage.allocate_binding(state).err(),
+                    Some(Error::IdentityExhausted)
+                );
+            })
+            .unwrap();
+        assert_eq!(owner.reserve(), Err(Error::IdentityExhausted));
+
+        owner.begin_close().unwrap();
+        for _ in 0..32 {
+            if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
+                return;
+            }
+        }
+        panic!("exhausted positions must not block original Segment return");
+    });
+}

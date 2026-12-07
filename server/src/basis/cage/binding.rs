@@ -72,15 +72,23 @@ impl CageLocator {
     }
 
     pub(super) fn allocate_binding(self, state: &mut State) -> Result<CageBinding, Error> {
+        let mut reusable = state.positions.supplied.is_none();
         let (slot, position, generation) = state
             .binding_positions()
             .enumerate()
             .find_map(|(slot, position)| {
+                if position.is_bound() {
+                    reusable = true;
+                }
                 position
                     .next_generation()
                     .map(|generation| (slot, position, generation))
             })
-            .ok_or(Error::Capacity)?;
+            .ok_or(if reusable {
+                Error::Capacity
+            } else {
+                Error::IdentityExhausted
+            })?;
         *position = BindingPosition::Bound(generation);
         state.positions.bindings += 1;
         Ok(CageBinding(CageBindingRef {

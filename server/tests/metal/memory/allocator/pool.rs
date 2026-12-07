@@ -2565,3 +2565,42 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     edges_pool.finish_return(edge_group, Fast).unwrap();
     edge_receipt.unwrap().acknowledge(edges_pool).unwrap();
 }
+
+/// Fund a real Cage Segment pool, then retire its original mapped groups.
+/// This fixture owns the upstream allocation and group receipts throughout.
+pub(crate) fn with_cage_segment_pool<R>(
+    run: impl FnOnce(&'static Pool<'static, crate::basis::cage::Segment>) -> R,
+) -> R {
+    use crate::basis::cage::Segment;
+    use std::boxed::Box;
+
+    let ([mut first, mut second], allowance) = supply();
+    let region = first.as_ref().unwrap().region();
+    let directory = Box::leak(Box::new([const { GroupSlot::<Segment>::EMPTY }; 2]));
+    let pool = &*Box::leak(Box::new(Pool::new(directory).unwrap()));
+    let first_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let second_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
+    let mut first_receipt = None;
+    let mut second_receipt = None;
+    let first =
+        unsafe { pool.install(&mut mapped(&mut first, &mut first_page.0), &mut first_receipt) }
+            .unwrap();
+    let second =
+        unsafe { pool.install(&mut mapped(&mut second, &mut second_page.0), &mut second_receipt) }
+            .unwrap();
+
+    let result = run(pool);
+    for (group, receipt) in [
+        (first, first_receipt.unwrap()),
+        (second, second_receipt.unwrap()),
+    ] {
+        pool.shut(group).unwrap();
+        unsafe { pool.begin_return(group, Fast) }.unwrap();
+        pool.finish_return(group, Fast).unwrap();
+        receipt.acknowledge(pool).unwrap();
+    }
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+    allowance.shut(Some(region), Fast).unwrap();
+    allowance.reclaim(Fast).ok().unwrap();
+    result
+}

@@ -45,6 +45,6 @@ fn rejects_address_overflow_and_empty_input() {
 mod buddy;
 
 mod pool;
-pub(crate) use pool::{fund_pend_pool, with_pend_pool};
+pub(crate) use pool::{fund_pend_pool, with_cage_segment_pool, with_pend_pool};
 mod source;
 pub(crate) use source::{cell_allowance, one_cell_page};

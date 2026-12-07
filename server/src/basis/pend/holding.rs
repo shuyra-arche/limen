@@ -52,6 +52,12 @@ impl HoldingPosition {
         state: PositionState::Vacant,
     };
 
+    #[cfg(test)]
+    pub(in crate::basis) const EXHAUSTED: Self = Self {
+        generation: Some(Generation::LAST),
+        state: PositionState::Vacant,
+    };
+
     pub(in crate::basis) fn is_vacant(&self) -> bool {
         matches!(self.state, PositionState::Vacant)
     }
