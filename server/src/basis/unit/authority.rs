@@ -190,8 +190,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
             if source.resolve(held)?.unit.scope() != self.scope {
                 return Err(Error::Gone.into());
             }
-            let receiver = receiver.prepare(held)?;
-            Ok(source.deliver_to(held, receiver, operation)?)
+            Ok(source.deliver(held, receiver, operation)?)
         })?
     }
 }

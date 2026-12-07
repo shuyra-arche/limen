@@ -156,8 +156,7 @@ impl<const N: usize> Tick<N> {
             mode,
             |plan| receiver.plan(plan),
             |holding, held| {
-                let receiver = receiver.prepare(held)?;
-                Ok(holding.deliver_to(held, receiver, delivery)?)
+                Ok(holding.deliver(held, receiver, delivery)?)
             },
         )
     }

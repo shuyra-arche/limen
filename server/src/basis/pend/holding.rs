@@ -518,7 +518,29 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         Ok((self.0.pend.authority::<Permit>(held)?, depth))
     }
 
-    pub(crate) fn deliver_to(
+    pub(crate) fn deliver(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static HoldingSlot<Permit>,
+        mode: DeliveryMode,
+    ) -> Result<Self, Error> {
+        let receiver = receiver.prepare(held)?;
+        self.deliver_to(held, receiver, mode)
+    }
+
+    pub(in crate::basis) fn deliver_receive<R>(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        mode: DeliveryMode,
+        _seal: impl crate::basis::qualification::Receive,
+        finish: impl FnOnce(&mut TurnAccess<'_>, Self) -> R,
+    ) -> Result<R, Error> {
+        let holding = self.deliver_to(held, receiver, mode)?;
+        Ok(finish(held, holding))
+    }
+
+    pub(super) fn deliver_to(
         self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,

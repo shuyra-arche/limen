@@ -4,6 +4,7 @@
 mod sealed {
     pub trait Seal<Permit> {}
     pub trait Receive {}
+    pub trait PayloadReceive {}
     pub trait Issue<Permit> {}
     pub trait Publication {}
     pub trait Founding<Object, Permit> {}
@@ -90,3 +91,8 @@ pub(super) trait Private<Permit>: sealed::Private<Permit> {}
 impl<Permit, S: sealed::Private<Permit>> Private<Permit> for S {}
 impl sealed::Private<super::flat::FlatPermit> for super::copy::PrivateSeal {}
 impl sealed::Private<super::cell::CellPermit> for super::copy::PrivateSeal {}
+
+// Copy's two-root Payload is one distinct receiving contract.
+pub(super) trait PayloadReceive: sealed::PayloadReceive {}
+impl<S: sealed::PayloadReceive> PayloadReceive for S {}
+impl sealed::PayloadReceive for super::cage::PayloadReceiveSeal {}

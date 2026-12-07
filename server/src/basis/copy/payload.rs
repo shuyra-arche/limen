@@ -331,10 +331,11 @@ impl PayloadRef {
     }
 
     /// Install both preflighted roots and retain their exact branches for retirement.
-    pub(crate) fn deliver(
+    pub(in crate::basis) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
         positions: [pend::PreparedPosition; 2],
+        _seal: impl crate::basis::qualification::PayloadReceive,
     ) -> Result<(), Error> {
         let grants = self.issue_delivery_grants(held, positions)?;
         self.finish_delivery(held, grants);

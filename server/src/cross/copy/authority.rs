@@ -72,8 +72,7 @@ impl<const N: usize> Queue<N> {
         plan.acquire(mode, |held| {
             let holding = source.holding(held)?;
             self.check_distribution(held, holding)?;
-            let destination = receiver.prepare(held)?;
-            Ok(holding.deliver_to(held, destination, delivery)?)
+            Ok(holding.deliver(held, receiver, delivery)?)
         })?
     }
 
