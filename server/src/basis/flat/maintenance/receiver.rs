@@ -323,6 +323,38 @@ const READY: u8 = 0;
 const EXECUTING: u8 = 1;
 const COMPLETED: u8 = 2;
 
+/// The single executor owns these exact byte spans until it consumes them.
+/// Dropping the claim does not certify a byte effect or return material.
+#[must_use]
+pub(super) struct EffectClaim<const N: usize> {
+    spans: [RetainedBytes; N],
+    effect: &'static AtomicU8,
+}
+
+impl EffectClaim<1> {
+    /// The original coherent mapping must remain exclusive for the write.
+    pub(super) unsafe fn clear(self) {
+        let Self {
+            spans: [bytes],
+            effect,
+        } = self;
+        unsafe { bytes.clear() };
+        effect.store(COMPLETED, Release);
+    }
+}
+
+impl EffectClaim<2> {
+    /// Both original coherent mappings must remain exclusive and disjoint.
+    pub(super) unsafe fn copy(self) {
+        let Self {
+            spans: [source, destination],
+            effect,
+        } = self;
+        unsafe { source.copy_to(destination) };
+        effect.store(COMPLETED, Release);
+    }
+}
+
 /// The ordinary ownership transition and independent physical execution word.
 pub(super) struct Operation<const N: usize> {
     position: TurnLock<Position<N>>,
@@ -495,7 +527,7 @@ impl<const N: usize> Operation<N> {
     pub(super) fn claim(
         &'static self,
         ids: [AccessId; N],
-    ) -> Result<Option<[RetainedBytes; N]>, Error> {
+    ) -> Result<Option<EffectClaim<N>>, Error> {
         self.position.acquire(|position| {
             if let Some(receipt) = position.receipt(ids) {
                 return match receipt.outcome {
@@ -518,17 +550,15 @@ impl<const N: usize> Operation<N> {
                 .effect
                 .compare_exchange(READY, EXECUTING, Acquire, Acquire)
             {
-                Ok(_) => Ok(Some(spans.map(|span| span.expect("checked retained span")))),
+                Ok(_) => Ok(Some(EffectClaim {
+                    spans: spans.map(|span| span.expect("checked retained span")),
+                    effect: &self.effect,
+                })),
                 Err(COMPLETED) => Ok(None),
                 Err(EXECUTING) => Err(TurnAcquireError::Busy.into()),
                 Err(_) => unreachable!("original effect state"),
             }
         })?
-    }
-
-    pub(super) fn complete(&self) {
-        // The executor may never touch the mappings after this publication.
-        self.effect.store(COMPLETED, Release);
     }
 
     /// Settle an explicit cancel or finish using only the original

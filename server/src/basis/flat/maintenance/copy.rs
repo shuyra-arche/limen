@@ -62,9 +62,8 @@ impl MaintenanceCopy {
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
     pub unsafe fn copy(&'static self, accesses: [AccessId; 2]) -> Result<(), Error> {
-        if let Some([source, destination]) = self.0.claim(accesses)? {
-            unsafe { source.copy_to(destination) };
-            self.0.complete();
+        if let Some(claim) = self.0.claim(accesses)? {
+            unsafe { claim.copy() };
         }
         Ok(())
     }

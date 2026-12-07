@@ -7,9 +7,8 @@ pub(crate) fn while_copy_executing(
     ids: [AccessId; 2],
     inspect: impl FnOnce(),
 ) {
-    let [source, destination] = copy.0.claim(ids).unwrap().unwrap();
+    let claim = copy.0.claim(ids).unwrap().unwrap();
     inspect();
     // The fixture retains disjoint coherent RAM and excludes other users.
-    unsafe { source.copy_to(destination) };
-    copy.0.complete();
+    unsafe { claim.copy() };
 }

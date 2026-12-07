@@ -52,9 +52,8 @@ impl MaintenanceZero {
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
     pub unsafe fn clear(&'static self, access: AccessId) -> Result<(), Error> {
-        if let Some([bytes]) = self.0.claim([access])? {
-            unsafe { bytes.clear() };
-            self.0.complete();
+        if let Some(claim) = self.0.claim([access])? {
+            unsafe { claim.clear() };
         }
         Ok(())
     }

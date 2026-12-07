@@ -3764,6 +3764,18 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
                     Err(flat::Error::Conflict)
                 );
             });
+            // The claim completed the byte effect, but neither original
+            // Cell has received its material until the joint settlement.
+            assert_eq!(resident.receipt(ids), Ok(None));
+            for (flat, at, round, access) in [
+                (&source_flat, from, read_round, ids[0]),
+                (&target_flat, to, write_round, ids[1]),
+            ] {
+                assert_eq!(
+                    flat.maintenance_phase(at, round, Fast),
+                    Ok(MaintenancePhase::Accessing { access })
+                );
+            }
             assert_eq!(
                 recovery.recover(ids[1], Fast),
                 Ok(MaintenanceOutcome::Completed)
