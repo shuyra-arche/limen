@@ -34,25 +34,34 @@ pub(in crate::basis::flat) struct Offer {
     successor: ControlObservation,
 }
 
+/// Only a bilateral Pact can hand control to a consented successor.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) enum Control {
-    Consented {
-        current: ControlObservation,
-        successor: ControlObservation,
-    },
-    TakenOver(ControlObservation),
+pub(in crate::basis::flat) enum Duty {
+    Pact(Pact),
     Candidate(ControlObservation),
     Delete(ControlObservation),
 }
 
-impl Control {
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::basis::flat) enum Pact {
+    Original {
+        current: ControlObservation,
+        successor: ControlObservation,
+    },
+    TakenOver(ControlObservation),
+}
+
+impl Duty {
     pub(in crate::basis::flat) fn current(self) -> ControlObservation {
         match self {
-            Self::Consented { current, .. }
-            | Self::TakenOver(current)
+            Self::Pact(Pact::Original { current, .. } | Pact::TakenOver(current))
             | Self::Candidate(current)
             | Self::Delete(current) => current,
         }
+    }
+
+    fn taken_over(self) -> bool {
+        matches!(self, Self::Pact(Pact::TakenOver(_)))
     }
 }
 
@@ -61,7 +70,7 @@ pub(in crate::basis::flat) struct Active {
     held: HeldAt,
     cell: CellId,
     round: MaintenanceId,
-    pub(in crate::basis::flat) control: Control,
+    pub(in crate::basis::flat) duty: Duty,
 }
 
 impl Active {
@@ -75,7 +84,7 @@ impl Active {
             round: self.round,
             after,
             result,
-            taken_over: matches!(self.control, Control::TakenOver(_)),
+            taken_over: self.duty.taken_over(),
         }
     }
 }
@@ -300,10 +309,10 @@ impl MaintenanceRequestId {
             held: offer.held,
             cell: offer.cell,
             round,
-            control: Control::Consented {
+            duty: Duty::Pact(Pact::Original {
                 current: offer.current,
                 successor: offer.successor,
-            },
+            }),
         });
     }
 
@@ -313,23 +322,20 @@ impl MaintenanceRequestId {
         at: HeldAt,
         cell: CellId,
         round: MaintenanceId,
-        control: Control,
+        duty: Duty,
     ) {
         let request = held
             .access(&self.request.0)
             .expect("preflighted maintenance request");
         assert!(matches!(request.phase, Phase::Empty) && request.observers == 0);
-        assert!(matches!(
-            control,
-            Control::Candidate(_) | Control::Delete(_)
-        ));
+        assert!(matches!(duty, Duty::Candidate(_) | Duty::Delete(_)));
         assert_eq!(Generation::next(request.generation), Some(self.generation));
         request.generation = Some(self.generation);
         request.phase = Phase::Active(Active {
             held: at,
             cell,
             round,
-            control,
+            duty,
         });
     }
 
@@ -362,9 +368,9 @@ impl MaintenanceRequestId {
         };
         assert!(*active == original);
         assert!(
-            matches!(active.control, Control::Consented { successor: expected, .. } if expected == successor)
+            matches!(active.duty, Duty::Pact(Pact::Original { successor: expected, .. }) if expected == successor)
         );
-        active.control = Control::TakenOver(successor);
+        active.duty = Duty::Pact(Pact::TakenOver(successor));
     }
 
     pub(super) fn finish(
@@ -380,8 +386,8 @@ impl MaintenanceRequestId {
             request.phase,
             Phase::Active(active) if active.held == receipt.held
                 && active.round == receipt.round
-                && active.control.current() == control
-                && matches!(active.control, Control::TakenOver(_)) == receipt.taken_over
+                && active.duty.current() == control
+                && active.duty.taken_over() == receipt.taken_over
         ));
         request.phase = Phase::Done(receipt);
     }
@@ -428,7 +434,7 @@ impl MaintenanceRequestId {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Active(active) => Ok(matches!(active.control, Control::TakenOver(_))),
+                Phase::Active(active) => Ok(active.duty.taken_over()),
                 Phase::Done(receipt) => Ok(receipt.taken_over),
                 _ => Err(Error::Conflict),
             }

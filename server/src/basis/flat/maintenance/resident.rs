@@ -14,7 +14,7 @@ use super::super::{
     ContentDisposition, Error, Flat, FlatDelete, HeldAt, MaintenanceControl, RecoveryHolding,
     RecoveryReference, RecoveryRole,
 };
-use super::{MaintenanceRequest, MaintenanceRequestId, control, request::Control};
+use super::{MaintenanceRequest, MaintenanceRequestId, control, request::Duty};
 
 impl Flat {
     fn resident_maintenance_range(
@@ -239,13 +239,7 @@ impl Flat {
                 let round =
                     cell.begin_maintenance(held, MaintenanceMode::ReadOnly, current.physical())?;
                 self.bind_request(held, expected, ticket);
-                ticket.start_independent(
-                    held,
-                    expected,
-                    cell.id(),
-                    round,
-                    Control::Delete(current),
-                );
+                ticket.start_independent(held, expected, cell.id(), round, Duty::Delete(current));
                 Ok((ticket, round))
             },
         )

@@ -7,7 +7,7 @@ use super::super::{
     Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingInsertion, MaintenanceControl,
     MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, Phase, State, TurnAccess,
     TurnMode, TurnWorkspace,
-    maintenance::{Settlement, request::Control},
+    maintenance::{Settlement, request::Duty},
 };
 use super::{
     ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
@@ -253,7 +253,7 @@ impl Flat {
         let state = self.locked(held).expect("preflighted original Flat");
         let published = state.publish_candidate(turn, placement, cell, ticket);
         assert_eq!(published, at);
-        ticket.start_independent(held, at, id, round, Control::Candidate(current.reference()));
+        ticket.start_independent(held, at, id, round, Duty::Candidate(current.reference()));
         (at, round, ticket)
     }
 

@@ -29,7 +29,7 @@ pub use copy::MaintenanceCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;
 pub use receiver::{MaintenanceOutcome, MaintenanceReceiver};
-use request::{Active, Control};
+use request::{Active, Duty, Pact};
 pub use request::{
     MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
     MaintenanceResult,
@@ -205,7 +205,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let active = ticket.active(held, at, cell.id(), round)?;
-        cell.check_maintenance_control(held, round, active.control.current().physical())?;
+        cell.check_maintenance_control(held, round, active.duty.current().physical())?;
         Ok(active)
     }
 
@@ -219,7 +219,7 @@ impl Flat {
         proposed: ControlObservation,
     ) -> Result<(), Error> {
         let active = self.active_request(held, at, cell, round, ticket)?;
-        let Control::Consented { current, successor } = active.control else {
+        let Duty::Pact(Pact::Original { current, successor }) = active.duty else {
             return Err(Error::Scope);
         };
         if proposed != successor {
@@ -250,7 +250,7 @@ impl Flat {
             self.check_recovery_maintenance_access_locked(held, at, &holding, issue)?;
         }
         let active = self.active_request(held, at, cell, round, ticket)?;
-        if active.control.current() != control.reference() {
+        if active.duty.current() != control.reference() {
             return Err(Error::Scope);
         }
         self.prepare_exit(held, cell, active, ticket, after, result)
@@ -279,7 +279,7 @@ impl Flat {
         cell.check_maintenance_exit(held, receipt.round, after)?;
         Ok(PreparedExit {
             ticket,
-            control: active.control.current(),
+            control: active.duty.current(),
             receipt,
             turn: core::marker::PhantomData,
         })
