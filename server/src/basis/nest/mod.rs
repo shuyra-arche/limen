@@ -53,6 +53,7 @@ pub use projection::{
 };
 pub use qualification::Qualification;
 use recovery::RecoveryState;
+pub(crate) use recovery::SpanLocator;
 pub use recovery::{
     FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,

@@ -5,7 +5,7 @@ pub(super) mod publication;
 pub(crate) mod request;
 mod view;
 use super::address::Source;
-use super::{ContextRef, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::{ContextRef, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -158,6 +158,23 @@ impl Nest {
     }
 }
 
+/// Reverse discovery of one original Span in its actual resident Nest.
+#[derive(Clone, Copy)]
+pub(crate) struct SpanLocator {
+    nest: &'static Nest,
+    span: SpanId,
+}
+
+impl SpanLocator {
+    pub(crate) fn span(self) -> SpanId {
+        self.span
+    }
+
+    pub(crate) fn matches(self, other: Self) -> bool {
+        core::ptr::eq(self.nest, other.nest) && self.span == other.span
+    }
+}
+
 enum SourceExit {
     Released,
     Cancel(RecoveryAttempt),
@@ -199,7 +216,15 @@ impl ContextRef {
             .ok_or(Error::Capacity)?;
         let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
             source
-                .register(held, id, NestId::use_target::<SpanId>(id.0), span)
+                .register(
+                    held,
+                    SpanLocator {
+                        nest: self.nest.slot,
+                        span: id,
+                    },
+                    NestId::use_target::<SpanId>(id.0),
+                    span,
+                )
                 .map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
@@ -215,16 +240,32 @@ impl ContextRef {
         Ok(id)
     }
 
-    /// Independent source owner advances one original binding. Once the
-    /// source or Span closes, its address stays reserved even after its roles
-    /// and Flat slot are returned. Existing physical accesses must exit first.
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        let binding = self.nest;
+        if id.0.scope() != self.nest.id() {
+            return Err(Error::Gone);
+        }
+        SpanLocator {
+            nest: self.nest.slot,
+            span: id,
+        }
+        .settle(None, mode)
+    }
+}
+
+impl SpanLocator {
+    /// Either end can progress the original binding without borrowing a
+    /// Context or native custody from the other end.
+    pub(crate) fn settle(self, expected_flat: Option<FlatId>, mode: TurnMode) -> Result<(), Error> {
+        let id = self.span;
+        let binding = NestLocator::new(self.nest, id.0.scope());
         let (at, original) = binding.state().acquire(|state| {
             let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
             let source = state.recovery.sources[at]
                 .as_ref()
                 .expect("original source");
+            if expected_flat.is_some_and(|flat| flat != source.source.flat_id()) {
+                return Err(Error::Gone);
+            }
             Ok::<_, Error>((at, source.source))
         })??;
         let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
@@ -244,6 +285,7 @@ impl ContextRef {
                 .as_ref()
                 .expect("original source")
                 .draining;
+            original.check_bound(held, self).map_err(Error::Flat)?;
             if open && !draining && original.open(held).map_err(Error::Flat)? {
                 return Err(Error::Busy);
             }
@@ -267,7 +309,9 @@ impl ContextRef {
                 .grants
                 .each_ref()
                 .map(pend::RegisteredUse::locator);
-            original.unregister(held, id, grants).map_err(Error::Flat)?;
+            original
+                .unregister(held, self, grants)
+                .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.address.spans.withdraw_source(id, at);
             state.recovery.sources[at] = None;

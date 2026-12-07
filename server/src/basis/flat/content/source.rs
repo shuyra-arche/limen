@@ -188,6 +188,14 @@ impl Flat {
     /// The original Flat owns the discoverable position even after its gate
     /// closes. One slot is prepaid in this profile for each Recoverable Flat.
     pub fn recovery_span(&self) -> Result<Option<crate::basis::nest::SpanId>, Error> {
+        Ok(self
+            .recovery_locator()?
+            .map(crate::basis::nest::SpanLocator::span))
+    }
+
+    pub(crate) fn recovery_locator(
+        &self,
+    ) -> Result<Option<crate::basis::nest::SpanLocator>, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.recovery_contract()?.span)
@@ -227,7 +235,7 @@ impl BoundSource {
     fn original<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Option<crate::basis::nest::SpanId>, Error> {
+    ) -> Result<&'a mut Option<crate::basis::nest::SpanLocator>, Error> {
         let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
         state.check_instance(self.flat)?;
         Ok(&mut state.recovery_contract_mut()?.span)
@@ -244,7 +252,7 @@ impl BoundSource {
     pub(in crate::basis) fn register(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanId,
+        span: crate::basis::nest::SpanLocator,
         target: crate::basis::pend::UseTarget,
         span_use: &crate::basis::pend::PreparedUse,
     ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
@@ -259,15 +267,27 @@ impl BoundSource {
         Ok([source.publish(held), select.publish(held)])
     }
 
+    pub(in crate::basis) fn check_bound(
+        &self,
+        held: &mut TurnAccess<'_>,
+        span: crate::basis::nest::SpanLocator,
+    ) -> Result<(), Error> {
+        if self
+            .original(held)?
+            .is_none_or(|original| !original.matches(span))
+        {
+            return Err(Error::Gone);
+        }
+        Ok(())
+    }
+
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanId,
+        span: crate::basis::nest::SpanLocator,
         registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {
-        if *self.original(held)? != Some(span) {
-            return Err(Error::Gone);
-        }
+        self.check_bound(held, span)?;
         for original in registrations {
             if !original.registered(held)? {
                 return Err(Error::Gone);

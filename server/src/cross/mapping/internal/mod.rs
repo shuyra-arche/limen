@@ -6,7 +6,7 @@ pub(crate) mod projection;
 mod retirement;
 pub use association::{Binding, ContextSlot, PreparedSharedOffer, Progress, Source, Use};
 pub use custody::Custody;
-pub use issuer::ReserveIssuer;
+pub use issuer::{ReserveIssuer, settle_flat_recovery_source};
 pub use projection::Effects;
 pub use retirement::RootCustody;
 

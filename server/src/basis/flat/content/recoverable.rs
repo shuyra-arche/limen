@@ -97,7 +97,7 @@ pub(in crate::basis::flat) struct RecoveryContract {
     pub(in crate::basis::flat) issue: IssueId,
     pub(in crate::basis::flat) content: ContentIndex,
     pub(in crate::basis::flat) retirement: &'static FlatRetirement,
-    pub(in crate::basis::flat) span: Option<crate::basis::nest::SpanId>,
+    pub(in crate::basis::flat) span: Option<crate::basis::nest::SpanLocator>,
 }
 
 /// Prepaid private metadata for one exact upcoming generation. It remains
