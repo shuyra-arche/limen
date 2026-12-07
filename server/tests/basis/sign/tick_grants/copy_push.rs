@@ -112,20 +112,20 @@ fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId 
 pub(super) fn check(runtime: &'static Resident) {
     let owner = QUEUE.create(LIMITS).unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let id = owner.id();
-    let (both, revoke) = owner
-        .issue(
+    let (owner, both, revoke) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             Rights::PULL.union(Rights::PUSH),
             RootSupply::new(super::copy_material::supply(), &GRANT),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let (producer, _) = owner
         .issue(
+            both,
             Rights::PUSH.union(Rights::DELETE),
             RootSupply::new(super::copy_material::supply(), &PRODUCER),
             Slow,

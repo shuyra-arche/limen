@@ -13,10 +13,18 @@ use crate::{
 };
 use std::boxed::Box;
 
-fn publish<const N: usize>(owner: super::QueueOwner<N>) -> super::PublishedQueue<N> {
+fn publish<const N: usize>(
+    owner: super::QueueOwner<N>,
+    rights: Rights,
+    supply: RootSupply<Permit>,
+) -> (
+    super::PublishedQueue<N>,
+    HoldingAccess<Permit>,
+    pend::BranchRevoker,
+) {
     let home = resident(CageStorage::new()).create().unwrap();
     owner
-        .publish_in(home.directory(), resident(cage::ObjectSlot::new()), Slow)
+        .publish_in(home.directory(), resident(cage::ObjectSlot::new()), rights, supply, Slow)
         .map_err(|(_, error)| error)
         .unwrap()
 }
@@ -65,20 +73,18 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         message_bytes: 4,
         queued_bytes: 6,
     };
-    let source = publish(queue.create(limits).unwrap());
     let other = wrong.create(limits).unwrap();
-    let id = source.id();
     let producer = resident(HoldingSlot::<Permit>::new());
     let consumer = resident(HoldingSlot::<Permit>::new());
-    let (push, _) = source
-        .issue(
-            Rights::PUSH,
-            RootSupply::new(funding.supply, producer),
-            Slow,
-        )
-        .unwrap();
+    let (source, push, _) = publish(
+        queue.create(limits).unwrap(),
+        Rights::PUSH,
+        RootSupply::new(funding.supply, producer),
+    );
+    let id = source.id();
     let (pull, _) = source
         .issue(
+            push,
             Rights::PULL.union(Rights::PEEK).union(Rights::DELETE),
             RootSupply::new(funding.supply, consumer),
             Slow,
@@ -189,17 +195,17 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
     let capacity = funding.records.capacity().unwrap().free;
-    assert!(capacity >= 2);
+    assert!(capacity >= 3);
     let queue = resident(Queue::<1>::new());
-    let owner = publish(
-        queue
-            .create(Limits {
-                message_bytes: 4,
-                queued_bytes: 4,
-            })
-            .unwrap(),
-    );
-    let id = owner.id();
+    let private = queue
+        .create(Limits {
+            message_bytes: 4,
+            queued_bytes: 4,
+        })
+        .unwrap();
+    let id = private.id();
+    let home = resident(CageStorage::new()).create().unwrap();
+    let object = resident(cage::ObjectSlot::new());
     let receiver = resident(HoldingSlot::new());
     let mut reserved = std::vec::Vec::new();
     for _ in 0..capacity {
@@ -207,25 +213,51 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
         funding.records.reserve(&mut slot).unwrap();
         reserved.push(slot.unwrap());
     }
+    let (private, error) = private
+        .publish_in(
+            home.directory(),
+            object,
+            Rights::ALL,
+            RootSupply::new(funding.supply, receiver),
+            Slow,
+        )
+        .err()
+        .unwrap();
     assert!(matches!(
-        owner.issue(Rights::ALL, RootSupply::new(funding.supply, receiver), Slow),
-        Err(Error::Pend(pend::Error::Pool(
+        error,
+        Error::Pend(pend::Error::Pool(
             crate::metal::memory::allocator::treaty::pool::Error::Full
-        )))
+        ))
     ));
+    assert_eq!(private.id(), id);
     for slot in reserved {
         slot.cancel().ok().unwrap();
     }
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
-    let (first, revoker) = owner
-        .issue(Rights::ALL, RootSupply::new(funding.supply, receiver), Slow)
+    let (owner, first, revoker) = private
+        .publish_in(
+            home.directory(),
+            object,
+            Rights::ALL,
+            RootSupply::new(funding.supply, receiver),
+            Slow,
+        )
+        .map_err(|(_, error)| error)
         .unwrap();
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
     assert!(matches!(
-        owner.issue(Rights::ALL, RootSupply::new(funding.supply, receiver), Slow),
+        owner.issue(first, Rights::ALL, RootSupply::new(funding.supply, receiver), Slow),
         Err(Error::Pend(pend::Error::Installed))
     ));
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
+    let (anchor, _) = owner
+        .issue(
+            first,
+            Rights::PEEK,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
+        .unwrap();
     let original = queue.reserve(id, first, 4, Slow).unwrap();
     assert_eq!(queue.advance_producer(id, Slow), Ok(false));
     assert_eq!(queue.peek(id, first, Slow), Ok(QueueObservation::Waiting));
@@ -250,12 +282,12 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     // The independent receiving position may be reused while the old
     // record and its original retirement authority still exist.
     let (next, _) = owner
-        .issue(Rights::ALL, RootSupply::new(funding.supply, receiver), Slow)
+        .issue(anchor, Rights::ALL, RootSupply::new(funding.supply, receiver), Slow)
         .unwrap();
     assert_ne!(first.pend_id(), next.pend_id());
-    assert_eq!(funding.records.capacity().unwrap().free, capacity - 2);
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
     old.reclaim(Slow).unwrap();
-    assert_eq!(funding.records.capacity().unwrap().free, capacity - 1);
+    assert_eq!(funding.records.capacity().unwrap().free, capacity - 2);
     assert_eq!(old.reclaim(Slow), Err(pend::Error::Receiver));
     assert!(queue.peek(id, first, Slow).is_err());
     let replacement = queue.reserve(id, next, 4, Slow).unwrap();
@@ -268,8 +300,7 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     queue.delete(id, next, Slow).unwrap();
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
-    next.release().unwrap();
-    reclaim(owner.publication(), funding.supply, next.pend_id());
+    release(&owner, funding.supply, &[next, anchor]);
     assert_eq!(funding.records.capacity().unwrap().free, capacity);
     funding.finish();
 }
@@ -279,24 +310,20 @@ fn revocation_retires_only_the_unpublished_original_production() {
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
-    let owner = publish(
+    let (owner, payload, revoke) = publish(
         queue
             .create(Limits {
                 message_bytes: 4,
                 queued_bytes: 4,
             })
             .unwrap(),
+        Rights::PUSH,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
     );
     let id = owner.id();
-    let (payload, revoke) = owner
-        .issue(
-            Rights::PUSH,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     let (replacement, _) = owner
         .issue(
+            payload,
             Rights::PUSH,
             RootSupply::new(funding.supply, resident(HoldingSlot::new())),
             Slow,
@@ -321,24 +348,20 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
-    let owner = publish(
+    let (owner, push, _) = publish(
         queue
             .create(Limits {
                 message_bytes: 2,
                 queued_bytes: 2,
             })
             .unwrap(),
+        Rights::PUSH,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
     );
     let id = owner.id();
-    let (push, _) = owner
-        .issue(
-            Rights::PUSH,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     let (original, revoke) = owner
         .issue(
+            push,
             Rights::PULL,
             RootSupply::new(funding.supply, resident(HoldingSlot::new())),
             Slow,
@@ -346,6 +369,7 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
         .unwrap();
     let (next, _) = owner
         .issue(
+            push,
             Rights::PULL,
             RootSupply::new(funding.supply, resident(HoldingSlot::new())),
             Slow,
@@ -404,15 +428,12 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
         message_bytes: 4,
         queued_bytes: 4,
     };
-    let owner = publish(queue.create(limits).unwrap());
+    let (owner, permit, _) = publish(
+        queue.create(limits).unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
     let id = owner.id();
-    let (permit, _) = owner
-        .issue(
-            Rights::ALL,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
 
     queue.delete(id, permit, Slow).unwrap();
     queue.delete(id, permit, Slow).unwrap();
@@ -422,16 +443,13 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
     assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
 
-    let replacement = publish(queue.create(limits).unwrap());
+    let (replacement, current, _) = publish(
+        queue.create(limits).unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
     assert_ne!(replacement.id(), id);
     assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
-    let (current, _) = replacement
-        .issue(
-            Rights::ALL,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     assert_eq!(
         queue.peek(replacement.id(), current, Slow),
         Ok(QueueObservation::Empty)
@@ -455,22 +473,17 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
 
     let queue = resident(Queue::<1>::new());
     let waits = CopyWaits::<1>::new();
-    let owner = publish(
+    let (owner, delete, _) = publish(
         queue
             .create(Limits {
                 message_bytes: 4,
                 queued_bytes: 4,
             })
             .unwrap(),
+        Rights::DELETE,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
     );
     let id = owner.id();
-    let (delete, _) = owner
-        .issue(
-            Rights::DELETE,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     let mut tocks = Tocks::<_, 1>::new();
     let member = Member {
         wait: tocks.arm(WaitSetId(1), id).unwrap(),
@@ -527,21 +540,30 @@ fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
     let closing = resident(CageStorage::new()).create().unwrap();
     closing.begin_close().unwrap();
     let (private, error) = private
-        .publish_in(closing.directory(), slot, Slow)
+        .publish_in(
+            closing.directory(),
+            slot,
+            Rights::PUSH,
+            RootSupply::new(funding.supply, root),
+            Slow,
+        )
         .err()
         .unwrap();
     assert_eq!(error, Error::Cage(cage::Error::Shutting));
     assert_eq!(private.id(), id);
-    let published = private
-        .publish_in(home.directory(), slot, Slow)
+    let (published, push, revoker) = private
+        .publish_in(
+            home.directory(),
+            slot,
+            Rights::PUSH,
+            RootSupply::new(funding.supply, root),
+            Slow,
+        )
         .map_err(|(_, error)| error)
-        .unwrap();
-    let (push, revoker) = published
-        .issue(Rights::PUSH, RootSupply::new(funding.supply, root), Slow)
         .unwrap();
     home.begin_close().unwrap();
     assert!(matches!(
-        published.issue(Rights::PEEK, RootSupply::new(funding.supply, spare), Slow),
+        published.issue(push, Rights::PEEK, RootSupply::new(funding.supply, spare), Slow),
         Err(Error::Pend(pend::Error::DistributionClosed))
     ));
     let reservation = queue.reserve(id, push, 4, Slow).unwrap();
@@ -582,22 +604,17 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<3>::new());
-    let owner = publish(
+    let (owner, permit, _) = publish(
         queue
             .create(Limits {
                 message_bytes: 2,
                 queued_bytes: 6,
             })
             .unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
     );
     let id = owner.id();
-    let (permit, _) = owner
-        .issue(
-            Rights::ALL,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     let first = queue.reserve(id, permit, 2, Slow).unwrap();
     let middle = queue.reserve(id, permit, 2, Slow).unwrap();
     let third = queue.reserve(id, permit, 2, Slow).unwrap();
@@ -682,22 +699,17 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
     crate::metal::processor::executor::local::supply::<12>();
     let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
-    let owner = publish(
+    let (owner, holding, _) = publish(
         queue
             .create(Limits {
                 message_bytes: 2,
                 queued_bytes: 4,
             })
             .unwrap(),
+        Rights::ALL,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
     );
     let id = owner.id();
-    let (holding, _) = owner
-        .issue(
-            Rights::ALL,
-            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
-            Slow,
-        )
-        .unwrap();
     let (units, ids) = room_units::<2>();
     let units = resident(units);
     let producer = Producer::bound(holding, units.locator(ids[0]).unwrap());

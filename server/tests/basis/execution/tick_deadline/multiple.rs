@@ -147,18 +147,17 @@ pub(super) fn check<T>(
         })
         .unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let id = owner.id();
-    let (grant, _) = owner
-        .issue(
+    let (owner, grant, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             Rights::PULL.union(Rights::DELETE),
             RootSupply::new(super::super::copy_material::supply(), &ROOT),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let subject =
         unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();

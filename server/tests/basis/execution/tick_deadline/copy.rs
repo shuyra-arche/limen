@@ -100,19 +100,18 @@ pub(super) fn check<T>(
         })
         .unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let id = owner.id();
     let rights = Rights::PULL.union(Rights::PUSH).union(Rights::DELETE);
-    let (grant, _) = owner
-        .issue(
+    let (owner, grant, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             rights,
             RootSupply::new(super::super::copy_material::supply(), &ROOT),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
 
     let unit = unsafe { execution::create(units, due) }.unwrap();

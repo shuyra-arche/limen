@@ -61,19 +61,19 @@ pub(super) fn open() -> BranchRevoker {
         })
         .unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let (push, revoke) = owner
-        .issue(
+    let (owner, push, revoke) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             Rights::PUSH,
             RootSupply::new(copy_material::supply(), &PUSH),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
     let (pull, _) = owner
         .issue(
+            push,
             Rights::PULL.union(Rights::DELETE),
             RootSupply::new(copy_material::supply(), &PULL),
             Slow,

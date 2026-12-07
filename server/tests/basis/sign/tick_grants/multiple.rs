@@ -68,18 +68,17 @@ fn mixed_queue_capacities(current: &Current, ready: Input) {
         })
         .unwrap();
     let home = PEER_HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &PEER_OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let id = owner.id();
-    let (permit, _) = owner
-        .issue(
+    let (owner, permit, _) = owner
+        .publish_in(
+            home.directory(),
+            &PEER_OBJECT,
             Rights::PULL.union(Rights::DELETE),
             RootSupply::new(super::copy_material::supply(), &PEER_GRANT),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let quiet = WaitSource::Copy {
         queue: &PEER,
         id,
@@ -263,19 +262,19 @@ pub(super) fn check(runtime: &'static Resident) {
     };
     let home = HOME.create().unwrap();
     let owner = QUEUE.create(limits).unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECTS[0], Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let (pull, _) = owner
-        .issue(
+    let (owner, pull, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECTS[0],
             Rights::PULL,
             RootSupply::new(super::copy_material::supply(), &GRANTS[0]),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
     let (send, _) = owner
         .issue(
+            pull,
             Rights::PUSH.union(Rights::DELETE),
             RootSupply::new(super::copy_material::supply(), &GRANTS[1]),
             Slow,
@@ -313,19 +312,19 @@ pub(super) fn check(runtime: &'static Resident) {
     finish(runtime, held, 41);
 
     let owner = QUEUE.create(limits).unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECTS[1], Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let (pull, revoke) = owner
-        .issue(
+    let (owner, pull, revoke) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECTS[1],
             Rights::PULL,
             RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
     let (send, _) = owner
         .issue(
+            pull,
             Rights::DELETE,
             RootSupply::new(super::copy_material::supply(), &GRANTS[3]),
             Slow,
@@ -380,19 +379,19 @@ pub(super) fn check(runtime: &'static Resident) {
     // A new queue generation and fresh branch reuse the same observation
     // supply. Select the first winner while the original Unit is leaving.
     let owner = QUEUE.create(limits).unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECTS[2], Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let (pull, _) = owner
-        .issue(
+    let (owner, pull, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECTS[2],
             Rights::PULL,
             RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
     let (send, _) = owner
         .issue(
+            pull,
             Rights::DELETE,
             RootSupply::new(super::copy_material::supply(), &EVENT_SEND),
             Slow,

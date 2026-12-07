@@ -98,20 +98,20 @@ pub(super) fn check(runtime: &'static Resident) {
         })
         .unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Slow)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let id = owner.id();
-    let (first_grant, revoke) = owner
-        .issue(
+    let (owner, first_grant, revoke) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             Rights::PULL,
             RootSupply::new(super::copy_material::supply(), &GRANTS[0]),
             Slow,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let id = owner.id();
     let (second_grant, _) = owner
         .issue(
+            first_grant,
             Rights::PULL,
             RootSupply::new(super::copy_material::supply(), &GRANTS[1]),
             Slow,
@@ -119,6 +119,7 @@ pub(super) fn check(runtime: &'static Resident) {
         .unwrap();
     let (sender, _) = owner
         .issue(
+            first_grant,
             Rights::PUSH.union(Rights::DELETE),
             RootSupply::new(super::copy_material::supply(), &GRANTS[2]),
             Slow,

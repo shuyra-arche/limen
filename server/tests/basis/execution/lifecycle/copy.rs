@@ -78,18 +78,17 @@ pub(super) unsafe fn check(
         })
         .unwrap();
     let home = HOME.create().unwrap();
-    let owner = owner
-        .publish_in(home.directory(), &OBJECT, Fast)
-        .map_err(|(_, error)| error)
-        .unwrap();
-    let queue = owner.id();
-    let (authority_queue, _) = owner
-        .issue(
+    let (owner, authority_queue, _) = owner
+        .publish_in(
+            home.directory(),
+            &OBJECT,
             Rights::ALL,
             RootSupply::new(super::queue_material::supply(), &ROOT),
             Fast,
         )
+        .map_err(|(_, error)| error)
         .unwrap();
+    let queue = owner.id();
     let (receiver, original, length, expected) = unsafe {
         produce(
             payload,
