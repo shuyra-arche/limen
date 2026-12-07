@@ -324,6 +324,11 @@ fn schedule(initial: &'static Initial) -> ! {
                             tick_deadline::multiple::service(execution, sign(), timer).unwrap()
                         })
                     },
+                    |receiver| {
+                        receiver.with_timer(|timer| {
+                            tick_deadline::wide::service(execution, sign(), timer).unwrap()
+                        })
+                    },
                 );
                 native_stop::check(execution);
                 wait_material::finish();

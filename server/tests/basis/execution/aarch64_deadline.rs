@@ -118,6 +118,7 @@ fn schedule(
         |timer, set, deadline| tick_deadline::schedule(execution, set, timer, deadline).unwrap(),
         |timer| tick_deadline::copy::service(execution, sign, timer).unwrap(),
         |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
+        |timer| tick_deadline::wide::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);
     wait_material::finish();

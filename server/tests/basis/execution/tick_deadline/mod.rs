@@ -23,6 +23,7 @@ use limen_server::{
 pub(super) mod copy;
 mod grants;
 pub(super) mod multiple;
+pub(super) mod wide;
 
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
 type SingleWait = WaitSet<1, 1>;
@@ -139,6 +140,7 @@ pub(super) fn check<T>(
     mut schedule: impl FnMut(&mut T, &SingleWait, Deadline<'_>) -> Schedule<'static>,
     service_copy: impl FnMut(&mut T) -> DeadlineProgress,
     service_multiple: impl FnMut(&mut T) -> DeadlineProgress,
+    service_wide: impl FnMut(&mut T) -> DeadlineProgress,
 ) {
     let units = &runtime.units;
     let room = &runtime.room;
@@ -263,6 +265,7 @@ pub(super) fn check<T>(
     grants::check(runtime, timer, service, &mut receive);
     copy::check(runtime, clock, pure, timer, service_copy, &mut receive);
     multiple::check(runtime, clock, timer, service_multiple, receive);
+    wide::check(runtime, timer, service_wide);
 }
 
 static STOP: HoldingSlot<UnitPermit> = HoldingSlot::new();

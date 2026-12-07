@@ -12,9 +12,9 @@ mod native;
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare_uefi,
-    // The mixed wait includes the separate Copy Holding and pooled Node,
-    // the original Unit Holding and Node, and their common Edge supply.
-    major: (32 * 1024, 16),
+    // The maximum finite Wait joins 32 Tick owners, Unit, Room, Tock
+    // and Sign. Keep the existing stack budget; supply the actual 36 nodes.
+    major: (32 * 1024, 36),
     test: |boot| {
         native::check(boot, guest::finish)
     },

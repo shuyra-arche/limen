@@ -241,6 +241,14 @@ fn schedule(
             }
             result => result.unwrap(),
         },
+        |timer| match tick_deadline::wide::service(execution, sign, timer) {
+            Err(DeadlineError::Timer(Failure::Busy))
+                if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>
+            {
+                DeadlineProgress::Recheck
+            }
+            result => result.unwrap(),
+        },
     );
     if direct {
         native_stop::check(execution, &mut timer);

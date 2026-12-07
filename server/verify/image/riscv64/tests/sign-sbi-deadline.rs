@@ -15,8 +15,8 @@ guest::entry! {
         sstc: platform::Setting::Off,
         ..platform::Platform::native(1)
     },
-    // The mixed wait includes the separate Copy Holding and pooled Node,
-    // the original Unit Holding and Node, and their common Edge supply.
+    // Retain the smaller synchronization supply: the same maximum Wait
+    // must reject before Arm without consuming any original position.
     major: (32 * 1024, 16),
     test: |boot| {
         let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
