@@ -8,6 +8,8 @@ use core::{
 };
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 
 use limen_server::{
@@ -208,7 +210,7 @@ fn schedule(
 
     // The segment may only enter with its original trusted recovery span.
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -218,7 +220,7 @@ fn schedule(
     );
     assert_eq!(
         unsafe {
-            handoff::enter_recoverable(
+            occupancy_entry::enter_recoverable(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -238,7 +240,7 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let stopped = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -258,7 +260,7 @@ fn schedule(
     );
     assert_eq!(OBSERVED.load(Ordering::Acquire), 1);
     extensions_off();
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -279,7 +281,7 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let returned = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -293,7 +295,7 @@ fn schedule(
     assert_eq!(execution.units.lifecycle(second), Ok(Lifecycle::Ending));
     assert_eq!(OBSERVED.load(Ordering::Acquire), 2);
     extensions_off();
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -308,7 +310,7 @@ fn schedule(
     // Resume the original interrupted PC, stack and extension snapshot,
     // not a new invocation of the native body or the other Unit's image.
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -318,7 +320,7 @@ fn schedule(
     );
     assert_eq!(
         unsafe {
-            handoff::enter_discardable_segment(
+            occupancy_entry::enter_discardable_segment(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -329,7 +331,7 @@ fn schedule(
         Err(Error::Unsupported)
     );
     let resumed = unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -345,7 +347,7 @@ fn schedule(
     assert_eq!(resumed.processor(), stopped.processor());
     assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Ending));
     extensions_off();
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -355,7 +357,7 @@ fn schedule(
     handoff::finish_end(&execution.units, &execution.room, first).unwrap();
     assert_eq!(execution.units.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -387,7 +389,7 @@ fn schedule(
     // Then the Unit cooperatively checks Absent, Initial and restoration.
     let stopped_lazy =
         reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
-            handoff::enter_recoverable(
+            occupancy_entry::enter_recoverable(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -400,7 +402,7 @@ fn schedule(
     assert_eq!(stopped_lazy.unit(), lazy);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
     assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -410,7 +412,7 @@ fn schedule(
     setup::clear_inherited(setup::counter(), &mut timer);
 
     let paused = unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -423,7 +425,7 @@ fn schedule(
     assert_eq!(paused.unit(), lazy);
     assert_ne!(paused, stopped_lazy);
     assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -432,7 +434,7 @@ fn schedule(
     .unwrap();
 
     let initialized = unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -445,7 +447,7 @@ fn schedule(
     assert_eq!(initialized.unit(), lazy);
     assert_ne!(paused, initialized);
     assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -454,7 +456,7 @@ fn schedule(
     .unwrap();
 
     let ended = unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -467,7 +469,7 @@ fn schedule(
     assert_eq!(ended.unit(), lazy);
     assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Ending));
     extensions_off();
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -492,7 +494,7 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let discarded = reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
-        handoff::enter_discardable_segment(
+        occupancy_entry::enter_discardable_segment(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -509,7 +511,7 @@ fn schedule(
         Err(Error::Busy)
     );
     extensions_off();
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -535,7 +537,7 @@ fn schedule(
     .unwrap();
     admission::submit(&execution.units, &execution.room, fresh).unwrap();
     let returned = unsafe {
-        handoff::enter_recoverable(
+        occupancy_entry::enter_recoverable(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -547,7 +549,7 @@ fn schedule(
     };
     assert_eq!(returned.unit(), fresh);
     assert_eq!(execution.units.lifecycle(fresh), Ok(Lifecycle::Ending));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

@@ -13,6 +13,7 @@ use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, FundConfig, PreparedFund,
 };
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -164,7 +165,7 @@ fn schedule(
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

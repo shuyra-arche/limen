@@ -9,6 +9,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::Occupancy,
@@ -123,7 +125,7 @@ pub(super) fn check(
 ) {
     let vacate = |leave| {
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -161,7 +163,7 @@ pub(super) fn check(
         // Even the exact range cannot replace A's registered timer contract.
         assert_eq!(
             unsafe {
-                handoff::enter_recoverable(
+                occupancy_entry::enter_recoverable(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -219,7 +221,7 @@ pub(super) fn check(
 }
 
 fn enter(execution: &'static Resident) -> Occupancy {
-    handoff::enter(
+    occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

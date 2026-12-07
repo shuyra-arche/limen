@@ -7,6 +7,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     self,
     basis::{
@@ -80,7 +82,7 @@ pub(super) fn check<T>(
     let supply = unsafe { Tick::with_grants(&mut *(&raw mut TICK), &mut *(&raw mut GRANTS)) };
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let (clock, _) = super::super::tick_sources();
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
 
     let home = HOME.create().unwrap();
     for case in [Case::Withdraw, Case::Revoked, Case::Due] {
@@ -109,7 +111,7 @@ pub(super) fn check<T>(
             execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
             assert_eq!(service(timer, &SET), DeadlineProgress::Recheck);
         }
-        execution::vacate(units, room, dispatchers, original).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, original).unwrap();
         if case == Case::Due {
             assert_eq!(service(timer, &SET), DeadlineProgress::Armed);
         }
@@ -169,7 +171,7 @@ pub(super) fn check<T>(
         }
         let returned = enter().unwrap();
         assert_eq!(returned.unit(), unit);
-        execution::vacate(units, room, dispatchers, returned).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
         execution::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 19 }));
     }

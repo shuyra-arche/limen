@@ -7,6 +7,8 @@ use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Publish
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cell::{
@@ -291,7 +293,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
     let unit = bind().unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let enter = || {
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -307,7 +309,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         }
         .is_err()
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -350,7 +352,7 @@ fn withdraw(
         )
     };
     let enter = || {
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -496,7 +498,7 @@ fn retire(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupied = handoff::enter(
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -505,7 +507,7 @@ fn retire(
     .unwrap()
     .unwrap();
     assert_eq!(occupied.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -690,7 +692,7 @@ fn settle_neighbor(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupied = handoff::enter(
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -699,7 +701,7 @@ fn settle_neighbor(
     .unwrap()
     .unwrap();
     assert_eq!(occupied.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

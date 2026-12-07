@@ -7,6 +7,8 @@ use core::sync::atomic::{
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
@@ -171,7 +173,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let dispatch = |phase| {
-        let occupied = handoff::enter(
+        let occupied = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -181,7 +183,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         .unwrap();
         assert_eq!(occupied.unit(), unit);
         assert_eq!(execution.units.lifecycle(unit), Ok(phase));
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -194,7 +196,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
 
     wait(Step::CheckBreak);
     assert!(matches!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

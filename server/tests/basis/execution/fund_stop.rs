@@ -14,6 +14,7 @@ use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, FundConfig, FundError, PreparedFund,
 };
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -214,7 +215,7 @@ fn dispatch(
         .is_err()
     );
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -716,7 +717,7 @@ fn shared_deadline(
     assert_eq!(parked.admission(), wait_admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(parked)));
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -962,7 +963,7 @@ fn shared_work(_: &mut Current) -> u64 {
 
 fn settle(execution: &Resident, owner: FundId, occupancy: Occupancy) -> ChargeSettlement {
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

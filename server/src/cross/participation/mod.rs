@@ -2,7 +2,7 @@
 #[cfg(limen_target)]
 pub mod establishment;
 
-use crate::cross::execution::{Error, dispatch::dispatcher};
+use crate::cross::{execution::Error, occupancy::entry::dispatcher};
 use crate::{
     basis::room::{Occupancy, Room},
     metal::{

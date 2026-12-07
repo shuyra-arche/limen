@@ -9,6 +9,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -62,7 +64,7 @@ pub(super) fn check(
         let before = ordinary_state();
         let leave = reception::capture(timer, Some(after_receipt), |captured| {
             CAPTURED.store(captured.as_ptr(), Relaxed);
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -78,7 +80,7 @@ pub(super) fn check(
         assert_eq!(leave.admission(), admission);
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -92,7 +94,7 @@ pub(super) fn check(
         if let Some(previous) = previous {
             assert_ne!(leave, previous);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -115,7 +117,7 @@ pub(super) fn check(
             handoff::finish_end(&execution.units, &execution.room, unit),
             Err(Error::Busy)
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -133,7 +135,7 @@ pub(super) fn check(
         );
         assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         assert_eq!(
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -143,7 +145,7 @@ pub(super) fn check(
         );
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -346,7 +348,7 @@ fn check_recovery(
             // A retained frame cannot be entered by the ordinary ABI path,
             // or by a newly supplied interval excluding its actual PC.
             assert_eq!(
-                handoff::enter(
+                occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -358,7 +360,7 @@ fn check_recovery(
                 ..(&raw const limen_test_arm_discard_end).addr();
             assert_eq!(
                 unsafe {
-                    handoff::enter_recoverable(
+                    occupancy_entry::enter_recoverable(
                         &execution.units,
                         &execution.room,
                         &execution.dispatchers,
@@ -370,7 +372,7 @@ fn check_recovery(
             );
             assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -388,7 +390,7 @@ fn check_recovery(
         };
         let leave = reception::capture(timer, after, |returned| {
             let leave = unsafe {
-                handoff::enter_recoverable(
+                occupancy_entry::enter_recoverable(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -417,7 +419,7 @@ fn check_recovery(
         if let Some(prior) = previous {
             assert_ne!(prior, leave);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -438,7 +440,7 @@ fn check_recovery(
                 Lifecycle::Ending
             })
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -449,7 +451,7 @@ fn check_recovery(
         if stage == 0 {
             // A's native frame remains suspended while Room runs the next
             // FIFO Ready Unit. A must resume only after B has actually left.
-            let peer_leave = handoff::enter(
+            let peer_leave = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -461,7 +463,7 @@ fn check_recovery(
             assert_eq!(peer_leave.admission(), peer_admission);
             assert_eq!(INTERLEAVED.load(Relaxed), 1);
             assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -479,7 +481,7 @@ fn check_recovery(
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

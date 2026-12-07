@@ -5,6 +5,8 @@ use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::copy::Queue;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
@@ -129,8 +131,8 @@ pub(super) fn check<T>(
     mut receive: impl FnMut(&mut T),
 ) {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
-    let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let vacate = |occupancy| occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
     let finish = |original: Occupancy, value| {
         let returned = enter().unwrap();
         assert_eq!(returned.unit(), original.unit());

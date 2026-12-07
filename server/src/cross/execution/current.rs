@@ -5,7 +5,7 @@ use crate::{
         cage::{CageBinding, CageLocator},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::{self, End, UnitId, Units},
+        unit::{self, UnitId, Units},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -14,10 +14,8 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-#[cfg(limen_target)]
-use super::fund;
 use super::{
-    Entry, Error, KernelBinding, UnitPool, fund::FundEntry, local, wait::wait_until, with_unit_room,
+    Error, KernelBinding, UnitPool, fund::FundEntry, local, wait::wait_until, with_unit_room,
 };
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
@@ -35,14 +33,52 @@ pub struct Current {
 
 /// One observed local occupancy on the original dispatcher. An ordinary
 /// continuation acquires it again on each use, including after Yield.
-pub(super) struct Running<'current> {
-    pub(super) local: LocalExecution<'static, Occupancy>,
+pub(in crate::cross) struct Running<'current> {
+    pub(in crate::cross) local: LocalExecution<'static, Occupancy>,
     current: PhantomData<&'current Current>,
-    pub(super) occupancy: Occupancy,
+    pub(in crate::cross) occupancy: Occupancy,
 }
 
 impl Current {
-    pub(super) fn running(&self) -> Result<Running<'_>, Error> {
+    #[cfg(limen_target)]
+    pub(in crate::cross) fn entered(
+        native: Option<crate::metal::memory::mmu::treaty::Context>,
+        units: &'static UnitPool,
+        room: &'static Room,
+        dispatchers: &'static [Dispatcher<Occupancy>],
+        unit: UnitId,
+        stoppable: bool,
+        funded: Option<FundEntry>,
+        segment_terminal: Option<Terminal>,
+    ) -> Self {
+        Self {
+            native,
+            units,
+            room,
+            dispatchers,
+            unit,
+            local: PhantomData,
+            stoppable,
+            funded,
+            segment_terminal,
+        }
+    }
+
+    pub(in crate::cross) fn check_leave_context(&self) -> Result<(), Error> {
+        if !treaty::cooperative_ready_in(self.native) {
+            return Err(Error::Unsupported);
+        }
+        if !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
+    pub(in crate::cross) fn is_funded(&self) -> bool {
+        self.funded.is_some()
+    }
+
+    pub(in crate::cross) fn running(&self) -> Result<Running<'_>, Error> {
         self.room.check_scope(self.unit.scope())?;
         if self.room.dispatchers != DispatchIdentity::of(self.dispatchers) {
             return Err(Error::Protection);
@@ -175,51 +211,7 @@ impl Current {
             .ok_or(Error::State)
     }
 
-    /// Yield the processor. Success is returned after a new dispatch resumes this
-    /// continuation.
-    pub fn yield_now(&mut self) -> Result<(), Error> {
-        if self.funded.is_some() {
-            return Err(Error::Unsupported);
-        }
-        self.leave(None)
-    }
-
-    fn leave(&self, end: Option<u64>) -> Result<(), Error> {
-        if !treaty::cooperative_ready_in(self.native) {
-            return Err(Error::Unsupported);
-        }
-        if !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        let Running {
-            local, occupancy, ..
-        } = self.running()?;
-        let context = with_unit_room(self.units, self.room, |units, room| {
-            if let Some(context) = units.stopping_stack(self.unit)? {
-                room.request_leave(occupancy, LeaveDestination::Release)?;
-                return Ok(context);
-            }
-            let (_, context) = units.live(self.unit)?;
-            let destination = if end.is_some() {
-                LeaveDestination::Release
-            } else {
-                LeaveDestination::Ready
-            };
-            room.request_leave(occupancy, destination)?;
-            if let Some(value) = end {
-                units
-                    .begin_end(self.unit, End::Returned { value })
-                    .expect("validated live Unit");
-            }
-            Ok(context)
-        })?;
-        // The returning continuation does not use the previous local
-        // execution handle or occupancy after the actual machine transfer.
-        unsafe { local.leave(occupancy, context) };
-        self.admit_resumed()
-    }
-
-    pub(super) fn admit_resumed(&self) -> Result<(), Error> {
+    pub(in crate::cross) fn admit_resumed(&self) -> Result<(), Error> {
         if self.stoppable {
             self.resume_with(|_| Ok(()))?;
         }
@@ -279,59 +271,4 @@ impl Current {
     ) -> Result<(), Error> {
         wait_until(self, sign, deadline)
     }
-}
-
-#[cfg_attr(
-    not(limen_target),
-    expect(
-        dead_code,
-        reason = "the native first-entry trampoline consumes this exact dispatch record"
-    )
-)]
-pub(super) struct Start {
-    pub(super) native: Option<crate::metal::memory::mmu::treaty::Context>,
-    pub(super) terminal: Terminal,
-    pub(super) units: &'static UnitPool,
-    pub(super) room: &'static Room,
-    pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
-    pub(super) entry: Entry,
-    pub(super) funded: Option<FundEntry>,
-    pub(super) segment: bool,
-    pub(super) stoppable: bool,
-}
-
-#[cfg(limen_target)]
-pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
-    // On first entry this points to the suspended dispatcher's live Start.
-    let start = unsafe { argument.cast::<Start>().read() };
-    let (_, local) = local(start.dispatchers).expect("attached processor");
-    let unit = local.running().expect("authorized Kernel Unit").unit();
-    let mut current = Current {
-        native: start.native,
-        units: start.units,
-        room: start.room,
-        dispatchers: start.dispatchers,
-        unit,
-        local: PhantomData,
-        stoppable: start.stoppable,
-        funded: start.funded,
-        segment_terminal: start.segment.then_some(start.terminal),
-    };
-    if let Err(error) = current.admit_resumed() {
-        start.terminal.reject(format_args!(
-            "FAIL Limen execution: initial entry {error:?}\n"
-        ));
-    }
-    let value = (start.entry)(&mut current);
-    if start.funded.is_some() {
-        fund::end(&current, start.terminal, value);
-    }
-    if let Err(error) = current.leave(Some(value)) {
-        start.terminal.reject(format_args!(
-            "FAIL Limen execution: terminal leave {error:?}\n"
-        ));
-    }
-    start.terminal.reject(format_args!(
-        "FAIL Limen execution: terminal continuation resumed\n"
-    ))
 }

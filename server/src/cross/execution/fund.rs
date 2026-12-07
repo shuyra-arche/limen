@@ -4,12 +4,13 @@ use core::{num::NonZeroUsize, ptr, time::Duration};
 
 use super::{
     DeadlineError, DeadlineProgress, Error, UnitPool, check_funded_local as check_local,
-    current::Start,
-    dispatch::dispatcher,
     wait::{program_deadlines, settle_deadlines},
     with_unit_room,
 };
-use crate::cross::participation::qualify_attachment;
+use crate::cross::{
+    occupancy::entry::{Start, dispatcher},
+    participation::qualify_attachment,
+};
 use crate::{
     basis::{
         room::{
@@ -33,7 +34,7 @@ use crate::{
 use super::Current;
 
 #[derive(Clone, Copy)]
-pub(super) struct FundEntry {
+pub(in crate::cross) struct FundEntry {
     pub(super) id: FundId,
     pub(super) sign: SignId,
     pub(super) closes: u64,
@@ -312,7 +313,7 @@ pub fn detach_fund<const N: usize>(
 }
 
 #[cfg(limen_target)]
-pub(super) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
+pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
     if !treaty::stop_ready() || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     }

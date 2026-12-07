@@ -5,6 +5,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
 use limen_server::cross::inspection::{Inspection, ObservedEnd};
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -138,7 +139,7 @@ pub(super) fn check() {
         Ok(Stop::Ending)
     );
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
-    handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+    occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     assert_eq!(
         limen_server::cross::inspection::inspect_with_permit(units, observer, Slow),
@@ -190,7 +191,7 @@ pub(super) fn check() {
         Ok(Stop::Selected)
     );
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
-    handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+    occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::service_waits(
         units,
         room,
@@ -232,7 +233,7 @@ fn check_withdrawn() {
             .unwrap();
         let admission = admission::submit_with_permit(units, room, controller, Slow).unwrap();
         let occupancy = dispatch(unit);
-        handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+        occupancy_leave::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
         admission::withdraw_ready(units, room, unit, admission).unwrap();
         assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
         let end = if stoppable {

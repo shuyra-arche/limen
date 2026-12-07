@@ -1,9 +1,8 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 pub(in crate::cross) mod current;
-pub(in crate::cross) mod dispatch;
 pub mod fault;
-mod fund;
+pub(in crate::cross) mod fund;
 mod schedule;
 #[cfg(limen_target)]
 mod segment;
@@ -11,7 +10,6 @@ mod stop;
 pub(in crate::cross) mod termination;
 mod wait;
 pub use current::Current;
-pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
 pub use fault::end_page_fault;
 pub use fund::{
     DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
@@ -211,14 +209,17 @@ pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::inter
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;
 
-fn check_dispatchers(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
+pub(in crate::cross) fn check_dispatchers(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+) -> Result<(), Error> {
     if room.dispatchers != dispatchers.identity() {
         return Err(Error::Protection);
     }
     Ok(())
 }
 
-fn local(
+pub(in crate::cross) fn local(
     records: &'static [Dispatcher<Occupancy>],
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     treaty::try_current_processor().ok_or(Error::Protection)?;

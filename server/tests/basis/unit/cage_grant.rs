@@ -6,13 +6,14 @@ use limen_server::cross::admission;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreatePermits, CreateSlot, CreateStatus, Creation, KernelStart,
 };
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{self, CageBind, CageLocator, CageStorage, CageTarget},
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{End, Origin, UnitPermit, UnitRights},
     },
-    cross::execution::{self as handoff, Current, Error},
+    cross::execution::{Current, Error},
     metal::{
         processor::treaty::ProcessorId,
         sync::treaty::{TurnLock, TurnMode::Fast},
@@ -122,7 +123,7 @@ pub(super) fn check() {
     admission::submit(units, &resident.room, creator).unwrap();
     let yield_creator = || {
         let leave = dispatch(creator);
-        handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
+        occupancy_leave::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
     };
 
     super::trace_stack("delegated Cage first dispatch");

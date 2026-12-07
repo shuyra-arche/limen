@@ -25,6 +25,8 @@ use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -143,7 +145,7 @@ fn replacement(_: &mut Current) -> u64 {
 
 fn dispatch(execution: &'static Resident) -> Occupancy {
     loop {
-        if let Some(occupancy) = handoff::enter(
+        if let Some(occupancy) = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -168,7 +170,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     let launch = unsafe { &*ptr::with_exposed_provenance::<Launch>(argument) };
     let execution = launch.execution;
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -194,7 +196,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     let address = ptr::from_ref(black_box(&mark)).addr();
     assert!(!MINOR.stack_range().contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -217,7 +219,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     wait(1);
     // The original processor has not returned its occupation yet.
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -231,7 +233,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     let receipt = dispatch(execution);
     assert_eq!(receipt.processor(), PEER.load(Relaxed));
     assert_eq!(registers::control(), control);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -245,7 +247,7 @@ fn schedule_minor(_: &'static ()) -> ! {
         let receipt = dispatch(execution);
         assert_eq!(receipt.processor(), PEER.load(Relaxed));
         assert_eq!(registers::control(), control);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -266,7 +268,7 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
         handoff::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -347,7 +349,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let address = ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -409,7 +411,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     assert_eq!(last.processor(), major);
     assert_eq!(registers::control(), control);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -434,7 +436,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         let original = dispatch(execution);
         assert_eq!(original.unit(), extended);
         assert_eq!(original.processor(), major);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -451,7 +453,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         boot_diagnostic::write("PASS rv64-floating-migration harts=2 original-image=1 fcsr=1\n");
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

@@ -3,6 +3,7 @@
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{
@@ -148,7 +149,7 @@ fn reap(runtime: &Resident, ended: Occupancy) {
 }
 
 fn depart(runtime: &Resident, leaving: Occupancy) {
-    execution::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, leaving).unwrap();
+    occupancy_leave::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, leaving).unwrap();
     assert_eq!(
         step(runtime),
         WaitProgress {

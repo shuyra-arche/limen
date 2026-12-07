@@ -10,6 +10,8 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -107,7 +109,7 @@ fn receive(current: &mut Current) -> u64 {
     let frame = super::scenario::interrupt_unit(take_frame(), current.processor());
     assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution().units,
             &execution().room,
             &execution().dispatchers,
@@ -141,7 +143,7 @@ fn dispatch(_: &'static ()) -> ! {
     handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
-    let leaving = handoff::enter(
+    let leaving = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -153,7 +155,7 @@ fn dispatch(_: &'static ()) -> ! {
     assert_eq!(leaving.admission(), admission);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leaving)));
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -161,7 +163,7 @@ fn dispatch(_: &'static ()) -> ! {
     )
     .unwrap();
 
-    let ended = handoff::enter(
+    let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -173,7 +175,7 @@ fn dispatch(_: &'static ()) -> ! {
     assert_eq!(ended.admission(), admission);
     assert_ne!(ended, leaving);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -182,7 +184,7 @@ fn dispatch(_: &'static ()) -> ! {
         Err(Error::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(ended)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -196,7 +198,7 @@ fn dispatch(_: &'static ()) -> ! {
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -244,7 +246,7 @@ fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame
         .acquire(Option::take)
         .unwrap()
         .expect("peer's exact Unit and admission");
-    let leave = handoff::enter(
+    let leave = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -256,7 +258,7 @@ fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame
     assert_eq!(leave.admission(), admission);
     assert_eq!(leave.processor(), processor);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

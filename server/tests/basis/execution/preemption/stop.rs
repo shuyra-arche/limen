@@ -8,6 +8,7 @@ use core::{
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -52,11 +53,11 @@ pub(super) fn check(
         admission::submit(units, room, unit).unwrap();
         let original = dispatch_with_timer(&|| enter(execution));
         assert_eq!(original.unit(), unit);
-        handoff::vacate(units, room, dispatchers, original).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, original).unwrap();
         let second = dispatch_with_timer(&|| enter(execution));
         assert_ne!(second, original);
         if settle_first {
-            handoff::vacate(units, room, dispatchers, second).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, second).unwrap();
         }
         assert_eq!(
             handoff::stop_with_permit(units, room, control, Slow),
@@ -128,10 +129,10 @@ pub(super) fn check(
         handoff::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
     };
     assert_eq!(stop(), Err(Error::Busy));
-    handoff::vacate(units, room, dispatchers, yielded).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, yielded).unwrap();
     assert_eq!(stop(), Err(Error::Busy));
     let returned = enter(execution);
-    handoff::vacate(units, room, dispatchers, returned).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(

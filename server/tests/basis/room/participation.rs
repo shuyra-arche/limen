@@ -1,5 +1,7 @@
 //! Detach an occupied round, preserving the saved Unit for a fresh attachment.
 use guest::execution::Resident;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::{
     basis::room::{Error, Occupancy},
@@ -16,10 +18,10 @@ pub fn detach_after_leave(execution: &'static Resident, original: Occupancy) {
     assert_eq!(room.detach(dispatchers, round), Err(Error::Busy));
     assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
 
-    execution::vacate(&execution.units, room, dispatchers, original).unwrap();
+    occupancy_leave::vacate(&execution.units, room, dispatchers, original).unwrap();
     assert_eq!(room.begin_detach(round), Ok(None));
     assert_eq!(
-        execution::enter(&execution.units, room, dispatchers, execution.terminal),
+        occupancy_entry::enter(&execution.units, room, dispatchers, execution.terminal),
         Err(execution::Error::Busy),
     );
     room.detach(dispatchers, round).unwrap();
@@ -30,7 +32,7 @@ pub fn detach_after_leave(execution: &'static Resident, original: Occupancy) {
     let replacement = room.local_participation(dispatchers).unwrap();
     assert_ne!(replacement, round);
     assert_eq!(
-        execution::vacate(&execution.units, room, dispatchers, original),
+        occupancy_leave::vacate(&execution.units, room, dispatchers, original),
         Err(execution::Error::Gone)
     );
     assert_eq!(room.local_participation(dispatchers), Ok(replacement));

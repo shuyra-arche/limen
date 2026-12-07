@@ -3,6 +3,8 @@
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::{self, AdmissionId, Occupancy},
@@ -76,7 +78,7 @@ fn service() -> usize {
 fn vacate(occupancy: Occupancy) {
     let runtime = execution();
     assert_eq!(runtime.dispatchers.pending_leave(), Ok(Some(occupancy)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -87,7 +89,7 @@ fn vacate(occupancy: Occupancy) {
 
 fn enter() -> Result<Option<Occupancy>, Error> {
     let runtime = execution();
-    handoff::enter(
+    occupancy_entry::enter(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,

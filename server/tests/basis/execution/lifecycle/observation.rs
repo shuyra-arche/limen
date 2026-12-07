@@ -4,6 +4,8 @@ use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
@@ -140,10 +142,10 @@ fn close_observer(terminal: bool) {
         handoff::withdraw_wait(units, room, &SOURCE, observer, admission).unwrap();
     }
     assert_eq!(service(&SOURCE), AWAIT_LEAVE);
-    handoff::vacate(units, room, dispatchers, parked).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(service(&SOURCE), SETTLED);
     assert_eq!(
-        handoff::enter(units, room, dispatchers, runtime.terminal),
+        occupancy_entry::enter(units, room, dispatchers, runtime.terminal),
         Ok(None)
     );
     if terminal {
@@ -219,7 +221,7 @@ fn simultaneous_observers() {
     for (unit, inspect) in [(subject, own), (peer, other)] {
         supply_source(subject, inspect);
         admission::submit(units, room, unit).unwrap();
-        handoff::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
     }
     assert_eq!(service(&PEER), QUIET);
     assert_eq!(service(&SOURCE), QUIET);
@@ -382,7 +384,7 @@ pub(super) fn check() {
         let replacement = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
         assert_ne!(replacement, subject);
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
-        handoff::vacate(units, room, dispatchers, parked).unwrap();
+        occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
         assert_eq!(service(&SOURCE), SETTLED);
         assert_eq!(service(&SOURCE), QUIET);
 
@@ -451,7 +453,7 @@ fn losing_completion() {
     assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
     assert_eq!(progress(), AWAIT_LEAVE);
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
-    handoff::vacate(units, room, dispatchers, parked).unwrap();
+    occupancy_leave::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(progress(), SETTLED);
     finish(observer, dispatch(observer), 23);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 23 }));

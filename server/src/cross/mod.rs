@@ -10,6 +10,7 @@ pub mod holding;
 pub mod inspection;
 pub mod maintenance;
 pub mod mapping;
+pub mod occupancy;
 pub mod participation;
 
 pub use holding::HoldingSource;

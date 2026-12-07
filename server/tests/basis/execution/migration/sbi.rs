@@ -14,6 +14,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         room::IdleObservation,
@@ -141,7 +143,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
         .unwrap()
         .expect("compatible queue empty");
     await_ready(processor, idle);
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -155,7 +157,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
         handoff::finish_end(&execution.units, &execution.room, occupancy.unit()),
         Err(Error::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

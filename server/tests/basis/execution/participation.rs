@@ -3,6 +3,8 @@ use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -164,7 +166,7 @@ fn pinned(current: &mut Current) -> u64 {
 }
 
 fn dispatch(execution: &'static Resident, unit: UnitId, processor: usize) -> Occupancy {
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -186,7 +188,7 @@ fn finish(execution: &Resident, receipt: Occupancy, value: u64) {
         Err(Error::Busy)
     );
     assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -214,7 +216,7 @@ fn execution() -> &'static Resident {
 fn run_minor(_: usize, argument: usize) -> ! {
     let execution = launched(argument);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -231,7 +233,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!MINOR.stack_range().contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -249,7 +251,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     turn::minor::<MINOR_NODES, { MINOR_NODES + 1 }, { MINOR_NODES - 1 }>();
     snapshot::observe();
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -262,7 +264,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     wait(Phase::FirstRunning);
     let Scenario { first, minor, .. } = scenario();
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -286,7 +288,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     finish(execution, dispatch(execution, other, minor), 41);
     // The original Unit left its stack. Its exact receipt remains unconsumed.
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -308,7 +310,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     assert_ne!(migrated, previous);
     assert_eq!(migrated.admission(), previous.admission());
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -331,7 +333,7 @@ fn schedule_minor(_: &'static ()) -> ! {
 fn run_third(processor: usize, argument: usize) -> ! {
     let execution = launched(argument);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -351,7 +353,7 @@ fn schedule_third(&processor: &'static usize) -> ! {
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!THIRD.stack_range().contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -400,7 +402,7 @@ fn run_fourth(_: usize, argument: usize) -> ! {
         Err(Error::Unsupported)
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -490,7 +492,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -552,7 +554,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
     publish(Phase::FirstStopped);
     wait(Phase::WithheldChecked);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(previous)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -563,7 +565,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
 
     wait(Phase::MigratedStopped);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -576,7 +578,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         Err(Error::Busy)
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

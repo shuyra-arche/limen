@@ -4,6 +4,7 @@ use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::copy::Queue;
+use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::{
     basis::{
         cage::CageStorage,
@@ -161,7 +162,7 @@ pub(super) fn check(runtime: &'static Resident) {
     );
     assert!(progress.recheck);
     assert_eq!(
-        execution::enter(
+        occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,

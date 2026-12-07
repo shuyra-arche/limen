@@ -3,6 +3,8 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::{ContextId, ContextPermit, Nest, ProjectionId, RecoveryAttempt},
@@ -83,7 +85,7 @@ fn service(runtime: &Resident) -> WaitProgress {
 }
 
 fn vacate(runtime: &Resident, original: Occupancy) {
-    execution::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -94,7 +96,7 @@ fn vacate(runtime: &Resident, original: Occupancy) {
 
 pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step) {
     let enter = || {
-        execution::enter(
+        occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,

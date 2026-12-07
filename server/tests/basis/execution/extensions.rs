@@ -8,6 +8,8 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
@@ -177,7 +179,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let rounds = if initial.vector { 5 } else { 3 };
     for round in 0..rounds {
         for (unit, supply) in [(first, initial.first), (second, initial.second)] {
-            let occupancy = handoff::enter(
+            let occupancy = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -202,7 +204,7 @@ fn schedule(initial: &'static Initial) -> ! {
             if round + 1 < rounds {
                 assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
             }
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -223,7 +225,7 @@ fn schedule(initial: &'static Initial) -> ! {
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     }
     assert!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -242,7 +244,7 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_ne!(first, reused);
     admission::submit(&execution.units, &execution.room, reused).unwrap();
     for _ in 0..rounds {
-        let occupancy = handoff::enter(
+        let occupancy = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -252,7 +254,7 @@ fn schedule(initial: &'static Initial) -> ! {
         .unwrap();
         assert_eq!(occupancy.unit(), reused);
         ordinary_extensions_off();
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -266,7 +268,7 @@ fn schedule(initial: &'static Initial) -> ! {
         Ok(End::Returned { value: 11 })
     );
     assert!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

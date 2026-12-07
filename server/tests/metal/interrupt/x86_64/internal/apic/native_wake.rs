@@ -16,6 +16,8 @@ use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
@@ -247,7 +249,7 @@ fn schedule(_: &'static ()) -> ! {
     assert_eq!(RECEIVED.load(Acquire), 3);
     let controller = unsafe { (&*receiver.controller.get()).as_ref().unwrap() };
     assert_eq!(controller.reception(), Reception::Idle);
-    let occupied = handoff::enter(
+    let occupied = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -257,7 +259,7 @@ fn schedule(_: &'static ()) -> ! {
     .expect("original Ready Unit");
     assert_eq!(occupied.processor(), fixture::q35::processor());
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupied)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

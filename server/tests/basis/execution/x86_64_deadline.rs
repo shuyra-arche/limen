@@ -17,6 +17,8 @@ use limen_server::cross::admission;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, KernelBinding,
 };
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
@@ -193,7 +195,7 @@ fn schedule(initial: &'static Initial) -> ! {
         .expect("original Room participation");
 
     let late = park(execution, wait_late);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -204,7 +206,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let original = receiver.with_timer(|timer| timer.countdown().unwrap());
 
     let early = park(execution, wait_early);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -216,7 +218,7 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(advanced.divider, original.divider);
     assert!(advanced.ticks < original.ticks);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -250,7 +252,7 @@ fn schedule(initial: &'static Initial) -> ! {
                         < Duration::from_secs(4)
                 );
             };
-            if let Some(occupancy) = handoff::enter(
+            if let Some(occupancy) = occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -292,7 +294,7 @@ fn schedule(initial: &'static Initial) -> ! {
             DeadlineProgress::Idle => {
                 assert!(received >= 2);
                 assert_eq!(
-                    handoff::enter(
+                    occupancy_entry::enter(
                         &execution.units,
                         &execution.room,
                         &execution.dispatchers,
@@ -380,7 +382,7 @@ fn receive_next(previous: usize) {
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
     let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }.unwrap();
     let admission = admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let leave = handoff::enter(
+    let leave = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -405,7 +407,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
     assert_eq!(returned.processor(), parked.leave.processor());
     assert_ne!(returned, parked.leave);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -414,7 +416,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
         Err(Error::Gone)
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

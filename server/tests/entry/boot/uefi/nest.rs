@@ -1,6 +1,8 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
 use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::Custody;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 
 use core::{
@@ -294,7 +296,7 @@ fn check_open_receipt_retirement(
         }
         .unwrap();
         admission::submit(&execution.units, &execution.room, unit).unwrap();
-        let yielded = handoff::enter(
+        let yielded = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -303,7 +305,7 @@ fn check_open_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(yielded.unit(), unit);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -316,7 +318,7 @@ fn check_open_receipt_retirement(
         let before_reuse = ReserveDelivery::prepare(holding, &space, pending).unwrap();
         assert_eq!(cage.advance_receive_retirement(), Ok(false));
         assert_eq!(owner.forget(delivered), Err(cage::Error::WrongAudience));
-        let ended = handoff::enter(
+        let ended = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -325,7 +327,7 @@ fn check_open_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(ended.unit(), unit);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -417,7 +419,7 @@ fn check_receipt_retirement(
         }
         .unwrap();
         admission::submit(&execution.units, &execution.room, observer).unwrap();
-        let yielded = handoff::enter(
+        let yielded = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -426,7 +428,7 @@ fn check_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(yielded.unit(), observer);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -458,7 +460,7 @@ fn check_receipt_retirement(
             assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
         }
         assert_eq!(space.reference().counts(), Ok((1, 0)));
-        let ended = handoff::enter(
+        let ended = occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -467,7 +469,7 @@ fn check_receipt_retirement(
         .unwrap()
         .unwrap();
         assert_eq!(ended.unit(), observer);
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -506,7 +508,7 @@ fn check_receipt_retirement(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let ended = handoff::enter(
+    let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -515,7 +517,7 @@ fn check_receipt_retirement(
     .unwrap()
     .unwrap();
     assert_eq!(ended.unit(), unit);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1173,7 +1175,7 @@ fn finish_probe(initial: &Initial) {
     let execution = execution();
     participation::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
-    let left = handoff::enter(
+    let left = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1182,7 +1184,7 @@ fn finish_probe(initial: &Initial) {
     .unwrap()
     .unwrap();
     assert_eq!(left.unit(), initial.probe);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1331,7 +1333,7 @@ fn exercise_members(initial: &Initial) {
     );
     // Existing Dormant references can still Submit after closure.
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let yielded = handoff::enter(
+    let yielded = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1347,7 +1349,7 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(withdraw(), Err(Error::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
     assert_eq!(execution.dispatchers.pending_page_fault(yielded), Ok(None));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1366,7 +1368,7 @@ fn exercise_members(initial: &Initial) {
     let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, yielded.admission());
     assert_eq!(withdraw(), Err(Error::Gone));
-    let ended = handoff::enter(
+    let ended = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1386,7 +1388,7 @@ fn exercise_members(initial: &Initial) {
     );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     check_refs(initial.id, Phase::Shutting, 1);
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -1464,7 +1466,7 @@ fn drain_nest(initial: &Initial) {
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

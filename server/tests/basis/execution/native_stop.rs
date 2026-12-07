@@ -9,6 +9,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 
 use limen_server::{
     basis::{
@@ -58,7 +60,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             Some(|_, receipt| after_receipt(receipt)),
             |captured| {
                 CAPTURED.store(captured.as_ptr(), Relaxed);
-                handoff::enter(
+                occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -73,7 +75,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         assert_eq!(leave.admission(), admission);
         assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
-            handoff::enter(
+            occupancy_entry::enter(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -89,7 +91,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             assert_ne!(leave, previous);
             assert_ne!(leave.unit(), previous.unit());
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -112,7 +114,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             handoff::finish_end(&execution.units, &execution.room, unit),
             Err(Error::Busy)
         );
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -130,7 +132,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             })
         );
         assert_eq!(
-            handoff::vacate(
+            occupancy_leave::vacate(
                 &execution.units,
                 &execution.room,
                 &execution.dispatchers,
@@ -142,7 +144,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         check_comparison(timer, None, true);
     }
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

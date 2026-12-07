@@ -3,7 +3,8 @@
 use core::arch::asm;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::cross::execution::{Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::participation::establishment;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
@@ -73,7 +74,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     // The firmware handoff left every interrupt source masked. Change only
     // SIE to make the trusted entry reject this attempt before Occupy.
     unsafe { asm!("csrsi sstatus, 2", options(nostack)) };
-    let rejected = handoff::enter(
+    let rejected = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -95,7 +96,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
             options(nostack),
         );
     }
-    let rejected = handoff::enter(
+    let rejected = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -117,7 +118,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
             options(nostack),
         );
     }
-    let rejected = handoff::enter(
+    let rejected = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,

@@ -4,6 +4,8 @@ use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission as room_admission;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
 use limen_server::metal::platform::boot::treaty::write;
 use limen_server::metal::processor::treaty::DispatchError;
@@ -210,8 +212,19 @@ fn first(current: &mut Current) -> u64 {
         pool::check();
     }
     assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
+    let still_running = current.occupancy().expect("original live occupancy");
     assert_eq!(
-        handoff::enter(
+        occupancy_leave::vacate(
+            &execution().units,
+            &execution().room,
+            &execution().dispatchers,
+            still_running,
+        ),
+        Err(Error::Busy)
+    );
+    assert_eq!(current.occupancy(), Ok(still_running));
+    assert_eq!(
+        occupancy_entry::enter(
             &execution().units,
             &execution().room,
             &execution().dispatchers,
@@ -262,7 +275,7 @@ fn abandoned(_: &mut Current) -> u64 {
 
 fn dispatch(unit: UnitId) -> Occupancy {
     let execution = execution();
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -288,7 +301,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     );
     assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -296,7 +309,7 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
         ),
         Err(Error::Busy)
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -395,7 +408,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Err(Error::Unsupported)
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -444,7 +457,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
     assert_eq!(space_ref.counts(), Ok((1, 0)));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -470,7 +483,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Err(Error::Capacity)
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -589,7 +602,7 @@ fn schedule(initial: &'static Initial) -> ! {
 fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -634,7 +647,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     let leaving = dispatch(b);
     assert_eq!(leaving.admission(), b_admission);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -668,7 +681,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
             assert_ne!(resumed, initial);
             assert_eq!(resumed.admission(), a_admission);
             assert_eq!(
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -709,7 +722,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
     let replaced = dispatch(replacement);
     assert_eq!(replaced.admission(), replacement_admission);
     assert_eq!(
-        handoff::vacate(
+        occupancy_leave::vacate(
             &execution.units,
             &execution.room,
             &execution.dispatchers,
@@ -731,7 +744,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         Ok(End::Returned { value: 43 })
     );
     assert_eq!(
-        handoff::enter(
+        occupancy_entry::enter(
             &execution.units,
             &execution.room,
             &execution.dispatchers,

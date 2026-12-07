@@ -3,6 +3,8 @@
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::establishment;
 use limen_server::{
@@ -94,7 +96,7 @@ pub fn check(mut boot: Boot<'_>) {
 }
 
 fn dispatch(runtime: &'static Resident, unit: UnitId) -> Occupancy {
-    let occupancy = execution::enter(
+    let occupancy = occupancy_entry::enter(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -108,7 +110,7 @@ fn dispatch(runtime: &'static Resident, unit: UnitId) -> Occupancy {
 }
 
 fn vacate(runtime: &'static Resident, occupancy: Occupancy) {
-    execution::vacate(
+    occupancy_leave::vacate(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
@@ -274,7 +276,7 @@ fn park(runtime: &'static Resident, unit: UnitId) -> Occupancy {
 
 fn empty(runtime: &'static Resident) {
     assert_eq!(
-        execution::enter(
+        occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
@@ -382,7 +384,7 @@ fn independent_listeners(runtime: &'static Resident) {
     assert_eq!(service(runtime, &SET), 0);
     let mut seen = [false; 2];
     for _ in 0..2 {
-        let resumed = execution::enter(
+        let resumed = occupancy_entry::enter(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,

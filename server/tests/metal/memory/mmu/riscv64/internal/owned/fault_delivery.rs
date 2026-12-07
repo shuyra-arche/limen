@@ -5,6 +5,8 @@ use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::mapping::internal::ContextSlot;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -139,7 +141,7 @@ fn start(
     }
     .unwrap();
     admission::submit(&exec.units, &exec.room, unit).unwrap();
-    let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+    let leave = occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
         .unwrap()
         .unwrap();
     assert_eq!(leave.unit(), unit);
@@ -175,13 +177,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 .unwrap();
             start(exec, slot, nest, context, permit, span, address);
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
-            handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
         }
         Step::Refault => {
             let prior = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
-            let next = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
-                .unwrap()
-                .unwrap();
+            let next =
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(next.unit(), prior.unit());
             assert_ne!(next, prior);
             assert!(exec.dispatchers.pending_page_fault(next).unwrap().is_some());
@@ -256,7 +259,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 let next = next.expect("original frame re-entered");
                 assert_eq!(next.unit(), original.unit());
                 assert_ne!(next, original);
-                handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
+                occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
                 handoff::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
@@ -293,7 +296,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                     .is_none()
             );
             assert!(
-                handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
                     .unwrap()
                     .is_none()
             );

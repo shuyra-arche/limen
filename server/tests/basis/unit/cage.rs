@@ -2,13 +2,14 @@
 
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CageTarget, CloseProgress},
         unit::End,
     },
     cross::{
-        execution::{self as handoff, Current, Error},
+        execution::{Current, Error},
         holding::SourceError,
     },
     metal::sync::treaty::TurnMode::Fast,
@@ -103,7 +104,7 @@ pub(super) fn check() {
     finish_close(&restored);
     admission::submit(units, room, member).unwrap();
     let yielded = dispatch(member);
-    handoff::vacate(units, room, &runtime.dispatchers, yielded).unwrap();
+    occupancy_leave::vacate(units, room, &runtime.dispatchers, yielded).unwrap();
     owner.begin_close().unwrap();
     assert!(matches!(
         unsafe {

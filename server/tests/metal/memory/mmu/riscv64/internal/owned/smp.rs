@@ -15,6 +15,8 @@ use limen_server::cross::admission;
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
@@ -387,7 +389,7 @@ fn end_context_unit(grants: UnitGrants) {
     let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -397,14 +399,14 @@ fn end_context_unit(grants: UnitGrants) {
     .unwrap();
     assert_eq!(occupancy.unit(), unit);
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
         occupancy,
     )
     .unwrap();
-    let occupancy = handoff::enter(
+    let occupancy = occupancy_entry::enter(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -436,7 +438,7 @@ fn end_context_unit(grants: UnitGrants) {
         },
         Err(handoff::Error::Nest(limen_server::basis::nest::Error::Shut))
     );
-    handoff::vacate(
+    occupancy_leave::vacate(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -712,7 +714,7 @@ fn dispatch(_: &'static ()) -> ! {
                 }
                 .unwrap();
                 admission::submit(&execution.units, &execution.room, unit).unwrap();
-                let occupancy = handoff::enter(
+                let occupancy = occupancy_entry::enter(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,
@@ -724,7 +726,7 @@ fn dispatch(_: &'static ()) -> ! {
                 assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
                 ENDING.store(true, Release);
                 await_flag(&FINALIZE, "verify Ending before binding settlement");
-                handoff::vacate(
+                occupancy_leave::vacate(
                     &execution.units,
                     &execution.room,
                     &execution.dispatchers,

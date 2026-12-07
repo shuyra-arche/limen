@@ -4,6 +4,8 @@ use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::occupancy::entry as occupancy_entry;
+use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -146,8 +148,8 @@ pub(super) fn check<T>(
     let units = &runtime.units;
     let room = &runtime.room;
     let dispatchers = &runtime.dispatchers;
-    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
-    let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
+    let enter = || occupancy_entry::enter(units, room, dispatchers, runtime.terminal).unwrap();
+    let vacate = |occupancy| occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
     let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
     let admission = admission::submit(units, room, unit).unwrap();
     let event = enter().unwrap();
@@ -301,11 +303,11 @@ fn stop_pure(runtime: &'static Resident) {
             )
             .unwrap();
         admission::submit(units, room, unit).unwrap();
-        let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
+        let occupancy = occupancy_entry::enter(units, room, dispatchers, runtime.terminal)
             .unwrap()
             .unwrap();
         if already_left {
-            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         assert_eq!(
             execution::stop_deadline_with_permit(units, room, grant, &other, Slow),
@@ -324,7 +326,7 @@ fn stop_pure(runtime: &'static Resident) {
                 execution::finish_end(units, room, unit),
                 Err(execution::Error::Busy)
             );
-            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+            occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         execution::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
