@@ -26,6 +26,8 @@ pub use address::{
     SpanObservation, SpanPhase, SpanStorage,
 };
 pub use authority::{NestReserve, RevocationProgress};
+pub(super) use authority::DeriveSeal;
+pub(super) use context::DeriveSeal as ContextDeriveSeal;
 pub use completion::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,

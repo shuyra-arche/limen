@@ -7,6 +7,10 @@ use crate::{
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 /// The BIND right grants admission into this exact namespace. A Unit's
 /// resulting binding has its own lifetime, through its original Ended commit.
@@ -46,7 +50,8 @@ impl CageLocator {
             }
             self.locked(held)?.check_open()?;
             let receiver = receiver.prepare(held)?;
-            Ok(pool.derive(source, held, receiver, grant)?)
+            let proof = Derivation::new(held, source, grant, DeriveSeal(()));
+            Ok(pool.derive(proof, receiver)?.1)
         })?
     }
 }

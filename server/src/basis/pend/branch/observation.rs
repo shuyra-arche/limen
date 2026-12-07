@@ -6,6 +6,10 @@ use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 /// Observation authority for one exact Pend branch generation.
 #[derive(Clone, Copy)]
@@ -64,7 +68,8 @@ impl HoldingAccess<ShutPermit> {
         plan.acquire(mode, |held| {
             let permit = self.resolve(held)?;
             let receiver = receiver.prepare(held)?;
-            pool.derive(self, held, receiver, permit)
+            let proof = Derivation::new(held, self, permit, DeriveSeal(()));
+            pool.derive(proof, receiver).map(|(_, child)| child)
         })?
     }
 

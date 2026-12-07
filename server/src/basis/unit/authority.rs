@@ -11,6 +11,10 @@ use crate::{
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UnitRights(u8);
@@ -133,7 +137,9 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
             let receiver = receiver.prepare(held)?;
-            let result = records.derive(source, held, receiver, UnitPermit::new(unit, rights))?;
+            let proof =
+                Derivation::new(held, source, UnitPermit::new(unit, rights), DeriveSeal(()));
+            let (_, result) = records.derive(proof, receiver)?;
             if rights.contains(UnitRights::INSPECT) {
                 held.access(&self.state)
                     .expect("Unit owner")

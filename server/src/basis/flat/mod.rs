@@ -23,6 +23,7 @@ mod retirement;
 pub(in crate::basis) mod snapshot;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
+pub(super) use authority::DeriveSeal;
 pub(crate) use content::BoundSource;
 use content::RecoveryContract;
 pub use content::{

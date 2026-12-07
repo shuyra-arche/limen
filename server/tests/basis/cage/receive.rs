@@ -128,11 +128,19 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
             );
         }
         assert!(matches!(
-            target.derive(held, source, supply, permit),
+            target.derive(
+                crate::basis::derivation::Derivation::fixture(held, source, permit),
+                supply,
+            ),
             Err(Error::Pend(pend::Error::DistributionClosed))
         ));
         // The open direct source can still fill the same reservation and child record.
-        target.derive(held, grant, supply, permit).unwrap();
+        target
+            .derive(
+                crate::basis::derivation::Derivation::fixture(held, grant, permit),
+                supply,
+            )
+            .unwrap();
     })
     .unwrap();
     assert_eq!(owner.receipts().result(receive), Ok(Some(handle)));

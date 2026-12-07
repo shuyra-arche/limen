@@ -6,6 +6,8 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
+use crate::basis::derivation::Derivation;
+
 use super::{
     CageLocator, CageOwner, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
 };
@@ -100,13 +102,11 @@ impl Delivery {
 
     pub(in crate::basis) fn derive<Permit: Copy + Send + Sync>(
         self,
-        held: &mut TurnAccess<'_>,
-        source: HoldingAccess<Permit>,
+        mut proof: Derivation<'_, '_, Permit>,
         pool: &'static PendPool<Permit>,
-        narrowed: Permit,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
-        let destination = self.check(held)?;
-        let (_, revoker) = pool.derive(source, held, destination, narrowed)?;
+        let destination = self.check(proof.held())?;
+        let (held, (_, revoker)) = pool.derive(proof, destination)?;
         Ok((self.publish(held), revoker))
     }
 

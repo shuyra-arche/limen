@@ -12,6 +12,10 @@ use crate::{
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 pub struct PublishedQueue<const N: usize> {
     queue: &'static Queue<N>,
@@ -177,15 +181,16 @@ impl<const N: usize> Queue<N> {
         original.check(original.queue, rights)?;
         self.locked(held, original.queue)?.check_grant_capacity()?;
         let destination = receiver.prepare(held)?;
-        let (holding, revoker) = pool.derive(
-            source,
+        let proof = Derivation::new(
             held,
-            destination,
+            source,
             Permit {
                 queue: original.queue,
                 rights,
             },
-        )?;
+            DeriveSeal(()),
+        );
+        let (_, (holding, revoker)) = pool.derive(proof, destination)?;
         self.locked(held, original.queue)
             .expect("preflighted queue")
             .track_grant(holding);

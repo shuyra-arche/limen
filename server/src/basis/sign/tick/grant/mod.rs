@@ -1,6 +1,10 @@
 //! Held authority and bounded external-grant discovery for a reusable Tick.
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 use super::{Level, Member, RegistrationId, Source, State, Tick, TickError, TickId};
 use crate::{
@@ -217,15 +221,16 @@ impl<const N: usize> Tick<N> {
             return Err(TickError::Capacity.into());
         }
         let receiver = receiver.prepare(held)?;
-        let (holding, revoker) = pool.derive(
-            source,
+        let proof = Derivation::new(
             held,
-            receiver,
+            source,
             SignPermit {
                 tick: original.tick,
                 rights,
             },
-        )?;
+            DeriveSeal(()),
+        );
+        let (_, (holding, revoker)) = pool.derive(proof, receiver)?;
         held.access(&self.state)
             .expect("Tick owner")
             .grants_mut()

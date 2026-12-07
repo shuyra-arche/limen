@@ -244,6 +244,7 @@ mod disposition;
 pub(super) mod maintenance;
 pub use access::{AccessCursor, AccessDiscovery};
 pub use access::{CellPermit, derive_access};
+pub(super) use access::DeriveSeal;
 pub use disposition::CellReturn;
 pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};

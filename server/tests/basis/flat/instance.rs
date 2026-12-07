@@ -145,7 +145,8 @@ impl FlatIssuer {
                 return Err(Error::Scope);
             }
             let receiver = receiver.prepare(held)?;
-            Ok(pool.derive(source, held, receiver, permit)?)
+            let proof = crate::basis::derivation::Derivation::fixture(held, source, permit);
+            Ok(pool.derive(proof, receiver)?.1)
         })?
     }
 }

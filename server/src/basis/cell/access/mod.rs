@@ -19,4 +19,5 @@ mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
 mod authority;
 pub use authority::{CellPermit, Rights, derive_access};
+pub(in crate::basis) use authority::DeriveSeal;
 mod snapshot;

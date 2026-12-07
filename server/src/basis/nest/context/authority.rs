@@ -7,6 +7,10 @@ use crate::basis::pend::{
     HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 /// One operation on an exact Context. The grant does not prove that an
 /// installed native consumer can perform the operation.
@@ -295,7 +299,14 @@ impl Nest {
                 return Err(Error::Shut);
             }
             let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-            pool.derive(source, held, receiver, ContextPermit { rights, ..parent })
+            let proof = Derivation::new(
+                held,
+                source,
+                ContextPermit { rights, ..parent },
+                DeriveSeal(()),
+            );
+            pool.derive(proof, receiver)
+                .map(|(_, child)| child)
                 .map_err(Error::Pend)
         })?
     }

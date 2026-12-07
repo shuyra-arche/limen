@@ -9,6 +9,10 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 use limen_treaty::model::{PageCount, PageRange};
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlatRight {
@@ -137,7 +141,8 @@ impl FlatIssuer {
             let permit = self.check_maintenance_delivery(flat, held, source)?;
             permit.verify_range(flat.id, range, FlatRight::Maintain)?;
             let receiver = receiver.prepare(held)?;
-            Ok(pool.derive(source, held, receiver, FlatPermit { range, ..permit })?)
+            let proof = Derivation::new(held, source, FlatPermit { range, ..permit }, DeriveSeal(()));
+            Ok(pool.derive(proof, receiver)?.1)
         })?
     }
 

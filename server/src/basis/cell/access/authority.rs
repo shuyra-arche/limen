@@ -6,6 +6,10 @@ use super::super::{
 use crate::basis::pend::{
     BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
 };
+use crate::basis::derivation::Derivation;
+
+/// Only this authority owner can construct a checked child admission.
+pub(in crate::basis) struct DeriveSeal(());
 
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,7 +123,8 @@ pub fn derive_access(
     plan.acquire(mode, |held| {
         let child = narrow_access(held, source, cell, range, request)?;
         let receiver = receiver.prepare(held)?;
-        Ok(pool.derive(source, held, receiver, child)?)
+        let proof = Derivation::new(held, source, child, DeriveSeal(()));
+        Ok(pool.derive(proof, receiver)?.1)
     })?
 }
 

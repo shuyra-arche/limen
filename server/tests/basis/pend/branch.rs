@@ -38,7 +38,8 @@ fn derive(
     narrowed: u8,
 ) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
     let destination = receiver.prepare(held)?;
-    pool.derive(source, held, destination, narrowed)
+    let proof = crate::basis::derivation::Derivation::fixture(held, source, narrowed);
+    pool.derive(proof, destination).map(|(_, child)| child)
 }
 
 fn change<T>(
