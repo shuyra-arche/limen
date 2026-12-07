@@ -473,14 +473,13 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
     };
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();
-    queue.plan_observation(&mut plan);
-    plan.insert(&waits.links).unwrap();
+    queue.plan(&mut plan);
+    waits.plan(&mut plan);
     let link = plan
         .acquire(Slow, |held| {
             queue.check_observation(held, id, waits.owner()).unwrap();
-            let links = held.access(&waits.links).unwrap();
-            let link = links.reserve(waits.identity(id), member).unwrap();
-            links.publish(link, member, None);
+            let link = waits.reserve(held, id, member).unwrap();
+            waits.local(held).publish(link, member, None);
             queue.retain_observation(held, id, waits.owner());
             link
         })
@@ -489,14 +488,14 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
     queue.delete(id, delete, Slow).unwrap();
     assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
     let mut plan = workspace.plan();
-    queue.plan_observation(&mut plan);
-    plan.insert(&waits.links).unwrap();
+    queue.plan(&mut plan);
+    waits.plan(&mut plan);
     plan.acquire(Slow, |held| {
         assert_eq!(
             queue.observation(held, id, waits.owner()),
             Ok(Some(WaitOutcome::SourceShut))
         );
-        held.access(&waits.links).unwrap().retire(link, member);
+        waits.local(held).retire(link, member);
         queue.release_observation(held, id, waits.owner());
     })
     .unwrap();

@@ -39,7 +39,7 @@ impl<const W: usize> CopyWaits<W> {
         ptr::from_ref(self).addr()
     }
 
-    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         plan.insert(&self.links).expect("Copy observation owner");
     }
 

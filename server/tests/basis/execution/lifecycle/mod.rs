@@ -144,6 +144,12 @@ fn trace_layout() {
             ),
             ("UnitPool", size_of::<handoff::UnitPool>()),
             ("Occupancy", size_of::<Occupancy>()),
+            ("CopyQueue<1>", size_of::<limen_server::cross::copy::Queue<1>>()),
+            ("CopyQueue<2>", size_of::<limen_server::cross::copy::Queue<2>>()),
+            ("CopyQueue<32>", size_of::<limen_server::cross::copy::Queue<32>>()),
+            ("PullSlot", size_of::<limen_server::basis::copy::PullSlot>()),
+            ("PayloadSlot", size_of::<limen_server::basis::copy::PayloadSlot>()),
+            ("CopyWaits<1>", size_of::<limen_server::basis::copy::CopyWaits<1>>()),
         ] {
             let _ = writeln!(console, "layout,{name},bytes={bytes}");
         }
