@@ -7,7 +7,9 @@ use limen_server::{
         sign::{Tick, WaitOutcome, WaitResult},
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress, Error, WaitSet, WaitSource},
+    cross::execution::{
+        self, Current, DeadlineError, DeadlineProgress, Error, WaitSet, WaitSource,
+    },
     metal::{
         interrupt::treaty::Reminder,
         platform::boot::treaty::write,
@@ -154,14 +156,9 @@ pub(super) fn check<T>(
         TICKS[COUNT - 1].raise().unwrap();
         let mut settled = 0;
         for _ in 0..2 * COUNT {
-            let progress = execution::service_waits(
-                units,
-                room,
-                dispatchers,
-                &SET,
-                NonZeroUsize::MIN,
-            )
-            .unwrap();
+            let progress =
+                execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN)
+                    .unwrap();
             settled += progress.settled;
         }
         assert_eq!(settled, 1);
