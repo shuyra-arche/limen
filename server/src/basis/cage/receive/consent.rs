@@ -467,7 +467,10 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: 
             permits: self.permits,
             receipts,
         };
-        (receipts, publish_resource(held, self.offer.id, roots.map(|root| root.holding())))
+        (
+            receipts,
+            publish_resource(held, self.offer.id, roots.map(|root| root.holding())),
+        )
     }
 }
 
@@ -482,8 +485,8 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync>
         seal: impl crate::basis::qualification::Issue<Permit>,
         publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; 1]) -> R,
     ) -> Result<([ReceiveId; 1], R), Error> {
-        let destination = PositionRef::new(self.accepted[0].position, None, 0)
-            .prepare(self.held)?;
+        let destination =
+            PositionRef::new(self.accepted[0].position, None, 0).prepare(self.held)?;
         let root = origin.issue_received(
             self.held,
             self.supply,

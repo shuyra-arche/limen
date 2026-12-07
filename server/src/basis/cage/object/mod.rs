@@ -348,7 +348,12 @@ impl<T: Send + 'static> ObjectSlot<T> {
         held: &mut TurnAccess<'_>,
         grants: usize,
         prepare: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<R, E>,
-        complete: impl FnOnce(&mut TurnAccess<'_>, &mut crate::basis::pend::Founding<Permit>, RootRef, R) -> (T, O),
+        complete: impl FnOnce(
+            &mut TurnAccess<'_>,
+            &mut crate::basis::pend::Founding<Permit>,
+            RootRef,
+            R,
+        ) -> (T, O),
         _seal: impl crate::basis::qualification::Founding<T, Permit>,
     ) -> Result<(Published<T>, O), E>
     where
@@ -366,7 +371,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let (object, result) = origin.found(held, grants, PublicationSeal(()), |held, group| {
             complete(held, group, origin, prepared)
         });
-        Ok((self.install_publication(held, home, index, origin, object), result))
+        Ok((
+            self.install_publication(held, home, index, origin, object),
+            result,
+        ))
     }
 
     fn publish_object<R, E: From<Error>>(
@@ -385,7 +393,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
             .publish(held, &home.storage.distribution, home.generation)
             .expect("preflighted Root");
         assert!(origin == candidate);
-        Ok((self.install_publication(held, home, index, origin, object), receipt))
+        Ok((
+            self.install_publication(held, home, index, origin, object),
+            receipt,
+        ))
     }
 
     fn install_publication(

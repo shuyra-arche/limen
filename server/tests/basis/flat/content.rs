@@ -666,17 +666,17 @@ fn issue(
     issuer.plan(offer, &[consent], &mut plan).unwrap();
     let [receipt] = plan
         .acquire(Fast, |held| {
-            let candidate = owner.candidate(held).unwrap();
             issuer
                 .preflight(held, offer, source, [permit], [consent])
-                .unwrap()
-                .publish(candidate, |held, id, [root]| {
-                    let origin = owner.publish(held, gate, generation).unwrap();
-                    assert!(origin == candidate);
-                    origin.attach_first(held, root);
-                    commit(held, id);
-                })
-                .0
+                .unwrap();
+            let origin = owner.publish(held, gate, generation).unwrap();
+            origin.fixture_found(held, 1, |held, group| {
+                issuer
+                    .preflight(held, offer, source, [permit], [consent])
+                    .unwrap()
+                    .publish_founding(group, |held, id, _| commit(held, id))
+                    .0
+            })
         })
         .unwrap();
     receiver.read(receipt).unwrap().unwrap()

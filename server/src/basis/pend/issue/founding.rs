@@ -2,7 +2,9 @@
 
 use core::marker::PhantomData;
 
-use super::super::{BranchRevoker, HoldingAccess, PendPool, PreparedPosition, RootReceipt, RootRef, RootSupply};
+use super::super::{
+    BranchRevoker, HoldingAccess, PendPool, PreparedPosition, RootReceipt, RootRef, RootSupply,
+};
 use crate::{
     basis::qualification::{Publication, Receive},
     metal::sync::treaty::TurnAccess,

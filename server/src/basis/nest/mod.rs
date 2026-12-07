@@ -40,7 +40,8 @@ pub use context::{
 };
 pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
 pub(super) use context::{
-    DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal, IssueSeal as ContextIssueSeal,
+    DeriveSeal as ContextDeriveSeal, FoundingSeal as ContextFoundingSeal,
+    IssueSeal as ContextIssueSeal,
 };
 pub use error::{DeliveryError, Error};
 pub(crate) use identity::NestLocator;

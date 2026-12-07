@@ -25,7 +25,6 @@ pub(in crate::basis) mod snapshot;
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 pub(crate) use content::BoundSource;
-pub(super) use content::{EvidenceIssueSeal, FoundingSeal};
 use content::RecoveryContract;
 pub use content::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -37,6 +36,7 @@ pub use content::{
     RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
     RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
+pub(super) use content::{EvidenceIssueSeal, FoundingSeal};
 pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};

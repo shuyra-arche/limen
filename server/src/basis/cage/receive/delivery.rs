@@ -185,7 +185,7 @@ impl InitialDelivery {
         (receipt.holding(), receipt.revoker())
     }
 
-    pub(in crate::basis) fn publish_receipt<Permit: Copy + Send + Sync>(
+    pub(in crate::basis) fn publish_receipt<Permit: Copy + Send + Sync + 'static>(
         &self,
         held: &mut TurnAccess<'_>,
         founding: &Founding<Permit>,

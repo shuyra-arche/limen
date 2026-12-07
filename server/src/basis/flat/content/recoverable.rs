@@ -294,21 +294,20 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                     let prepared = issuer
                         .preflight(held, offer, self.flat.id, self.terms(), accepted)
                         .expect("preflighted consent under the same Turn");
-                    let (receipts, object) =
-                        prepared.publish_founding(group, |held, _, _| {
-                            let delete = retirement.publish_recovery(
-                                held,
-                                &self.flat,
-                                accepted[DELETE_POSITION],
-                            );
-                            let flat = Flat {
-                                id: self.flat.id,
-                                slot: self.flat.slot,
-                                pages: self.flat.pages,
-                                granule: self.flat.granule,
-                            };
-                            RecoverableObject { flat, delete }
-                        });
+                    let (receipts, object) = prepared.publish_founding(group, |held, _, _| {
+                        let delete = retirement.publish_recovery(
+                            held,
+                            &self.flat,
+                            accepted[DELETE_POSITION],
+                        );
+                        let flat = Flat {
+                            id: self.flat.id,
+                            slot: self.flat.slot,
+                            pages: self.flat.pages,
+                            granule: self.flat.granule,
+                        };
+                        RecoverableObject { flat, delete }
+                    });
                     let storage = held
                         .access(&self.content)
                         .expect("original content storage");
