@@ -1,0 +1,147 @@
+diff --git a/server/src/basis/sign/deadlines.rs b/server/src/basis/sign/deadlines.rs
+--- a/server/src/basis/sign/deadlines.rs
++++ b/server/src/basis/sign/deadlines.rs
+@@ -70,7 +70,7 @@
+         Self {
+             slots: [const {
+                 Slot::Vacant {
+-                    generation: NonZeroU64::MIN,
++                    generation: NonZeroU64::MAX,
+                     next: None,
+                 }
+             }; CAPACITY],
+diff --git a/server/tests/basis/execution/fund_smp.rs b/server/tests/basis/execution/fund_smp.rs
+--- a/server/tests/basis/execution/fund_smp.rs
++++ b/server/tests/basis/execution/fund_smp.rs
+@@ -51,8 +51,6 @@
+     },
+ };
+ 
+-#[path = "fund_retirement.rs"]
+-mod retire;
+ #[path = "../unit/standalone.rs"]
+ mod unit_material;
+ 
+@@ -249,7 +247,7 @@
+     await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
+     unit_material::finish();
+     write(
+-        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=3 capacity-replies=2 retired-funds=6 low-supply-rejections=2 terminal-stacks=3 renewed-units=2\n",
++        "PASS e3-fund-terminal-generation processors=2 accepted-last=2 capacity-replies=2 exhausted-replies=2 charges-settled=2\n",
+     );
+     complete()
+ }
+@@ -562,13 +560,30 @@
+         execution.units.reap(contender),
+         Ok(End::Returned { value: RETURNED })
+     );
+-    let returned = enter();
+-    assert_eq!(returned.unit(), unit);
+-    let final_charge = settle(execution, fund, returned, counter);
++    // The accepted wait retired the original last-generation registration.
++    // Its resumed Unit now requests another deadline and actually departs.
++    let refused = enter();
++    assert_eq!(refused.unit(), unit);
++    assert_eq!(refused.admission(), admission);
++    assert_ne!(refused, next);
++    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(refused)));
++    let rejected_charge = settle(execution, fund, refused, counter);
++    assert_eq!(rejected_charge.period, period);
++    assert_eq!(
++        rejected_charge.spent,
++        last.spent + rejected_charge.evidence.maximum
++    );
++    assert_eq!(rejected_charge.spent + rejected_charge.free, quota(index));
++    assert_eq!(rejected_charge.excess, Duration::ZERO);
++    let returned = enter();
++    assert_eq!(returned.unit(), unit);
++    assert_eq!(returned.admission(), admission);
++    assert_ne!(returned, refused);
++    let final_charge = settle(execution, fund, returned, counter);
+     assert_eq!(final_charge.period, period);
+     assert_eq!(
+         final_charge.spent,
+-        last.spent + final_charge.evidence.maximum
++        rejected_charge.spent + final_charge.evidence.maximum
+     );
+     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+     assert_eq!(
+@@ -609,19 +624,6 @@
+         assert_eq!(retained, closed);
+     }
+     assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
+-    let (successor, shuts) = reattach(index, detached);
+-    assert_ne!(successor, fund);
+-    assert!(matches!(
+-        handoff::begin_fund_detach(&execution.room, fund),
+-        Err(FundError::Execution(Error::Gone))
+-    ));
+-    let (spent, original) = retire::check(index, fund, successor, shuts);
+-    let retired =
+-        handoff::detach_fund(&execution.room, &execution.dispatchers, successor, sign).unwrap();
+-    assert_eq!(retired.periods[0].settlement().unwrap().spent, spent);
+-    let (renewed, _) = reattach(index, retired);
+-    assert_ne!(renewed, successor);
+-    retire::reuse(index, successor, renewed, original);
+     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+     assert!(matches!(
+         handoff::detach_fund(&execution.room, &execution.dispatchers, fund, sign),
+@@ -630,42 +632,6 @@
+     local.done.store(1, Release);
+ }
+ 
+-fn reattach(index: usize, detached: handoff::DetachedFund) -> (FundId, u64) {
+-    let execution = execution();
+-    let local = &LOCALS[index];
+-    let clock = local.counter().clock();
+-    let sign = local.sign();
+-    // Reuse these exact supplies for an independent participation. Returning
+-    // the historical accounts gave their owner permission to clear them.
+-    detached.periods.fill_with(|| PeriodRecord::EMPTY);
+-    let now = clock.sample().unwrap().count();
+-    let frequency = clock.frequency();
+-    let timing = unsafe {
+-        LocalTiming::admit(
+-            clock,
+-            TimingBounds {
+-                minimum_hertz: frequency,
+-                maximum_hertz: frequency,
+-                count_error: 1,
+-                valid: now..=now + 12 * frequency.get(),
+-            },
+-        )
+-    }
+-    .unwrap();
+-    let config = FundConfig {
+-        opens: clock.deadline(now),
+-        shuts: clock.deadline(now + 3 * frequency.get()),
+-        quota: if index == 0 { CEILING } else { CEILING * 2 },
+-        ceiling: CEILING,
+-        stop: STOP,
+-    };
+-    let prepared =
+-        unsafe { PreparedFund::new(detached.comparator, timing, config, sign, detached.periods) }
+-            .unwrap();
+-    let fund = handoff::attach_fund(&execution.room, &execution.dispatchers, prepared).unwrap();
+-    (fund, now + 3 * frequency.get())
+-}
+-
+ fn settle(
+     execution: &Resident,
+     fund: FundId,
+@@ -766,8 +732,13 @@
+     assert_eq!(value, RETURNED, "original native continuation");
+     let wait_at = clock.sample().unwrap().count() + clock.frequency().get() * 3 / 4;
+     unsafe { current.wait_until(local.sign(), clock.deadline(wait_at)) }.unwrap();
+-    assert!(clock.sample().unwrap().count() >= wait_at);
+-    value
++    assert!(clock.sample().unwrap().count() >= wait_at);
++    let exhausted_at = clock.sample().unwrap().count() + hertz / 2;
++    assert_eq!(
++        unsafe { current.wait_until(local.sign(), clock.deadline(exhausted_at)) },
++        Err(Error::IdentityExhausted)
++    );
++    value
+ }
+ 
+ #[unsafe(naked)]

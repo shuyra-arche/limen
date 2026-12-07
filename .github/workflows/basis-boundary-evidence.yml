@@ -1,0 +1,147 @@
+# Evidence only. Pin the production tree; do not merge this branch.
+name: Basis boundary evidence
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/basis-boundary-evidence.yml'
+      - 'server/tests/basis/boundary-evidence/**'
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 973ccab5af90a78a8a2bee1aaf679885d5a1e57f
+          path: production
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: evidence
+          persist-credentials: false
+      - name: Check original internal interfaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          cd production
+          output="$root/.integration"
+          mkdir -p "$output"
+          git rev-parse HEAD > "$output/source.txt"
+          rustc -Vv > "$output/rustc.txt"
+          export RUSTFLAGS="-Dwarnings"
+          fixture="$root/evidence/server/tests/basis/boundary-evidence"
+          module=server/src/cross/mod.rs
+          probe=server/src/cross/boundary_probe.rs
+          restore() {
+            git restore "$module"
+            rm -f "$probe"
+          }
+          trap restore EXIT
+          compile() {
+            restore
+            cp "$fixture/$1.rs" "$probe"
+            printf '\nmod boundary_probe;\n' >> "$module"
+            cargo check --locked -p limen-server --lib --message-format=json > "$output/$1.jsonl" 2> "$output/$1.stderr"
+          }
+          compile positive
+          reject() {
+            local name=$1 pattern=$2
+            if compile "$name"; then
+              echo "Contract $name unexpectedly compiled" >&2
+              exit 1
+            fi
+            jq -es --arg pattern "$pattern" '
+              [.[] | select(.reason == "compiler-message" and .message.level == "error")]
+              | length > 0 and all(.[];
+                  ((.message.code.code // .message.message) | test($pattern))
+                  and any(.message.spans[]; .is_primary and (.file_name | endswith("cross/boundary_probe.rs"))))
+            ' "$output/$name.jsonl"
+            echo "PASS $name"
+          }
+          for pair in view-field:E0616 view-mutable:E0308 activate:E0624 begin-protection:E0624 complete-protection:E0624 apply-protection:E0624 retirement:E0616 qualification:E0616 refresh:E0624 original-view:E0624 reply-publish:E0624 reply-field:E0616; do
+            reject "${pair%:*}" "${pair#*:}"
+          done
+          reject view-escape 'lifetime may not live long enough|E0521|E0597'
+          restore
+          git diff --exit-code
+      - name: Preserve compiler evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: basis-boundary-compiler
+          path: .integration/
+          include-hidden-files: true
+
+  fund:
+    name: Fund terminal generation / ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    steps:
+      - name: Install base tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential jq gdb-multiarch
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 973ccab5af90a78a8a2bee1aaf679885d5a1e57f
+          path: production
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: evidence
+          persist-credentials: false
+      - name: Prepare pinned QEMU and Rust
+        working-directory: production
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash server/verify/runner/ci/qemu.sh riscv64
+          bash server/verify/runner/ci/toolchain.sh riscv64
+      - name: Run the actual Fund SMP path at its last deadline generation
+        shell: bash
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          cd production
+          output="$root/.integration"
+          mkdir -p "$output"
+          git rev-parse HEAD > "$output/source.txt"
+          rustc -Vv > "$output/rustc.txt"
+          injection="$root/evidence/server/tests/basis/boundary-evidence/fund-last-generation.patch"
+          git apply --check "$injection"
+          git apply "$injection"
+          git diff --check
+          git diff > "$output/injection.diff"
+          host=x86_64-unknown-linux-gnu
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml -p kernel-verification --target "$host" 2>&1 | tee "$output/runner.log"
+          runner="$PWD/server/verify/target/$host/debug/verify"
+          config="target.$LIMEN_TEST_TARGET.runner=['$runner','native','--evidence-root','$output/guests']"
+          profile=()
+          if [[ "$PROFILE" == release ]]; then profile+=(--release); fi
+          cargo -Z panic-abort-tests --config "$config" test --locked \
+            --manifest-path server/verify/Cargo.toml -p riscv64-guest --test fund-smp \
+            --target "$LIMEN_TEST_TARGET" "${profile[@]}" 2>&1 | tee "$output/fund.log"
+          mapfile -t serials < <(find "$output/guests" -name serial.log)
+          test "${#serials[@]}" -eq 1
+          grep -F 'PASS e3-fund-terminal-generation processors=2 accepted-last=2 capacity-replies=2 exhausted-replies=2 charges-settled=2' "${serials[0]}"
+          jq -e '.verdict == "pass"' "$(dirname "${serials[0]}")/result.json"
+      - name: Preserve actual guest and injection evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fund-terminal-generation-${{ matrix.profile }}
+          path: .integration/
+          include-hidden-files: true
