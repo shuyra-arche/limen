@@ -24,3 +24,25 @@ pub mod metal;
 #[cfg(limen_target)]
 #[path = "../../tests/basis/nest/mod.rs"]
 pub mod verification;
+
+// Evidence-only setup: executed before all measured intervals.
+#[cfg(limen_target)]
+pub type CopyCostOwner<const N: usize> = basis::copy::QueueOwner<N>;
+#[cfg(limen_target)]
+type PublishedCostQueue<const N: usize> = basis::copy::PublishedQueue<N>;
+
+#[cfg(limen_target)]
+pub fn copy_cost_publish<const N: usize>(
+    owner: CopyCostOwner<N>,
+    home: basis::cage::Directory<'_>,
+    object: &'static basis::cage::ObjectSlot<CopyCostOwner<N>>,
+    supply: basis::pend::RootSupply<basis::copy::Permit>,
+) -> (
+    PublishedCostQueue<N>,
+    basis::pend::HoldingAccess<basis::copy::Permit>,
+) {
+    use basis::copy::Rights;
+    use metal::sync::treaty::TurnMode::Slow;
+    let (owner, permit, _) = owner.publish_in(home, object, Rights::ALL, supply, Slow).map_err(|(_, error)| error).unwrap();
+    (owner, permit)
+}
