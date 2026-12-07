@@ -94,7 +94,7 @@ fn close_observer(terminal: bool) {
     static STOP: [HoldingSlot<UnitPermit>; 2] = [const { HoldingSlot::new() }; 2];
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+    let subject = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
     static SUBJECT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, subject_object) = SUBJECT_HOME[usize::from(terminal)].publish(units, subject);
     let (inspect, _) = subject_object
@@ -110,7 +110,8 @@ fn close_observer(terminal: bool) {
         .unwrap();
     supply_source(subject, inspect);
     // This listener holds only resident locators and no owed stack cleanup.
-    let observer = unsafe { handoff::create_stoppable(units, listener) }.unwrap();
+    let observer =
+        unsafe { limen_server::cross::founding::create_stoppable(units, listener) }.unwrap();
     static OBSERVER_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
     let (_home, observer_object) = OBSERVER_HOME[usize::from(terminal)].publish(units, observer);
     let (stop, _) = observer_object
@@ -194,8 +195,8 @@ fn simultaneous_observers() {
     static PEER_GRANT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let subject = unsafe { handoff::create(units, wait_on_self) }.unwrap();
-    let peer = unsafe { handoff::create(units, listener) }.unwrap();
+    let subject = unsafe { limen_server::cross::founding::create(units, wait_on_self) }.unwrap();
+    let peer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (own, revoke) = subject_object
@@ -252,7 +253,7 @@ fn already_ended() {
     static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room) = (&runtime.units, &runtime.room);
-    let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+    let subject = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (grant, _) = subject_object
@@ -267,14 +268,16 @@ fn already_ended() {
     handoff::finish_end(units, room, subject).unwrap();
     supply_source(subject, grant);
 
-    let observer = unsafe { handoff::create(units, listener) }.unwrap();
+    let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
     handoff::submit(units, room, observer).unwrap();
     finish(observer, dispatch(observer), 1);
     assert_eq!(service(&SOURCE), QUIET);
     assert_eq!(units.reap(observer), Ok(End::Returned { value: 1 }));
     assert_eq!(
-        handoff::inspect_with_permit(units, grant, Fast),
-        Ok(handoff::Inspection::Ended(handoff::ObservedEnd::Stopped))
+        limen_server::cross::inspection::inspect_with_permit(units, grant, Fast),
+        Ok(limen_server::cross::inspection::Inspection::Ended(
+            limen_server::cross::inspection::ObservedEnd::Stopped
+        ))
     );
     grant.release().unwrap();
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
@@ -304,7 +307,7 @@ pub(super) fn check() {
         .into_iter()
         .enumerate()
     {
-        let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+        let subject = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, subject_object) = UNIT_HOME[i].publish(units, subject);
         let (root, revoker) = subject_object
@@ -335,7 +338,8 @@ pub(super) fn check() {
                 )
                 .unwrap();
             supply_source(subject, no_inspect);
-            let refused = unsafe { handoff::create(units, listener) }.unwrap();
+            let refused =
+                unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
             handoff::submit(units, room, refused).unwrap();
             finish(refused, dispatch(refused), 3);
             units.reap(refused).unwrap();
@@ -350,7 +354,7 @@ pub(super) fn check() {
         }
 
         supply_source(subject, child);
-        let observer = unsafe { handoff::create(units, listener) }.unwrap();
+        let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
         handoff::submit(units, room, observer).unwrap();
         let parked = dispatch(observer);
         assert_eq!(service(&PEER), QUIET);
@@ -374,7 +378,7 @@ pub(super) fn check() {
         // Source settlement has closed its own registration. The winning
         // result still waits for the observer's original native receipt.
         assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
-        let replacement = unsafe { handoff::create(units, dormant) }.unwrap();
+        let replacement = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
         assert_ne!(replacement, subject);
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
         handoff::vacate(units, room, dispatchers, parked).unwrap();
@@ -420,7 +424,7 @@ fn losing_completion() {
     static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
-    let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+    let subject = unsafe { limen_server::cross::founding::create(units, dormant) }.unwrap();
     static UNIT_HOME: UnitHome = UnitHome::new();
     let (_home, subject_object) = UNIT_HOME.publish(units, subject);
     let (grant, _) = subject_object
@@ -432,7 +436,7 @@ fn losing_completion() {
         )
         .unwrap();
     supply_source(subject, grant);
-    let observer = unsafe { handoff::create(units, wait_for_tick) }.unwrap();
+    let observer = unsafe { limen_server::cross::founding::create(units, wait_for_tick) }.unwrap();
     handoff::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let progress =

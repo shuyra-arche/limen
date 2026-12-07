@@ -90,9 +90,14 @@ pub fn check(mut boot: Boot<'_>) {
     let (units, room, dispatchers) = direct.map_err(|failure| failure.reason).unwrap();
     let cage = CAGE.create().unwrap();
     let reference = cage.reference();
-    let unit =
-        unsafe { execution::create_in_cage(&units, |_| panic!("dormant Unit entered"), reference) }
-            .unwrap();
+    let unit = unsafe {
+        limen_server::cross::founding::create_in_cage(
+            &units,
+            |_| panic!("dormant Unit entered"),
+            reference,
+        )
+    }
+    .unwrap();
     assert_eq!(reference.counts(), Ok((1, 0)));
     assert_eq!(
         execution::attach(&room, &dispatchers),

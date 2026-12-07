@@ -92,7 +92,7 @@ fn service<const M: usize>(runtime: &'static Resident, set: &WaitSet<1, M>) -> W
 }
 
 fn submit(runtime: &'static Resident, entry: fn(&mut Current) -> u64) -> UnitId {
-    let unit = unsafe { execution::create(&runtime.units, entry) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(&runtime.units, entry) }.unwrap();
     execution::submit(&runtime.units, &runtime.room, unit).unwrap();
     unit
 }
@@ -294,9 +294,12 @@ fn losing_branch(runtime: &'static Resident, object: &PublishedUnit) {
 }
 
 pub(super) fn check(runtime: &'static Resident) {
-    let subject =
-        unsafe { execution::create(&runtime.units, |_| panic!("authority subject dispatched")) }
-            .unwrap();
+    let subject = unsafe {
+        limen_server::cross::founding::create(&runtime.units, |_| {
+            panic!("authority subject dispatched")
+        })
+    }
+    .unwrap();
     static HOME: guest::execution::UnitHome = guest::execution::UnitHome::new();
     let (_home, object) = HOME.publish(&runtime.units, subject);
     inherited_close(runtime, &object);

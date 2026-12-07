@@ -1,27 +1,18 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 mod admission;
-mod control;
-pub mod creation;
 mod current;
 mod dispatch;
 mod establishment;
 pub mod fault;
 mod fund;
 mod schedule;
+#[cfg(limen_target)]
 mod segment;
 mod stop;
 mod termination;
 mod wait;
 pub use admission::{submit, submit_with_permit, withdraw_ready};
-pub use control::{
-    Inspection, ObservedEnd, inspect_members_with_permit, inspect_with_permit,
-    share_permit_to_cage, transfer_permit_to_cage,
-};
-pub use creation::immediate::{
-    create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
-    create_preemptible, create_stoppable, create_supervised, create_with_context_permit,
-};
 pub use current::Current;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
 pub use establishment::attach;
@@ -30,11 +21,10 @@ pub use establishment::{EstablishError, EstablishFailure, establish, establish_w
 pub use fault::end_page_fault;
 pub use fund::{
     DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
-    advance_funded_period, attach_fund, begin_fund_detach, create_funded, create_funded_segment,
-    detach_fund, enter_funded, service_funded_deadlines, vacate_funded, vacate_funded_with_sign,
+    advance_funded_period, attach_fund, begin_fund_detach, detach_fund, enter_funded,
+    service_funded_deadlines, vacate_funded, vacate_funded_with_sign,
 };
 pub use schedule::{Schedule, schedule};
-pub use segment::create_segment;
 pub use stop::{
     FundedStackRelease, Stop, stop_deadline_with_permit, stop_funded_ready_with_permit,
     stop_preempted_with_permit, stop_with_permit,
@@ -60,7 +50,7 @@ use crate::{
     },
 };
 
-type Entry = fn(&mut Current) -> u64;
+pub(in crate::cross) type Entry = fn(&mut Current) -> u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -77,7 +67,7 @@ pub enum Error {
     State,
     Unsupported,
     Denied,
-    Source(crate::cross::cage::SourceError),
+    Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
     Issue(unit::first_issue::IssueError),
@@ -201,7 +191,7 @@ impl From<treaty::DispatchError> for Error {
     }
 }
 
-fn with_unit_room<B, M, S, R>(
+pub(in crate::cross) fn with_unit_room<B, M, S, R>(
     units: &unit::Pool<B, M, S>,
     room: &room::Room,
     operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, Error>,
@@ -239,4 +229,11 @@ fn local(
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     treaty::try_current_processor().ok_or(Error::Protection)?;
     treaty::current(records).ok_or(Error::Unsupported)
+}
+
+pub(in crate::cross) fn check_funded_local() -> Result<ProcessorId, Error> {
+    if !treaty::stop_ready() {
+        return Err(Error::Protection);
+    }
+    treaty::try_current_processor().ok_or(Error::Protection)
 }

@@ -35,7 +35,9 @@ pub(super) fn check(
     let records = super::super::super::wait_material::unit::supply();
     let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
     for settle_first in [false, true] {
-        let unit = unsafe { handoff::create_preemptible(units, work, span.clone()) }.unwrap();
+        let unit =
+            unsafe { limen_server::cross::founding::create_preemptible(units, work, span.clone()) }
+                .unwrap();
         static INTERRUPTED_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, unit_object) = INTERRUPTED_HOME[usize::from(settle_first)].publish(units, unit);
         let (control, role) = unit_object
@@ -106,7 +108,8 @@ pub(super) fn check(
 
     // The same registered entry may also yield outside the appointed span.
     // Passing its real Leave is insufficient to discard a cooperative stack.
-    let unit = unsafe { handoff::create_preemptible(units, work, span) }.unwrap();
+    let unit =
+        unsafe { limen_server::cross::founding::create_preemptible(units, work, span) }.unwrap();
     static YIELDED_HOME: UnitHome = UnitHome::new();
     let (_home, unit_object) = YIELDED_HOME.publish(units, unit);
     let (control, role) = unit_object

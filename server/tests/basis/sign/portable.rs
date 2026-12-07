@@ -9,7 +9,7 @@ use crate::{
         pend::{self, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, TickPublication},
     },
-    cross::{cage::CageSource, sign::Error},
+    cross::holding::{CageSource, tick::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 

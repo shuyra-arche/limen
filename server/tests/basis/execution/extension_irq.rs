@@ -183,7 +183,7 @@ fn schedule(
     let execution = setup::execution();
     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     let first = unsafe {
-        handoff::create_segment(
+        limen_server::cross::founding::create_segment(
             &execution.units,
             work,
             (&*(&raw const FIRST.supply)).assume_init_ref(),
@@ -192,7 +192,7 @@ fn schedule(
     }
     .unwrap();
     let second = unsafe {
-        handoff::create_segment(
+        limen_server::cross::founding::create_segment(
             &execution.units,
             work,
             (&*(&raw const SECOND.supply)).assume_init_ref(),
@@ -363,7 +363,7 @@ fn schedule(
     );
 
     let lazy = unsafe {
-        handoff::create_segment(
+        limen_server::cross::founding::create_segment(
             &execution.units,
             work,
             (&*(&raw const LAZY.supply)).assume_init_ref(),
@@ -476,7 +476,10 @@ fn schedule(
     assert_eq!(execution.units.reap(lazy), Ok(End::Returned { value: 3 }));
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
-    let discard = unsafe { handoff::create_segment(&execution.units, work, supply, None) }.unwrap();
+    let discard = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, discard).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let clock = setup::counter().clock();
@@ -513,7 +516,9 @@ fn schedule(
     .unwrap();
     assert_eq!(execution.units.lifecycle(discard), Ok(Lifecycle::Ending));
     assert_eq!(
-        unsafe { handoff::create_segment(&execution.units, work, supply, None) },
+        unsafe {
+            limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+        },
         Err(Error::Busy)
     );
     handoff::finish_end(&execution.units, &execution.room, discard).unwrap();
@@ -522,7 +527,10 @@ fn schedule(
 
     // The new Unit inherits neither the old suspended stack nor dirty data.
     STOP.store(false, Ordering::Relaxed);
-    let fresh = unsafe { handoff::create_segment(&execution.units, work, supply, None) }.unwrap();
+    let fresh = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, fresh).unwrap();
     let returned = unsafe {
         handoff::enter_recoverable(

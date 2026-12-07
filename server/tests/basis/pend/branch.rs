@@ -427,6 +427,40 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
 }
 
 #[test]
+fn last_parent_holding_does_not_revoke_an_installed_child() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let parent_place = place();
+    let child_place = place();
+    let (parent, revoke) = issue(pool, parent_place).unwrap();
+    let (child, _) = change(pool, parent, child_place, |held| {
+        derive(pool, child_place, held, parent, 3)
+    })
+    .unwrap();
+
+    parent.release().unwrap();
+    change(pool, child, child_place, |held| {
+        let original_parent = parent.0.pend.get(held)?;
+        assert_eq!(original_parent.holding_count(), 0);
+        assert_eq!(original_parent.check_open(), Ok(()));
+        assert_eq!(child.resolve(held), Ok(3));
+        Ok(())
+    })
+    .unwrap();
+
+    revoke.revoke().unwrap();
+    assert_eq!(
+        change(pool, child, child_place, |held| child.resolve(held)),
+        Err(Error::Revoked)
+    );
+    child.release().unwrap();
+    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
 fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     use crate::metal::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};

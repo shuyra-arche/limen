@@ -5,7 +5,7 @@ use limen_server::cross::mapping::internal::{Custody, PreparedSharedOffer, RootC
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::external;
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};

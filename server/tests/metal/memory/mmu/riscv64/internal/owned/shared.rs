@@ -159,7 +159,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     unsafe { installation.install() }.unwrap();
     assert_eq!(Context::current(), Some(input.satp));
     let unit = unsafe {
-        handoff::create_with_context_permit(
+        limen_server::cross::founding::create_with_context_permit(
             &execution.units,
             run_unit,
             input.binding,

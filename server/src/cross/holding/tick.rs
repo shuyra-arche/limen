@@ -1,10 +1,6 @@
 //! Use a Tick grant from its installed position, including the current Unit's Cage.
 
-use super::{
-    HoldingSource,
-    cage::SourceError,
-    holding::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
-};
+use super::{CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS, HoldingSource, SourceError};
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},

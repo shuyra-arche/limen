@@ -152,8 +152,9 @@ fn occupy_fixed<R>(
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
-    let mut workspace = TurnWorkspace::<{ 4 + super::creation::UNIT_PROJECTION_TURNS }>::new();
-    let mut pins = [const { None }; super::creation::UNIT_PROJECTION_PINS];
+    let mut workspace =
+        TurnWorkspace::<{ 4 + crate::cross::founding::UNIT_PROJECTION_TURNS }>::new();
+    let mut pins = [const { None }; crate::cross::founding::UNIT_PROJECTION_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");

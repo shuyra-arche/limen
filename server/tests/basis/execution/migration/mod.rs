@@ -365,9 +365,11 @@ fn schedule_major(initial: &'static Initial) -> ! {
         .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("initial queue empty");
-    let unit = unsafe { handoff::create_migratable(&execution.units, migratable) }
-        .expect("migratable Unit");
-    let dormant = unsafe { handoff::create(&execution.units, never) }.expect("dormant Unit");
+    let unit =
+        unsafe { limen_server::cross::founding::create_migratable(&execution.units, migratable) }
+            .expect("migratable Unit");
+    let dormant = unsafe { limen_server::cross::founding::create(&execution.units, never) }
+        .expect("dormant Unit");
     handoff::stop_dormant(&execution.units, &execution.room, dormant)
         .expect("cancel before admission");
     assert_eq!(
@@ -416,7 +418,8 @@ fn schedule_major(initial: &'static Initial) -> ! {
     finish(execution, unit, last, 0x1234_5678);
     assert_eq!(STEP.load(Relaxed), 3);
 
-    let reused = unsafe { handoff::create(&execution.units, replacement) }.expect("returned stack");
+    let reused = unsafe { limen_server::cross::founding::create(&execution.units, replacement) }
+        .expect("returned stack");
     assert_ne!(reused, unit);
     handoff::submit(&execution.units, &execution.room, reused).unwrap();
     let receipt = dispatch(execution);

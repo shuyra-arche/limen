@@ -1,6 +1,5 @@
 //! Joint delivery between the original FIFO and the exact receiving Cage.
 
-mod authority;
 mod producer;
 mod pull;
 mod recovery;
@@ -11,8 +10,8 @@ pub use crate::basis::copy::Queue;
 
 use super::{
     HoldingSource,
-    cage::{CageSource, SourceError},
     holding::CAGE_HOLDING_TURNS,
+    holding::{CageSource, SourceError},
 };
 use crate::{
     basis::{

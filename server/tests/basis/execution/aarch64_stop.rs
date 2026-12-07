@@ -50,7 +50,8 @@ pub(super) fn check(
     let mut previous = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Relaxed);
-        let unit = unsafe { handoff::create(&execution.units, work) }.unwrap();
+        let unit =
+            unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
         let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
         let start = clock.sample().unwrap();
         LIMIT.store(start.count() + clock.frequency().get(), Relaxed);
@@ -319,9 +320,11 @@ fn check_recovery(
     timer: &mut LocalTimer<'_, '_, 'static>,
 ) {
     MODE.store(STOP, Relaxed);
-    let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
+        .unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let peer = unsafe { handoff::create(&execution.units, interloper) }.unwrap();
+    let peer =
+        unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
     let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
     LIMIT.store(
         clock.sample().unwrap().count() + 5 * clock.frequency().get(),

@@ -316,8 +316,8 @@ pub fn check(mut boot: Boot<'_>) {
     .expect("admit cooperative profile");
     unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
     let execution = execution();
-    let unit =
-        unsafe { handoff::create_migratable(&execution.units, unit) }.expect("native wake Unit");
+    let unit = unsafe { limen_server::cross::founding::create_migratable(&execution.units, unit) }
+        .expect("native wake Unit");
 
     let view = fixture::check_handoff(&boot, Some(&MINOR));
     let mut startup = fixture::inspect(&boot, &view);

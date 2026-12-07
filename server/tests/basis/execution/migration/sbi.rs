@@ -182,7 +182,9 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
             limen_server::metal::processor::treaty::DispatchError::Unsupported
         ))
     ));
-    let unit = unsafe { handoff::create_migratable(&execution.units, notified) }.unwrap();
+    let unit =
+        unsafe { limen_server::cross::founding::create_migratable(&execution.units, notified) }
+            .unwrap();
     let cpus = boot.riscv_cpus();
     let services = boot.sbi_services();
     let target = Target::describe(&cpus.cpu(processor as u64).unwrap()).unwrap();
@@ -269,7 +271,10 @@ pub(super) fn extension_unit(execution: &Resident) -> UnitId {
         Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
     };
     let supply = unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
-    unsafe { handoff::create_segment(&execution.units, run_extension, supply, None) }.unwrap()
+    unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, run_extension, supply, None)
+    }
+    .unwrap()
 }
 
 fn run_extension(current: &mut Current) -> u64 {

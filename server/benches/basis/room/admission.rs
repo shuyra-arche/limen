@@ -50,7 +50,7 @@ impl Workload {
         .map_err(|failure| failure.reason)
         .expect("resident admission supply");
         let units = core::array::from_fn(|_| {
-            unsafe { handoff::create(&resident.units, unentered) }.unwrap()
+            unsafe { limen_server::cross::founding::create(&resident.units, unentered) }.unwrap()
         });
         Self { resident, units }
     }

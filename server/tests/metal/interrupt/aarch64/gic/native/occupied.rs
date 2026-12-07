@@ -124,12 +124,14 @@ fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
     handoff::attach(&execution.room, &execution.dispatchers)
         .expect("actual minor Room participation");
-    let unit = unsafe { handoff::create(&execution.units, receive) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(&execution.units, receive) }.unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     // Room's single admission is exhausted while a second Unit and stack
     // are still available. A failed Submit leaves that Unit dormant.
-    let dormant =
-        unsafe { handoff::create(&execution.units, |_| panic!("unadmitted Unit ran")) }.unwrap();
+    let dormant = unsafe {
+        limen_server::cross::founding::create(&execution.units, |_| panic!("unadmitted Unit ran"))
+    }
+    .unwrap();
     assert_eq!(
         handoff::submit(&execution.units, &execution.room, dormant),
         Err(Error::Capacity)
@@ -208,8 +210,10 @@ fn dispatch(_: &'static ()) -> ! {
 
 pub(super) fn publish_ready() {
     let execution = execution();
-    let unit = unsafe { handoff::create_migratable(&execution.units, |_| WOKEN_RETURN) }
-        .expect("peer Kernel Unit");
+    let unit = unsafe {
+        limen_server::cross::founding::create_migratable(&execution.units, |_| WOKEN_RETURN)
+    }
+    .expect("peer Kernel Unit");
     let admission =
         handoff::submit(&execution.units, &execution.room, unit).expect("peer Ready publication");
     PUBLISHED

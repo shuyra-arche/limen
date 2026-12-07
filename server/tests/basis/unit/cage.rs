@@ -7,8 +7,8 @@ use limen_server::{
         unit::End,
     },
     cross::{
-        cage::SourceError,
         execution::{self as handoff, Current, Error},
+        holding::SourceError,
     },
     metal::sync::treaty::TurnMode::Fast,
 };
@@ -77,9 +77,16 @@ pub(super) fn check() {
     let runtime = execution();
     let units = &runtime.units;
     let room = &runtime.room;
-    let (creator, owner) =
-        unsafe { handoff::create_bound(units, parent, None, CageTarget::Fresh(&SPACE), None) }
-            .unwrap();
+    let (creator, owner) = unsafe {
+        limen_server::cross::founding::create_bound(
+            units,
+            parent,
+            None,
+            CageTarget::Fresh(&SPACE),
+            None,
+        )
+    }
+    .unwrap();
     let owner = owner.expect("independent Fresh owner");
     let space = owner.reference();
     assert_eq!(space.counts(), Ok((1, 0)));
@@ -98,7 +105,15 @@ pub(super) fn check() {
     handoff::vacate(units, room, &runtime.dispatchers, yielded).unwrap();
     owner.begin_close().unwrap();
     assert!(matches!(
-        unsafe { handoff::create_bound(units, child, None, CageTarget::Existing(space), None) },
+        unsafe {
+            limen_server::cross::founding::create_bound(
+                units,
+                child,
+                None,
+                CageTarget::Existing(space),
+                None,
+            )
+        },
         Err(Error::Cage(cage::Error::Shutting))
     ));
     // Close visits the reserved receive in slot zero, then waits for the child.
@@ -113,7 +128,15 @@ pub(super) fn check() {
     let next = SPACE.create().unwrap();
     assert_ne!(next.reference().id(), space.id());
     assert!(matches!(
-        unsafe { handoff::create_bound(units, child, None, CageTarget::Existing(space), None) },
+        unsafe {
+            limen_server::cross::founding::create_bound(
+                units,
+                child,
+                None,
+                CageTarget::Existing(space),
+                None,
+            )
+        },
         Err(Error::Cage(cage::Error::Gone))
     ));
     next.begin_close().unwrap();

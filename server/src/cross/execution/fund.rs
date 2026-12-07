@@ -1,10 +1,9 @@
 //! One fixed-local Fund, sharing its original comparator with Sign.
 
-use core::{num::NonZeroUsize, ops::Range, ptr, time::Duration};
+use core::{num::NonZeroUsize, ptr, time::Duration};
 
 use super::{
-    DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
-    creation::immediate::publish_unit,
+    DeadlineError, DeadlineProgress, Error, UnitPool, check_funded_local as check_local,
     current::Start,
     dispatch::dispatcher,
     establishment::qualify_attachment,
@@ -18,14 +17,13 @@ use crate::{
             PeriodSettlement, Room, Schedule,
         },
         sign::{DeadlineFailure, Sign, SignId},
-        unit::{End, FundedWaitOutcome, FundedWaitReply, KernelProfile, UnitId},
+        unit::{End, FundedWaitOutcome, FundedWaitReply},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
-        processor::treaty::extension::{ClaimError, Supply},
         processor::treaty::{
-            self, DispatchSet, LocalExecution, MeterExit, ProcessorId, Terminal, TimerRecovery,
+            self, DispatchSet, LocalExecution, MeterExit, Terminal, TimerRecovery,
         },
         sync::treaty::{TurnMode, TurnWorkspace},
     },
@@ -339,13 +337,6 @@ fn confirm_timer(local: &LocalExecution<'_, Occupancy>) -> Result<(), FundError>
     Ok(())
 }
 
-fn check_local() -> Result<ProcessorId, Error> {
-    if !treaty::stop_ready() {
-        return Err(Error::Protection);
-    }
-    treaty::try_current_processor().ok_or(Error::Protection)
-}
-
 /// Close the exact old window after its boundary is reached and its
 /// execution and charge are settled. Open the next pre-admitted window,
 /// if any; the final close exhausts the finite schedule.
@@ -382,73 +373,6 @@ pub fn advance_funded_period(
         })
         .map_err(Error::from)?
         .map_err(Error::from)?)
-}
-
-/// A funded Unit uses the exact Timer profile for every admission.
-///
-/// # Safety
-/// In addition to the fixed-local kernel entry requirements, the entry
-/// must enable IRQs only within the approved resident native span,
-/// with publication ordered before enabling delivery. It must close
-/// that span with IRQs masked. Every live value at an interrupted PC
-/// must permit suspension and later resumption on this same processor.
-/// While masked, the start and exit paths must fit the Fund's certified
-/// bounds. The span may not take ordinary locks or alter machine setup.
-pub unsafe fn create_funded(
-    units: &UnitPool,
-    room: &Room,
-    fund: FundId,
-    entry: Entry,
-    span: Range<usize>,
-) -> Result<UnitId, Error> {
-    let affinity = funded_processor(units, room, fund)?;
-    if span.is_empty() {
-        return Err(Error::State);
-    }
-    let mut binding = KernelBinding::new(entry, Some(affinity));
-    binding.class = Class::Funded(fund);
-    binding.span = Some((span.start, span.end));
-    publish_unit(units, binding)
-}
-
-/// Admit the original native segment under this Fund's recoverable span.
-///
-/// # Safety
-/// In addition to `create_funded` and `create_segment`, the certified
-/// bounds cover the Unit's whole masked prefix and tail, all possible
-/// first-use initialization, and complete native save and restore. The
-/// body does not invoke Pause. The certified IRQ range is exactly the
-/// range on the supplied native segment.
-pub unsafe fn create_funded_segment(
-    units: &UnitPool,
-    room: &Room,
-    fund: FundId,
-    entry: Entry,
-    supply: &'static Supply,
-) -> Result<UnitId, Error> {
-    let processor = funded_processor(units, room, fund)?;
-    let span = supply.recovery().ok_or(Error::Unsupported)?;
-    let lease = supply.claim(processor).map_err(|error| match error {
-        ClaimError::Busy => Error::Busy,
-        ClaimError::Processor => Error::Unsupported,
-    })?;
-    let mut binding = KernelBinding::new(entry, Some(processor));
-    binding.class = Class::Funded(fund);
-    binding.span = Some(span);
-    binding.extension = Some(lease);
-    publish_unit(units, binding)
-}
-
-fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<ProcessorId, Error> {
-    let processor = check_local()?;
-    room.check_scope(units.scope)?;
-    // The installed Nest profile has not admitted the funded stop path.
-    if units.profile == KernelProfile::Context {
-        return Err(Error::Unsupported);
-    }
-    room.state
-        .acquire(|room| room.fund(processor, fund).map(|_| ()))??;
-    Ok(processor)
 }
 
 /// Recheck the bound Sign on the original comparator, without a live

@@ -6,7 +6,7 @@ use crate::{
         flat::{FlatObjectSlot, FlatPermit, FlatRight, FlatSlot, HoldingStorage},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
     },
-    cross::cage::CageSource,
+    cross::holding::CageSource,
 };
 use limen_treaty::model::{PageCount, PageOffset, PageSize};
 

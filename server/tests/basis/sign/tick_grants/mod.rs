@@ -16,9 +16,9 @@ use limen_server::{
     },
     cross::{
         HoldingSource,
-        cage::CageSource,
         execution::{self, Current, Error, KernelBinding, WaitSet, WaitSource},
-        sign::Error as SignError,
+        holding::CageSource,
+        holding::tick::Error as SignError,
     },
     entry::boot::Boot,
     metal::{
@@ -353,12 +353,20 @@ fn independent_listeners(runtime: &'static Resident) {
         })
         .unwrap();
 
-    let cancelled =
-        unsafe { execution::create_in_cage(&runtime.units, cancelled, listener_cage.reference()) }
-            .unwrap();
-    let notified = unsafe { execution::create(&runtime.units, notified) }.unwrap();
-    let sender =
-        unsafe { execution::create_in_cage(&runtime.units, producer, cage.reference()) }.unwrap();
+    let cancelled = unsafe {
+        limen_server::cross::founding::create_in_cage(
+            &runtime.units,
+            cancelled,
+            listener_cage.reference(),
+        )
+    }
+    .unwrap();
+    let notified =
+        unsafe { limen_server::cross::founding::create(&runtime.units, notified) }.unwrap();
+    let sender = unsafe {
+        limen_server::cross::founding::create_in_cage(&runtime.units, producer, cage.reference())
+    }
+    .unwrap();
     let old = park(runtime, cancelled);
     park(runtime, notified);
     assert_eq!(service(runtime, &SET), 0);
@@ -414,7 +422,8 @@ fn independent_listeners(runtime: &'static Resident) {
 
     // Releasing the last externally usable grant closes new operations.
     // This already accepted wait retains only its exact branch use.
-    let last = unsafe { execution::create(&runtime.units, final_listener) }.unwrap();
+    let last =
+        unsafe { limen_server::cross::founding::create(&runtime.units, final_listener) }.unwrap();
     park(runtime, last);
     assert_eq!(
         execution::withdraw_wait(
@@ -530,8 +539,10 @@ fn quiet_revocation(runtime: &'static Resident, root: HoldingAccess<SignPermit>)
     INPUT
         .acquire(|slot| slot.as_mut().unwrap().listen = root)
         .unwrap();
-    let revoked = unsafe { execution::create(&runtime.units, quiet_listener) }.unwrap();
-    let survivor = unsafe { execution::create(&runtime.units, quiet_survivor) }.unwrap();
+    let revoked =
+        unsafe { limen_server::cross::founding::create(&runtime.units, quiet_listener) }.unwrap();
+    let survivor =
+        unsafe { limen_server::cross::founding::create(&runtime.units, quiet_survivor) }.unwrap();
     park(runtime, revoked);
     park(runtime, survivor);
     empty(runtime);

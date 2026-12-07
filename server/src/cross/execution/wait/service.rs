@@ -1,5 +1,6 @@
 //! Bounded source, deadline and native Room settlement.
 
+use crate::cross::holding::unit::authorize;
 use core::num::NonZeroUsize;
 
 use crate::{
@@ -18,9 +19,7 @@ use crate::{
     },
 };
 
-use super::super::{
-    DeadlineError, DeadlineProgress, Stop, check_dispatchers, control::authorize, stop::prior_stop,
-};
+use super::super::{DeadlineError, DeadlineProgress, Stop, check_dispatchers, stop::prior_stop};
 use super::{
     Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},

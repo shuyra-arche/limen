@@ -8,7 +8,7 @@ use crate::metal::{
 };
 
 use super::index::EdgeState;
-use super::{Admission, Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
+use super::{Error, Gate, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
 use crate::basis::pend::reference::PendRef;
 
 /// The resource owner's exact generational identity. Its type and original
@@ -448,7 +448,7 @@ impl Sweep {
                         }) {
                             return Err(Error::Receiver);
                         }
-                        child.state.admission = Admission::Shut;
+                        child.state.gate = Gate::Closed;
                         target
                             .get(held)?
                             .children()

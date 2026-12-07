@@ -12,8 +12,8 @@ use limen_server::{
         pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
     },
     cross::{
-        cage::CageSource,
         copy::{Error as DeliveryError, Queue, read_payload, select_payload},
+        holding::CageSource,
     },
     metal::{
         memory::allocator::treaty::{

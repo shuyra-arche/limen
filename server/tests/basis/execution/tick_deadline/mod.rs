@@ -147,7 +147,7 @@ pub(super) fn check<T>(
     let dispatchers = &runtime.dispatchers;
     let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
     let vacate = |occupancy| execution::vacate(units, room, dispatchers, occupancy).unwrap();
-    let unit = unsafe { execution::create(units, listener) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
     let admission = execution::submit(units, room, unit).unwrap();
     let event = enter().unwrap();
     assert_eq!(event.unit(), unit);
@@ -171,7 +171,7 @@ pub(super) fn check<T>(
 
     // The deadline has been removed, but A still needs its original service
     // to deliver the result. A different Tick cannot take over the Sign yet.
-    let competing = unsafe { execution::create(units, contender) }.unwrap();
+    let competing = unsafe { limen_server::cross::founding::create(units, contender) }.unwrap();
     execution::submit(units, room, competing).unwrap();
     let rejected = enter().unwrap();
     assert_eq!(rejected.unit(), competing);
@@ -206,7 +206,7 @@ pub(super) fn check<T>(
 
     // A plain deadline and a finite Tick now share this Sign's two prepaid
     // slots. The same comparator and bounded service must deliver both.
-    let plain = unsafe { execution::create(units, pure.0) }.unwrap();
+    let plain = unsafe { limen_server::cross::founding::create(units, pure.0) }.unwrap();
     let plain_admission = execution::submit(units, room, plain).unwrap();
     // An expired dispatch appointment wins over the future Tock. With a
     // later appointment instead, that same Tock must wake the actual
@@ -287,7 +287,8 @@ fn stop_pure(runtime: &'static Resident) {
     let (clock, sign) = super::tick_sources();
     let other = LocalSign::new(clock);
     for already_left in [false, true] {
-        let unit = unsafe { execution::create_stoppable(units, parked) }.unwrap();
+        let unit =
+            unsafe { limen_server::cross::founding::create_stoppable(units, parked) }.unwrap();
         static UNIT_HOME: [UnitHome; 2] = [const { UnitHome::new() }; 2];
         let (_home, unit_object) = UNIT_HOME[usize::from(already_left)].publish(units, unit);
         let (grant, role) = unit_object

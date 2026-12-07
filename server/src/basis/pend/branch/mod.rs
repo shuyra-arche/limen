@@ -27,7 +27,6 @@ use super::holding::DeliveryMode;
 use super::{
     Error,
     location::{PendId, PendLocator, PendPool},
-    record::Admission,
 };
 use super::{
     holding::{HeldPend, HoldingAccess, PreparedPosition},
@@ -140,6 +139,27 @@ impl Ancestry {
     }
 }
 
+/// Ending the last installed holding does not close this node's gate.
+#[derive(Clone, Copy)]
+enum Holdings {
+    Held(NonZeroUsize),
+    Exhausted,
+}
+
+enum Gate {
+    Opened,
+    Closed,
+}
+
+impl Gate {
+    fn check_open(&self) -> Result<(), Error> {
+        match self {
+            Self::Opened => Ok(()),
+            Self::Closed => Err(Error::Revoked),
+        }
+    }
+}
+
 /// The stable record owns its actual common state protection.
 pub(super) struct Node {
     pub(super) locator: PendLocator,
@@ -148,8 +168,8 @@ pub(super) struct Node {
 }
 
 pub(super) struct State {
-    holdings: Option<NonZeroUsize>,
-    admission: Admission,
+    holdings: Holdings,
+    gate: Gate,
     parent_indexed: bool,
     // A parent cannot acquire new children after detaching a shut edge.
     // Live plus detached children therefore never exceed CHILDREN.
@@ -166,8 +186,8 @@ impl Node {
             locator,
             ancestry,
             state: TurnLock::new(State {
-                holdings: Some(NonZeroUsize::MIN),
-                admission: Admission::Open,
+                holdings: Holdings::Held(NonZeroUsize::MIN),
+                gate: Gate::Opened,
                 parent_indexed,
                 retained_children: 0,
                 children: Index::new(),
@@ -181,14 +201,17 @@ impl Node {
     pub(super) fn observe(&self) -> Result<RecordObservation, Error> {
         Ok(self.state.acquire(|state| RecordObservation {
             holdings: state.holding_count(),
-            revoked: state.admission.check_open() == Err(Error::Revoked),
+            revoked: state.gate.check_open() == Err(Error::Revoked),
         })?)
     }
 }
 
 impl State {
     pub(super) fn holding_count(&self) -> usize {
-        self.holdings.map_or(0, NonZeroUsize::get)
+        match self.holdings {
+            Holdings::Held(count) => count.get(),
+            Holdings::Exhausted => 0,
+        }
     }
 }
 
@@ -204,7 +227,7 @@ impl<'a> NodeAccess<'a> {
     }
 
     pub(super) fn check_open(&self) -> Result<(), Error> {
-        self.state.admission.check_open()
+        self.state.gate.check_open()
     }
 
     pub(super) fn holding_count(&self) -> usize {
@@ -212,14 +235,21 @@ impl<'a> NodeAccess<'a> {
     }
 
     pub(super) fn share(&mut self) -> Result<(), Error> {
-        let count = self.state.holdings.ok_or(Error::Exhausted)?;
-        self.state.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
+        let Holdings::Held(count) = self.state.holdings else {
+            return Err(Error::Exhausted);
+        };
+        self.state.holdings = Holdings::Held(count.checked_add(1).ok_or(Error::Capacity)?);
         Ok(())
     }
 
     pub(super) fn consume(&mut self) -> Result<(), Error> {
-        let count = self.state.holdings.ok_or(Error::Exhausted)?;
-        self.state.holdings = NonZeroUsize::new(count.get() - 1);
+        let Holdings::Held(count) = self.state.holdings else {
+            return Err(Error::Exhausted);
+        };
+        self.state.holdings = match NonZeroUsize::new(count.get() - 1) {
+            Some(remaining) => Holdings::Held(remaining),
+            None => Holdings::Exhausted,
+        };
         Ok(())
     }
 
@@ -300,7 +330,7 @@ impl PendLocator {
         if branch.origin() != Some(origin) {
             return Err(Error::Receiver);
         }
-        branch.state.admission = Admission::Shut;
+        branch.state.gate = Gate::Closed;
         Ok(Sweep(self))
     }
 
@@ -437,7 +467,7 @@ impl BranchRevoker {
         plan.acquire(TurnMode::Fast, |held| {
             if self.target.get(held)?.check_open().is_ok() {
                 self.authority.check_chain(held)?;
-                self.target.get(held)?.state.admission = Admission::Shut;
+                self.target.get(held)?.state.gate = Gate::Closed;
             }
             Ok(Sweep(self.target))
         })?

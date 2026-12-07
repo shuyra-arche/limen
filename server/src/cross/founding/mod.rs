@@ -1,13 +1,14 @@
 //! Trusted staged construction of cooperative Units. The request retains its
 //! unpublished materials and historical receipt separately from Unit lifetime.
 
+mod funded;
 pub(super) mod immediate;
 mod materials;
-mod state;
+mod request;
 
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::{Current, Error, UnitPool};
+use super::execution::{Current, Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
@@ -28,10 +29,16 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+pub use funded::{create_funded, create_funded_segment};
 use immediate::ordinary_binding;
+pub use immediate::{
+    create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
+    create_preemptible, create_segment, create_stoppable, create_supervised,
+    create_with_context_permit,
+};
 use materials::Materials;
-use state::Stage;
-pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
+use request::Stage;
+pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
 
 pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
 pub(super) const UNIT_PROJECTION_PINS: usize = UNIT_VIEW_LIMIT * ACTIVE_VIEW_PINS;

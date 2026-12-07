@@ -520,7 +520,7 @@ fn claim_and_exit(current: &mut Current) -> u64 {
 pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
     let route = ROUTE.acquire(|r| r.unwrap()).unwrap();
     let pager = unsafe {
-        execution::create_with_context_permit(
+        limen_server::cross::founding::create_with_context_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
             smp::resident_context()

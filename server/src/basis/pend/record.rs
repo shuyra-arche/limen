@@ -1,23 +1,9 @@
 //! Typed authorization record: common Node and immutable domain authority.
 
 use super::{
-    Error, PendLocator,
+    PendLocator,
     branch::{Ancestry, Node},
 };
-
-pub(super) enum Admission {
-    Open,
-    Shut,
-}
-
-impl Admission {
-    pub(super) fn check_open(&self) -> Result<(), Error> {
-        match self {
-            Self::Open => Ok(()),
-            Self::Shut => Err(Error::Revoked),
-        }
-    }
-}
 
 /// One typed authorization record. Its common node and domain authority are
 /// constructed and reclaimed together in the original supplier's storage.

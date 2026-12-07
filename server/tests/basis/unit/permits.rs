@@ -18,7 +18,12 @@ static MOVED: HoldingSlot<UnitPermit> = HoldingSlot::new();
 static CONTROL: HoldingSlot<UnitPermit> = HoldingSlot::new();
 
 fn dormant() -> UnitId {
-    unsafe { handoff::create(&execution().units, |_| panic!("dormant Unit dispatched")) }.unwrap()
+    unsafe {
+        limen_server::cross::founding::create(&execution().units, |_| {
+            panic!("dormant Unit dispatched")
+        })
+    }
+    .unwrap()
 }
 
 fn end(unit: UnitId) {

@@ -296,8 +296,8 @@ fn service_once(
 }
 
 fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
-    let unit =
-        unsafe { handoff::create(&execution.units, entry) }.expect("fixed-local Kernel Unit");
+    let unit = unsafe { limen_server::cross::founding::create(&execution.units, entry) }
+        .expect("fixed-local Kernel Unit");
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let leave = handoff::enter(
         &execution.units,

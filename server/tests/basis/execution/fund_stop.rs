@@ -171,7 +171,13 @@ fn dispatch(
     let span =
         (&raw const limen_test_budget_begin).addr()..(&raw const limen_test_budget_end).addr();
     let unit = unsafe {
-        handoff::create_funded(&execution.units, &execution.room, owner, work, span.clone())
+        limen_server::cross::founding::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            work,
+            span.clone(),
+        )
     }
     .expect("funded native work");
     let admission =
@@ -316,9 +322,16 @@ fn dispatch(
     extension_budget(execution, owner, sign, first_period);
     cross_period(execution, owner, sign, span.clone(), first_period, shuts);
 
-    let blocked =
-        unsafe { handoff::create_funded(&execution.units, &execution.room, owner, work, span) }
-            .unwrap();
+    let blocked = unsafe {
+        limen_server::cross::founding::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            work,
+            span,
+        )
+    }
+    .unwrap();
     handoff::submit(&execution.units, &execution.room, blocked).unwrap();
     let near_shut = shuts + 2 * hertz.get() - hertz.get() / 10;
     while clock.sample().unwrap().count() < near_shut {
@@ -389,7 +402,7 @@ fn extension_budget(
 ) {
     let supply = unsafe { (&*(&raw const EXTENSION_SUPPLY)).assume_init_ref() };
     let unit = unsafe {
-        handoff::create_funded_segment(
+        limen_server::cross::founding::create_funded_segment(
             &execution.units,
             &execution.room,
             owner,
@@ -492,7 +505,7 @@ fn cross_period(
     let deadline = shuts + hertz / 2;
     WAIT_AT.store(deadline, Ordering::Relaxed);
     let waiter = unsafe {
-        handoff::create_funded(
+        limen_server::cross::founding::create_funded(
             &execution.units,
             &execution.room,
             owner,
@@ -666,7 +679,7 @@ fn shared_deadline(
     );
 
     let waiter = unsafe {
-        handoff::create_funded(
+        limen_server::cross::founding::create_funded(
             &execution.units,
             &execution.room,
             owner,
@@ -676,7 +689,7 @@ fn shared_deadline(
     }
     .unwrap();
     let runner = unsafe {
-        handoff::create_funded(
+        limen_server::cross::founding::create_funded(
             &execution.units,
             &execution.room,
             owner,
@@ -826,7 +839,7 @@ fn shared_deadline(
     // The same owner must also accept a native Sign IRQ while no Charge
     // is active, not require a fictitious running Unit.
     let idle_waiter = unsafe {
-        handoff::create_funded(
+        limen_server::cross::founding::create_funded(
             &execution.units,
             &execution.room,
             owner,

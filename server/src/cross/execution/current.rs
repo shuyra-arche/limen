@@ -19,13 +19,12 @@ use super::fund;
 use super::{
     Entry, Error, KernelBinding, UnitPool, fund::FundEntry, local, wait::wait_until, with_unit_room,
 };
-use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
     native: Option<crate::metal::memory::mmu::treaty::Context>,
-    pub(super) units: &'static UnitPool,
-    pub(super) room: &'static Room,
+    pub(in crate::cross) units: &'static UnitPool,
+    pub(in crate::cross) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
@@ -81,12 +80,6 @@ impl Current {
             let (binding, _) = units.live(self.unit)?;
             Ok(binding.cage.as_ref().map(CageBinding::reference))
         })
-    }
-
-    pub fn cage_source(&self) -> Result<Option<CageSource<'_>>, Error> {
-        Ok(self
-            .cage()?
-            .map(|reference| CageSource::from_current(self, reference)))
     }
 
     pub(in crate::cross) fn source_unit(&self) -> (&'static UnitPool, UnitId) {

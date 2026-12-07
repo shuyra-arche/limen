@@ -13,7 +13,7 @@ use crate::{
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
-    cross::{execution::control::authorize, holding::Admission},
+    cross::{holding::Admission, holding::unit::authorize},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 

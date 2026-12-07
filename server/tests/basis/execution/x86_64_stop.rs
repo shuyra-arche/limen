@@ -94,7 +94,9 @@ pub(super) fn check(execution: &'static Resident) {
     let mut prior = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Ordering::Relaxed);
-        let unit = unsafe { handoff::create(&execution.units, terminal_work) }.unwrap();
+        let unit =
+            unsafe { limen_server::cross::founding::create(&execution.units, terminal_work) }
+                .unwrap();
         let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
         arm();
         let before = ordinary_state();
@@ -295,9 +297,11 @@ fn ordinary_state() -> (usize, u16, u32) {
 }
 
 fn check_recovery(execution: &'static Resident) {
-    let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
+    let unit = unsafe { limen_server::cross::founding::create(&execution.units, recoverable_work) }
+        .unwrap();
     let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
-    let peer = unsafe { handoff::create(&execution.units, interloper) }.unwrap();
+    let peer =
+        unsafe { limen_server::cross::founding::create(&execution.units, interloper) }.unwrap();
     let peer_admission = handoff::submit(&execution.units, &execution.room, peer).unwrap();
     let mut prior = None;
     for stage in 0..3 {

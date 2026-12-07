@@ -41,7 +41,7 @@ pub(super) fn check() {
     let execution = execution();
     let units = &execution.units;
     let room = &execution.room;
-    let supervisor = unsafe { handoff::create(units, parent) }.unwrap();
+    let supervisor = unsafe { limen_server::cross::founding::create(units, parent) }.unwrap();
     assert_eq!(units.origin(supervisor), Ok(Origin::default()));
     assert_eq!(units.drained(supervisor), Ok(false));
     handoff::submit(units, room, supervisor).unwrap();
@@ -54,7 +54,7 @@ pub(super) fn check() {
     assert_eq!(units.origin(member), Ok(origin));
     assert_eq!(units.lifecycle(supervisor), Ok(Lifecycle::Ending));
     assert_eq!(
-        unsafe { handoff::create_supervised(units, child, supervisor) },
+        unsafe { limen_server::cross::founding::create_supervised(units, child, supervisor) },
         Err(Error::UnitNotLive)
     );
     finish(supervisor, leaving, 10);
@@ -72,7 +72,7 @@ pub(super) fn check() {
     assert_eq!(units.reap(supervisor), Ok(returned(10)));
     assert_eq!(units.origin(member), Ok(origin));
     assert_eq!(
-        unsafe { handoff::create_supervised(units, child, supervisor) },
+        unsafe { limen_server::cross::founding::create_supervised(units, child, supervisor) },
         Err(Error::Gone)
     );
     handoff::submit(units, room, grandchild).unwrap();
@@ -81,7 +81,7 @@ pub(super) fn check() {
     assert_eq!(units.reap(grandchild), Ok(returned(30)));
 
     // A creator without a supervision edge can be reaped while its child lives.
-    let creator = unsafe { handoff::create(units, unsupervised) }.unwrap();
+    let creator = unsafe { limen_server::cross::founding::create(units, unsupervised) }.unwrap();
     handoff::submit(units, room, creator).unwrap();
     finish(creator, dispatch(creator), 40);
     let child = UNSUPERVISED.acquire(Option::take).unwrap().unwrap();
@@ -94,7 +94,8 @@ pub(super) fn check() {
             supervisor: None
         })
     );
-    let appointed = unsafe { handoff::create_supervised(units, |_| 44, child) }.unwrap();
+    let appointed =
+        unsafe { limen_server::cross::founding::create_supervised(units, |_| 44, child) }.unwrap();
     assert_eq!(
         units.origin(appointed),
         Ok(Origin {

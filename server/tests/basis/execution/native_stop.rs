@@ -42,7 +42,8 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     let mut previous = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Relaxed);
-        let unit = unsafe { handoff::create(&execution.units, work) }.unwrap();
+        let unit =
+            unsafe { limen_server::cross::founding::create(&execution.units, work) }.unwrap();
         let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
         let target = counter()
             .clock()
