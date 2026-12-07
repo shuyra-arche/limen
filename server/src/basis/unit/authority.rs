@@ -1,7 +1,10 @@
 //! Unit custody, authority issuance and external completion retention.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{End, Error, Pool, Records, UnitCustody, UnitId};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -27,7 +30,11 @@ impl UnitRights {
     pub const ADMIT_MEMBER: Self = Self(16);
     pub const ALL: Self = Self(31);
 
-    pub const fn contains(self, required: Self) -> bool {
+    pub const fn contains(self, right: Self) -> bool {
+        self.covers(right)
+    }
+
+    pub const fn covers(self, required: Self) -> bool {
         self.0 & required.0 == required.0
     }
 
@@ -129,23 +136,27 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let original = source.resolve(held)?;
-            if !original.rights.contains(rights) {
+            if !original.rights.covers(rights) {
                 return Err(PermitError::Rights);
             }
             let unit = original.unit;
             held.access(&self.state)
                 .expect("Unit owner")
                 .check_grant_capacity(unit, rights)?;
-            let receiver = receiver.prepare(held)?;
-            let proof =
-                Derivation::new(held, source, UnitPermit::new(unit, rights), DeriveSeal(()));
-            let (_, result) = records.derive(proof, receiver)?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&self.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
+            let proof = Derivation::new(
+                held,
+                source,
+                UnitPermit::new(unit, rights),
+                DeriveSeal(()),
+                |held, holding| {
+                    if rights.contains(UnitRights::INSPECT) {
+                        held.access(&self.state)
+                            .expect("Unit owner")
+                            .track_inspect(unit, holding);
+                    }
+                },
+            );
+            Ok(proof.commit(records, receiver)?)
         })?
     }
 
@@ -183,8 +194,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
             if source.resolve(held)?.unit.scope() != self.scope {
                 return Err(Error::Gone.into());
             }
-            let receiver = receiver.prepare(held)?;
-            Ok(source.deliver_to(held, receiver, operation)?)
+            Ok(source.deliver(held, receiver, operation)?)
         })?
     }
 }
@@ -247,13 +257,19 @@ impl PublishedUnit {
             let units = held.access(&pool.state).expect("Unit owner");
             units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
-            let result = supply.issue(held, self.object.origin(), UnitPermit::new(unit, rights))?;
-            if rights.contains(UnitRights::INSPECT) {
-                held.access(&pool.state)
-                    .expect("Unit owner")
-                    .track_inspect(unit, result.0);
-            }
-            Ok(result)
+            Ok(supply.issue(
+                held,
+                self.object.origin(),
+                UnitPermit::new(unit, rights),
+                IssueSeal(()),
+                |held, holding| {
+                    if rights.contains(UnitRights::INSPECT) {
+                        held.access(&pool.state)
+                            .expect("Unit owner")
+                            .track_inspect(unit, holding);
+                    }
+                },
+            )?)
         })?
     }
 

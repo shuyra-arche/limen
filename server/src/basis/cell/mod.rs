@@ -257,6 +257,7 @@ pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Righ
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod publication;
 use construction::OrdinaryPublication;
+pub(super) use publication::IssueSeal;
 pub use publication::{CellObject, CellPublicationId, PrivateCell};
 pub mod direct;
 pub(crate) use access::{AcceptedAccess, PreparedAccess};

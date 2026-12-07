@@ -9,6 +9,8 @@ use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnW
 use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
 use limen_treaty::model::InternalAddress;
 
+pub(in crate::basis) struct IssueSeal(());
+
 pub(in crate::basis::nest) mod route;
 use route::RouteUse;
 
@@ -329,7 +331,10 @@ impl PublishedQueue {
         supply: RootSupply<P>,
         permit: P,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
+    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>
+    where
+        IssueSeal: crate::basis::qualification::Issue<P>,
+    {
         let origin = self.object.origin();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
@@ -340,7 +345,9 @@ impl PublishedQueue {
             if held.access(&self.queue.0).expect("original queue").phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
-            supply.issue(held, origin, permit).map_err(Error::Pend)
+            supply
+                .issue(held, origin, permit, IssueSeal(()), |_, _| {})
+                .map_err(Error::Pend)
         })?
     }
 }

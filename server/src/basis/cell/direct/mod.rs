@@ -13,6 +13,7 @@ use limen_treaty::model::ByteLength;
 mod control;
 use crate::basis::cage::{Directory, ObjectSlot};
 pub(crate) use control::Control;
+pub(in crate::basis) use control::IssueSeal;
 pub use control::{ControlOwner, Permit, PublishedControl};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

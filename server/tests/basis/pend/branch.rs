@@ -37,9 +37,8 @@ fn derive(
     source: HoldingAccess<u8>,
     narrowed: u8,
 ) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
-    let destination = receiver.prepare(held)?;
-    let proof = crate::basis::derivation::Derivation::fixture(held, source, narrowed);
-    pool.derive(proof, destination).map(|(_, child)| child)
+    let proof = crate::basis::pend::Derivation::fixture(held, source, narrowed, |_, _| {});
+    proof.commit(pool, receiver)
 }
 
 fn change<T>(
@@ -1035,4 +1034,41 @@ fn use_target_preserves_the_owner_kind_and_full_generation_width() {
         UseTarget::new::<u16>(7, Generation::FIRST, slot, wide)
     );
     assert_ne!(later, UseTarget::new::<u8>(7, wide, slot, wide));
+}
+
+#[test]
+fn derivation_settles_once_only_after_successful_publication() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let source = place();
+    let receiver = place();
+    let (parent, _) = issue(pool, source).unwrap();
+    let mut completed = 0;
+
+    let child = change(pool, parent, receiver, |held| {
+        let proof = crate::basis::pend::Derivation::fixture(held, parent, 3, |_, holding| {
+            assert_ne!(holding.pend_id(), parent.pend_id());
+            completed += 1;
+        });
+        proof.commit(pool, receiver).map(|(holding, _)| holding)
+    })
+    .unwrap();
+    assert_eq!(completed, 1);
+
+    assert!(matches!(
+        change(pool, parent, receiver, |held| {
+            let proof =
+                crate::basis::pend::Derivation::fixture(held, parent, 3, |_, _| completed += 1);
+            proof.commit(pool, receiver)
+        }),
+        Err(Error::Installed)
+    ));
+    assert_eq!(completed, 1);
+
+    child.release().unwrap();
+    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
+    parent.release().unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
 }

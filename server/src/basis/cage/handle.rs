@@ -4,6 +4,7 @@ use core::any::TypeId;
 
 use crate::basis::pend::{
     self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
+    PositionSeal,
 };
 
 use super::{
@@ -48,6 +49,7 @@ impl HoldingOwner for CageStorage {
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
+        _seal: PositionSeal,
     ) -> Result<&'a HoldingPosition, pend::Error> {
         Ok(self.protected_position(held, epoch, index)?)
     }
@@ -58,6 +60,7 @@ impl HoldingOwner for CageStorage {
         epoch: Option<Generation>,
         index: usize,
         generation: Generation,
+        _seal: PositionSeal,
     ) -> Result<HeldPend, pend::Error> {
         self.protected_position(held, epoch, index)?
             .withdraw(generation)
@@ -70,6 +73,7 @@ impl HoldingOwner for CageStorage {
         index: usize,
         generation: Generation,
         holding: HeldPend,
+        _seal: PositionSeal,
     ) {
         self.protected_position(held, epoch, index)
             .expect("protected receive position")

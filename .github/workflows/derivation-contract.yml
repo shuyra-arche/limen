@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 61a75078156a4d74fc8cac0a4832d05baf7b6afc
+          ref: ed5d82e7b586cf985ea694ceadf9a7341bc0b1bb
           path: production
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -64,7 +64,7 @@ jobs:
             jq -es --arg pattern "$pattern" 'any(.[]; .reason == "compiler-message" and .message.level == "error" and ((.message.code.code // .message.message) | test($pattern)))' "$root/.integration/$name.jsonl"
             echo "PASS $name"
           }
-          for pair in raw:E0061 unqualified:E0277 foreign-seal:E0423 implement-seal:E0277 fixture:E0599; do
+          for pair in raw:E0599 unqualified:E0277 foreign-seal:E0423 implement-seal:E0277 fixture:E0599 extract:E0599 naked-root:E0624 naked-private:E0277 naked-issue:E0277 attach:E0624 position:E0423 naked-receive:E0277 naked-delivery:E0624 naked-founding:E0277 founding-fixture:E0599; do
             name="${pair%:*}"
             prepare_peer "$name"
             reject "$name" "${pair#*:}"
@@ -72,6 +72,9 @@ jobs:
           restore
           cat "$fixture/wrong-domain.inc" >> "$authority"
           reject wrong-domain E0277
+          restore
+          cat "$fixture/wrong-issue.inc" >> "$authority"
+          reject wrong-issue E0277
           restore
           cat "$fixture/escape.inc" >> "$authority"
           reject escape 'lifetime may not live long enough|E0521|E0597'

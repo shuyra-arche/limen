@@ -124,7 +124,12 @@ impl HoldingPosition {
     }
 }
 
-pub(in crate::basis) trait HoldingOwner: Sync {
+/// Only Pend may invoke the raw position mutation methods.
+pub(in crate::basis) struct PositionSeal(());
+
+pub(in crate::basis) trait HoldingOwner:
+    Sync + crate::basis::qualification::HoldingOwner
+{
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
     /// Typed owners constrain the accepted permit before any contribution
     /// moves; an erased Cage handle accepts the actual delivered type.
@@ -141,6 +146,7 @@ pub(in crate::basis) trait HoldingOwner: Sync {
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
+        _seal: PositionSeal,
     ) -> Result<&'a HoldingPosition, Error>;
 
     fn withdraw(
@@ -149,6 +155,7 @@ pub(in crate::basis) trait HoldingOwner: Sync {
         epoch: Option<Generation>,
         index: usize,
         generation: Generation,
+        _seal: PositionSeal,
     ) -> Result<HeldPend, Error>;
 
     /// The caller preflighted the exact vacant or reserved position under this Turn.
@@ -159,6 +166,7 @@ pub(in crate::basis) trait HoldingOwner: Sync {
         index: usize,
         generation: Generation,
         holding: HeldPend,
+        _seal: PositionSeal,
     );
 }
 
@@ -232,6 +240,7 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
+        _seal: PositionSeal,
     ) -> Result<&'a HoldingPosition, Error> {
         self.position(held, epoch, index).map(|position| &*position)
     }
@@ -242,6 +251,7 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
         epoch: Option<Generation>,
         index: usize,
         generation: Generation,
+        _seal: PositionSeal,
     ) -> Result<HeldPend, Error> {
         self.position(held, epoch, index)?.withdraw(generation)
     }
@@ -253,6 +263,7 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
         index: usize,
         generation: Generation,
         holding: HeldPend,
+        _seal: PositionSeal,
     ) {
         assert!(holding.0.locator().has_permit::<Permit>());
         self.position(held, epoch, index)
@@ -294,7 +305,9 @@ impl PositionRef {
         held: &mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<PreparedPosition, Error> {
-        let position = self.storage.inspect(held, self.epoch, self.index)?;
+        let position = self
+            .storage
+            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
         if position.generation != Some(generation) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
@@ -321,7 +334,9 @@ impl PositionRef {
         held: &'a mut TurnAccess<'_>,
         generation: Generation,
     ) -> Result<&'a PendRef, Error> {
-        let position = self.storage.inspect(held, self.epoch, self.index)?;
+        let position = self
+            .storage
+            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
         if position.generation != Some(generation) {
             return Err(Error::Receiver);
         }
@@ -330,7 +345,7 @@ impl PositionRef {
 
     pub(super) fn take(self, held: &mut TurnAccess<'_>, generation: Generation) -> HeldPend {
         self.storage
-            .withdraw(held, self.epoch, self.index, generation)
+            .withdraw(held, self.epoch, self.index, generation, PositionSeal(()))
             .expect("checked holding position")
     }
 
@@ -340,7 +355,7 @@ impl PositionRef {
     ) -> Result<PreparedPosition, Error> {
         let generation = self
             .storage
-            .inspect(held, self.epoch, self.index)?
+            .inspect(held, self.epoch, self.index, PositionSeal(()))?
             .next_generation()?;
         Ok(PreparedPosition {
             position: self,
@@ -370,9 +385,10 @@ impl PreparedPosition {
         if !original.storage.accepts_permit(TypeId::of::<Permit>()) {
             return Err(Error::Receiver);
         }
-        let state = original
-            .storage
-            .inspect(held, original.epoch, original.index)?;
+        let state =
+            original
+                .storage
+                .inspect(held, original.epoch, original.index, PositionSeal(()))?;
         match self.admission {
             PositionAdmission::Vacant(generation) if state.next_generation() == Ok(generation) => {
                 Ok(())
@@ -404,6 +420,7 @@ impl PreparedPosition {
             self.position.index,
             generation,
             holding,
+            PositionSeal(()),
         );
         HoldingAccess(HoldingLocator {
             slot: self.position,
@@ -518,7 +535,29 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         Ok((self.0.pend.authority::<Permit>(held)?, depth))
     }
 
-    pub(crate) fn deliver_to(
+    pub(crate) fn deliver(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static HoldingSlot<Permit>,
+        mode: DeliveryMode,
+    ) -> Result<Self, Error> {
+        let receiver = receiver.prepare(held)?;
+        self.deliver_to(held, receiver, mode)
+    }
+
+    pub(in crate::basis) fn deliver_receive<R>(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        mode: DeliveryMode,
+        _seal: impl crate::basis::qualification::Receive,
+        finish: impl FnOnce(&mut TurnAccess<'_>, Self) -> R,
+    ) -> Result<R, Error> {
+        let holding = self.deliver_to(held, receiver, mode)?;
+        Ok(finish(held, holding))
+    }
+
+    pub(super) fn deliver_to(
         self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,

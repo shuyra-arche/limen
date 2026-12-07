@@ -86,9 +86,7 @@ impl<const N: usize> Queue<N> {
                     current.destination.publish_bytes(held, bytes);
                 }
                 Message::Payload(payload) => {
-                    let positions = current.destination.payload_positions(held)?;
-                    payload.deliver(held, positions)?;
-                    current.destination.publish_payload(held, payload);
+                    current.destination.deliver_payload(held, payload)?;
                 }
             }
             let result = PullOutcome::Delivered(Receipt { message, length });

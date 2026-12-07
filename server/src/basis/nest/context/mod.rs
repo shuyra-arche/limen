@@ -2,7 +2,7 @@
 
 pub(crate) mod association;
 mod authority;
-pub(in crate::basis) use authority::DeriveSeal;
+pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
 pub(crate) mod members;
 pub use association::AssociationStorage;
 pub use authority::{

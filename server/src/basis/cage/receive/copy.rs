@@ -216,10 +216,18 @@ impl CopyDelivery {
         });
     }
 
-    pub(crate) fn payload_positions(
+    pub(crate) fn deliver_payload(
         self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<[PreparedPosition; 2], Error> {
+        payload: PayloadRef,
+    ) -> Result<(), crate::basis::copy::Error> {
+        let positions = self.payload_positions(held)?;
+        payload.deliver(held, positions, PayloadReceiveSeal(()))?;
+        self.publish_payload(held, payload);
+        Ok(())
+    }
+
+    fn payload_positions(self, held: &mut TurnAccess<'_>) -> Result<[PreparedPosition; 2], Error> {
         let state = self.cage.locked(held)?;
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);
@@ -231,7 +239,7 @@ impl CopyDelivery {
         ])
     }
 
-    pub(crate) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
+    fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {
@@ -250,3 +258,6 @@ impl CopyDelivery {
         });
     }
 }
+
+/// Only the complete Cage Payload receiver may install its pair of roots.
+pub(in crate::basis) struct PayloadReceiveSeal(());

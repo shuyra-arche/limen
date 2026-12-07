@@ -1,6 +1,6 @@
 //! Held authority and bounded external-grant discovery for a reusable Tick.
 
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use core::{mem::MaybeUninit, num::NonZeroU64};
 
 /// Only this authority owner can construct a checked child admission.
@@ -16,6 +16,7 @@ mod index;
 mod publication;
 use index::GrantIndex;
 pub use index::TickGrants;
+pub(in crate::basis) use publication::FoundingSeal;
 pub use publication::{TickOwner, TickPublication, TickSupply};
 
 /// Operations on the exact Tick named in a held Sign permit.
@@ -220,7 +221,6 @@ impl<const N: usize> Tick<N> {
         if !state.grants()?.index.has_capacity() {
             return Err(TickError::Capacity.into());
         }
-        let receiver = receiver.prepare(held)?;
         let proof = Derivation::new(
             held,
             source,
@@ -229,15 +229,16 @@ impl<const N: usize> Tick<N> {
                 rights,
             },
             DeriveSeal(()),
+            |held, holding| {
+                held.access(&self.state)
+                    .expect("Tick owner")
+                    .grants_mut()
+                    .expect("managed source")
+                    .index
+                    .track(holding);
+            },
         );
-        let (_, (holding, revoker)) = pool.derive(proof, receiver)?;
-        held.access(&self.state)
-            .expect("Tick owner")
-            .grants_mut()
-            .expect("managed source")
-            .index
-            .track(holding);
-        Ok((holding, revoker))
+        Ok(proof.commit(pool, receiver)?)
     }
 
     /// Inspect at most `budget` external branches and return the number

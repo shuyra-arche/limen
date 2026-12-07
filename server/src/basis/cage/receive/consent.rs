@@ -8,13 +8,15 @@ use crate::metal::{
 };
 
 use crate::basis::pend::{
-    Error, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef,
-    PreparedUse, RootReceipt, RootRef, Sweep, UseTarget,
+    Error, Founding, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendPool, PositionRef,
+    PositionSeal, PreparedUse, RootReceipt, RootRef, Sweep, UseTarget,
 };
 
 /// Finite policy bound for one atomic group. The caller supplies the actual
 /// Turn capacity for every receiver, issuer, and resource participant.
 pub const MAX_RECEIVERS: usize = 10;
+
+pub(in crate::basis) struct ReceiveSeal(());
 
 /// One founding receipt joins its receiving position, original Node, Origin,
 /// and the edge supply used by registered effects. A root has no ancestors.
@@ -412,26 +414,37 @@ pub(in crate::basis) struct PreparedIssue<
 impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     PreparedIssue<'_, 'held, Source, Permit, N>
 {
-    /// Commit the real owner's preflighted resource under this same Turn.
-    /// The callback is the owner's infallible final write operation.
-    pub(in crate::basis) fn publish<R>(
+    /// Install every sibling root through the actual Origin's founding group.
+    pub(in crate::basis) fn publish_founding<R>(
         self,
-        origin: RootRef,
+        founding: &mut Founding<Permit>,
+        publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; N]) -> R,
+    ) -> ([ReceiveId; N], R) {
+        let roots = core::array::from_fn(|index| {
+            let accepted = self.accepted[index];
+            let destination = PositionRef::new(accepted.position, None, 0)
+                .prepare(self.held)
+                .expect("preflighted consenting position");
+            founding.install_at(
+                self.held,
+                self.supply,
+                destination,
+                self.permits[index],
+                ReceiveSeal(()),
+            )
+        });
+        self.complete(roots, publish_resource)
+    }
+
+    fn complete<R>(
+        self,
+        roots: [RootReceipt<Permit>; N],
         publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; N]) -> R,
     ) -> ([ReceiveId; N], R) {
         let held = self.held;
         let receipts = self.accepted.map(|accepted| accepted.id);
-        let roots = core::array::from_fn(|index| {
-            let accepted = self.accepted[index];
-            let permit = self.permits[index];
-            let destination = PositionRef::new(accepted.position, None, 0)
-                .prepare(held)
-                .expect("preflighted consenting position");
-            let receipt = self
-                .supply
-                .issue_root_receipt(held, destination, permit, origin)
-                .expect("preflighted founding record supply");
-            let state = accepted
+        for (index, receipt) in roots.into_iter().enumerate() {
+            let state = self.accepted[index]
                 .position
                 .protected(held)
                 .expect("joint receiver Turn");
@@ -441,8 +454,7 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: 
                 source: self.source,
                 root: receipt,
             };
-            receipt.holding()
-        });
+        }
         let state = held
             .access(&self.offer.position.0)
             .expect("joint issuer Turn");
@@ -455,7 +467,35 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: 
             permits: self.permits,
             receipts,
         };
-        (receipts, publish_resource(held, self.offer.id, roots))
+        (
+            receipts,
+            publish_resource(held, self.offer.id, roots.map(|root| root.holding())),
+        )
+    }
+}
+
+impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync>
+    PreparedIssue<'_, 'held, Source, Permit, 1>
+{
+    /// Additional consent issuance has one actual independent root. The
+    /// source's qualification and receiving qualification are both required.
+    pub(in crate::basis) fn publish<R>(
+        self,
+        origin: RootRef,
+        seal: impl crate::basis::qualification::Issue<Permit>,
+        publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; 1]) -> R,
+    ) -> Result<([ReceiveId; 1], R), Error> {
+        let destination =
+            PositionRef::new(self.accepted[0].position, None, 0).prepare(self.held)?;
+        let root = origin.issue_received(
+            self.held,
+            self.supply,
+            destination,
+            self.permits[0],
+            seal,
+            ReceiveSeal(()),
+        )?;
+        Ok(self.complete([root], publish_resource))
     }
 }
 
@@ -515,6 +555,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
+        _seal: PositionSeal,
     ) -> Result<&'a HoldingPosition, Error> {
         if epoch.is_some() || index != 0 {
             return Err(Error::Receiver);
@@ -528,6 +569,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         epoch: Option<Generation>,
         index: usize,
         generation: Generation,
+        _seal: PositionSeal,
     ) -> Result<HeldPend, Error> {
         if epoch.is_some() || index != 0 {
             return Err(Error::Receiver);
@@ -542,6 +584,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
         index: usize,
         generation: Generation,
         holding: HeldPend,
+        _seal: PositionSeal,
     ) {
         assert!(epoch.is_none() && index == 0);
         assert!(holding.has_permit::<Permit>());

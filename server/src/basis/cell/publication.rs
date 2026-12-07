@@ -1,4 +1,7 @@
 //! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
 use super::{
     AccessRequest, ByteRange, Cell, CellId, CellPermit, CellRef, CellReturn, CellSlot, ControlRef,
     Error, Handle, InitializedCell, MaintenanceId, MappedStorage, Rights, TurnAccess, TurnMode,
@@ -403,7 +406,7 @@ impl Published<CellObject> {
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             let permit = self.access_permit(held, cell, range, request)?;
-            Ok(supply.issue(held, self.origin(), permit)?)
+            Ok(supply.issue(held, self.origin(), permit, IssueSeal(()), |_, _| {})?)
         })?
     }
 

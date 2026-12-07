@@ -1,8 +1,6 @@
-#![allow(dead_code)]
-use crate::{
-    basis::{copy::Permit, derivation::Derivation, pend::{PendPool, PreparedPosition}},
-};
-
-fn publish(pool: &'static PendPool<Permit>, proof: Derivation<'_, '_, Permit>, receiver: PreparedPosition) {
-    let _ = pool.derive(proof, receiver);
-}
+#![allow(dead_code, unused_imports)]
+use crate::{basis::{copy::Permit, pend::{self, HoldingAccess, HoldingSlot, PendPool, PreparedPosition, Derivation, RootRef, RootSupply}}, metal::sync::treaty::TurnAccess};
+fn publish<'turn, F: FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>)>(
+    pool: &'static PendPool<Permit>, proof: Derivation<'_, 'turn, Permit, F>,
+    receiver: &'static HoldingSlot<Permit>,
+) { let _ = proof.commit(pool, receiver); }

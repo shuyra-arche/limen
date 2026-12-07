@@ -106,7 +106,12 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         let (origin, root) = plan
             .acquire(TurnMode::Fast, |held| {
                 let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
-                let (root, _) = initial.issue(held, origin, 7u8).unwrap();
+                let (root, _) = origin
+                    .issue_with(held, |held| {
+                        let result = initial.install(held, origin, 7u8)?;
+                        Ok::<_, Error>((result.0, result))
+                    })
+                    .unwrap();
                 (origin, root)
             })
             .unwrap();
@@ -173,15 +178,12 @@ fn wrong_receiver_type_refuses_before_consuming_a_holding_or_record() {
         }
         let receiver = wrong.prepare(held).unwrap();
         assert!(matches!(
-            funding.supply.derive(
-                crate::basis::derivation::Derivation::fixture(held, original, 3),
-                receiver,
-            ),
+            super::super::branch::derive(original, held, receiver, 3, funding.supply),
             Err(Error::Receiver)
         ));
         let receiver = wrong.prepare(held).unwrap();
         assert!(matches!(
-            funding.supply.issue_private_root(held, receiver, 7),
+            funding.supply.install_private(held, receiver, 7),
             Err(Error::Receiver)
         ));
         assert_eq!(original.resolve(held), Ok(7));
@@ -222,7 +224,7 @@ fn vacant_preparation_cannot_consume_a_later_reservation() {
             .unwrap()
             .reserve(Generation::FIRST);
         assert!(matches!(
-            funding.supply.issue_private_root(held, vacant, 7),
+            funding.supply.install_private(held, vacant, 7),
             Err(Error::Receiver)
         ));
         let original = held.access(&destination.state).unwrap();

@@ -7,6 +7,8 @@ use crate::basis::pend::{
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use core::ptr;
 
+pub(in crate::basis) struct FoundingSeal(());
+
 /// Initial authority to create logical Contexts, attach the installed profile
 /// and close this exact Nest. Its stable storage pays for closure at publication.
 #[derive(Clone, Copy)]
@@ -172,10 +174,10 @@ impl<'a> NestDestination<'a> {
         held: &mut TurnAccess<'_>,
         id: NestId,
         domain: Option<NestRange>,
-        issue: impl FnOnce(
-            &mut TurnAccess<'_>,
-            crate::basis::pend::RootRef,
-        ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>,
+        supply: RootSupply<P>,
+        permit: P,
+        seal: impl crate::basis::qualification::Founding<NestOwner, P>,
+        finish: impl FnOnce(&mut TurnAccess<'_>),
     ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
         let close = self.close;
         if held
@@ -185,26 +187,31 @@ impl<'a> NestDestination<'a> {
         {
             return Err(Error::Busy);
         }
-        let (object, (grant, revoker)) =
-            close
-                .object
-                .publish_group(self.directory, held, 1, |held, origin| {
-                    let first = issue(held, origin)?;
-                    Ok::<_, Error>((NestOwner { nest, id, close }, first))
-                })?;
-        object.origin().attach_first(held, grant);
-        let state = held.access(&nest.state).expect("original Nest");
-        state.generation = Some(id.generation);
-        state.record = Some(Record {
-            id,
-            domain,
-            origin: object.origin(),
-            phase: Phase::Open,
-            recoverable_refs: 0,
-        });
-        *held
-            .access(&close.original)
-            .expect("original close position") = Some(id);
+        supply.preflight(held).map_err(Error::Pend)?;
+        let (object, (grant, revoker)) = close.object.publish_group(
+            self.directory,
+            held,
+            1,
+            |_, _| Ok::<_, Error>(NestOwner { nest, id, close }),
+            |held, group, origin, owner| {
+                let result = group.install(held, supply, permit);
+                let state = held.access(&nest.state).expect("original Nest");
+                state.generation = Some(id.generation);
+                state.record = Some(Record {
+                    id,
+                    domain,
+                    origin,
+                    phase: Phase::Open,
+                    recoverable_refs: 0,
+                });
+                *held
+                    .access(&close.original)
+                    .expect("original close position") = Some(id);
+                finish(held);
+                (owner, result)
+            },
+            seal,
+        )?;
         Ok((object, grant, revoker))
     }
 }
@@ -257,12 +264,16 @@ impl Nest {
                 .access(&self.state)
                 .expect("original Nest")
                 .next_nest(self)?;
-            let (object, management, revoker) =
-                destination.publish_first(self, held, id, Some(domain), |held, origin| {
-                    supply
-                        .install(held, origin, NestManagement(id))
-                        .map_err(Error::Pend)
-                })?;
+            let (object, management, revoker) = destination.publish_first(
+                self,
+                held,
+                id,
+                Some(domain),
+                supply,
+                NestManagement(id),
+                FoundingSeal(()),
+                |_| {},
+            )?;
             Ok(NestPublication {
                 id,
                 management,

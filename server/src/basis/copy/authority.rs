@@ -1,8 +1,12 @@
 //! A queue's private lifecycle owner stays in the publishing Cage while
 //! external positions hold scoped PUSH, PULL, PEEK or DELETE rights.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+pub(in crate::basis) struct FoundingSeal(());
+
 use super::{Error, Queue, QueueId, QueueOwner, queue::State};
-use crate::basis::derivation::Derivation;
+use crate::basis::pend::Derivation;
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -42,16 +46,22 @@ impl<const N: usize> QueueOwner<N> {
         supply.plan(&mut plan);
         let result = plan.acquire(mode, |held| {
             queue.locked(held, id)?.check_publication()?;
-            let (object, (holding, revoker)) =
-                slot.publish_group(destination, held, 1, |held, origin| {
-                    let first = supply.install(held, origin, Permit { queue: id, rights })?;
-                    Ok::<_, Error>((owner.take().expect("private queue"), first))
-                })?;
-            object.origin().attach_first(held, holding);
-            queue
-                .locked(held, id)
-                .expect("preflighted queue")
-                .publish_first(holding);
+            supply.preflight(held)?;
+            let (object, (holding, revoker)) = slot.publish_group(
+                destination,
+                held,
+                1,
+                |_, _| Ok::<_, Error>(owner.take().expect("private queue")),
+                |held, group, _, owner| {
+                    let result = group.install(held, supply, Permit { queue: id, rights });
+                    queue
+                        .locked(held, id)
+                        .expect("preflighted queue")
+                        .publish_first(result.0);
+                    (owner, result)
+                },
+                FoundingSeal(()),
+            )?;
             Ok((PublishedQueue { queue, id, object }, holding, revoker))
         });
         result
@@ -92,19 +102,21 @@ impl<const N: usize> PublishedQueue<N> {
             origin.check_distribution(held)?;
             witness.resolve(held)?.check_scope(self.id)?;
             self.queue.locked(held, self.id)?.check_grant_capacity()?;
-            let (holding, revoker) = supply.issue(
+            Ok(supply.issue(
                 held,
                 origin,
                 Permit {
                     queue: self.id,
                     rights,
                 },
-            )?;
-            self.queue
-                .locked(held, self.id)
-                .expect("preflighted queue")
-                .track_grant(holding);
-            Ok((holding, revoker))
+                IssueSeal(()),
+                |held, holding| {
+                    self.queue
+                        .locked(held, self.id)
+                        .expect("preflighted queue")
+                        .track_grant(holding);
+                },
+            )?)
         })?
     }
 }
@@ -148,7 +160,7 @@ impl Permit {
 
     pub(crate) fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
         self.check_scope(queue)?;
-        if !self.rights.contains(right) {
+        if !self.rights.covers(right) {
             return Err(Error::Scope);
         }
         Ok(())
@@ -180,7 +192,6 @@ impl<const N: usize> Queue<N> {
         let original = source.resolve(held)?;
         original.check(original.queue, rights)?;
         self.locked(held, original.queue)?.check_grant_capacity()?;
-        let destination = receiver.prepare(held)?;
         let proof = Derivation::new(
             held,
             source,
@@ -189,12 +200,13 @@ impl<const N: usize> Queue<N> {
                 rights,
             },
             DeriveSeal(()),
+            |held, holding| {
+                self.locked(held, original.queue)
+                    .expect("preflighted queue")
+                    .track_grant(holding);
+            },
         );
-        let (_, (holding, revoker)) = pool.derive(proof, destination)?;
-        self.locked(held, original.queue)
-            .expect("preflighted queue")
-            .track_grant(holding);
-        Ok((holding, revoker))
+        Ok(proof.commit(pool, receiver)?)
     }
 
     pub(super) fn with_right<R>(

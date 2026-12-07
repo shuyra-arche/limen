@@ -12,8 +12,10 @@ pub(crate) use copy::CopyDelivery;
 pub use copy::CopyReceive;
 use copy::CopyTarget;
 use copy::PayloadPositions;
+pub(in crate::basis) use copy::PayloadReceiveSeal;
 pub use copy::PayloadResult;
 
+pub(in crate::basis) use delivery::ReceiveSeal;
 pub(crate) use delivery::{Delivery, InitialDelivery};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

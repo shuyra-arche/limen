@@ -1,8 +1,12 @@
 //! The first management holding and its narrower, revocable descendants.
 
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+pub(in crate::basis) struct FoundingSeal(());
+
 use super::{ContextId, ContextObservation, Nest, Phase};
-use crate::basis::derivation::Derivation;
 use crate::basis::nest::Error;
+use crate::basis::pend::Derivation;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
     HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
@@ -152,10 +156,16 @@ impl ContextPublication {
         held: &mut TurnAccess<'_>,
         permit: ContextPermit,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        self.install(held, permit, |supply, held| {
-            let origin = nest.origin_held(held, permit.id.nest())?;
-            supply.issue(held, origin, permit).map_err(Error::Pend)
-        })
+        self.check_close(held)?;
+        let origin = nest.origin_held(held, permit.id.nest())?;
+        let close = self.close;
+        self.supply
+            .issue(held, origin, permit, IssueSeal(()), |held, _| {
+                *held
+                    .access(&close.0)
+                    .expect("original Context close position") = Some(permit.id);
+            })
+            .map_err(Error::Pend)
     }
 
     pub(crate) fn publish_first(
@@ -172,22 +182,25 @@ impl ContextPublication {
         ),
         Error,
     > {
-        destination.publish_first(nest, held, permit.id.nest(), None, |held, origin| {
-            self.install(held, permit, |supply, held| {
-                supply.install(held, origin, permit).map_err(Error::Pend)
-            })
-        })
+        self.check_close(held)?;
+        let close = self.close;
+        destination.publish_first(
+            nest,
+            held,
+            permit.id.nest(),
+            None,
+            self.supply,
+            permit,
+            FoundingSeal(()),
+            |held| {
+                *held
+                    .access(&close.0)
+                    .expect("original Context close position") = Some(permit.id);
+            },
+        )
     }
 
-    fn install(
-        self,
-        held: &mut TurnAccess<'_>,
-        permit: ContextPermit,
-        issue: impl FnOnce(
-            RootSupply<ContextPermit>,
-            &mut TurnAccess<'_>,
-        ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error>,
-    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+    fn check_close(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if held
             .access(&self.close.0)
             .expect("original Context close position")
@@ -195,11 +208,7 @@ impl ContextPublication {
         {
             return Err(Error::Busy);
         }
-        let grant = issue(self.supply, held)?;
-        *held
-            .access(&self.close.0)
-            .expect("original Context close position") = Some(permit.id);
-        Ok(grant)
+        Ok(())
     }
 }
 
@@ -298,16 +307,14 @@ impl Nest {
             {
                 return Err(Error::Shut);
             }
-            let receiver = receiver.prepare(held).map_err(Error::Pend)?;
             let proof = Derivation::new(
                 held,
                 source,
                 ContextPermit { rights, ..parent },
                 DeriveSeal(()),
+                |_, _| {},
             );
-            pool.derive(proof, receiver)
-                .map(|(_, child)| child)
-                .map_err(Error::Pend)
+            proof.commit(pool, receiver).map_err(Error::Pend)
         })?
     }
 

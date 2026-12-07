@@ -3,6 +3,7 @@
 mod branch;
 mod holding;
 pub mod initial;
+mod issue;
 mod location;
 mod record;
 mod reference;
@@ -12,12 +13,12 @@ pub(super) use location::PendLocator;
 pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
-pub(super) use branch::DeriveSeal;
 #[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
 pub(crate) use branch::UseTarget;
 pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
 pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
+pub(super) use branch::{DeriveSeal, IssueSeal};
 pub(crate) use branch::{
     PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
 };
@@ -26,9 +27,11 @@ pub use branch::{ShutPermit, SweepProgress};
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{
-    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, RootReceipt,
+    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal,
+    RootReceipt,
 };
 pub use holding::{HoldingAccess, HoldingSlot};
+pub(super) use issue::{Derivation, Founding};
 pub use location::{PendId, PendPool};
 pub use record::Pend;
 pub(super) use reference::HoldingIdentity;

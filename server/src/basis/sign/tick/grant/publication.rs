@@ -1,5 +1,7 @@
 //! Joint publication of a managed Tick, its Origin and its first external holding.
 use super::{GrantError, Instance, Level, SignPermit, SignRights, Tick, TickError, TickId};
+
+pub(in crate::basis) struct FoundingSeal(());
 use crate::{
     basis::{
         cage::{Directory, ObjectSlot, Published},
@@ -61,22 +63,28 @@ impl<const N: usize> TickSupply<N> {
                 return Err(TickError::Capacity.into());
             }
             let id = state.identity_for(generation);
-            let (object, (holding, revoker)) =
-                slot.publish_group(destination, held, 1, |held, origin| {
-                    let first = supply.install(held, origin, SignPermit { tick: id, rights })?;
-                    Ok::<_, GrantError>((TickOwner { source, id }, first))
-                })?;
-            object.origin().attach_first(held, holding);
-            let grants = held
-                .access(&source.state)
-                .expect("Tick owner")
-                .grants_mut()
-                .expect("managed source");
-            grants.index.track(holding);
-            grants.instance = Instance::Published {
-                generation,
-                level: Level::Quiet,
-            };
+            supply.preflight(held)?;
+            let (object, (holding, revoker)) = slot.publish_group(
+                destination,
+                held,
+                1,
+                |_, _| Ok::<_, GrantError>(TickOwner { source, id }),
+                |held, group, _, owner| {
+                    let result = group.install(held, supply, SignPermit { tick: id, rights });
+                    let grants = held
+                        .access(&source.state)
+                        .expect("Tick owner")
+                        .grants_mut()
+                        .expect("managed source");
+                    grants.index.track(result.0);
+                    grants.instance = Instance::Published {
+                        generation,
+                        level: Level::Quiet,
+                    };
+                    (owner, result)
+                },
+                FoundingSeal(()),
+            )?;
             Ok(TickPublication {
                 object,
                 id,

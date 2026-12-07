@@ -27,6 +27,7 @@ pub use receive::consent;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
+pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
 
@@ -35,8 +36,8 @@ mod construction;
 mod handle;
 mod object;
 pub use super::pend::RootIndex as ObjectRoots;
-pub(super) use object::DirectoryAppointment;
 pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
+pub(super) use object::{DirectoryAppointment, IssueSeal, PublicationSeal};
 mod permit;
 mod receive;
 mod retirement;

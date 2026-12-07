@@ -16,6 +16,8 @@ use crate::{
 };
 use core::ptr;
 
+pub(in crate::basis) struct FoundingSeal(());
+
 /// The issuer's independent receipt position. It owns no Pend material
 /// and exists only for grants whose revoker must be collected separately.
 pub struct UnitRevocationSlot(TurnLock<Issuer>);
@@ -405,41 +407,38 @@ impl UnitIssues {
             self.home.directory(),
             held,
             self.grants.iter().flatten().count(),
-            |held, _| {
-                let (unit, receipt) = commit(held)?;
-                Ok::<_, E>((UnitCustody(unit), (unit, receipt)))
-            },
-        )?;
-        held.access(&pool.state)
-            .expect("Unit owner")
-            .record(unit)
-            .expect("published Unit")
-            .hosted = true;
-        for (index, grant) in self.grants.iter().flatten().enumerate() {
-            let (holding, revoker) = grant
-                .destination
-                .issue_root(
-                    held,
-                    self.supply,
-                    UnitPermit::new(unit, grant.rights),
-                    published.origin(),
-                )
-                .expect("preflighted pooled Unit grant and receiver");
-            published.origin().attach_initial(held, holding, index);
-            if let Some(issuer) = grant.issuer {
-                issuer.publish(held, revoker);
-            }
-            if grant.rights.contains(UnitRights::INSPECT) {
+            |held, _| commit(held),
+            |held, group, _, (unit, receipt)| {
                 held.access(&pool.state)
+                    .expect("Unit owner")
+                    .record(unit)
                     .expect("published Unit")
-                    .track_inspect(unit, holding);
-            }
-        }
-        for grant in self.grants.iter().flatten() {
-            if grant.destination.first() {
-                grant.destination.publish_receipt(held);
-            }
-        }
+                    .hosted = true;
+                for grant in self.grants.iter().flatten() {
+                    let (holding, revoker) = grant.destination.issue_root(
+                        held,
+                        self.supply,
+                        UnitPermit::new(unit, grant.rights),
+                        group,
+                    );
+                    if let Some(issuer) = grant.issuer {
+                        issuer.publish(held, revoker);
+                    }
+                    if grant.rights.contains(UnitRights::INSPECT) {
+                        held.access(&pool.state)
+                            .expect("published Unit")
+                            .track_inspect(unit, holding);
+                    }
+                }
+                for grant in self.grants.iter().flatten() {
+                    if grant.destination.first() {
+                        grant.destination.publish_receipt(held, group);
+                    }
+                }
+                (UnitCustody(unit), (unit, receipt))
+            },
+            FoundingSeal(()),
+        )?;
         Ok((
             unit,
             receipt,

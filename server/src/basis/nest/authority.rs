@@ -1,6 +1,9 @@
 //! Range-scoped reservation authority and exact logical commits.
 
-use crate::basis::derivation::Derivation;
+/// Only the actual issuer may create an independent root.
+pub(in crate::basis) struct IssueSeal(());
+
+use crate::basis::pend::Derivation;
 use limen_treaty::model::NestRange;
 
 /// Only this authority owner can construct a checked child admission.
@@ -37,7 +40,13 @@ impl NestReserve {
         let nest = binding.id();
         let origin = binding.owner().origin_held(held, nest)?;
         supply
-            .issue(held, origin, Self { nest, window })
+            .issue(
+                held,
+                origin,
+                Self { nest, window },
+                IssueSeal(()),
+                |_, _| {},
+            )
             .map_err(Error::Pend)
     }
 
@@ -50,11 +59,8 @@ impl NestReserve {
         window: NestRange,
     ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
         let narrowed = Self::narrow_held(binding, held, source, window)?;
-        let receiver = receiver.prepare(held).map_err(Error::Pend)?;
-        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()));
-        pool.derive(proof, receiver)
-            .map(|(_, child)| child)
-            .map_err(Error::Pend)
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
+        proof.commit(pool, receiver).map_err(Error::Pend)
     }
 
     pub(crate) fn derive_to_cage(
@@ -66,7 +72,7 @@ impl NestReserve {
         window: NestRange,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
         let narrowed = Self::narrow_held(binding, held, source, window)?;
-        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()));
+        let proof = Derivation::new(held, source, narrowed, DeriveSeal(()), |_, _| {});
         receiver.derive(proof, pool).map_err(Error::Cage)
     }
 

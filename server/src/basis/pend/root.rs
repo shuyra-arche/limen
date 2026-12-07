@@ -235,7 +235,7 @@ impl RootRef {
     /// Include a domain's preflight and original receipt in a single funded grant.
     /// The free-position search examines at most the original RootIndex capacity,
     /// under the Root Turn. A larger supplied index explicitly increases this bound.
-    pub(in crate::basis) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
+    pub(super) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
         self,
         held: &mut TurnAccess<'_>,
         install: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, R), E>,
@@ -254,24 +254,22 @@ impl RootRef {
         Ok(result)
     }
 
-    /// The caller just published both this Root and its first authorization root
-    /// under the same Turn, with no intervening issue.
-    pub(in crate::basis) fn attach_first<P: Copy + Send + Sync>(
-        self,
-        held: &mut TurnAccess<'_>,
-        holding: HoldingAccess<P>,
-    ) {
-        self.attach_initial(held, holding, 0);
+    pub(super) fn check_founding(self, held: &mut TurnAccess<'_>, count: usize) {
+        let state = self.state(held).expect("original founding Origin");
+        assert!(state.phase == Phase::Open && state.retained == 0 && state.active == 0);
+        assert!(count != 0 && count <= state.roots.entries().len());
     }
 
     /// Each preflighted founding position is installed once under the publication Turn.
-    pub(in crate::basis) fn attach_initial<P: Copy + Send + Sync>(
+    pub(super) fn attach_initial<P: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
         holding: HoldingAccess<P>,
         index: usize,
     ) {
-        debug_assert_eq!(self.state(held).expect("fresh Root").retained, index);
+        let state = self.state(held).expect("fresh Root");
+        assert_eq!(state.retained, index);
+        assert!(state.roots.entries()[index].is_none());
         self.attach(held, holding, index, index + 1);
     }
 

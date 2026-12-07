@@ -219,10 +219,7 @@ impl FundedFlat {
         grant.plan(&mut plan).unwrap();
         receiver.plan(&mut plan);
         let moved = plan
-            .acquire(Fast, |held| {
-                let prepared = receiver.prepare(held)?;
-                grant.deliver_to(held, prepared, DeliveryMode::Transfer)
-            })
+            .acquire(Fast, |held| grant.deliver(held, receiver, DeliveryMode::Transfer))
             .unwrap()
             .unwrap();
         self.replace_holding(grant, Some(moved));
@@ -3621,10 +3618,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             grant.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
             grant = plan
-                .acquire(Fast, |held| {
-                    let prepared = receiver.prepare(held)?;
-                    grant.deliver_to(held, prepared, DeliveryMode::Transfer)
-                })
+                .acquire(Fast, |held| grant.deliver(held, receiver, DeliveryMode::Transfer))
                 .unwrap()
                 .unwrap();
             path.last_mut().unwrap().1 = grant;

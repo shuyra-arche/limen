@@ -4,7 +4,7 @@ mod deadlines;
 mod registration;
 pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
 mod tick;
-pub(super) use tick::DeriveSeal;
+pub(super) use tick::{DeriveSeal, FoundingSeal};
 mod tock;
 pub use tick::{
     GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickId, TickOwner,
