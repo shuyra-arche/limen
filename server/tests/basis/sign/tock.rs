@@ -33,15 +33,44 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
 }
 
 #[test]
-fn unpublished_decision_preserves_final_generation() {
+fn private_rollback_consumes_even_the_final_generation() {
     let mut decisions = Tocks::<_, 1>::new();
-    decisions.records[0].generation = NonZeroU64::MAX;
-    let wait = decisions.arm(WaitSetId(1), 1).unwrap();
-    decisions.unarm(wait, 1).unwrap();
-    assert_eq!(decisions.arm(WaitSetId(1), 1), Ok(wait));
-    decisions.cancel(wait, 1).unwrap();
-    decisions.retire(wait, 1).unwrap();
-    assert_eq!(decisions.arm(WaitSetId(1), 1), Err(WaitError::Capacity));
+    decisions.records[0].generation = NonZeroU64::new(u64::MAX - 1).unwrap();
+    let first = decisions.arm(WaitSetId(1), 1).unwrap();
+    decisions.unarm(first, 1).unwrap();
+    let last = decisions.arm(WaitSetId(1), 1).unwrap();
+    assert_ne!(last, first);
+    assert_eq!(last.generation, NonZeroU64::MAX);
+    assert_eq!(decisions.cancel(first, 1), Err(WaitError::Gone));
+    decisions.unarm(last, 1).unwrap();
+    assert_eq!(
+        decisions.arm(WaitSetId(1), 1),
+        Err(WaitError::IdentityExhausted)
+    );
+}
+
+#[test]
+fn source_selection_cannot_forge_a_deadline_or_a_source_index() {
+    let mut decisions = Tocks::<_, 1>::new();
+    let wait = decisions.arm(WaitSetId(1), 5).unwrap();
+    decisions.bind_members(wait, 5, 1, true);
+    let source = Member { wait, index: 0 };
+    let deadline = Member { wait, index: 32 };
+    assert_eq!(
+        decisions.select_member(source, 5, WaitOutcome::TimedOut),
+        Err(WaitError::State)
+    );
+    assert_eq!(
+        decisions.select_member(deadline, 5, WaitOutcome::Event),
+        Err(WaitError::State)
+    );
+    assert_eq!(
+        decisions.includes(Member { wait, index: 255 }, 5),
+        Err(WaitError::Gone)
+    );
+    assert_eq!(decisions.decision(wait, 5), Ok(None));
+    decisions.select_member(source, 5, WaitOutcome::Cancelled).unwrap();
+    assert_eq!(decisions.decision(wait, 5).unwrap().unwrap().0.source, Some(0));
 }
 
 #[test]

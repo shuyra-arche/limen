@@ -1,12 +1,13 @@
 //! Clock registrations, ordered scheduled deadlines and retained due work.
 
-use core::num::NonZeroU64;
+use core::{num::NonZeroU64, ptr};
 
 use super::{TockId, WaitSetId};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeadlineId {
+    owner: usize,
     slot: usize,
     generation: NonZeroU64,
 }
@@ -157,7 +158,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.heap[position] = slot;
         self.scheduled += 1;
         self.sift_up(position);
-        Ok(DeadlineId { slot, generation })
+        Ok(DeadlineId {
+            owner: ptr::from_ref(self).addr(),
+            slot,
+            generation,
+        })
     }
 
     pub(crate) fn observation(
@@ -192,6 +197,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         };
         Some((
             DeadlineId {
+                owner: ptr::from_ref(self).addr(),
                 slot,
                 generation: *generation,
             },
@@ -261,6 +267,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     fn original(&self, id: DeadlineId, target: Target) -> Result<Position, Failure> {
+        if id.owner != ptr::from_ref(self).addr() {
+            return Err(Failure::Gone);
+        }
         match self.slots.get(id.slot) {
             Some(Slot::Armed { generation, entry })
                 if *generation == id.generation && entry.target == target =>

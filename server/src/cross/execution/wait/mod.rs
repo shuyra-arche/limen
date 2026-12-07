@@ -221,6 +221,7 @@ impl From<crate::basis::sign::WaitError> for Error {
         use crate::basis::sign::WaitError;
         match error {
             WaitError::Capacity => Self::Capacity,
+            WaitError::IdentityExhausted => Self::IdentityExhausted,
             WaitError::Gone => Self::Gone,
             WaitError::State => Self::State,
         }

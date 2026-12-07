@@ -10,7 +10,7 @@ pub use grant::{
     GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,
 };
 pub use tick::{Tick, TickError, TickId};
-pub(crate) use tock::DEADLINE_MEMBER;
+pub(crate) use tock::{DEADLINE_MEMBER, Decision};
 pub(crate) use tock::Member;
 pub(crate) use tock::ObservationDeadline;
 pub(crate) use tock::Tocks;

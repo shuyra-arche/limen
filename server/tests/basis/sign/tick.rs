@@ -39,12 +39,13 @@ fn a_source_rolls_back_private_links_and_retires_published_generations() {
     );
     assert_eq!(tick.links.reserve(source, other), Err(WaitError::Capacity));
     tick.links.rollback(local, member);
-    assert_eq!(tick.links.reserve(source, member), Ok(local));
+    let replacement = tick.links.reserve(source, member).unwrap();
+    assert_ne!(replacement, local);
     assert!(tick.has_waits());
     assert!(tick.links.linked_grant(local, member).is_err());
-    tick.links.publish(local, member, None);
-    assert!(matches!(tick.links.linked_grant(local, member), Ok(None)));
-    tick.links.retire(local, member);
+    tick.links.publish(replacement, member, None);
+    assert!(matches!(tick.links.linked_grant(replacement, member), Ok(None)));
+    tick.links.retire(replacement, member);
     assert!(!tick.has_waits());
     assert_ne!(tick.links.reserve(source, other).unwrap(), local);
     assert!(tick.links.linked_grant(local, other).is_err());

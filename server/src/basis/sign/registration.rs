@@ -7,7 +7,7 @@ use crate::basis::pend::{RegisteredUse, Registration, UseTarget};
 
 /// One incarnation of the source using this table. A Copy observation supply
 /// can be attached to a different queue once every original link has settled.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SourceId {
     pub(crate) address: usize,
     pub(crate) generation: NonZeroU64,
@@ -17,6 +17,7 @@ pub(crate) struct SourceId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RegistrationId {
     table: usize,
+    source: SourceId,
     slot: usize,
     generation: NonZeroU64,
 }
@@ -81,6 +82,7 @@ impl<const N: usize> Registrations<N> {
                 self.unused += 1;
                 self.unused - 1
             }
+            None if N != 0 && self.count == 0 => return Err(WaitError::IdentityExhausted),
             None => return Err(WaitError::Capacity),
         };
         self.source = Some(source);
@@ -88,6 +90,7 @@ impl<const N: usize> Registrations<N> {
         self.records[slot].slot = Slot::Reserved(member);
         Ok(RegistrationId {
             table: ptr::from_ref(self).addr(),
+            source,
             slot,
             generation: self.records[slot].generation,
         })
@@ -101,7 +104,11 @@ impl<const N: usize> Registrations<N> {
         let record = self.original(local)?;
         match &record.slot {
             Slot::Linked(original, grant) if *original == member => {
-                Ok(grant.as_ref().map(RegisteredUse::locator))
+                let locator = grant.as_ref().map(RegisteredUse::locator);
+                if locator.is_some_and(|grant| grant.target() != self.use_target(local)) {
+                    return Err(WaitError::Gone);
+                }
+                Ok(locator)
             }
             _ => Err(WaitError::Gone),
         }
@@ -109,7 +116,10 @@ impl<const N: usize> Registrations<N> {
 
     fn original(&self, local: RegistrationId) -> Result<&Record, WaitError> {
         let record = self.records.get(local.slot).ok_or(WaitError::Gone)?;
-        if local.table != ptr::from_ref(self).addr() || local.generation != record.generation {
+        if local.table != ptr::from_ref(self).addr()
+            || self.source != Some(local.source)
+            || local.generation != record.generation
+        {
             return Err(WaitError::Gone);
         }
         Ok(record)
@@ -122,9 +132,10 @@ impl<const N: usize> Registrations<N> {
     }
 
     pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
+        self.original(local).expect("original registration");
         UseTarget::new::<RegistrationId>(
-            ptr::from_ref(self).addr(),
-            self.source.expect("reserved source").generation,
+            local.table,
+            local.source.generation,
             local.slot,
             local.generation,
         )
@@ -137,23 +148,30 @@ impl<const N: usize> Registrations<N> {
         grant: Option<RegisteredUse>,
     ) {
         self.check_reserved(local, member);
+        assert!(
+            grant.as_ref().is_none_or(|grant| grant.locator().target() == self.use_target(local)),
+            "original registration use target"
+        );
         self.records[local.slot].slot = Slot::Linked(member, grant);
     }
 
     pub(crate) fn rollback(&mut self, local: RegistrationId, member: Member) {
         self.check_reserved(local, member);
-        self.records[local.slot].slot = Slot::Free(self.free.replace(local.slot));
-        self.release_source();
+        self.recycle(local.slot);
     }
 
     pub(crate) fn retire(&mut self, local: RegistrationId, member: Member) {
         self.linked_grant(local, member)
             .expect("original published registration");
-        let record = &mut self.records[local.slot];
+        self.recycle(local.slot);
+    }
+
+    fn recycle(&mut self, slot: usize) {
+        let record = &mut self.records[slot];
         record.slot = match record.generation.checked_add(1) {
             Some(next) => {
                 record.generation = next;
-                Slot::Free(self.free.replace(local.slot))
+                Slot::Free(self.free.replace(slot))
             }
             None => Slot::Exhausted,
         };

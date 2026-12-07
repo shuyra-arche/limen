@@ -67,6 +67,7 @@ fn an_exhausted_generation_cannot_be_reissued() {
     assert_eq!(
         original,
         DeadlineId {
+            owner: core::ptr::from_ref(&deadlines).addr(),
             slot: 0,
             generation: NonZeroU64::MAX,
         }
@@ -185,4 +186,19 @@ fn cancellation_does_not_reuse_an_exhausted_scheduled_or_due_identity() {
         assert_eq!(deadlines.due(), None);
         assert_eq!(deadlines.arm(7, 11), Err(Failure::Capacity));
     }
+}
+
+#[test]
+fn equal_local_deadline_positions_do_not_cross_clock_owners() {
+    let mut first = Deadlines::<_, 1>::new();
+    let mut peer = Deadlines::<_, 1>::new();
+    let original = first.arm(7, 10).unwrap();
+    let other = peer.arm(7, 10).unwrap();
+    assert_ne!(original, other);
+    assert_eq!(peer.withdraw(original, 7), Err(Failure::Gone));
+    assert_eq!(first.discover_due(10, 1), 1);
+    assert_eq!(peer.discover_due(10, 1), 1);
+    assert_eq!(first.retire_due(other, 7), Err(Failure::Gone));
+    first.retire_due(original, 7).unwrap();
+    peer.retire_due(other, 7).unwrap();
 }

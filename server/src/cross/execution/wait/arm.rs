@@ -4,7 +4,7 @@ use crate::{
     basis::{
         pend::UseTarget,
         room::{LeaveDestination, Occupancy, Room},
-        sign::{Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
+        sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -136,14 +136,11 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             }
         }
         if let Some((index, outcome)) = shut.or(event) {
-            return Ok(Err(WaitResult {
-                outcome,
-                source: Some(index as u8),
-            }));
+            return Ok(Err(Decision::from_source(index as u8, outcome)?.result()));
         }
         if let Some((sign, count)) = finite {
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
-                return Ok(Err(WaitOutcome::TimedOut.into()));
+                return Ok(Err(Decision::TimedOut.result()));
             }
             check_index(held, set, sign)?;
             if !held.access(&sign.deadlines).expect("Sign").has_capacity() {
