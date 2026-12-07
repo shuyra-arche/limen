@@ -60,6 +60,8 @@ const CONFIG: Config = Config {
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
 
+#[path = "../../../basis/flat/instance_reuse.rs"]
+mod flat_instance_reuse;
 #[path = "../../../basis/flat/recoverable_integration.rs"]
 mod recoverable_integration;
 #[path = "../../../basis/flat/shared.rs"]

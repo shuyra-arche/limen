@@ -170,10 +170,13 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         free
     }
 
-    /// Reuse the same prepaid storage after the original owner has settled
-    /// all entries. A fresh, never-used scope makes every prior key stale.
-    pub(crate) fn recycle_empty(&mut self, scope: Scope) -> Result<(), InitializeError> {
-        if scope == self.scope
+    /// Reuse settled storage only by advancing its original namespace.
+    /// Unrelated or earlier scopes must not compare greater.
+    pub(crate) fn advance_empty_scope(&mut self, scope: Scope) -> Result<(), InitializeError>
+    where
+        Scope: PartialOrd,
+    {
+        if scope.partial_cmp(&self.scope) != Some(core::cmp::Ordering::Greater)
             || self
                 .entries
                 .iter()
