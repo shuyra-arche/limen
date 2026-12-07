@@ -14,6 +14,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineProgress, Error, KernelBinding,
 };
@@ -423,7 +424,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
         returned,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
         execution.units.reap(parked.unit),
         Ok(End::Returned { value })

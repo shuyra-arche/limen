@@ -8,6 +8,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{self as handoff, Current, Error};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -130,7 +131,7 @@ pub(super) fn check(execution: &'static Resident) {
         }
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
+            ending::finish_end(&execution.units, &execution.room, unit),
             Err(Error::Busy)
         );
         assert_eq!(
@@ -149,7 +150,7 @@ pub(super) fn check(execution: &'static Resident) {
             leave,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
             execution.units.reap(unit),
             Ok(if mode == STOP {
@@ -388,7 +389,7 @@ fn check_recovery(execution: &'static Resident) {
             })
         );
         assert_eq!(
-            handoff::finish_end(&execution.units, &execution.room, unit),
+            ending::finish_end(&execution.units, &execution.room, unit),
             Err(Error::Busy)
         );
         drain();
@@ -422,12 +423,12 @@ fn check_recovery(execution: &'static Resident) {
                 peer_leave,
             )
             .unwrap();
-            handoff::finish_end(&execution.units, &execution.room, peer).unwrap();
+            ending::finish_end(&execution.units, &execution.room, peer).unwrap();
             assert_eq!(execution.units.reap(peer), Ok(End::Returned { value: 23 }));
         }
         prior = Some(leave);
     }
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })

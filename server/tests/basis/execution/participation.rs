@@ -2,7 +2,8 @@ use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, Error, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -184,7 +185,7 @@ fn finish(execution: &Resident, receipt: Occupancy, value: u64) {
     let unit = receipt.unit();
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, unit),
+        ending::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
     assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
@@ -195,7 +196,7 @@ fn finish(execution: &Resident, receipt: Occupancy, value: u64) {
         receipt,
     )
     .expect("matching leave");
-    handoff::finish_end(&execution.units, &execution.room, unit).expect("released admission");
+    ending::finish_end(&execution.units, &execution.room, unit).expect("released admission");
     assert_eq!(
         execution.units.lifecycle(unit),
         Ok(Lifecycle::Ended(End::Returned { value }))
@@ -274,7 +275,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     );
     assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, first),
+        ending::finish_end(&execution.units, &execution.room, first),
         Err(Error::Busy)
     );
     assert_eq!(
@@ -298,7 +299,7 @@ fn schedule_minor(_: &'static ()) -> ! {
     );
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, first),
+        ending::finish_end(&execution.units, &execution.room, first),
         Err(Error::Busy)
     );
     publish(Phase::WithheldChecked);
@@ -574,7 +575,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         Err(Error::Gone)
     );
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, a),
+        ending::finish_end(&execution.units, &execution.room, a),
         Err(Error::Busy)
     );
     assert_eq!(

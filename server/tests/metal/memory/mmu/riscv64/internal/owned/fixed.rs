@@ -7,6 +7,7 @@ use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Publish
 use limen_server::basis::nest::ProjectionStorage;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -305,7 +306,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
     // Even a yielded Unit retains the original Room occupancy up to Vacate.
     assert!(
         unsafe {
-            handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit)
+            ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit)
         }
         .is_err()
     );
@@ -401,10 +402,10 @@ fn withdraw(
         Err(cell::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
-    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
+    unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(view, Fast),
@@ -539,7 +540,7 @@ fn retire(
         nest.observe_context(context).unwrap().phase,
         nest::Phase::Shutting
     );
-    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
+    unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     // Room is no longer running this Unit, but Ended must consume the Seat.
     assert_eq!(
@@ -550,7 +551,7 @@ fn retire(
         nest.observe_context(context).unwrap().phase,
         nest::Phase::Shutting
     );
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_projection(next, Fast),
@@ -708,7 +709,7 @@ fn settle_neighbor(
         occupied,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     // Private Cell construction initialized the whole original Cell to zero. Only BYTE
     // was granted to the old Unit for its single volatile write.
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 0 }));

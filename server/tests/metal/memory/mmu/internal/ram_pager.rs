@@ -10,6 +10,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -540,7 +541,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         .unwrap();
     assert_eq!(leave.unit(), pager);
     occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
-    execution::finish_end(&exec.units, &exec.room, pager).unwrap();
+    ending::finish_end(&exec.units, &exec.room, pager).unwrap();
     assert_eq!(
         exec.units.reap(pager),
         Ok(limen_server::basis::unit::End::Returned {

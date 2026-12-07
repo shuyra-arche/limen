@@ -10,7 +10,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::room::PeriodRecord;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -239,7 +240,7 @@ fn schedule(
     assert_eq!(charged_again.excess, Duration::ZERO);
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })

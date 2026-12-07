@@ -3,6 +3,7 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::{
@@ -223,7 +224,7 @@ pub(super) fn check(runtime: &'static Resident) {
     vacate(runtime, original);
     assert_eq!(service().settled, 1);
     empty(runtime);
-    execution::finish_end(&runtime.units, &runtime.room, stopped).unwrap();
+    ending::finish_end(&runtime.units, &runtime.room, stopped).unwrap();
     assert_eq!(runtime.units.reap(stopped), Ok(End::Cancelled));
 
     let ending = unsafe { limen_server::cross::founding::create(&runtime.units, closed) }.unwrap();

@@ -3,6 +3,7 @@
 use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -143,7 +144,7 @@ fn check_terminal_stop(event_first: bool) {
         admission::submit(units, room, unit),
         Err(Error::UnitNotLive)
     );
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::finish_end(units, room, unit), Err(Error::Busy));
     if event_first {
         // The original Event won, but the still Occupied Room cannot settle.
         assert_eq!(service(), 0);
@@ -151,11 +152,11 @@ fn check_terminal_stop(event_first: bool) {
         vacate(original);
     }
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::finish_end(units, room, unit), Err(Error::Busy));
     assert_eq!(service(), 1);
     assert_eq!(service(), 0);
     assert_eq!(enter(), Ok(None));
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 }
 
@@ -207,7 +208,7 @@ pub(super) fn check() {
     vacate(leaving);
     assert_eq!(service(), 1);
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
 
     let readmitted = admission::submit(units, room, unit).unwrap();
     assert_ne!(readmitted, admitted);
@@ -221,7 +222,7 @@ pub(super) fn check() {
     vacate(cancelled);
     assert_eq!(service(), 1);
     assert_eq!(enter(), Ok(None));
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
 
     let replacement = admission::submit(units, room, unit).unwrap();
     assert_ne!(replacement, readmitted);

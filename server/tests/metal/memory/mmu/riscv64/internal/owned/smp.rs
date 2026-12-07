@@ -12,6 +12,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
@@ -445,7 +446,7 @@ fn end_context_unit(grants: UnitGrants) {
         occupancy,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned {
@@ -733,7 +734,7 @@ fn dispatch(_: &'static ()) -> ! {
                     occupancy,
                 )
                 .unwrap();
-                handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+                ending::finish_end(&execution.units, &execution.room, unit).unwrap();
                 assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 67 }));
             }
         }

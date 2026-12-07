@@ -3,6 +3,7 @@
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -123,7 +124,7 @@ fn vacate(runtime: &'static Resident, occupancy: Occupancy) {
 fn finish(runtime: &'static Resident, unit: UnitId, value: u64) {
     let occupancy = dispatch(runtime, unit);
     vacate(runtime, occupancy);
-    execution::finish_end(&runtime.units, &runtime.room, unit).unwrap();
+    ending::finish_end(&runtime.units, &runtime.room, unit).unwrap();
     assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value }));
 }
 
@@ -401,7 +402,7 @@ fn independent_listeners(runtime: &'static Resident) {
         assert!(!seen[index]);
         seen[index] = true;
         vacate(runtime, resumed);
-        execution::finish_end(&runtime.units, &runtime.room, resumed.unit()).unwrap();
+        ending::finish_end(&runtime.units, &runtime.room, resumed.unit()).unwrap();
         assert_eq!(
             runtime.units.reap(resumed.unit()),
             Ok(End::Returned {

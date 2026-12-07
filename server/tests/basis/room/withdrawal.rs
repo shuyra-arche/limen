@@ -1,9 +1,10 @@
 //! Preserve a yielded Kernel stack across exact admission withdrawal.
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::{
     basis::room::{AdmissionId, Occupancy},
-    cross::execution::{self as handoff, Error},
+    cross::execution::Error,
 };
 
 pub fn readmit_yielded(execution: &Resident, original: Occupancy) -> AdmissionId {
@@ -11,7 +12,7 @@ pub fn readmit_yielded(execution: &Resident, original: Occupancy) -> AdmissionId
     let room = &execution.room;
     let unit = original.unit();
     admission::withdraw_ready(units, room, unit, original.admission()).unwrap();
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
 
     let interim = admission::submit(units, room, unit).unwrap();
     assert_ne!(interim, original.admission());
@@ -23,7 +24,7 @@ pub fn readmit_yielded(execution: &Resident, original: Occupancy) -> AdmissionId
     );
     // This admission never ran. The prior stack remains owed by the Unit.
     room.withdraw_unstarted(unit, interim).unwrap();
-    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+    assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
 
     let replacement = admission::submit(units, room, unit).unwrap();
     assert_ne!(replacement, interim);

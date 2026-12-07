@@ -19,12 +19,13 @@ use crate::{
     },
 };
 
-use super::super::{DeadlineError, DeadlineProgress, Stop, check_dispatchers, stop::prior_stop};
+use super::super::{DeadlineError, DeadlineProgress, check_dispatchers};
 use super::{
     Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
     park::deliver_result,
 };
+use crate::cross::occupancy::stop::{Stop, prior_stop};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitProgress {

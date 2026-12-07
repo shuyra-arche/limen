@@ -1,6 +1,7 @@
 //! Independent result quotas survive branch collection and Unit reuse.
 
 use core::mem::MaybeUninit;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
 };
@@ -73,8 +74,8 @@ fn never_entered(_: &mut Current) -> u64 {
 }
 
 fn finish(units: &UnitPool, room: &Room, unit: UnitId) {
-    execution::stop_dormant(units, room, unit).unwrap();
-    execution::finish_end(units, room, unit).unwrap();
+    ending::stop_dormant(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
 }
 
 pub fn check(mut boot: Boot<'_>) {

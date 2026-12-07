@@ -8,14 +8,17 @@ use core::{
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
         room::Occupancy,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{self as handoff, Current, Error, Stop},
+    cross::execution::{Current, Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -60,12 +63,12 @@ pub(super) fn check(
             occupancy_leave::vacate(units, room, dispatchers, second).unwrap();
         }
         assert_eq!(
-            handoff::stop_with_permit(units, room, control, Slow),
+            execution_stop::stop_with_permit(units, room, control, Slow),
             Err(Error::Busy)
         );
         assert_eq!(
             unsafe {
-                handoff::stop_preempted_with_permit(
+                execution_stop::stop_preempted_with_permit(
                     units,
                     room,
                     dispatchers,
@@ -87,16 +90,23 @@ pub(super) fn check(
         );
         assert_eq!(
             unsafe {
-                handoff::stop_preempted_with_permit(units, room, dispatchers, second, control, Slow)
+                execution_stop::stop_preempted_with_permit(
+                    units,
+                    room,
+                    dispatchers,
+                    second,
+                    control,
+                    Slow,
+                )
             },
             Ok(Stop::Selected)
         );
         assert_eq!(dispatchers.pending_leave(), Ok(None));
         assert_eq!(
-            handoff::stop_with_permit(units, room, control, Slow),
+            execution_stop::stop_with_permit(units, room, control, Slow),
             Ok(Stop::Ending)
         );
-        handoff::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         control.release().unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         super::super::super::wait_material::unit_roots::discover(
@@ -126,14 +136,14 @@ pub(super) fn check(
     admission::submit(units, room, unit).unwrap();
     let yielded = enter(execution);
     let stop = || unsafe {
-        handoff::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
+        execution_stop::stop_preempted_with_permit(units, room, dispatchers, yielded, control, Slow)
     };
     assert_eq!(stop(), Err(Error::Busy));
     occupancy_leave::vacate(units, room, dispatchers, yielded).unwrap();
     assert_eq!(stop(), Err(Error::Busy));
     let returned = enter(execution);
     occupancy_leave::vacate(units, room, dispatchers, returned).unwrap();
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(
         unit_object.reap(units, Slow),

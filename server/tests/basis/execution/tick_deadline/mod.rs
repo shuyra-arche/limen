@@ -4,8 +4,11 @@ use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::park::retirement as park_retirement;
 use limen_server::{
     basis::{
         pend::{HoldingSlot, RootSupply},
@@ -179,7 +182,7 @@ pub(super) fn check<T>(
     let rejected = enter().unwrap();
     assert_eq!(rejected.unit(), competing);
     vacate(rejected);
-    execution::finish_end(units, room, competing).unwrap();
+    ending::finish_end(units, room, competing).unwrap();
     assert_eq!(units.reap(competing), Ok(End::Returned { value: 72 }));
 
     let mut progress = |timer: &mut T, set: &SingleWait| {
@@ -254,7 +257,7 @@ pub(super) fn check<T>(
         assert_eq!(returned.admission(), admission);
         assert_ne!(returned, original);
         vacate(returned);
-        execution::finish_end(units, room, returned.unit()).unwrap();
+        ending::finish_end(units, room, returned.unit()).unwrap();
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     }
     assert_eq!(enter(), None);
@@ -310,25 +313,25 @@ fn stop_pure(runtime: &'static Resident) {
             occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
         assert_eq!(
-            execution::stop_deadline_with_permit(units, room, grant, &other, Slow),
+            park_retirement::stop_deadline_with_permit(units, room, grant, &other, Slow),
             Err(execution::Error::Gone)
         );
         assert_eq!(
-            execution::stop_with_permit(units, room, grant, Slow),
+            execution_stop::stop_with_permit(units, room, grant, Slow),
             Err(execution::Error::Busy)
         );
         assert_eq!(
-            execution::stop_deadline_with_permit(units, room, grant, sign, Slow),
-            Ok(execution::Stop::Selected)
+            park_retirement::stop_deadline_with_permit(units, room, grant, sign, Slow),
+            Ok(limen_server::cross::occupancy::stop::Stop::Selected)
         );
         if !already_left {
             assert_eq!(
-                execution::finish_end(units, room, unit),
+                ending::finish_end(units, room, unit),
                 Err(execution::Error::Busy)
             );
             occupancy_leave::vacate(units, room, dispatchers, occupancy).unwrap();
         }
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
         grant.release().unwrap();
         super::wait_material::unit_roots::discover(&unit_object, records, role.pend_id())

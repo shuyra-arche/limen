@@ -1,19 +1,14 @@
 //! Native Room admission and exact cancellation of an executing Unit.
 
-use super::{Error, UnitPool};
-use crate::cross::holding::unit::{authorize, with_permit};
+use crate::cross::execution::{Error, UnitPool, check_dispatchers};
+use crate::cross::holding::unit::with_permit;
 use crate::{
     basis::{
-        pend::HOLDING_PINS,
         room::{Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
-        sign::Sign,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
-    metal::{
-        processor::treaty::DispatchSet,
-        sync::treaty::{TurnMode, TurnWorkspace},
-    },
+    cross::HoldingSource,
+    metal::{processor::treaty::DispatchSet, sync::treaty::TurnMode},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +18,7 @@ pub enum Stop {
     Ended,
 }
 
-pub(super) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
+pub(in crate::cross) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
     match lifecycle {
         Lifecycle::Live => None,
         Lifecycle::Ending => Some(Stop::Ending),
@@ -83,7 +78,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     mode: TurnMode,
 ) -> Result<Stop, Error> {
-    super::check_dispatchers(room, dispatchers)?;
+    check_dispatchers(room, dispatchers)?;
     let (processor, local) = dispatchers.resident_dispatcher()?;
     if original.processor() != processor.get() {
         return Err(Error::Gone);
@@ -189,7 +184,7 @@ pub fn stop_funded_ready_with_permit<'a>(
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     mode: TurnMode,
 ) -> Result<Stop, Error> {
-    super::check_dispatchers(room, dispatchers)?;
+    check_dispatchers(room, dispatchers)?;
     let (processor, local) = dispatchers.resident_dispatcher()?;
     let original = release.original;
     if original.processor() != processor.get() {
@@ -231,47 +226,4 @@ pub fn stop_funded_ready_with_permit<'a>(
             Ok(Stop::Selected)
         },
     )
-}
-
-/// Cancel a direct pure deadline and select Stop in the same transition.
-pub fn stop_deadline_with_permit<'a, const N: usize>(
-    units: &UnitPool,
-    room: &Room,
-    source: impl Into<HoldingSource<'a, UnitPermit>>,
-    sign: &Sign<'_, N, Occupancy>,
-    mode: TurnMode,
-) -> Result<Stop, Error> {
-    room.check_scope(units.scope)?;
-    let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    plan.insert(&units.state).expect("Unit");
-    plan.insert(&room.state).expect("Room");
-    plan.insert(&sign.deadlines).expect("original clock");
-    source.plan(&mut plan)?;
-    plan.acquire(mode, |held| {
-        let (unit, _) = authorize(&source, held, UnitRights::STOP)?;
-        let state = held.access(&units.state).expect("Unit");
-        if let Some(prior) = prior_stop(state.lifecycle(unit)?) {
-            return Ok(prior);
-        }
-        if !state.live(unit)?.0.stoppable {
-            return Err(Error::Unsupported);
-        }
-        let (room, deadlines) = held
-            .access_pair(&room.state, &sign.deadlines)
-            .expect("Room and Sign");
-        let (occupancy, tock) = room.pure_wait(unit)?;
-        if deadlines.observation(tock, occupancy) != Ok(None) {
-            return Err(Error::Gone);
-        }
-        deadlines.withdraw(tock, occupancy).expect("exact deadline");
-        room.release_pure_wait(occupancy, tock);
-        held.access(&units.state)
-            .expect("Unit")
-            .begin_end(unit, End::Cancelled)
-            .expect("validated live Unit");
-        Ok(Stop::Selected)
-    })?
 }

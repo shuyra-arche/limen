@@ -7,7 +7,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, Error, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -165,8 +166,8 @@ fn schedule(initial: &'static Initial) -> ! {
         },
         Err(Error::Capacity)
     );
-    handoff::stop_dormant(&execution.units, &execution.room, filler).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, filler).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, filler).unwrap();
+    ending::finish_end(&execution.units, &execution.room, filler).unwrap();
     assert_eq!(execution.units.reap(filler), Ok(End::Cancelled));
 
     let second = unsafe {
@@ -221,7 +222,7 @@ fn schedule(initial: &'static Initial) -> ! {
             },
             Err(Error::Busy)
         );
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     }
     assert!(
@@ -262,7 +263,7 @@ fn schedule(initial: &'static Initial) -> ! {
         )
         .unwrap();
     }
-    handoff::finish_end(&execution.units, &execution.room, reused).unwrap();
+    ending::finish_end(&execution.units, &execution.room, reused).unwrap();
     assert_eq!(
         execution.units.reap(reused),
         Ok(End::Returned { value: 11 })

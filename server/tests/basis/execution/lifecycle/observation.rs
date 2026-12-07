@@ -4,6 +4,7 @@ use super::{dispatch, execution, finish};
 use core::num::NonZeroUsize;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -135,9 +136,15 @@ fn close_observer(terminal: bool) {
             handoff::stop_wait_with_permit(units, room, &PEER, admission, stop, Fast),
             Err(Error::Gone)
         );
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Selected));
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
-        assert_eq!(handoff::finish_end(units, room, observer), Err(Error::Busy));
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Selected)
+        );
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ending)
+        );
+        assert_eq!(ending::finish_end(units, room, observer), Err(Error::Busy));
     } else {
         handoff::withdraw_wait(units, room, &SOURCE, observer, admission).unwrap();
     }
@@ -149,9 +156,15 @@ fn close_observer(terminal: bool) {
         Ok(None)
     );
     if terminal {
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
-        handoff::finish_end(units, room, observer).unwrap();
-        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ended));
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ending)
+        );
+        ending::finish_end(units, room, observer).unwrap();
+        assert_eq!(
+            stop_wait(stop),
+            Ok(limen_server::cross::occupancy::stop::Stop::Ended)
+        );
         assert_eq!(observer_object.reap(units, Fast), Ok(End::Cancelled));
     } else {
         admission::submit(units, room, observer).unwrap();
@@ -163,8 +176,8 @@ fn close_observer(terminal: bool) {
     }
     stop.release().unwrap();
     inspect.release().unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));
     super::unit_roots::discover(
         &subject_object,
@@ -267,8 +280,8 @@ fn already_ended() {
             Fast,
         )
         .unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     supply_source(subject, grant);
 
     let observer = unsafe { limen_server::cross::founding::create(units, listener) }.unwrap();
@@ -362,7 +375,7 @@ pub(super) fn check() {
         let parked = dispatch(observer);
         assert_eq!(service(&PEER), QUIET);
         assert_eq!(service(&SOURCE), QUIET);
-        handoff::stop_dormant(units, room, subject).unwrap();
+        ending::stop_dormant(units, room, subject).unwrap();
         assert_eq!(service(&SOURCE), QUIET); // Ending is not yet observable.
 
         root.release().unwrap();
@@ -371,7 +384,7 @@ pub(super) fn check() {
             // The registered child must recheck the revoked ancestor.
             revoker.revoke().unwrap();
         }
-        handoff::finish_end(units, room, subject).unwrap();
+        ending::finish_end(units, room, subject).unwrap();
         assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
         assert_eq!(service(&SOURCE), AWAIT_LEAVE);
         if expected == WaitOutcome::Event {
@@ -402,8 +415,8 @@ pub(super) fn check() {
         )
         .reclaim(Fast)
         .unwrap();
-        handoff::stop_dormant(units, room, replacement).unwrap();
-        handoff::finish_end(units, room, replacement).unwrap();
+        ending::stop_dormant(units, room, replacement).unwrap();
+        ending::finish_end(units, room, replacement).unwrap();
         assert_eq!(units.reap(replacement), Ok(End::Cancelled));
     }
     losing_completion();
@@ -448,8 +461,8 @@ fn losing_completion() {
     assert_eq!(progress(), QUIET);
     assert_eq!(progress(), AWAIT_LEAVE);
     grant.release().unwrap();
-    handoff::stop_dormant(units, room, subject).unwrap();
-    handoff::finish_end(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Fast), Err(UnitError::Inspected));
     assert_eq!(progress(), AWAIT_LEAVE);
     assert_eq!(subject_object.reap(units, Fast), Ok(End::Cancelled));

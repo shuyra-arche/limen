@@ -9,6 +9,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -16,7 +17,7 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle},
     },
-    cross::execution::{self as handoff, Current, Error, Schedule},
+    cross::execution::{Current, Error, Schedule},
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, TimerReceipt},
@@ -144,7 +145,7 @@ pub(super) fn check(
     let returned = dispatch_with_timer(&next);
     assert_eq!(returned.unit(), outside);
     vacate(returned);
-    handoff::finish_end(&execution.units, &execution.room, outside).unwrap();
+    ending::finish_end(&execution.units, &execution.room, outside).unwrap();
     assert_eq!(
         execution.units.reap(outside),
         Ok(End::Returned { value: 0 })
@@ -202,7 +203,7 @@ pub(super) fn check(
         assert_eq!(returned.processor(), prior.processor());
         assert_ne!(returned, prior);
         vacate(returned);
-        handoff::finish_end(&execution.units, &execution.room, returned.unit()).unwrap();
+        ending::finish_end(&execution.units, &execution.room, returned.unit()).unwrap();
         assert_eq!(
             execution.units.reap(returned.unit()),
             Ok(End::Returned { value })

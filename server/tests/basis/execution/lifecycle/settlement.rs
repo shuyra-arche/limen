@@ -1,5 +1,6 @@
 //! Permanent node supply at execution establishment and before Attach.
 
+use limen_server::cross::continuation::ending;
 use limen_server::cross::participation;
 use limen_server::cross::participation::establishment;
 use limen_server::{
@@ -108,9 +109,9 @@ pub fn check(mut boot: Boot<'_>) {
         participation::attach(&room, &dispatchers),
         Err(execution::Error::Unsupported),
     );
-    execution::stop_dormant(&units, &room, unit).unwrap();
-    execution::finish_end(&units, &room, unit).unwrap();
-    execution::finish_end(&units, &room, unit).unwrap();
+    ending::stop_dormant(&units, &room, unit).unwrap();
+    ending::finish_end(&units, &room, unit).unwrap();
+    ending::finish_end(&units, &room, unit).unwrap();
     assert_eq!(reference.counts(), Ok((0, 0)));
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
 }

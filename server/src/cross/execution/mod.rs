@@ -5,17 +5,10 @@ pub mod fault;
 mod schedule;
 #[cfg(limen_target)]
 mod segment;
-mod stop;
-pub(in crate::cross) mod termination;
 pub(in crate::cross) mod wait;
 pub use current::Current;
 pub use fault::end_page_fault;
 pub use schedule::{Schedule, schedule};
-pub use stop::{
-    FundedStackRelease, Stop, stop_deadline_with_permit, stop_funded_ready_with_permit,
-    stop_preempted_with_permit, stop_with_permit,
-};
-pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
 pub use wait::{
     DeadlineError, DeadlineProgress, QueueRegistrations, QueueSource, TickSource, WaitProgress,
     WaitSet, WaitSource, service_deadlines, service_wait_deadlines, service_waits, stop_wait,

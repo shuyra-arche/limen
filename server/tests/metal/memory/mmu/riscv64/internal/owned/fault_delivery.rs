@@ -4,6 +4,7 @@ use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::ContextSlot;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -160,9 +161,9 @@ fn fault(reason: FaultReason) -> End {
 
 fn finish(exec: &Resident, unit: UnitId, end: End) {
     assert_eq!(exec.units.lifecycle(unit), Ok(Lifecycle::Ending));
-    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    ending::finish_end(&exec.units, &exec.room, unit).unwrap();
     assert_eq!(exec.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
-    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    ending::finish_end(&exec.units, &exec.room, unit).unwrap();
     assert_eq!(exec.units.reap(unit), Ok(end));
 }
 
@@ -260,7 +261,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
                 assert_eq!(next.unit(), original.unit());
                 assert_ne!(next, original);
                 occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
-                handoff::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
+                ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
             } else {

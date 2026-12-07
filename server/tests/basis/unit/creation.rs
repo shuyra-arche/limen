@@ -2,10 +2,12 @@
 
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateKey, CreateReceipt, CreateSlot, CreateStatus, Creation,
     KernelStart, PreparedUnit,
 };
+use limen_server::cross::occupancy::stop as execution_stop;
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress, LocalHandle},
@@ -436,10 +438,15 @@ fn exercise_group(
     );
     close(owner);
     assert_eq!(
-        handoff::stop_with_permit(units, &execution().room, (stop_source, stop_handle), Slow),
-        Ok(handoff::Stop::Selected)
+        execution_stop::stop_with_permit(
+            units,
+            &execution().room,
+            (stop_source, stop_handle),
+            Slow
+        ),
+        Ok(limen_server::cross::occupancy::stop::Stop::Selected)
     );
-    handoff::finish_end(units, &execution().room, receipt.unit).unwrap();
+    ending::finish_end(units, &execution().room, receipt.unit).unwrap();
     assert_eq!(
         units.reap(receipt.unit),
         Err(limen_server::basis::unit::Error::Custody)

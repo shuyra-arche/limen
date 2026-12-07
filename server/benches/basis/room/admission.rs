@@ -3,6 +3,7 @@
 
 use core::hint::black_box;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 
 use guest::{Boot, bench, execution::Resident};
 use limen_server::{
@@ -95,8 +96,8 @@ impl Workload {
             withdraw(unit, slot.expect("final fill retains admission"));
         }
         for unit in self.units {
-            handoff::stop_dormant(&resident.units, &resident.room, unit).unwrap();
-            handoff::finish_end(&resident.units, &resident.room, unit).unwrap();
+            ending::stop_dormant(&resident.units, &resident.room, unit).unwrap();
+            ending::finish_end(&resident.units, &resident.room, unit).unwrap();
             assert_eq!(resident.units.reap(unit), Ok(End::Cancelled));
         }
 

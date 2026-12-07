@@ -24,7 +24,8 @@ use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, Error, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
@@ -265,7 +266,7 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
     assert_eq!(receipt.unit(), unit);
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, unit),
+        ending::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
     occupancy_leave::vacate(
@@ -275,7 +276,7 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
         receipt,
     )
     .expect("matching terminal departure");
-    handoff::finish_end(&execution.units, &execution.room, unit).expect("closed admission");
+    ending::finish_end(&execution.units, &execution.room, unit).expect("closed admission");
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));
 }
@@ -375,13 +376,13 @@ fn schedule_major(initial: &'static Initial) -> ! {
             .expect("migratable Unit");
     let dormant = unsafe { limen_server::cross::founding::create(&execution.units, never) }
         .expect("dormant Unit");
-    handoff::stop_dormant(&execution.units, &execution.room, dormant)
+    ending::stop_dormant(&execution.units, &execution.room, dormant)
         .expect("cancel before admission");
     assert_eq!(
         admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::UnitNotLive)
     );
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert!(idle.changed());

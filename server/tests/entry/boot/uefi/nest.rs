@@ -1,5 +1,6 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -334,7 +335,7 @@ fn check_open_receipt_retirement(
             ended,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 20 }));
         assert_eq!(cage.counts(), Ok((0, 0)));
         assert_eq!(
@@ -476,7 +477,7 @@ fn check_receipt_retirement(
             ended,
         )
         .unwrap();
-        handoff::finish_end(&execution.units, &execution.room, observer).unwrap();
+        ending::finish_end(&execution.units, &execution.room, observer).unwrap();
         assert_eq!(
             execution.units.reap(observer),
             Ok(End::Returned { value: 18 })
@@ -524,7 +525,7 @@ fn check_receipt_retirement(
         ended,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 19 }));
     next.begin_close().unwrap();
     for _ in 0..8 {
@@ -1191,7 +1192,7 @@ fn finish_probe(initial: &Initial) {
         left,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, initial.probe).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.probe).unwrap();
     assert_eq!(
         execution.units.reap(initial.probe),
         Ok(End::Returned { value: 17 })
@@ -1314,11 +1315,11 @@ fn exercise_members(initial: &Initial) {
         },
         Err(Error::Nest(nest::Error::Shut))
     );
-    handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     check_refs(id, Phase::Shutting, 2);
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(None));
     assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
@@ -1362,7 +1363,7 @@ fn exercise_members(initial: &Initial) {
     assert!(execution.units.cage(unit).unwrap() == Some(fixture.space.reference()));
     assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
     assert_eq!(
-        handoff::stop_dormant(&execution.units, &execution.room, unit),
+        ending::stop_dormant(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
     let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
@@ -1383,7 +1384,7 @@ fn exercise_members(initial: &Initial) {
         Ok(Lifecycle::Ending)
     );
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, initial.unit),
+        ending::finish_end(&execution.units, &execution.room, initial.unit),
         Err(Error::Busy)
     );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
@@ -1397,8 +1398,8 @@ fn exercise_members(initial: &Initial) {
     .unwrap();
     check_refs(initial.id, Phase::Shutting, 1);
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
-    handoff::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, initial.unit).unwrap();
     assert_eq!(execution.units.nest(initial.unit), Ok(None));
     assert_eq!(
         execution.units.reap(initial.unit),

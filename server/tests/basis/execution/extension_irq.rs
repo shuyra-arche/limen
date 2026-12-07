@@ -7,7 +7,8 @@ use core::{
     time::Duration,
 };
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, Error};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -255,7 +256,7 @@ fn schedule(
     assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(stopped)));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, first),
+        ending::finish_end(&execution.units, &execution.room, first),
         Err(Error::Busy)
     );
     assert_eq!(OBSERVED.load(Ordering::Acquire), 1);
@@ -302,7 +303,7 @@ fn schedule(
         returned,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, second).unwrap();
+    ending::finish_end(&execution.units, &execution.room, second).unwrap();
     assert_eq!(execution.units.reap(second), Ok(End::Returned { value: 2 }));
     setup::clear_inherited(setup::counter(), &mut timer);
     setup::check_comparison(&timer, None, true);
@@ -354,7 +355,7 @@ fn schedule(
         resumed,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, first).unwrap();
+    ending::finish_end(&execution.units, &execution.room, first).unwrap();
     assert_eq!(execution.units.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(
         occupancy_entry::enter(
@@ -476,7 +477,7 @@ fn schedule(
         ended,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, lazy).unwrap();
+    ending::finish_end(&execution.units, &execution.room, lazy).unwrap();
     assert_eq!(execution.units.reap(lazy), Ok(End::Returned { value: 3 }));
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
@@ -507,7 +508,7 @@ fn schedule(
     assert_eq!(discarded.unit(), discard);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 4);
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, discard),
+        ending::finish_end(&execution.units, &execution.room, discard),
         Err(Error::Busy)
     );
     extensions_off();
@@ -525,7 +526,7 @@ fn schedule(
         },
         Err(Error::Busy)
     );
-    handoff::finish_end(&execution.units, &execution.room, discard).unwrap();
+    ending::finish_end(&execution.units, &execution.room, discard).unwrap();
     assert_eq!(execution.units.reap(discard), Ok(End::Cancelled));
     setup::clear_inherited(setup::counter(), &mut timer);
 
@@ -556,7 +557,7 @@ fn schedule(
         returned,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, fresh).unwrap();
+    ending::finish_end(&execution.units, &execution.room, fresh).unwrap();
     assert_eq!(execution.units.reap(fresh), Ok(End::Returned { value: 4 }));
     extensions_off();
 

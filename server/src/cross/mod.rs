@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod admission;
+pub mod continuation;
 pub mod copy;
 pub mod delivery;
 pub mod execution;

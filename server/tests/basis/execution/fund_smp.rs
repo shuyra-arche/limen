@@ -16,9 +16,8 @@ use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineProgress, Error, KernelBinding,
-};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, DeadlineProgress, Error, KernelBinding};
 use limen_server::cross::occupancy::charge;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
@@ -576,7 +575,7 @@ fn schedule(index: usize) {
     let last = settle(execution, fund, rejected, counter);
     assert_eq!(last.period, period);
     assert_eq!(last.spent, denied.spent + last.evidence.maximum);
-    handoff::finish_end(&execution.units, &execution.room, contender).unwrap();
+    ending::finish_end(&execution.units, &execution.room, contender).unwrap();
     assert_eq!(
         execution.units.reap(contender),
         Ok(End::Returned { value: RETURNED })
@@ -589,7 +588,7 @@ fn schedule(index: usize) {
         final_charge.spent,
         last.spent + final_charge.evidence.maximum
     );
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })

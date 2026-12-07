@@ -3,6 +3,7 @@
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -157,7 +158,7 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &ContextSlot, step: Step
             let returned = enter();
             assert_eq!(returned.unit(), unit);
             vacate(runtime, returned);
-            execution::finish_end(&runtime.units, &runtime.room, unit).unwrap();
+            ending::finish_end(&runtime.units, &runtime.room, unit).unwrap();
             assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value: 81 }));
         }
     }

@@ -3,6 +3,7 @@ use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -102,7 +103,7 @@ pub(super) fn check(
             occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err()
         );
         handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
-        handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+        ending::finish_end(&exec.units, &exec.room, unit).unwrap();
         assert_eq!(
             exec.units.reap(unit),
             Ok(End::Faulted(ExecutionFault {

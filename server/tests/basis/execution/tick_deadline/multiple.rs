@@ -4,6 +4,7 @@ use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -139,7 +140,7 @@ pub(super) fn check<T>(
         assert_eq!(returned.admission(), original.admission());
         assert_ne!(returned, original);
         vacate(returned);
-        execution::finish_end(units, room, returned.unit()).unwrap();
+        ending::finish_end(units, room, returned.unit()).unwrap();
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     };
 
@@ -228,14 +229,14 @@ pub(super) fn check<T>(
         inspect.pend_id(),
     );
     inspect.release().unwrap();
-    execution::stop_dormant(units, room, subject).unwrap();
+    ending::stop_dormant(units, room, subject).unwrap();
     revoke.revoke().unwrap();
     assert_eq!(record.reclaim(Slow), Err(pend::Error::References));
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     record.reclaim(Slow).unwrap();
     watch.release().unwrap();
     super::super::wait_material::shut::reclaim_root(subject_object.publication(), watch.pend_id());
-    execution::finish_end(units, room, subject).unwrap();
+    ending::finish_end(units, room, subject).unwrap();
     assert_eq!(subject_object.reap(units, Slow), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));

@@ -3,8 +3,11 @@
 use super::*;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::charge::FundError;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
+use limen_server::cross::occupancy::stop as execution_stop;
+use limen_server::cross::occupancy::stop::{FundedStackRelease, Stop};
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
 use limen_server::{
@@ -12,7 +15,6 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{Lifecycle, UnitPermit, UnitRights},
     },
-    cross::execution::{FundedStackRelease, Stop},
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -100,7 +102,15 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         )
     };
     let stop = |id, release, permit: HoldingAccess<UnitPermit>| {
-        handoff::stop_funded_ready_with_permit(units, room, dispatchers, id, release, permit, Slow)
+        execution_stop::stop_funded_ready_with_permit(
+            units,
+            room,
+            dispatchers,
+            id,
+            release,
+            permit,
+            Slow,
+        )
     };
     let proof = |original| {
         if index == 0 {
@@ -165,7 +175,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     );
     assert_eq!(stop(fund, proof(local.first()), control), Err(Error::Gone));
     assert_eq!(
-        handoff::stop_with_permit(units, room, control, Slow),
+        execution_stop::stop_with_permit(units, room, control, Slow),
         Err(Error::Busy)
     );
     let wrong_kind = if index == 0 {
@@ -180,7 +190,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
         Err(FundError::Execution(Error::Busy))
     ));
     assert_eq!(stop(fund, proof(first), control), Ok(Stop::Selected));
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     unit_material::roots::discover(&unit_object, unit_material::supply(), role.pend_id())
@@ -189,7 +199,7 @@ pub(super) fn check(index: usize, old: FundId, fund: FundId, shuts: u64) -> (Dur
     if let Some((other, other_control, role, other_object)) = contender {
         let next = denied.unwrap().0;
         assert_eq!(stop(fund, proof(next), other_control), Ok(Stop::Selected));
-        handoff::finish_end(units, room, other).unwrap();
+        ending::finish_end(units, room, other).unwrap();
         other_control.release().unwrap();
         assert_eq!(other_object.reap(units, Slow), Ok(End::Cancelled));
         unit_material::roots::discover(&other_object, unit_material::supply(), role.pend_id())
@@ -228,7 +238,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     admission::submit(units, room, unit).unwrap();
     for id in [old, fund] {
         assert_eq!(
-            handoff::stop_funded_ready_with_permit(
+            execution_stop::stop_funded_ready_with_permit(
                 units,
                 room,
                 dispatchers,
@@ -253,7 +263,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     .unwrap();
     assert_eq!(next.unit(), unit);
     let paid = settle(execution, fund, next, local.counter());
-    handoff::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     control.release().unwrap();
     assert_eq!(
         unit_object.reap(units, Slow),

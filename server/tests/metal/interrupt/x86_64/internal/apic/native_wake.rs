@@ -15,6 +15,7 @@ use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -267,7 +268,7 @@ fn schedule(_: &'static ()) -> ! {
     )
     .expect("matching native leave");
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    handoff::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
+    ending::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
     assert_eq!(
         execution.units.reap(occupied.unit()),
         Ok(End::Returned { value: RESULT })

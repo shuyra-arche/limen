@@ -10,11 +10,12 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{room::Occupancy, unit::End},
-    cross::execution::{self as handoff, Current},
+    cross::execution::Current,
     entry::hook::Binding,
     metal::{
         interrupt::{
@@ -127,7 +128,7 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     }
     .unwrap();
     occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
-    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    ending::finish_end(&exec.units, &exec.room, unit).unwrap();
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 

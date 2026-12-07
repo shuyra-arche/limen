@@ -8,13 +8,15 @@ use core::mem::MaybeUninit;
 use guest::execution::Resident;
 use guest::execution::UnitHome;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
+use limen_server::cross::occupancy::stop::Stop;
 use limen_server::{
     basis::{
         pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, RootSupply},
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::execution::{self, Current, Error, Stop, WaitSet, WaitSource},
+    cross::execution::{self, Current, Error, WaitSet, WaitSource},
     metal::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
@@ -114,7 +116,7 @@ fn run(
             execution::stop_wait_with_permit(units, room, &SET, admission, controller, Slow),
             Ok(Stop::Ending)
         );
-        assert_eq!(execution::finish_end(units, room, unit), Err(Error::Busy));
+        assert_eq!(ending::finish_end(units, room, unit), Err(Error::Busy));
     } else {
         assert_eq!(
             execution::withdraw_wait(units, room, &WRONG, unit, admission),
@@ -136,16 +138,16 @@ fn run(
         .reclaim(Slow)
         .unwrap();
     if stop {
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(unit_object.reap(units, Slow), Ok(End::Cancelled));
     } else {
-        assert_eq!(execution::stop_dormant(units, room, unit), Err(Error::Busy));
+        assert_eq!(ending::stop_dormant(units, room, unit), Err(Error::Busy));
         let next = admission::submit(units, room, unit).unwrap();
         assert_ne!(next, admission);
         let expected = if already_left { 1 } else { 2 };
         let occupancy = dispatch(runtime, unit);
         vacate(runtime, occupancy);
-        execution::finish_end(units, room, unit).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
         assert_eq!(
             unit_object.reap(units, Slow),
             Ok(End::Returned { value: expected })

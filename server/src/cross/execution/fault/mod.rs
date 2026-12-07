@@ -365,7 +365,7 @@ impl<'a> Stopped<'a> {
     }
 }
 
-pub(super) fn settle_ending(
+pub(in crate::cross) fn settle_ending(
     units: &UnitPool,
     room: &Room,
     unit: crate::basis::unit::UnitId,

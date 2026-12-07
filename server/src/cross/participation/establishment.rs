@@ -1,6 +1,9 @@
 //! Establish independent resident supplies on the original native major.
 #[cfg(limen_target)]
-use crate::cross::execution::{KernelBinding, UnitPool, termination::settlement_nodes};
+use crate::cross::{
+    continuation::settlement_nodes,
+    execution::{KernelBinding, UnitPool},
+};
 use crate::metal::{processor::treaty::DispatchSet, sync::treaty::turn_capacity};
 use crate::{
     basis::room::{Occupancy, Room},

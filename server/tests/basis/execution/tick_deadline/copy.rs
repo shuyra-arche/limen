@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::copy::Queue;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -139,7 +140,7 @@ pub(super) fn check<T>(
             assert_eq!(returned.admission(), original.admission());
             assert_ne!(returned, original);
             vacate(returned);
-            execution::finish_end(units, room, returned.unit()).unwrap();
+            ending::finish_end(units, room, returned.unit()).unwrap();
             let value = if index == 0 { 31 } else { pure.1 };
             assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
         }
@@ -166,7 +167,7 @@ pub(super) fn check<T>(
     assert_eq!(returned.unit(), unit);
     assert_ne!(returned, original);
     vacate(returned);
-    execution::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 29 }));
 
     QUEUE.delete(id, grant, Slow).unwrap();

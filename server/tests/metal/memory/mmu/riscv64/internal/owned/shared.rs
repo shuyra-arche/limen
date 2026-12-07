@@ -6,6 +6,7 @@ use core::sync::atomic::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -212,7 +213,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     wait(Step::ResumeUnit);
     read_only();
     dispatch(limen_server::basis::unit::Lifecycle::Ending);
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: WORD })

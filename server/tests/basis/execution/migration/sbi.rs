@@ -13,7 +13,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, Error};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, Error};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -154,7 +155,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
     assert_eq!(occupancy.processor(), processor);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, occupancy.unit()),
+        ending::finish_end(&execution.units, &execution.room, occupancy.unit()),
         Err(Error::Busy)
     );
     occupancy_leave::vacate(
@@ -164,7 +165,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
         occupancy,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
+    ending::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     SETTLED.store(true, Release);
 }

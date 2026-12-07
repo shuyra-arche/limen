@@ -1,6 +1,7 @@
 //! Resident capacity, cursor ordering and teardown while direct members outlive a supervisor.
 
 use guest::execution::UnitHome;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
@@ -91,8 +92,8 @@ pub fn check(mut boot: Boot<'_>) {
     );
     assert_eq!(page, [Some(first), Some(second)]);
     let finish = |id| {
-        execution::stop_dormant(&units, &room, id).unwrap();
-        execution::finish_end(&units, &room, id).unwrap();
+        ending::stop_dormant(&units, &room, id).unwrap();
+        ending::finish_end(&units, &room, id).unwrap();
     };
     finish(second);
     assert_eq!(units.reap(second), Ok(End::Cancelled));

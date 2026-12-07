@@ -11,7 +11,8 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord};
 use limen_server::cross::admission;
-use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
+use limen_server::cross::continuation::ending;
+use limen_server::cross::execution::{Current, DeadlineProgress, Error};
 use limen_server::cross::occupancy::charge;
 use limen_server::cross::occupancy::charge::entry as charge_entry;
 use limen_server::cross::occupancy::charge::settlement as charge_settlement;
@@ -201,7 +202,7 @@ fn dispatch(
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(
-        handoff::finish_end(&execution.units, &execution.room, unit),
+        ending::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
     assert!(
@@ -309,7 +310,7 @@ fn dispatch(
         .unwrap()
         .is_none()
     );
-    handoff::finish_end(&execution.units, &execution.room, unit)
+    ending::finish_end(&execution.units, &execution.room, unit)
         .expect("returned continuation retired");
     assert_eq!(
         execution.units.reap(unit),
@@ -449,7 +450,7 @@ fn extension_budget(
     assert_eq!(second.period, period);
     assert_eq!(second.spent, first.spent + second.evidence.maximum);
     check_charge(&second);
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
@@ -623,7 +624,7 @@ fn cross_period(
             .closed_funded_period(&execution.dispatchers, owner, first),
         Ok(old)
     );
-    handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
+    ending::finish_end(&execution.units, &execution.room, waiter).unwrap();
     assert_eq!(
         execution.units.reap(waiter),
         Ok(End::Returned { value: RETURNED })
@@ -801,7 +802,7 @@ fn shared_deadline(
     );
     let returned_charge = settle(execution, owner, returned);
     check_charge(&returned_charge);
-    handoff::finish_end(&execution.units, &execution.room, runner).unwrap();
+    ending::finish_end(&execution.units, &execution.room, runner).unwrap();
     assert_eq!(
         execution.units.reap(runner),
         Ok(End::Returned { value: RETURNED })
@@ -827,7 +828,7 @@ fn shared_deadline(
         resumed_charge.spent,
         returned_charge.spent + resumed_charge.evidence.maximum,
     );
-    handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
+    ending::finish_end(&execution.units, &execution.room, waiter).unwrap();
     assert_eq!(
         execution.units.reap(waiter),
         Ok(End::Returned { value: RETURNED })
@@ -879,7 +880,7 @@ fn shared_deadline(
     assert_eq!(idle_resumed.admission(), idle_admission);
     assert_ne!(idle_resumed, idle_parked);
     check_charge(&settle(execution, owner, idle_resumed));
-    handoff::finish_end(&execution.units, &execution.room, idle_waiter).unwrap();
+    ending::finish_end(&execution.units, &execution.room, idle_waiter).unwrap();
     assert_eq!(
         execution.units.reap(idle_waiter),
         Ok(End::Returned { value: RETURNED })

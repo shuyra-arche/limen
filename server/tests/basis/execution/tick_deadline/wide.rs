@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
@@ -182,7 +183,7 @@ pub(super) fn check<T>(
         assert_ne!(original, second);
         vacate(original);
     }
-    execution::finish_end(units, room, unit).unwrap();
+    ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: RETURNED }));
     assert_eq!(enter(), None);
     assert_eq!(service(timer), DeadlineProgress::Idle);

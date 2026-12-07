@@ -9,6 +9,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -140,8 +141,8 @@ fn dispatch(_: &'static ()) -> ! {
         admission::submit(&execution.units, &execution.room, dormant),
         Err(Error::Capacity)
     );
-    handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
-    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
+    ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     let leaving = occupancy_entry::enter(
         &execution.units,
@@ -191,7 +192,7 @@ fn dispatch(_: &'static ()) -> ! {
         ended,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned { value: RETURN })
@@ -265,7 +266,7 @@ fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame
         leave,
     )
     .unwrap();
-    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
         Ok(End::Returned {

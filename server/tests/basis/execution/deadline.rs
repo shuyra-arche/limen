@@ -8,6 +8,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
+use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::{
     self as handoff, Current, DeadlineError, DeadlineProgress, Error,
 };
@@ -353,7 +354,7 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
         returned,
     )
     .expect("native return leave");
-    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    ending::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
         execution.units.reap(parked.unit),
         Ok(End::Returned { value })
