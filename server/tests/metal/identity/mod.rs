@@ -243,3 +243,46 @@ fn initialization_cannot_clear_slot_history() {
     table.reserve_many(&mut []).unwrap();
     assert_eq!(table.reserve().unwrap_err(), ReserveError::Capacity);
 }
+
+#[test]
+fn empty_scope_advances_without_reviving_old_keys() {
+    let mut entries = [Entry::EMPTY];
+    let mut table = GenerationTable::new(1_u32, &mut entries).unwrap();
+    let first = table.reserve().unwrap();
+    let old = table.publish(first, 10).unwrap();
+    assert_eq!(
+        table.advance_empty_scope(2),
+        Err(InitializeError::UsedStorage)
+    );
+    table.detach(old).unwrap();
+    let (pending, original) = table.reclaim(old).unwrap();
+    assert_eq!(original, 10);
+    assert_eq!(
+        table.advance_empty_scope(2),
+        Err(InitializeError::UsedStorage)
+    );
+    table.release(pending).unwrap();
+    table.advance_empty_scope(2).unwrap();
+
+    let replacement = table.reserve().unwrap();
+    let new = table.publish(replacement, 20).unwrap();
+    assert_eq!(old.slot(), new.slot());
+    assert_eq!(old.generation(), new.generation());
+    assert_eq!(table.get(old), None);
+    assert_eq!(table.get(new), Some(&20));
+    table.detach(new).unwrap();
+    let (pending, _) = table.reclaim(new).unwrap();
+    table.release(pending).unwrap();
+
+    // Even after the replacement settles, A -> B -> A is not permitted.
+    assert_eq!(
+        table.advance_empty_scope(1),
+        Err(InitializeError::UsedStorage)
+    );
+    assert_eq!(
+        table.advance_empty_scope(2),
+        Err(InitializeError::UsedStorage)
+    );
+    assert_eq!(table.next_key().unwrap().scope(), 2);
+    assert_eq!(table.get(old), None);
+}

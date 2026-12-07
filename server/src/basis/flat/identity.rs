@@ -6,3 +6,9 @@ pub struct FlatId {
     pub(super) slot: usize,
     pub(super) generation: Generation,
 }
+
+impl PartialOrd for FlatId {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        (self.slot == other.slot).then(|| self.generation.cmp(&other.generation))
+    }
+}

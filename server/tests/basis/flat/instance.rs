@@ -149,3 +149,72 @@ impl FlatIssuer {
         })?
     }
 }
+
+#[test]
+fn final_flat_instance_retires_even_when_no_successor_can_publish() {
+    std::thread::spawn(|| {
+        crate::metal::processor::executor::local::supply::<4>();
+        let slot = Box::leak(Box::new(
+            FlatSlot::new(Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap(),
+        ));
+        let original_return = Box::leak(Box::new(FlatRetirement::new()));
+        let final_return = Box::leak(Box::new(FlatRetirement::new()));
+        let unused_return = Box::leak(Box::new(FlatRetirement::new()));
+        let pages = PageCount::new(1);
+        let granule = PageSize::new(4096).unwrap();
+
+        let (first, first_delete) = slot
+            .create_private(pages, granule, original_return, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
+        first.begin_delete(first_delete, TurnMode::Fast).unwrap();
+        assert_eq!(
+            first.advance_retirement(first_delete, TurnMode::Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        let original_receipt = first_delete.receipt().unwrap().unwrap();
+
+        // Seed a fully retired predecessor without billions of publications.
+        slot.state
+            .acquire(|state| {
+                let predecessor = FlatId {
+                    generation: Generation::try_from(
+                        core::num::NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap(),
+                    )
+                    .unwrap(),
+                    ..first.id()
+                };
+                state.holdings.recycle(predecessor);
+                state.instance.as_mut().unwrap().id = predecessor;
+            })
+            .unwrap();
+
+        let (final_flat, final_delete) = slot
+            .create_private(pages, granule, final_return, TurnMode::Fast)
+            .unwrap()
+            .into_parts();
+        assert_eq!(final_flat.id().slot, first.id().slot);
+        assert_eq!(final_flat.id().generation, Generation::LAST);
+        assert_eq!(first.phase(), Err(Error::Gone));
+        final_flat
+            .begin_delete(final_delete, TurnMode::Fast)
+            .unwrap();
+        assert_eq!(
+            final_flat.advance_retirement(final_delete, TurnMode::Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        assert!(matches!(
+            slot.create_private(pages, granule, unused_return, TurnMode::Fast),
+            Err(Error::Exhausted)
+        ));
+        assert_eq!(first_delete.receipt(), Ok(Some(original_receipt)));
+        first_delete
+            .acknowledge(original_receipt, TurnMode::Fast)
+            .unwrap();
+        final_delete
+            .acknowledge(final_delete.receipt().unwrap().unwrap(), TurnMode::Fast)
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+}

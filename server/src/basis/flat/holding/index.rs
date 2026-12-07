@@ -72,7 +72,7 @@ impl HoldingIndex {
     pub(in crate::basis::flat) fn recycle(&mut self, id: FlatId) {
         assert!(self.is_empty());
         self.entries
-            .recycle_empty(id)
+            .advance_empty_scope(id)
             .expect("fully retired Holding storage");
         self.last = None;
     }
