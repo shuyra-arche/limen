@@ -155,7 +155,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             &mut candidates[..*len],
             finite,
         )?;
-        Ok(Ok((wait, continuation)))
+        Ok::<_, Error>(Ok((wait, continuation)))
     })??;
     drop(preparation);
 

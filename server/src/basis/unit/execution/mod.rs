@@ -11,8 +11,8 @@ mod stack;
 
 pub(crate) use binding::ExecutionMemory;
 pub use binding::KernelBinding;
-pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 pub use stack::Stacks;
+pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 
 use super::{
     End, Error, Origin, State, UnitId,

@@ -1,5 +1,5 @@
 use super::{Member, ObservationDeadline, SignId, Tocks, WaitError, WaitOutcome, WaitSetId};
-use crate::basis::sign::Deadlines;
+use crate::basis::sign::{DeadlineFailure, Deadlines};
 use core::num::NonZeroU64;
 
 #[test]
@@ -260,18 +260,18 @@ fn a_clock_services_pure_deadlines_alongside_one_wait_set_at_a_time() {
     let late = deadlines.arm_observation(2, 30, second).unwrap();
     assert_eq!(deadlines.observation(early, 1), Ok(Some(first)));
     assert_eq!(deadlines.observation(late, 2), Ok(Some(second)));
-    assert!(deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Ok(()));
     assert!(!deadlines.accepts_owner(WaitSetId(2)));
     assert!(deadlines.arm_observation(3, 20, other).is_err());
     let pure_early = deadlines.arm(5, 5).unwrap();
-    assert!(!deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Err(DeadlineFailure::Capacity));
 
     assert_eq!(deadlines.discover_due(10, 2), 2);
     assert_eq!(deadlines.due(), Some((pure_early, 5, 5)));
     deadlines.retire_due(pure_early, 5).unwrap();
     assert_eq!(deadlines.due(), Some((early, 1, 10)));
     deadlines.withdraw(early, 1).unwrap();
-    assert!(deadlines.has_capacity());
+    assert_eq!(deadlines.check_capacity(), Ok(()));
     assert!(!deadlines.accepts_owner(WaitSetId(2)));
     deadlines.withdraw(late, 2).unwrap();
     deadlines.finish_observation(first);

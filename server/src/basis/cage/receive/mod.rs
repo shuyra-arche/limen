@@ -2,7 +2,7 @@
 
 use super::{CageBindingRef, TurnAccess};
 use super::{
-    CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, State, SUPPLIED_HANDLES, pend,
+    CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, SUPPLIED_HANDLES, State, pend,
 };
 
 pub mod consent;

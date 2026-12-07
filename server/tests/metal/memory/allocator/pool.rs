@@ -2582,12 +2582,20 @@ pub(crate) fn with_cage_segment_pool<R>(
     let second_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let mut first_receipt = None;
     let mut second_receipt = None;
-    let first =
-        unsafe { pool.install(&mut mapped(&mut first, &mut first_page.0), &mut first_receipt) }
-            .unwrap();
-    let second =
-        unsafe { pool.install(&mut mapped(&mut second, &mut second_page.0), &mut second_receipt) }
-            .unwrap();
+    let first = unsafe {
+        pool.install(
+            &mut mapped(&mut first, &mut first_page.0),
+            &mut first_receipt,
+        )
+    }
+    .unwrap();
+    let second = unsafe {
+        pool.install(
+            &mut mapped(&mut second, &mut second_page.0),
+            &mut second_receipt,
+        )
+    }
+    .unwrap();
 
     let result = run(pool);
     for (group, receipt) in [
