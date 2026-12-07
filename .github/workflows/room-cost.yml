@@ -1,0 +1,115 @@
+# Evidence-only branch: do not merge into the production workflow tree.
+name: Room admission paired evidence
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/room-cost.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: room-paired-cost-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: ${{ matrix.architecture }} / paired admission cost
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [riscv64, aarch64, x86_64]
+    env:
+      LIMEN_TEST_ARCH: ${{ matrix.architecture }}
+    steps:
+      - name: Install base tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential jq
+
+      - name: Checkout exact A measurement source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7cba706b400a432cff2e5f3e96b23c4761857c51
+          path: baseline
+          persist-credentials: false
+
+      - name: Checkout exact B measurement source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 07da7e023ec28451ea01fdf92d4bc9c9daf7a6db
+          path: candidate
+          persist-credentials: false
+
+      - name: Install common QEMU and firmware
+        working-directory: baseline
+        shell: bash
+        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+
+      - name: Install common pinned toolchain
+        working-directory: baseline
+        shell: bash
+        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+
+      - name: Build both exact measurements
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in baseline candidate; do
+            (
+              cd "$side"
+              mkdir -p .integration/stages
+              git -c safe.directory="$PWD" rev-parse HEAD > .integration/source.txt
+              rustc -Vv > .integration/rustc.txt
+              cargo -V > .integration/cargo.txt
+              CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
+                -p kernel-verification --target x86_64-unknown-linux-gnu \
+                2>&1 | tee .integration/stages/runner.log
+              bash server/verify/runner/ci/benchmark-context.sh
+              cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
+                --manifest-path server/verify/Cargo.toml \
+                -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+                --target "$LIMEN_TEST_TARGET" --benches \
+                > .integration/stages/artifacts.jsonl
+            )
+          done
+          cmp baseline/.integration/benchmark-context.json candidate/.integration/benchmark-context.json
+
+      - name: Run both sets on this same host
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in baseline candidate; do
+            (
+              cd "$side"
+              server/verify/target/x86_64-unknown-linux-gnu/debug/verify bench-set \
+                --artifacts .integration/stages/artifacts.jsonl \
+                --evidence-root .integration \
+                2>&1 | tee .integration/stages/bench.log
+            )
+          done
+
+      - name: Compare with the repository's real comparison contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate/server/verify/target/x86_64-unknown-linux-gnu/debug/verify compare \
+            baseline/.integration candidate/.integration | tee comparison.txt
+
+      - name: Preserve both original archives and comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: paired-room-${{ matrix.architecture }}
+          path: |
+            baseline/.integration/
+            candidate/.integration/
+            comparison.txt
+          include-hidden-files: true
+          if-no-files-found: warn
