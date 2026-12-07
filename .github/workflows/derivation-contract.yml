@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d9f21b4fef1b63c5d4f147f1a852e81a2720c9bb
+          ref: 779ab5e6e6a0123870294a28047b17f278e4923e
           path: production
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d9f21b4fef1b63c5d4f147f1a852e81a2720c9bb
+          ref: 779ab5e6e6a0123870294a28047b17f278e4923e
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -48,7 +48,7 @@ impl UnitRevocationSlot {
                     return Err(IssueError::ReceiptUnavailable);
                 }
                 let generation =
-                    Generation::next(issuer.generation).ok_or(pend::Error::Exhausted)?;
+                    Generation::next(issuer.generation).ok_or(IssueError::IdentityExhausted)?;
                 issuer.generation = Some(generation);
                 issuer.state = ReceiptState::Appointed;
                 Ok(Appointment {
@@ -104,6 +104,7 @@ impl Appointment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IssueError {
     Capacity,
+    IdentityExhausted,
     Conflict,
     Incomplete,
     MissingStop,

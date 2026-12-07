@@ -2,12 +2,52 @@
 
 use core::ptr;
 
-use crate::metal::memory::allocator::treaty::pool::{self, Pool};
+use crate::metal::memory::allocator::treaty::pool::{self, Occupied, Pool};
 
 use super::{
-    CageLocator, CageOwner, CloseProgress, Error, Phase, ReceiveState, SUPPLIED_BINDINGS,
-    SUPPLIED_HANDLES, SUPPLIED_RECEIVES, Tables, TurnMode, TurnWorkspace,
+    BINDINGS, CageLocator, CageOwner, CloseProgress, Error, HANDLES, RECEIVES, ReceiveState,
+    SUPPLIED_BINDINGS, SUPPLIED_HANDLES, SUPPLIED_RECEIVES, TurnMode, TurnWorkspace,
+    binding::BindingPosition,
+    receive::{Audience, ReceivePosition},
 };
+
+use crate::basis::pend::HoldingPosition;
+
+pub(super) struct Tables<const H: usize, const R: usize, const B: usize> {
+    pub(super) binding_slots: [BindingPosition; B],
+    pub(super) handles: [HoldingPosition; H],
+    pub(super) receives: [ReceivePosition; R],
+}
+
+impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
+    const EMPTY: Self = Self {
+        binding_slots: [const { BindingPosition::Vacant(None) }; B],
+        handles: [const { HoldingPosition::EMPTY }; H],
+        receives: [const {
+            ReceivePosition {
+                generation: None,
+                audience: Audience::Owner,
+                state: ReceiveState::Vacant,
+            }
+        }; R],
+    };
+}
+
+/// Keep the resident positions and actual extension together. Binding
+/// accounting belongs to these positions, not to the namespace lifecycle.
+pub(super) struct Positions {
+    pub(super) bindings: usize,
+    pub(super) resident: Tables<HANDLES, RECEIVES, BINDINGS>,
+    pub(super) supplied: Option<Occupied<'static, 'static, Segment>>,
+}
+
+impl Positions {
+    pub(super) const EMPTY: Self = Self {
+        bindings: 0,
+        resident: Tables::EMPTY,
+        supplied: None,
+    };
+}
 
 /// A bounded set of additional identity positions. One such segment may
 /// be supplied to each Cage generation from its original typed Pool.
@@ -32,13 +72,13 @@ impl CageOwner {
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
             state.check_open()?;
-            if state.supplied.is_some() {
+            if state.positions.supplied.is_some() {
                 return Err(Error::Capacity);
             }
             pool.occupy_held(
                 held,
                 &reference.storage.state,
-                |state| &mut state.supplied,
+                |state| &mut state.positions.supplied,
                 segment,
             )
             .map_err(|(_, error)| Error::Pool(error))
@@ -58,10 +98,8 @@ impl CageLocator {
         let _ = pool.plan(&mut plan);
         let segment = plan.acquire(mode, |held| {
             let state = self.locked(held)?;
-            if state.phase != Phase::Shutting {
-                return Err(Error::NotShutting);
-            }
-            let original = state.supplied.as_ref().ok_or(Error::Gone)?;
+            state.lifecycle.cursor()?;
+            let original = state.positions.supplied.as_ref().ok_or(Error::Gone)?;
             if !ptr::eq(original.pool(), pool) {
                 return Err(Error::Gone);
             }
@@ -77,15 +115,19 @@ impl CageLocator {
             {
                 return Err(Error::References);
             }
-            let original = state.supplied.take().expect("validated original segment");
+            let original = state
+                .positions
+                .supplied
+                .take()
+                .expect("validated original segment");
             let segment = match original.take_held(held) {
                 Ok(segment) => segment,
                 Err((original, error)) => {
-                    self.locked(held)?.supplied = Some(original);
+                    self.locked(held)?.positions.supplied = Some(original);
                     return Err(Error::Pool(error));
                 }
             };
-            self.locked(held)?.phase = Phase::Vacant;
+            self.locked(held)?.lifecycle.retire();
             Ok(segment)
         })??;
         drop(segment);

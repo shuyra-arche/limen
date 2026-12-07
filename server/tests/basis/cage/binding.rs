@@ -26,7 +26,7 @@ fn binding_reuse_rejects_the_previous_generation() {
         assert!(!state.has_binding(previous));
         assert!(state.has_binding(second.proof()));
         second.release(held);
-        assert_eq!(cage.locked(held).unwrap().bindings, 0);
+        assert_eq!(cage.locked(held).unwrap().positions.bindings, 0);
     })
     .unwrap();
 }
@@ -43,7 +43,7 @@ fn last_binding_generation_settles_without_reusing_its_slot() {
     plan.acquire(TurnMode::Slow, |held| {
         let previous =
             Generation::try_from(NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap()).unwrap();
-        cage.locked(held).unwrap().resident.binding_slots[0] =
+        cage.locked(held).unwrap().positions.resident.binding_slots[0] =
             BindingPosition::Vacant(Some(previous));
         let last = cage.bind(held).unwrap();
         let proof = last.proof();
@@ -52,14 +52,14 @@ fn last_binding_generation_settles_without_reusing_its_slot() {
         last.release(held);
         let state = cage.locked(held).unwrap();
         assert!(matches!(
-            state.resident.binding_slots[0],
+            state.positions.resident.binding_slots[0],
             BindingPosition::Retired
         ));
         assert!(!state.has_binding(proof));
         let next = cage.bind(held).unwrap();
         assert_eq!(next.proof().slot, 1);
         next.release(held);
-        assert_eq!(cage.locked(held).unwrap().bindings, 0);
+        assert_eq!(cage.locked(held).unwrap().positions.bindings, 0);
     })
     .unwrap();
 }

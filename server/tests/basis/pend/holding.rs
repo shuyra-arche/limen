@@ -28,7 +28,7 @@ fn terminal_holding_generation_refuses_issue_without_consuming_record_capacity()
         .unwrap();
     assert!(matches!(
         funding.supply.test_issue(receiver, 7),
-        Err(Error::Exhausted)
+        Err(Error::IdentityExhausted)
     ));
     assert!(
         receiver

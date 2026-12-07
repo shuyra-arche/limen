@@ -177,13 +177,16 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         source: Source,
         permits: [Permit; N],
     ) -> Result<Offer<Source, Permit, N>, Error> {
-        if N == 0 || N > MAX_RECEIVERS {
-            return Err(Error::Exhausted);
+        if N == 0 {
+            return Err(Error::Receiver);
+        }
+        if N > MAX_RECEIVERS {
+            return Err(Error::Capacity);
         }
         if !matches!(state.record, IssueRecord::Vacant) {
             return Err(Error::Installed);
         }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        let generation = Generation::next(state.generation).ok_or(Error::IdentityExhausted)?;
         state.generation = Some(generation);
         state.record = IssueRecord::Offered { source, permits };
         Ok(self.offer_at(generation))
@@ -752,7 +755,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             let generation = match position.record {
                 ReceiveRecord::Vacant => {
                     let generation =
-                        Generation::next(position.generation).ok_or(Error::Exhausted)?;
+                        Generation::next(position.generation).ok_or(Error::IdentityExhausted)?;
                     position.generation = Some(generation);
                     position.record = ReceiveRecord::Consenting(original);
                     generation

@@ -117,7 +117,7 @@ impl Root {
         if state.phase != Phase::Vacant {
             return Err(Error::Installed);
         }
-        Generation::next(state.generation).ok_or(Error::Exhausted)
+        Generation::next(state.generation).ok_or(Error::IdentityExhausted)
     }
 
     pub(in crate::basis) fn check_capacity(

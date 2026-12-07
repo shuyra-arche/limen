@@ -479,3 +479,40 @@ fn independent_pool_return_precedes_original_receipt_acknowledgement() {
         assert_eq!(material.capacity().unwrap().free, free);
     });
 }
+
+#[test]
+fn terminal_offer_and_consent_generations_refuse_without_minting_holdings() {
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let slot = Box::leak(Box::new(OfferSlot::<u32, Permit, 2>::new()));
+        let issuer = slot.claim(supply).unwrap();
+        let receive = Box::leak(Box::new(ConsentSlot::new()));
+        let receiver = receive.claim().unwrap();
+        let free = material.capacity().unwrap().free;
+        let offer = issuer.offer(SOURCE, PERMITS).unwrap();
+        receive
+            .0
+            .acquire(|state| state.generation = Some(Generation::LAST))
+            .unwrap();
+        assert!(matches!(
+            receiver.consent(offer, 0, SOURCE, Permit::Content, TurnMode::Slow),
+            Err(Error::IdentityExhausted)
+        ));
+        assert!(
+            receive
+                .0
+                .acquire(|state| matches!(state.record, ReceiveRecord::Vacant))
+                .unwrap()
+        );
+        issuer.withdraw(offer).unwrap();
+        slot.0
+            .acquire(|state| state.generation = Some(Generation::LAST))
+            .unwrap();
+        assert!(matches!(
+            issuer.offer(SOURCE, PERMITS),
+            Err(Error::IdentityExhausted)
+        ));
+        assert!(issuer.resume().unwrap().is_none());
+        assert_eq!(material.capacity().unwrap().free, free);
+    });
+}
