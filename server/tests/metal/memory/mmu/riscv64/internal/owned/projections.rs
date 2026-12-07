@@ -643,7 +643,10 @@ pub(super) fn check(
                 Ok((0, 1))
             );
             assert_eq!(
-                owner.nest().mapping_at(owner.id(), address.into()),
+                owner
+                    .nest()
+                    .mapping_at(owner.id(), address.into())
+                    .map(|observed| observed.map(|relation| relation.id)),
                 Ok(Some(mapping.mapping()))
             );
             assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
