@@ -173,7 +173,13 @@ fn finite_wait_rechecks_clock_registration_and_time_before_timeout() {
         Ok(Decision::TimedOut)
     );
     assert_eq!(
-        decisions.decision(wait, 6).unwrap().unwrap().0.result().outcome,
+        decisions
+            .decision(wait, 6)
+            .unwrap()
+            .unwrap()
+            .0
+            .result()
+            .outcome,
         WaitOutcome::TimedOut
     );
     assert_eq!(decisions.retire(wait, 6), Err(WaitError::State));

@@ -2,10 +2,7 @@
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 
-use super::{
-    Tick, TickError, TickId,
-    tick::{Level, Observations, Source},
-};
+use super::{Level, Observations, Source, Tick, TickError, TickId};
 use crate::{
     basis::pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, PendPool},
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},

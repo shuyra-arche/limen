@@ -9,6 +9,11 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
 };
 
+mod grant;
+pub use grant::{
+    GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TickError {
     Acquire(TurnAcquireError),
@@ -190,7 +195,7 @@ impl Level {
 /// only while its exact generation is published; vacant storage is not shut.
 pub(super) enum Source {
     Trusted(Level),
-    Managed(super::grant::Grants),
+    Managed(grant::Grants),
 }
 
 impl Source {
@@ -283,5 +288,5 @@ impl<const CAPACITY: usize> Observations<CAPACITY> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/sign/tick.rs"]
+#[path = "../../../../tests/basis/sign/tick.rs"]
 mod tests;

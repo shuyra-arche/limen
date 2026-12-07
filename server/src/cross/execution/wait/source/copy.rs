@@ -108,5 +108,4 @@ impl<const W: usize> NativeWaits for CopyWaits<W> {
     ) -> Result<RegistrationId, Error> {
         Ok(CopyWaits::reserve(self, held, id, member)?)
     }
-
 }
