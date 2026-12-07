@@ -2,15 +2,14 @@
 use crate::cross::continuation::{Entry, KernelBinding, UnitPool};
 use core::ops::Range;
 
-use super::immediate::publish_unit;
+use super::{Error, immediate::publish_unit};
 use crate::{
     basis::{
         room::{Class, FundId, Room},
         unit::{KernelProfile, UnitId},
     },
-    cross::execution::{Error, check_funded_local},
     metal::processor::treaty::{
-        ProcessorId,
+        self, ProcessorId,
         extension::{ClaimError, Supply},
     },
 };
@@ -71,7 +70,9 @@ pub unsafe fn create_funded_segment(
 }
 
 fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<ProcessorId, Error> {
-    let processor = check_funded_local()?;
+    let processor = treaty::try_current_processor()
+        .filter(|_| treaty::stop_ready())
+        .ok_or(Error::Protection)?;
     room.check_scope(units.scope)?;
     // The installed Nest profile has not admitted the funded stop path.
     if units.profile == KernelProfile::Context {

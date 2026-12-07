@@ -10,6 +10,7 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::execution::Error;
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
@@ -525,7 +526,7 @@ fn schedule(
         unsafe {
             limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
         },
-        Err(Error::Busy)
+        Err(FoundingError::Busy)
     );
     ending::finish_end(&execution.units, &execution.room, discard).unwrap();
     assert_eq!(execution.units.reap(discard), Ok(End::Cancelled));

@@ -3,13 +3,14 @@
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CageTarget, CloseProgress},
         unit::End,
     },
-    cross::{execution::Error, holding::SourceError},
+    cross::holding::SourceError,
     metal::sync::treaty::TurnMode::Fast,
 };
 
@@ -50,7 +51,7 @@ fn parent(current: &mut Current) -> u64 {
     // publication returns its private Fresh space and leaves no supervisor edge.
     assert!(matches!(
         unsafe { current.create_bound_child(child, None, CageTarget::Fresh(&EXTRA), None) },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     ));
     let restored = EXTRA
         .create()
@@ -66,7 +67,7 @@ fn parent(current: &mut Current) -> u64 {
                 None,
             )
         },
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(FoundingError::Cage(cage::Error::Shutting))
     ));
     finish_close(&restored);
     assert_eq!(execution().units.member(current.id()), Ok(Some(member)));
@@ -114,7 +115,7 @@ pub(super) fn check() {
                 None,
             )
         },
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(FoundingError::Cage(cage::Error::Shutting))
     ));
     // Close visits the reserved receive in slot zero, then waits for the child.
     assert_eq!(owner.advance_close(Fast), Ok(CloseProgress::Pending));
@@ -137,7 +138,7 @@ pub(super) fn check() {
                 None,
             )
         },
-        Err(Error::Cage(cage::Error::Gone))
+        Err(FoundingError::Cage(cage::Error::Gone))
     ));
     next.begin_close().unwrap();
     finish_close(&next);

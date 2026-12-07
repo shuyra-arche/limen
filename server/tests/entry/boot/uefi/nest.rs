@@ -2,6 +2,7 @@
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::mapping::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -21,7 +22,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::execution::{self as handoff, Error};
+use limen_server::cross::execution::Error;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
@@ -1032,7 +1033,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     space.begin_close().unwrap();
     assert_eq!(space.reserve(), Err(cage::Error::Shutting));
@@ -1045,7 +1046,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
                 Some(space.reference()),
             )
         },
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(FoundingError::Cage(cage::Error::Shutting))
     );
     assert_eq!(
         share_reserve_to_cage(&issuer, holding, &space, pending, Fast),
@@ -1278,11 +1279,11 @@ fn exercise_members(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     assert_eq!(
         unsafe { limen_server::cross::founding::create(&execution.units, never) },
-        Err(Error::Unsupported)
+        Err(FoundingError::Unsupported)
     );
     // Failed Unit publication must return its exact prepaid membership slot.
     assert_eq!(
@@ -1295,7 +1296,7 @@ fn exercise_members(initial: &Initial) {
     // This local root cannot provide a migratable execution profile.
     assert_eq!(
         unsafe { limen_server::cross::founding::create_migratable(&execution.units, never) },
-        Err(Error::Unsupported)
+        Err(FoundingError::Unsupported)
     );
     check_refs(id, Phase::Open, 2);
 
@@ -1314,7 +1315,7 @@ fn exercise_members(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Nest(nest::Error::Shut))
+        Err(FoundingError::Nest(nest::Error::Shut))
     );
     ending::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
@@ -1541,7 +1542,7 @@ fn drain_nest(initial: &Initial) {
             unsafe {
                 limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
             },
-            Err(Error::Nest(nest::Error::Shut))
+            Err(FoundingError::Nest(nest::Error::Shut))
         );
     }
     assert!(complete);
@@ -1553,7 +1554,7 @@ fn drain_nest(initial: &Initial) {
         unsafe {
             limen_server::cross::founding::create_local(&execution.units, never, &owner, None)
         },
-        Err(Error::Nest(nest::Error::Gone))
+        Err(FoundingError::Nest(nest::Error::Gone))
     );
     tree.settle();
     uefi_fixture::check_major_guard();

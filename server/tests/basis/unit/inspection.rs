@@ -3,6 +3,7 @@
 use core::mem::MaybeUninit;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding, UnitPool};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart,
 };
@@ -44,7 +45,6 @@ use limen_server::{
             founding::{UnitGrant, UnitIssues, UnitReceivers},
         },
     },
-    cross::execution::{self},
     entry::boot::Boot,
     metal::{
         processor::treaty::{Dispatchers, ProcessorId},
@@ -287,7 +287,7 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     };
     assert!(matches!(
         unsafe { creation::prepare_unit(key, request) },
-        Err(execution::Error::Capacity)
+        Err(FoundingError::Capacity)
     ));
     assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
     for receiver in receivers {

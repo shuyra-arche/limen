@@ -30,12 +30,12 @@ pub enum Error {
     Source(SourceError),
     Copy(copy::Error),
     Cage(cage::Error),
-    Execution(crate::cross::execution::Error),
+    Continuation(crate::cross::continuation::Error),
 }
 
-impl From<crate::cross::execution::Error> for Error {
-    fn from(error: crate::cross::execution::Error) -> Self {
-        Self::Execution(error)
+impl From<crate::cross::continuation::Error> for Error {
+    fn from(error: crate::cross::continuation::Error) -> Self {
+        Self::Continuation(error)
     }
 }
 

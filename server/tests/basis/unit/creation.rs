@@ -3,6 +3,7 @@
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::founding::{
     self as creation, CreateInput, CreateKey, CreateReceipt, CreateSlot, CreateStatus, Creation,
     KernelStart, PreparedUnit,
@@ -84,20 +85,20 @@ fn reject_preparation(input: &CreateInput) {
                     None,
                 )
             },
-            Err(Error::Cage(cage::Error::Installed))
+            Err(FoundingError::Cage(cage::Error::Installed))
         ));
         let key = SLOT.key().unwrap();
         assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
-        assert!(matches!(key.take_over(), Err(Error::State)));
-        assert_eq!(key.acknowledge(), Err(Error::State));
+        assert!(matches!(key.take_over(), Err(FoundingError::State)));
+        assert_eq!(key.acknowledge(), Err(FoundingError::State));
         assert!(matches!(
             unsafe { creation::prepare_unit(key, *input) },
-            Err(Error::Cage(cage::Error::Installed))
+            Err(FoundingError::Cage(cage::Error::Installed))
         ));
         assert!(matches!(key.recall(), Ok(CreateStatus::Cancelled)));
         assert!(matches!(
             unsafe { creation::prepare_unit(key, *input) },
-            Err(Error::Gone)
+            Err(FoundingError::Gone)
         ));
         assert!(matches!(
             unsafe {
@@ -109,11 +110,11 @@ fn reject_preparation(input: &CreateInput) {
                     },
                 )
             },
-            Err(Error::State)
+            Err(FoundingError::State)
         ));
         key.cancel_pending().unwrap();
         key.acknowledge().unwrap();
-        assert!(matches!(key.recall(), Err(Error::Gone)));
+        assert!(matches!(key.recall(), Err(FoundingError::Gone)));
     }
     close(&owner);
 }
@@ -135,7 +136,7 @@ fn recover(input: &CreateInput) {
     let input = *input;
     let key = SLOT.key().unwrap();
     let original = prepared(input);
-    assert_eq!(key.acknowledge(), Err(Error::State));
+    assert_eq!(key.acknowledge(), Err(FoundingError::State));
     assert!(FRESH.create().is_err());
     assert!(matches!(
         unsafe { creation::prepare_unit(key, input) },
@@ -151,12 +152,12 @@ fn recover(input: &CreateInput) {
                 },
             )
         },
-        Err(Error::State)
+        Err(FoundingError::State)
     ));
     let recovered = key.take_over().unwrap();
     assert!(matches!(
         creation::publish_unit(original),
-        Err((Error::Gone, _))
+        Err((FoundingError::Gone, _))
     ));
     creation::cancel_unit(recovered)
         .map_err(|(e, _)| e)
@@ -164,10 +165,10 @@ fn recover(input: &CreateInput) {
     assert!(matches!(key.recall(), Ok(CreateStatus::Cancelled)));
     assert!(matches!(
         unsafe { creation::prepare_unit(key, input) },
-        Err(Error::Gone)
+        Err(FoundingError::Gone)
     ));
     key.acknowledge().unwrap();
-    assert!(matches!(key.recall(), Err(Error::Gone)));
+    assert!(matches!(key.recall(), Err(FoundingError::Gone)));
 
     // Repeated full prepare/cancel returns stacks and reusable Unit slots.
     // Each successful Unit reservation still consumes its private generation.
@@ -177,7 +178,7 @@ fn recover(input: &CreateInput) {
         key.cancel_pending().unwrap();
         assert!(matches!(
             creation::publish_unit(token),
-            Err((Error::Gone, _))
+            Err((FoundingError::Gone, _))
         ));
         key.acknowledge().unwrap();
     }
@@ -193,7 +194,10 @@ fn publish_fresh(input: &CreateInput) {
     let child = receipt.unit;
     let fresh = receipt.fresh_cage.unwrap();
     assert_eq!(units.cage(child).unwrap().unwrap().id(), fresh);
-    assert!(matches!(OTHER_SLOT.take_fresh_cage(key), Err(Error::Gone)));
+    assert!(matches!(
+        OTHER_SLOT.take_fresh_cage(key),
+        Err(FoundingError::Gone)
+    ));
     admission::submit(units, &resident.room, child).unwrap();
     finish(child, dispatch(child), 21);
     assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
@@ -209,7 +213,7 @@ fn publish_fresh(input: &CreateInput) {
     assert!(SLOT.take_fresh_cage(next).unwrap().is_none());
     assert!(matches!(
         unsafe { creation::prepare_unit(next, input) },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     ));
     assert!(matches!(next.recall(), Ok(CreateStatus::Vacant)));
     let independent = prepared(CreateInput {
@@ -241,7 +245,8 @@ fn reject_closed(input: &CreateInput) {
     let key = SLOT.key().unwrap();
     let token = prepared(input);
     owner.begin_close().unwrap();
-    let Err((Error::Cage(cage::Error::Shutting), token)) = creation::publish_unit(token) else {
+    let Err((FoundingError::Cage(cage::Error::Shutting), token)) = creation::publish_unit(token)
+    else {
         panic!("an Existing Cage closed before publication");
     };
     assert!(matches!(key.recall(), Ok(CreateStatus::InProgress)));
@@ -303,7 +308,7 @@ fn reject_group(
     });
     let token = reject_short_supply(token, owner, submit, stop_owner, stop);
     stop_owner.receipts().cancel(stop.receipt()).unwrap();
-    let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
+    let Err((FoundingError::Issue(_), token)) = creation::publish_unit(token) else {
         panic!("a cancelled last receiver must reject the entire issue");
     };
     assert_eq!(owner.receipts().initial_result(submit.receipt()), Ok(None));
@@ -494,7 +499,7 @@ fn reject_short_supply(
     for slot in &mut occupied[..free - 2] {
         pool.reserve(slot).unwrap();
     }
-    let Err((Error::Issue(IssueError::Pend(pend::Error::Pool(pool::Error::Full))), token)) =
+    let Err((FoundingError::Issue(IssueError::Pend(pend::Error::Pool(pool::Error::Full))), token)) =
         creation::publish_unit(token)
     else {
         panic!("the complete grant group must preflight shared capacity");
@@ -543,7 +548,7 @@ fn ended_creator() {
     let token = key.take_over().unwrap();
     // The returning creator has already crossed BeginEnd. No owner can
     // publish this preparation even on a different processor or continuation.
-    let Err((Error::UnitNotLive, token)) = creation::publish_unit(token) else {
+    let Err((FoundingError::UnitNotLive, token)) = creation::publish_unit(token) else {
         panic!("creator exited with a private preparation");
     };
     assert_eq!(units.member(creator), Ok(None));
@@ -551,7 +556,7 @@ fn ended_creator() {
     assert_eq!(units.reap(creator), Ok(End::Returned { value: 38 }));
     assert!(matches!(
         creation::publish_unit(token),
-        Err((Error::Gone, _))
+        Err((FoundingError::Gone, _))
     ));
     key.cancel_pending().unwrap();
     key.acknowledge().unwrap();

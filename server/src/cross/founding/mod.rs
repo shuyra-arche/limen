@@ -1,6 +1,7 @@
 //! Trusted staged construction of cooperative Units. The request retains its
 //! unpublished materials and historical receipt separately from Unit lifetime.
 
+mod error;
 mod funded;
 pub(super) mod immediate;
 mod materials;
@@ -9,7 +10,6 @@ mod request;
 use crate::cross::continuation::{Current, UnitPool};
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::execution::Error;
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
@@ -30,6 +30,7 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+pub use error::Error;
 pub use funded::{create_funded, create_funded_segment};
 use immediate::ordinary_binding;
 pub use immediate::{

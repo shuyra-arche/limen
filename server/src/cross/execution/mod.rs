@@ -42,7 +42,6 @@ pub enum Error {
     Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
-    Issue(unit::founding::IssueError),
     Nest(nest::Error),
     Flat(flat::Error),
     Budget,

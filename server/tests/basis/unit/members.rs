@@ -3,6 +3,7 @@
 use guest::execution::UnitHome;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::participation::establishment;
 use limen_server::{
     basis::{
@@ -13,10 +14,7 @@ use limen_server::{
             UnitRights,
         },
     },
-    cross::{
-        execution::{self},
-        inspection::{Inspection, ObservedEnd},
-    },
+    cross::inspection::{Inspection, ObservedEnd},
     entry::boot::Boot,
     metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
 };
@@ -75,7 +73,7 @@ pub fn check(mut boot: Boot<'_>) {
     let first = child().unwrap();
     let second = child().unwrap();
     let third = child().unwrap();
-    assert_eq!(child(), Err(execution::Error::Capacity));
+    assert_eq!(child(), Err(FoundingError::Capacity));
     let outsider = unsafe { limen_server::cross::founding::create(&units, never_entered) }.unwrap();
     assert_eq!(units.members(parent, None, &mut []), Err(Error::PageSize));
     assert_eq!(
@@ -123,7 +121,7 @@ pub fn check(mut boot: Boot<'_>) {
         parent_object.reap(&units, Slow),
         Err(Error::MembersRemaining)
     );
-    assert_eq!(child(), Err(execution::Error::UnitNotLive));
+    assert_eq!(child(), Err(FoundingError::UnitNotLive));
     // Every other stack still belongs to a live Unit. Only the original
     // supervisor stack can run this successor, despite its retained End.
     let stack_successor =

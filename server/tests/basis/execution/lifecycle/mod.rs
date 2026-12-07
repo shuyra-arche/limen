@@ -6,6 +6,7 @@ use limen_server::cross::admission as room_admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::execution::{self as handoff, Error};
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
@@ -452,7 +453,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         unsafe {
             limen_server::cross::founding::create_in_cage(&execution.units, second, space_ref)
         },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     assert_eq!(space_ref.counts(), Ok((1, 0)));
     assert_eq!(
@@ -485,7 +486,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_eq!(execution.units.reap(dormant), Err(UnitError::NotEnded));
     assert_eq!(
         unsafe { limen_server::cross::founding::create(&execution.units, second) },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     assert_eq!(
         occupancy_entry::enter(
@@ -679,7 +680,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
                         space_ref,
                     )
                 },
-                Err(Error::Cage(cage::Error::Shutting)),
+                Err(FoundingError::Cage(cage::Error::Shutting)),
             );
 
             let resumed = dispatch(a);

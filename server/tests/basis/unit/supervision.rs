@@ -3,9 +3,9 @@
 use super::{dispatch, execution, finish};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
+use limen_server::cross::founding::Error as FoundingError;
 use limen_server::{
     basis::unit::{End, Error as UnitError, Lifecycle, Origin, UnitId},
-    cross::execution::Error,
     metal::sync::treaty::TurnLock,
 };
 
@@ -27,7 +27,7 @@ fn parent(current: &mut Current) -> u64 {
     // A refused second publication leaves the first edge intact.
     assert_eq!(
         unsafe { current.create_child(child, Some(current.id())) },
-        Err(Error::Capacity)
+        Err(FoundingError::Capacity)
     );
     assert_eq!(execution().units.member(current.id()), Ok(Some(original)));
     10
@@ -57,7 +57,7 @@ pub(super) fn check() {
     assert_eq!(units.lifecycle(supervisor), Ok(Lifecycle::Ending));
     assert_eq!(
         unsafe { limen_server::cross::founding::create_supervised(units, child, supervisor) },
-        Err(Error::UnitNotLive)
+        Err(FoundingError::UnitNotLive)
     );
     finish(supervisor, leaving, 10);
     assert_eq!(units.reap(supervisor), Err(UnitError::MembersRemaining));
@@ -75,7 +75,7 @@ pub(super) fn check() {
     assert_eq!(units.origin(member), Ok(origin));
     assert_eq!(
         unsafe { limen_server::cross::founding::create_supervised(units, child, supervisor) },
-        Err(Error::Gone)
+        Err(FoundingError::Gone)
     );
     admission::submit(units, room, grandchild).unwrap();
     finish(grandchild, dispatch(grandchild), 30);
