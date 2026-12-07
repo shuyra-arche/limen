@@ -162,15 +162,15 @@ fn trace_layout() {
             ("Occupancy", size_of::<Occupancy>()),
             (
                 "CopyQueue<1>",
-                size_of::<limen_server::cross::copy::Queue<1>>(),
+                size_of::<limen_server::basis::copy::Queue<1>>(),
             ),
             (
                 "CopyQueue<2>",
-                size_of::<limen_server::cross::copy::Queue<2>>(),
+                size_of::<limen_server::basis::copy::Queue<2>>(),
             ),
             (
                 "CopyQueue<32>",
-                size_of::<limen_server::cross::copy::Queue<32>>(),
+                size_of::<limen_server::basis::copy::Queue<32>>(),
             ),
             ("PullSlot", size_of::<limen_server::basis::copy::PullSlot>()),
             (

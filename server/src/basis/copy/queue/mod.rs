@@ -19,8 +19,8 @@ use crate::{
 };
 
 use super::{
-    Bytes, Error, INLINE_BYTES, Message, MessageId, Permit, Producer, PullKey, ReservationId,
-    Rights, message::MessageState, receive::Claim,
+    Bytes, Error, INLINE_BYTES, MessageId, Payload, Permit, Producer, PullKey, ReservationId,
+    Rights, claim::Claim, message::Message,
 };
 use grants::Grants;
 use index::Positions;
@@ -214,7 +214,7 @@ impl<const N: usize> Queue<N> {
         self.with_right(key.scope(), producer, Rights::PUSH, mode, |state| {
             state.open()?;
             state.check_reserved(key, Producer::trusted(producer), input.len())?;
-            state.publish_reserved(key, Message::Inline(bytes));
+            state.publish_reserved(key, Payload::Inline(bytes));
             Ok(MessageId(key))
         })
     }
@@ -234,7 +234,7 @@ impl<const N: usize> Queue<N> {
         let state = self.locked(held, key.scope())?;
         state.open()?;
         state.check_reserved(key, producer, bytes.as_slice().len())?;
-        state.publish_reserved(key, Message::Inline(bytes));
+        state.publish_reserved(key, Payload::Inline(bytes));
         Ok(MessageId(key))
     }
 
@@ -293,18 +293,14 @@ impl<const N: usize> State<N> {
         length: usize,
     ) -> Result<ReservationId, Error> {
         let (position, generation, bytes) = self.reservation(length)?.ok_or(Error::Capacity)?;
-        self.positions.append(
-            position,
-            generation,
-            length,
-            MessageState::Reserved(producer),
-        );
+        self.positions
+            .append(position, generation, length, Message::Reserved(producer));
         self.bytes = bytes;
         Ok(ReservationId(Key::new(id, position, generation)))
     }
 
     fn cancel_reserved(&mut self, key: Key<QueueId>, producer: Producer) -> Result<(), Error> {
-        if !matches!(*self.entry(key)?, MessageState::Reserved(found) if found == producer) {
+        if !matches!(*self.entry(key)?, Message::Reserved(found) if found == producer) {
             return Err(Error::Conflict);
         }
         self.remove(key);
@@ -450,7 +446,7 @@ impl<const N: usize> State<N> {
         self.positions.front(id)
     }
 
-    pub(super) fn entry(&self, key: Key<QueueId>) -> Result<&MessageState, Error> {
+    pub(super) fn entry(&self, key: Key<QueueId>) -> Result<&Message, Error> {
         self.positions.get(key).map(|(_, entry)| entry)
     }
 
@@ -461,55 +457,50 @@ impl<const N: usize> State<N> {
         length: usize,
     ) -> Result<(), Error> {
         let (bytes, entry) = self.positions.get(key)?;
-        if bytes != length || !matches!(*entry, MessageState::Reserved(found) if found == producer)
-        {
+        if bytes != length || !matches!(*entry, Message::Reserved(found) if found == producer) {
             return Err(Error::Conflict);
         }
         Ok(())
     }
 
-    pub(super) fn publish_reserved(&mut self, key: Key<QueueId>, message: Message) {
+    pub(super) fn publish_reserved(&mut self, key: Key<QueueId>, message: Payload) {
         let (bytes, entry) = self.positions.get(key).expect("preflighted reservation");
         assert_eq!(bytes, message.length());
-        assert!(matches!(entry, MessageState::Reserved(_)));
-        self.positions
-            .replace(key, MessageState::Published(message));
+        assert!(matches!(entry, Message::Reserved(_)));
+        self.positions.replace(key, Message::Published(message));
     }
 
-    pub(super) fn promote(&mut self, key: Key<QueueId>, message: Message) {
+    pub(super) fn promote(&mut self, key: Key<QueueId>, message: Payload) {
         assert_eq!(self.front(key.scope()), Some(key));
         let (bytes, entry) = self.positions.get(key).expect("preflighted head");
         assert_eq!(bytes, message.length());
-        assert!(matches!(entry, MessageState::Published(Message::Inline(_))));
-        self.positions
-            .replace(key, MessageState::Published(message));
+        assert!(matches!(entry, Message::Published(Payload::Inline(_))));
+        self.positions.replace(key, Message::Published(message));
     }
 
     pub(super) fn claim(&mut self, key: Key<QueueId>, claim: Claim) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let MessageState::Published(message) = *self.entry(key).expect("preflighted head") else {
+        let Message::Published(message) = *self.entry(key).expect("preflighted head") else {
             unreachable!("preflighted published head");
         };
         self.positions
-            .replace(key, MessageState::Claimed(message, claim));
+            .replace(key, Message::Claimed(message, claim));
     }
 
     pub(super) fn restore_claim(&mut self, key: Key<QueueId>, request: PullKey) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let MessageState::Claimed(message, claim) = *self.entry(key).expect("original claim")
-        else {
+        let Message::Claimed(message, claim) = *self.entry(key).expect("original claim") else {
             unreachable!("preflighted claim");
         };
         assert!(request == claim.request);
-        self.positions
-            .replace(key, MessageState::Published(message));
+        self.positions.replace(key, Message::Published(message));
     }
 
     pub(super) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey, length: usize) {
         assert_eq!(self.front(key.scope()), Some(key));
         assert!(matches!(
             self.entry(key).expect("original claim"),
-            MessageState::Claimed(message, claim)
+            Message::Claimed(message, claim)
                 if request == claim.request && length == message.length()
         ));
         self.remove(key);

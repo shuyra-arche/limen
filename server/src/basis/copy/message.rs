@@ -2,7 +2,7 @@
 
 use crate::metal::identity::treaty::Key;
 
-use super::{Error, Producer, QueueId, receive::Claim};
+use super::{Error, Producer, QueueId, claim::Claim};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReservationId(pub(super) Key<QueueId>);
@@ -22,25 +22,25 @@ impl MessageId {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Message {
+pub(crate) enum Payload {
     Inline(Bytes),
-    Payload(super::PayloadRef),
+    Snapshot(super::PayloadRef),
 }
 
-impl Message {
+impl Payload {
     pub(crate) fn length(self) -> usize {
         match self {
             Self::Inline(bytes) => bytes.as_slice().len(),
-            Self::Payload(payload) => payload.length(),
+            Self::Snapshot(payload) => payload.length(),
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum MessageState {
+pub(super) enum Message {
     Reserved(Producer),
-    Published(Message),
-    Claimed(Message, Claim),
+    Published(Payload),
+    Claimed(Payload, Claim),
 }
 
 /// Physically prepaid storage for an inline payload or byte result.

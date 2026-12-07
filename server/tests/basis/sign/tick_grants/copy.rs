@@ -2,10 +2,10 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::copy::Queue;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::{

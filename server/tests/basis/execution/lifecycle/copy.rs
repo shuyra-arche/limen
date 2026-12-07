@@ -1,5 +1,6 @@
 use core::mem::MaybeUninit;
 
+use limen_server::basis::copy::Queue;
 use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
@@ -12,8 +13,8 @@ use limen_server::{
         pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
     },
     cross::{
-        copy::{Error as DeliveryError, Queue, read_payload, select_payload},
         holding::CageSource,
+        message::{Error as DeliveryError, read_payload, select_payload},
     },
     metal::{
         memory::allocator::treaty::{

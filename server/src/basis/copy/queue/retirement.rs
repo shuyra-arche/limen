@@ -5,7 +5,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{Error, Message, MessageId, MessageState, PullKey, Queue, QueueId, QueueOwner};
+use super::{Error, Message, MessageId, Payload, PullKey, Queue, QueueId, QueueOwner};
 
 impl<const N: usize> QueueOwner<N> {
     pub fn id(&self) -> QueueId {
@@ -80,7 +80,7 @@ impl<const N: usize> Queue<N> {
             let index = state.scan;
             state.scan = (index + 1) % N;
             Ok::<_, Error>(match state.positions.at(id, index) {
-                Some((key, MessageState::Reserved(producer))) => Some((key, *producer)),
+                Some((key, Message::Reserved(producer))) => Some((key, *producer)),
                 _ => None,
             })
         })??;
@@ -102,7 +102,7 @@ impl<const N: usize> Queue<N> {
             let Ok(original) = state.entry(key) else {
                 return Ok(false);
             };
-            if !matches!(*original, MessageState::Reserved(found) if producer == found) {
+            if !matches!(*original, Message::Reserved(found) if producer == found) {
                 return Ok(false);
             }
             match authority {
@@ -144,8 +144,8 @@ impl<const N: usize> Queue<N> {
                 return Ok(Work::Complete);
             };
             match *state.entry(key)? {
-                MessageState::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
-                MessageState::Published(Message::Payload(payload)) => {
+                Message::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
+                Message::Published(Payload::Snapshot(payload)) => {
                     Ok(Work::Payload(MessageId(key), payload))
                 }
                 _ => {
@@ -166,7 +166,7 @@ impl<const N: usize> Queue<N> {
                 plan.acquire(mode, |held| {
                     let state = self.locked(held, id)?;
                     if state.front(id) != Some(message.0)
-                        || !matches!(*state.entry(message.0)?, MessageState::Published(Message::Payload(found)) if found == payload)
+                        || !matches!(*state.entry(message.0)?, Message::Published(Payload::Snapshot(found)) if found == payload)
                     {
                         return Ok(CloseStep::Pending);
                     }

@@ -2,7 +2,7 @@
 
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 
-use super::{Error, MessageState, QueueId};
+use super::{Error, Message, QueueId};
 
 struct Position {
     generation: Option<Generation>,
@@ -17,7 +17,7 @@ enum PositionState {
         previous: Option<Slot>,
         next: Option<Slot>,
         bytes: usize,
-        message: MessageState,
+        message: Message,
     },
     Retired,
 }
@@ -79,7 +79,7 @@ impl<const N: usize> Positions<N> {
         slot: Slot,
         generation: Generation,
         bytes: usize,
-        message: MessageState,
+        message: Message,
     ) {
         assert_eq!(self.candidate(), Ok(Some((slot, generation))));
         let position = &mut self.entries[slot.index()];
@@ -121,7 +121,7 @@ impl<const N: usize> Positions<N> {
         )
     }
 
-    pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &MessageState)> {
+    pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &Message)> {
         let position = self.entries.get(index)?;
         let PositionState::Occupied { message, .. } = &position.state else {
             return None;
@@ -142,14 +142,14 @@ impl<const N: usize> Positions<N> {
         Ok(position)
     }
 
-    pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &MessageState), Error> {
+    pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &Message), Error> {
         let PositionState::Occupied { bytes, message, .. } = &self.original(key)?.state else {
             unreachable!("checked occupied position");
         };
         Ok((*bytes, message))
     }
 
-    pub(super) fn replace(&mut self, key: Key<QueueId>, message: MessageState) {
+    pub(super) fn replace(&mut self, key: Key<QueueId>, message: Message) {
         self.original(key).expect("preflighted original position");
         let PositionState::Occupied {
             message: original, ..
