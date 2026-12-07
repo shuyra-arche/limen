@@ -1,9 +1,9 @@
-use super::{Observations, TickError, WaitOutcome};
+use super::{State, TickError, WaitOutcome};
 use crate::basis::sign::{Member, Tocks, WaitError, WaitSetId};
 
 #[test]
 fn a_raised_or_closed_tick_can_be_read_without_a_registration() {
-    let mut tick = Observations::<0>::new();
+    let mut tick = State::<0>::new();
     assert_eq!(tick.immediate(), Ok(None));
     assert_eq!(tick.lower(), Ok(false));
     tick.raise().unwrap();
@@ -19,8 +19,8 @@ fn a_raised_or_closed_tick_can_be_read_without_a_registration() {
 
 #[test]
 fn a_source_rolls_back_private_links_and_retires_published_generations() {
-    let mut tick = Observations::<1>::new();
-    let mut peer = Observations::<1>::new();
+    let mut tick = State::<1>::new();
+    let mut peer = State::<1>::new();
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 5).unwrap();
     let member = Member { wait, index: 0 };
     let other = Member { wait, index: 1 };

@@ -1,15 +1,14 @@
 //! Tick notifications, source observations and waits on an admitted local clock.
 
 mod deadlines;
-mod grant;
 mod registration;
 pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
 mod tick;
 mod tock;
-pub use grant::{
-    GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,
+pub use tick::{
+    GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickId, TickOwner, TickPublication,
+    TickSupply,
 };
-pub use tick::{Tick, TickError, TickId};
 pub(crate) use tock::{DEADLINE_MEMBER, Decision};
 pub(crate) use tock::Member;
 pub(crate) use tock::ObservationDeadline;

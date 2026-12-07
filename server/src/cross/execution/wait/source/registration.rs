@@ -263,9 +263,9 @@ impl Route<ShutObservation, RegisteredUse> {
 }
 
 impl Route<ShutObservationLocator, Registration> {
-    pub(in crate::cross::execution::wait) fn service(&self) -> Result<(), Error> {
+    pub(in crate::cross::execution::wait) fn service(&self, member: Member) -> Result<(), Error> {
         match self {
-            Self::Tick { tick, .. } => tick.service()?,
+            Self::Tick { tick, local } => tick.service(*local, member)?,
             Self::Copy { queue, id, .. } => queue.service(*id)?,
             _ => {}
         }
@@ -372,6 +372,7 @@ impl Route<ShutObservationLocator, Registration> {
         held: &mut TurnAccess<'_>,
         member: Member,
         grant: Option<Registration>,
+        tock_use: UseTarget,
     ) -> Result<(), Error> {
         let exact = match *self {
             Self::Tick { tick, local } => tick.local(held).linked_grant(local, member)?,
@@ -391,6 +392,15 @@ impl Route<ShutObservationLocator, Registration> {
         };
         if exact != grant {
             return Err(Error::Gone);
+        }
+        if let Some(grant) = grant {
+            let expected = match *self {
+                Self::Tick { local, .. } | Self::Copy { local, .. } => local.target(),
+                _ => tock_use,
+            };
+            if grant.target() != expected || !grant.registered(held)? {
+                return Err(Error::Gone);
+            }
         }
         Ok(())
     }

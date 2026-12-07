@@ -22,6 +22,17 @@ pub(crate) struct RegistrationId {
     generation: NonZeroU64,
 }
 
+impl RegistrationId {
+    pub(crate) fn target(self) -> UseTarget {
+        UseTarget::new::<Self>(
+            self.table,
+            self.source.generation,
+            self.slot,
+            self.generation,
+        )
+    }
+}
+
 enum Slot {
     Free(Option<usize>),
     Reserved(Member),
@@ -133,12 +144,7 @@ impl<const N: usize> Registrations<N> {
 
     pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
         self.original(local).expect("original registration");
-        UseTarget::new::<RegistrationId>(
-            local.table,
-            local.source.generation,
-            local.slot,
-            local.generation,
-        )
+        local.target()
     }
 
     pub(crate) fn publish(

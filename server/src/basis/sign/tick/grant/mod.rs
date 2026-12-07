@@ -2,10 +2,7 @@
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 
-use super::{
-    Tick, TickError, TickId,
-    tick::{Level, Observations, Source},
-};
+use super::{Level, Member, RegistrationId, Source, State, Tick, TickError, TickId};
 use crate::{
     basis::pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, PendPool},
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
@@ -27,7 +24,11 @@ impl SignRights {
     pub const LOWER: Self = Self(4);
     pub const ALL: Self = Self(7);
 
-    pub const fn contains(self, required: Self) -> bool {
+    pub const fn contains(self, right: Self) -> bool {
+        self.covers(right)
+    }
+
+    pub const fn covers(self, required: Self) -> bool {
         self.0 & required.0 == required.0
     }
 
@@ -135,7 +136,7 @@ impl Grants {
     }
 }
 
-impl<const N: usize> Observations<N> {
+impl<const N: usize> State<N> {
     fn grants(&self) -> Result<&Grants, TickError> {
         match &self.source {
             Source::Managed(grants) => Ok(grants),
@@ -174,7 +175,7 @@ impl<const N: usize> Observations<N> {
         if grants.level()? == Level::Shutting {
             return Err(TickError::Shutting.into());
         }
-        if !permit.rights.contains(required) {
+        if !permit.rights.covers(required) {
             return Err(GrantError::Rights);
         }
         Ok(())
@@ -188,7 +189,7 @@ impl<const N: usize> Tick<N> {
         position: &'static mut MaybeUninit<Self>,
         storage: &'static mut TickGrants<G>,
     ) -> TickSupply<N> {
-        let mut state = Observations::new();
+        let mut state = State::new();
         state.source = Source::Managed(Grants {
             instance: Instance::Vacant { previous: None },
             index: storage.index(),
@@ -244,19 +245,29 @@ impl<const N: usize> Tick<N> {
         self.collect_published(id, limit)
     }
 
-    /// The dispatcher's periodic service checks for withdrawal even if a
-    /// final Release or Revoke arrived without a wakeup. A collector started
-    /// on a retired generation has no work on its replacement.
-    pub(crate) fn service_grants(&self, budget: usize) -> Result<(), GrantError> {
+    /// A wait service must name its accepted registration, not whatever
+    /// Tick happens to occupy the resident address when service runs.
+    pub(crate) fn service_grants(
+        &self,
+        local: RegistrationId,
+        member: Member,
+        budget: usize,
+    ) -> Result<(), GrantError> {
         let published = self.state.acquire(|state| {
-            let grants = state.grants().ok()?;
-            match grants.instance {
+            state
+                .links
+                .linked_grant(local, member)
+                .map_err(|_| TickError::Gone)?;
+            let Ok(grants) = state.grants() else {
+                return Ok(None);
+            };
+            Ok::<_, TickError>(match grants.instance {
                 Instance::Published { .. } => {
                     Some((state.identity(), budget.min(grants.index.len())))
                 }
                 Instance::Vacant { .. } => None,
-            }
-        })?;
+            })
+        })??;
         let Some((id, limit)) = published else {
             return Ok(());
         };

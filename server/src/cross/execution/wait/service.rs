@@ -203,7 +203,12 @@ fn progress<const C: usize, const M: usize, const D: usize>(
                     || room
                         .state
                         .acquire(|room| room.observation_departed(original, member.wait))?;
-                service_source(set, member, original, link, decided, retire)?
+                match service_source(set, member, original, link, decided, retire) {
+                    Ok(selected) => selected,
+                    // Busy consumes this attempt, but cannot pin either cursor.
+                    Err(Error::Busy) => false,
+                    Err(error) => return Err(error),
+                }
             }
             None => false,
         };
@@ -230,7 +235,11 @@ fn service_source<const C: usize, const M: usize>(
             .acquire(|state| state.tocks.includes(member, original) == Ok(true))
     };
     if !decided {
-        link.service()?;
+        match link.service(member) {
+            Ok(()) => {}
+            Err(Error::Gone) if !still_linked()? => return Ok(false),
+            Err(error) => return Err(error),
+        }
     }
     let grant = match link.locate(member) {
         Ok(grant) => grant,
@@ -273,7 +282,8 @@ fn service_source<const C: usize, const M: usize>(
             return Err(Error::Gone);
         }
         let decided = state.tocks.decision(member.wait, original)?.is_some();
-        link.check(held, member, grant)?;
+        let tock_use = state.tocks.use_target(member.wait);
+        link.check(held, member, grant, tock_use)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {

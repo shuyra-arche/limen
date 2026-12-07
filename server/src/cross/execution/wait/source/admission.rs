@@ -228,8 +228,7 @@ impl Pending {
             Self::Flat(_) | Self::Cell(_) => Granted::Trusted,
             Self::Listen(tick, authority) => {
                 let holding = authority.holding(held)?;
-                let permit = holding.resolve(held)?;
-                tick.listen(held, permit)?;
+                tick.listen(held, holding)?;
                 Granted::Listen(holding)
             }
             Self::Copy {

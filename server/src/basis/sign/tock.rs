@@ -361,6 +361,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn use_target(&self, wait: TockId) -> crate::basis::pend::UseTarget {
+        assert_eq!(self.owner, Some(wait.owner));
+        let record = &self.records[wait.slot];
+        assert_eq!(record.generation, wait.generation);
+        assert!(matches!(record.slot, Slot::Armed(_) | Slot::Resolved(..)));
         crate::basis::pend::UseTarget::new::<TockId>(
             ptr::from_ref(self).addr(),
             NonZeroU64::MIN,

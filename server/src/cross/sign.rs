@@ -81,7 +81,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::RAISE),
             mode,
             |_| {},
-            |_, held| Ok(held.access(&self.state).expect("Tick").raise()?),
+            |holding, held| Ok(self.raise_held(held, holding)?),
         )
     }
 
@@ -96,7 +96,7 @@ impl<const N: usize> Tick<N> {
             Some(SignRights::LOWER),
             mode,
             |_| {},
-            |_, held| Ok(held.access(&self.state).expect("Tick").lower()?),
+            |holding, held| Ok(self.lower_held(held, holding)?),
         )
     }
 
@@ -113,7 +113,7 @@ impl<const N: usize> Tick<N> {
         let mut workspace = TurnWorkspace::<{ CAGE_HOLDING_TURNS + 3 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("Tick");
+        self.plan(&mut plan);
         source.plan(&mut plan)?;
         pool.plan_publication(&mut plan);
         receiver.plan(&mut plan);
@@ -219,15 +219,12 @@ impl<const N: usize> Tick<N> {
         let mut workspace = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("Tick");
+        self.plan(&mut plan);
         source.plan_authority(&mut plan)?;
         plan_destination(&mut plan);
         plan.acquire(mode, |held| {
             let holding = source.holding(held)?;
-            let permit = holding.resolve(held)?;
-            held.access(&self.state)
-                .expect("Tick")
-                .authorize(permit, required.unwrap_or(permit.rights()))?;
+            self.authorize_held(held, holding, required)?;
             commit(holding, held)
         })?
     }

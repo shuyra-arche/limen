@@ -2,9 +2,20 @@
 
 use core::{num::NonZeroU64, ptr};
 
-use super::WaitOutcome;
-use super::registration::{Registrations, SourceId};
-use crate::metal::sync::treaty::{TurnAcquireError, TurnLock};
+mod grant;
+
+pub use grant::{
+    GrantError, SignPermit, SignRights, TickGrants, TickOwner, TickPublication, TickSupply,
+};
+
+use super::{
+    Member, WaitError, WaitOutcome,
+    registration::{LocalTable, RegistrationId, Registrations, SourceId},
+};
+use crate::{
+    basis::pend::{HoldingAccess, Registration},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPlan},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TickError {
@@ -46,14 +57,64 @@ impl TickId {
 /// `with_grants` supplies reusable storage for Pend-authorized Ticks.
 /// A direct wait borrows a resident Tick. Its local registrations remain live until the waiting Tock settles.
 pub struct Tick<const CAPACITY: usize> {
-    pub(crate) state: TurnLock<Observations<CAPACITY>>,
+    state: TurnLock<State<CAPACITY>>,
 }
 
 impl<const CAPACITY: usize> Tick<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            state: TurnLock::new(Observations::new()),
+            state: TurnLock::new(State::new()),
         }
+    }
+
+    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+        plan.insert(&self.state).expect("Tick owner");
+    }
+
+    pub(crate) fn check_trusted_held(&self, held: &mut TurnAccess<'_>) -> Result<(), TickError> {
+        held.access(&self.state).expect("Tick").check_trusted()
+    }
+
+    pub(crate) fn condition_held(&self, held: &mut TurnAccess<'_>) -> Result<Option<WaitOutcome>, TickError> {
+        held.access(&self.state).expect("Tick").immediate()
+    }
+
+    /// The authority is resolved under the actual holding and Tick Turns.
+    pub(crate) fn authorize_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        holding: HoldingAccess<SignPermit>,
+        required: Option<SignRights>,
+    ) -> Result<(), GrantError> {
+        let permit = holding.resolve(held)?;
+        held.access(&self.state)
+            .expect("Tick")
+            .authorize(permit, required.unwrap_or(permit.rights()))
+    }
+
+    pub(crate) fn raise_held(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<(), GrantError> {
+        self.authorize_held(held, holding, Some(SignRights::RAISE))?;
+        Ok(held.access(&self.state).expect("Tick").raise()?)
+    }
+
+    pub(crate) fn lower_held(&self, held: &mut TurnAccess<'_>, holding: HoldingAccess<SignPermit>) -> Result<bool, GrantError> {
+        self.authorize_held(held, holding, Some(SignRights::LOWER))?;
+        Ok(held.access(&self.state).expect("Tick").lower()?)
+    }
+
+    pub(crate) fn reserve_observation(&self, held: &mut TurnAccess<'_>, member: Member) -> Result<RegistrationId, WaitError> {
+        let state = held.access(&self.state).expect("Tick");
+        let source = state.identity().source_id();
+        state.links.reserve(source, member)
+    }
+
+    /// Only exact registration operations, never the level or index fields.
+    pub(crate) fn observation_table<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut dyn LocalTable {
+        &mut held.access(&self.state).expect("Tick").links
+    }
+
+    pub(crate) fn locate_observation(&self, local: RegistrationId, member: Member) -> Result<Result<Option<Registration>, WaitError>, TurnAcquireError> {
+        self.state.acquire(|state| state.links.linked_grant(local, member))
     }
 
     /// Publish one level notification. A subsequent raise coalesces with it.
@@ -109,7 +170,7 @@ impl Level {
 /// only while its exact generation is published; vacant storage is not shut.
 pub(super) enum Source {
     Trusted(Level),
-    Managed(super::grant::Grants),
+    Managed(grant::Grants),
 }
 
 impl Source {
@@ -136,12 +197,12 @@ impl Source {
 }
 
 /// Tick's level and its source registrations share the original Turn.
-pub(crate) struct Observations<const CAPACITY: usize> {
+struct State<const CAPACITY: usize> {
     pub(super) source: Source,
-    pub(crate) links: Registrations<CAPACITY>,
+    links: Registrations<CAPACITY>,
 }
 
-impl<const CAPACITY: usize> Observations<CAPACITY> {
+impl<const CAPACITY: usize> State<CAPACITY> {
     pub(super) const fn new() -> Self {
         Self {
             source: Source::Trusted(Level::Quiet),
@@ -202,5 +263,5 @@ impl<const CAPACITY: usize> Observations<CAPACITY> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/sign/tick.rs"]
+#[path = "../../../../tests/basis/sign/tick.rs"]
 mod tests;
