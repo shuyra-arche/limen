@@ -27,6 +27,17 @@ use super::{
     park::deliver_result,
 };
 
+// Evidence-only error attribution. Never merge into the production tree.
+pub(super) fn trace_gone<T>(stage: &'static str, result: Result<T, Error>) -> Result<T, Error> {
+    #[cfg(limen_target)]
+    if matches!(&result, Err(Error::Gone)) {
+        crate::metal::platform::boot::treaty::write(stage);
+    }
+    #[cfg(not(limen_target))]
+    let _ = stage;
+    result
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitProgress {
     pub settled: usize,
@@ -116,22 +127,22 @@ pub(in crate::cross::execution) fn settle_wait_deadlines<
     }
     set.with_turn(units, room, Some(sign), |held| {
         check_index(held, set, sign)?;
-        settle_observed_deadlines(
+        trace_gone("TRACE D: observed deadline pass Gone\n", settle_observed_deadlines(
             held,
             room,
             sign,
             budget.get(),
             |held, wait, original, deadline, lower| {
                 let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
-                tocks.expire(wait, original, deadline, lower)?;
+                trace_gone("TRACE D: deadline expire Gone\n", tocks.expire(wait, original, deadline, lower).map_err(Error::from))?;
                 tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("original comparison");
                 Ok(())
             },
-        )
+        ))
     })?;
-    let progress = progress(units, room, set, Some(sign), budget.get())?;
+    let progress = trace_gone("TRACE D: source progress Gone\n", progress(units, room, set, Some(sign), budget.get()))?;
     let (next, due) = set.with_turn(units, room, Some(sign), |held| {
         check_index(held, set, sign)?;
         let deadlines = held.access(&sign.deadlines).expect("Sign");
@@ -239,13 +250,13 @@ fn service_source<const C: usize, const M: usize>(
             .acquire(|state| state.tocks.includes(member, original) == Ok(true))
     };
     if !decided {
-        match link.service(member) {
+        match trace_gone("TRACE D: source service Gone\n", link.service(member)) {
             Ok(()) => {}
             Err(Error::Gone) if !still_linked()? => return Ok(false),
             Err(error) => return Err(error),
         }
     }
-    let grant = match link.locate(member) {
+    let grant = match trace_gone("TRACE D: source locate Gone\n", link.locate(member)) {
         Ok(grant) => grant,
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
@@ -254,11 +265,11 @@ fn service_source<const C: usize, const M: usize>(
     let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
-    link.plan(&mut plan)?;
+    trace_gone("TRACE D: source plan Gone\n", link.plan(&mut plan))?;
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
-                Err(error.into())
+                trace_gone("TRACE D: Pend admission plan Gone\n", Err(error.into()))
             } else {
                 Ok(false)
             };
@@ -287,21 +298,21 @@ fn service_source<const C: usize, const M: usize>(
         }
         let decided = state.tocks.decision(member.wait, original)?.is_some();
         let tock_use = state.tocks.use_target(member.wait);
-        link.check(held, member, grant, tock_use)?;
+        trace_gone("TRACE D: exact linked use Gone\n", link.check(held, member, grant, tock_use))?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
-                Ok(_) => link.condition(held, probe.as_ref())?,
+                Ok(_) => trace_gone("TRACE D: source condition Gone\n", link.condition(held, probe.as_ref()))?,
                 Err(pend::Error::Revoked) => Some(WaitOutcome::Cancelled),
                 Err(error) => return Err(error.into()),
             };
             let Some(outcome) = candidate else {
                 return Ok(false);
             };
-            held.access(&set.state)
+            trace_gone("TRACE D: select member Gone\n", held.access(&set.state)
                 .expect("Tock")
                 .tocks
-                .select_member(member, original, outcome)?;
+                .select_member(member, original, outcome).map_err(Error::from))?;
         }
         if !retire {
             return Ok(true);
@@ -358,7 +369,7 @@ fn settle<const C: usize, const M: usize, const D: usize>(
         let Some((result, true)) = state.tocks.decision(wait, original)? else {
             return Ok(false);
         };
-        if !deliver_result(held, units, room, wait, original, result)? {
+        if !trace_gone("TRACE D: Room delivery Gone\n", deliver_result(held, units, room, wait, original, result))? {
             return Ok(false);
         }
         let state = held.access(&set.state).expect("Tock owner");

@@ -391,15 +391,18 @@ impl Route<ShutObservationLocator, Registration> {
             Self::Flat(_) | Self::Cell(_) => None,
         };
         if exact != grant {
-            return Err(Error::Gone);
+            return super::super::service::trace_gone("TRACE D: discovered grant differs Gone\n", Err(Error::Gone));
         }
         if let Some(grant) = grant {
             let expected = match *self {
                 Self::Tick { local, .. } | Self::Copy { local, .. } => local.target(),
                 _ => tock_use,
             };
-            if grant.target() != expected || !grant.registered(held)? {
-                return Err(Error::Gone);
+            if grant.target() != expected {
+                return super::super::service::trace_gone("TRACE D: use target differs Gone\n", Err(Error::Gone));
+            }
+            if !grant.registered(held)? {
+                return super::super::service::trace_gone("TRACE D: Pend use absent Gone\n", Err(Error::Gone));
             }
         }
         Ok(())

@@ -125,6 +125,7 @@ pub(super) fn check<T>(
         parked[index] = Some(original);
     }
     assert_eq!(enter(), None);
+    write("TRACE D: mixed Copy/pure first service\n");
     assert_eq!(service(timer), DeadlineProgress::Armed);
     let start = clock.sample().unwrap();
     let mut progress = DeadlineProgress::Armed;
@@ -150,12 +151,14 @@ pub(super) fn check<T>(
     }
     assert!(parked.iter().all(Option::is_none));
 
+    write("TRACE D: mixed timeouts completed\n");
     let slot = QUEUE.reserve(id, grant, 1, Slow).unwrap();
     let unit = unsafe { execution::create(units, available) }.unwrap();
     execution::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(original.unit(), unit);
     QUEUE.publish(slot, grant, b"a", Slow).unwrap();
+    write("TRACE D: Copy event before Vacate\n");
     assert_eq!(service(timer), DeadlineProgress::Recheck);
     vacate(original);
     assert_eq!(service(timer), DeadlineProgress::Idle);

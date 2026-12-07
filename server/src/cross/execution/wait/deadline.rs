@@ -194,7 +194,7 @@ fn settle_pure<const N: usize>(
         Err(room::Error::Busy) => deadlines
             .rotate_due(registration, occupancy)
             .expect("observed exact Due"),
-        Err(error) => return Err(error.into()),
+        Err(error) => return super::service::trace_gone("TRACE D: pure deadline Room settlement Gone\n", Err(error.into())),
     }
     Ok(())
 }
