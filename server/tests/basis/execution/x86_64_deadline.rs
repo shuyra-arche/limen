@@ -39,14 +39,14 @@ use limen_server::{
 use limen_treaty::model::InternalAddress;
 use uefi_fixture::q35;
 
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "../../metal/interrupt/x86_64/prepare.rs"]
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
-#[path = "deadline_stack.rs"]
-mod deadline_stack;
 #[path = "wait_material.rs"]
 mod wait_material;
 use wait_material::copy as copy_material;
@@ -341,7 +341,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 );
                 native_stop::check(execution);
                 wait_material::finish();
-    deadline_stack::report();
+                deadline_stack::report();
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
                 );

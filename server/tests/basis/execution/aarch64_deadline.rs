@@ -28,6 +28,8 @@ use limen_server::{
     },
 };
 
+#[path = "deadline_stack.rs"]
+mod deadline_stack;
 #[path = "aarch64_stop.rs"]
 mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]
@@ -38,8 +40,6 @@ mod setup;
 mod stack;
 #[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
-#[path = "deadline_stack.rs"]
-mod deadline_stack;
 #[path = "wait_material.rs"]
 mod wait_material;
 use wait_material::copy as copy_material;

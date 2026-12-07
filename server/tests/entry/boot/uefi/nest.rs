@@ -1344,7 +1344,10 @@ fn exercise_members(initial: &Initial) {
     .unwrap()
     .unwrap();
     assert_eq!(yielded.unit(), initial.unit);
-    assert_eq!(execution.units.lifecycle(initial.unit), Ok(Lifecycle::Living));
+    assert_eq!(
+        execution.units.lifecycle(initial.unit),
+        Ok(Lifecycle::Living)
+    );
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
     let withdraw =
         || admission::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());

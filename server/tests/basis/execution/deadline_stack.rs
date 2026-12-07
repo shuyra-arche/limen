@@ -31,7 +31,10 @@ pub(super) fn report() {
             .clone()
             .find(|address| unsafe { (*address as *const u8).read_volatile() } != STACK_MARK)
             .unwrap_or(range.end);
-        assert!(first_changed > range.start, "deadline Unit stack reached its lower bound");
+        assert!(
+            first_changed > range.start,
+            "deadline Unit stack reached its lower bound"
+        );
         writeln!(
             console,
             "stack,sign-deadline-unit-{index},budget={STACK_BYTES},touched={},untouched={},painted={STACK_BYTES}",
