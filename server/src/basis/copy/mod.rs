@@ -4,6 +4,7 @@ mod authority;
 mod message;
 mod observation;
 mod payload;
+mod producer;
 mod queue;
 mod receive;
 
@@ -13,6 +14,7 @@ pub use message::{Bytes, INLINE_BYTES, MessageId, ReservationId};
 pub use observation::{CopyWaits, QueueObservation};
 pub(in crate::basis) use payload::PayloadRef;
 pub use payload::PayloadSlot;
+pub(crate) use producer::Producer;
 pub(crate) use queue::CloseStep;
 pub use queue::{CloseProgress, Limits, Queue, QueueId, QueueOwner};
 pub(crate) use receive::{Claim, PullState};
@@ -27,6 +29,7 @@ pub enum Error {
     Cell(crate::basis::cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
+    Unit(crate::basis::unit::Error),
     Busy,
     Capacity,
     Conflict,
@@ -51,6 +54,12 @@ impl From<TurnAcquireError> for Error {
 impl From<pend::Error> for Error {
     fn from(error: pend::Error) -> Self {
         Self::Pend(error)
+    }
+}
+
+impl From<crate::basis::unit::Error> for Error {
+    fn from(error: crate::basis::unit::Error) -> Self {
+        Self::Unit(error)
     }
 }
 

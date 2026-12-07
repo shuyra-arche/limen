@@ -17,8 +17,8 @@ use crate::{
 };
 
 use super::{
-    Bytes, Error, Message, MessageId, Permit, PullKey, ReservationId, Rights,
-    message::MessageState, receive::Claim,
+    Bytes, Error, INLINE_BYTES, Message, MessageId, Permit, Producer, PullKey, ReservationId,
+    Rights, message::MessageState, receive::Claim,
 };
 use index::Positions;
 
@@ -163,17 +163,25 @@ impl<const N: usize> Queue<N> {
         mode: TurnMode,
     ) -> Result<ReservationId, Error> {
         self.with_right(id, producer, Rights::PUSH, mode, |state| {
-            let (position, generation, bytes) =
-                state.reservation(length)?.ok_or(Error::Capacity)?;
-            state.positions.append(
-                position,
-                generation,
-                length,
-                MessageState::Reserved(producer),
-            );
-            state.bytes = bytes;
-            Ok(ReservationId(Key::new(id, position, generation)))
+            state.reserve(id, Producer::trusted(producer), length)
         })
+    }
+
+    /// Bound production is admitted only while the original Unit, holding
+    /// and queue are protected. This path currently owns inline bytes only.
+    pub(crate) fn reserve_bound(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        producer: Producer,
+        length: usize,
+    ) -> Result<ReservationId, Error> {
+        assert!(producer.is_bound());
+        if length == 0 || length > INLINE_BYTES {
+            return Err(Error::Capacity);
+        }
+        producer.check(held, id)?;
+        self.locked(held, id)?.reserve(id, producer, length)
     }
 
     /// Copy a bounded kernel slice outside the queue Turn, then publish the
@@ -190,10 +198,29 @@ impl<const N: usize> Queue<N> {
         let key = reservation.0;
         self.with_right(key.scope(), producer, Rights::PUSH, mode, |state| {
             state.open()?;
-            state.check_reserved(key, producer, input.len())?;
+            state.check_reserved(key, Producer::trusted(producer), input.len())?;
             state.publish_reserved(key, Message::Inline(bytes));
             Ok(MessageId(key))
         })
+    }
+
+    /// Publish only the original bound inline reservation. Direct kernel
+    /// publication cannot adopt a bound reservation using the same holding.
+    pub(crate) fn publish_bound(
+        &self,
+        held: &mut TurnAccess<'_>,
+        reservation: ReservationId,
+        producer: Producer,
+        bytes: Bytes,
+    ) -> Result<MessageId, Error> {
+        assert!(producer.is_bound());
+        let key = reservation.0;
+        producer.check(held, key.scope())?;
+        let state = self.locked(held, key.scope())?;
+        state.open()?;
+        state.check_reserved(key, producer, bytes.as_slice().len())?;
+        state.publish_reserved(key, Message::Inline(bytes));
+        Ok(MessageId(key))
     }
 
     /// The original producer can abandon a reservation even after revoke.
@@ -205,12 +232,23 @@ impl<const N: usize> Queue<N> {
         let key = reservation.0;
         self.0.acquire(|state| {
             self.check(state, key.scope())?;
-            if !matches!(*state.entry(key)?, MessageState::Reserved(found) if found == producer) {
-                return Err(Error::Conflict);
-            }
-            state.remove(key);
-            Ok(())
+            state.cancel_reserved(key, Producer::trusted(producer))
         })?
+    }
+
+    /// Cancel the exact bound producer after the caller revalidates its
+    /// original binding and holding. Branch revocation does not prevent
+    /// returning an accepted reservation.
+    pub(crate) fn cancel_bound(
+        &self,
+        held: &mut TurnAccess<'_>,
+        reservation: ReservationId,
+        producer: Producer,
+    ) -> Result<(), Error> {
+        assert!(producer.is_bound());
+        producer.require_live(held)?;
+        self.locked(held, reservation.queue())?
+            .cancel_reserved(reservation.0, producer)
     }
 
     pub fn delete(
@@ -233,6 +271,31 @@ impl<const N: usize> Default for Queue<N> {
 }
 
 impl<const N: usize> State<N> {
+    fn reserve(
+        &mut self,
+        id: QueueId,
+        producer: Producer,
+        length: usize,
+    ) -> Result<ReservationId, Error> {
+        let (position, generation, bytes) = self.reservation(length)?.ok_or(Error::Capacity)?;
+        self.positions.append(
+            position,
+            generation,
+            length,
+            MessageState::Reserved(producer),
+        );
+        self.bytes = bytes;
+        Ok(ReservationId(Key::new(id, position, generation)))
+    }
+
+    fn cancel_reserved(&mut self, key: Key<QueueId>, producer: Producer) -> Result<(), Error> {
+        if !matches!(*self.entry(key)?, MessageState::Reserved(found) if found == producer) {
+            return Err(Error::Conflict);
+        }
+        self.remove(key);
+        Ok(())
+    }
+
     pub(super) fn reservation(
         &self,
         length: usize,
@@ -330,7 +393,7 @@ impl<const N: usize> State<N> {
     pub(super) fn check_reserved(
         &self,
         key: Key<QueueId>,
-        producer: HoldingAccess<Permit>,
+        producer: Producer,
         length: usize,
     ) -> Result<(), Error> {
         let (bytes, entry) = self.positions.get(key)?;

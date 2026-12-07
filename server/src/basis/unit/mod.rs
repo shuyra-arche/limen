@@ -6,6 +6,7 @@ pub mod first_issue;
 mod identity;
 mod inspection;
 mod lifecycle;
+mod locator;
 mod record;
 mod supervision;
 
@@ -18,6 +19,7 @@ pub use inspection::{InspectionStorage, ObserverStorage};
 pub(crate) use inspection::{Observation, ObservationLocator};
 use lifecycle::State;
 pub use lifecycle::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle};
+pub(crate) use locator::UnitLocator;
 pub(crate) use record::Records;
 #[cfg(test)]
 pub(crate) use record::room_units;

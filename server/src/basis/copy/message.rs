@@ -1,11 +1,17 @@
 //! Exact message identity, immutable payload and production state.
 
-use crate::{basis::pend::HoldingAccess, metal::identity::treaty::Key};
+use crate::metal::identity::treaty::Key;
 
-use super::{Error, Permit, QueueId, receive::Claim};
+use super::{Error, Producer, QueueId, receive::Claim};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReservationId(pub(super) Key<QueueId>);
+
+impl ReservationId {
+    pub(crate) fn queue(self) -> QueueId {
+        self.0.scope()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MessageId(pub(super) Key<QueueId>);
@@ -32,7 +38,7 @@ impl Message {
 
 #[derive(Clone, Copy)]
 pub(super) enum MessageState {
-    Reserved(HoldingAccess<Permit>),
+    Reserved(Producer),
     Published(Message),
     Claimed(Message, Claim),
 }
@@ -47,7 +53,7 @@ pub struct Bytes {
 }
 
 impl Bytes {
-    pub(super) fn from_slice(input: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn from_slice(input: &[u8]) -> Result<Self, Error> {
         if input.len() > INLINE_BYTES {
             return Err(Error::Capacity);
         }

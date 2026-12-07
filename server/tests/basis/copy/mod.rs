@@ -667,3 +667,99 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
     release(&owner, funding.supply, &[permit]);
     funding.finish();
 }
+
+#[test]
+fn ending_bound_producer_refunds_only_its_original_reservation() {
+    use crate::{
+        basis::{
+            copy::{Bytes, Producer},
+            pend::{HOLDING_PINS, HOLDING_TURNS},
+            unit::{self, End, room_units},
+        },
+        metal::sync::treaty::TurnWorkspace,
+    };
+
+    crate::metal::processor::executor::local::supply::<12>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<2>::new());
+    let owner = publish(
+        queue
+            .create(Limits {
+                message_bytes: 2,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+    );
+    let id = owner.id();
+    let (holding, _) = owner
+        .issue(
+            Rights::ALL,
+            RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    let (units, ids) = room_units::<2>();
+    let units = resident(units);
+    let producer = Producer::bound(holding, units.locator(ids[0]).unwrap());
+    let other = Producer::bound(holding, units.locator(ids[1]).unwrap());
+
+    let mut work = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
+    queue.plan(&mut plan);
+    producer.plan(&mut plan).unwrap();
+    let original = plan
+        .acquire(Slow, |held| queue.reserve_bound(held, id, producer, 2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(queue.advance_producer(id, Slow), Ok(false));
+    assert_eq!(queue.publish(original, holding, b"NO", Slow), Err(Error::Conflict));
+    assert_eq!(queue.cancel(original, holding), Err(Error::Conflict));
+
+    let mut plan = work.plan_with_pins(&mut pins);
+    queue.plan(&mut plan);
+    other.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(Slow, |held| {
+            queue.publish_bound(held, original, other, Bytes::from_slice(b"NO").unwrap())
+        })
+        .unwrap(),
+        Err(Error::Conflict)
+    );
+    let successor = queue.reserve(id, holding, 2, Slow).unwrap();
+    let successor = queue.publish(successor, holding, b"OK", Slow).unwrap();
+    assert_eq!(queue.peek(id, holding, Slow), Ok(QueueObservation::Waiting));
+
+    units
+        .state
+        .acquire(|records| records.begin_end(ids[0], End::Cancelled))
+        .unwrap()
+        .unwrap();
+    let mut plan = work.plan_with_pins(&mut pins);
+    queue.plan(&mut plan);
+    producer.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(Slow, |held| {
+            queue.publish_bound(held, original, producer, Bytes::from_slice(b"NO").unwrap())
+        })
+        .unwrap(),
+        Err(Error::Unit(unit::Error::NotLive))
+    );
+    assert!((0..2).any(|_| queue.advance_producer(id, Slow).unwrap()));
+    assert_eq!(
+        queue.peek(id, holding, Slow),
+        Ok(QueueObservation::Ready {
+            message: successor,
+            length: 2,
+        })
+    );
+    let replacement = queue.reserve(id, holding, 2, Slow).unwrap();
+    assert_ne!(replacement, original);
+    assert_eq!(queue.cancel(original, holding), Err(Error::Gone));
+    queue.cancel(replacement, holding).unwrap();
+    queue.delete(id, holding, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    release(&owner, funding.supply, &[holding]);
+    funding.finish();
+}

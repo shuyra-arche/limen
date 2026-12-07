@@ -1,5 +1,6 @@
 //! Joint delivery between the original FIFO and the exact receiving Cage.
 
+mod producer;
 mod pull;
 mod recovery;
 
@@ -28,6 +29,13 @@ pub enum Error {
     Source(SourceError),
     Copy(copy::Error),
     Cage(cage::Error),
+    Execution(crate::cross::execution::Error),
+}
+
+impl From<crate::cross::execution::Error> for Error {
+    fn from(error: crate::cross::execution::Error) -> Self {
+        Self::Execution(error)
+    }
 }
 
 impl From<SourceError> for Error {

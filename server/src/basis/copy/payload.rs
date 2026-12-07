@@ -196,7 +196,7 @@ impl<const N: usize> Queue<N> {
                 producer.resolve(held)?.check(key.scope(), Rights::PUSH)?;
                 let state = self.locked(held, key.scope())?;
                 state.open()?;
-                state.check_reserved(key, producer, input.len())?;
+                state.check_reserved(key, super::Producer::trusted(producer), input.len())?;
                 let message = MessageId(key);
                 let reference = target.install(held, source, message, &mut pending, input.len())?;
                 self.locked(held, key.scope())
