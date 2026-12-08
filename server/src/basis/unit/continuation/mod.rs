@@ -34,6 +34,27 @@ enum Resume {
     Observed(TockId, WaitResult),
 }
 
+pub(crate) enum WaitDestination<'a> {
+    Receive(WaitRecipient<'a>),
+    SettleOnly,
+}
+
+/// The original living Unit's result location, protected until publication.
+pub(crate) struct WaitRecipient<'a>(&'a mut Option<Resume>);
+
+impl<'a> WaitRecipient<'a> {
+    fn check(slot: &'a mut Option<Resume>) -> Result<Self, Error> {
+        if matches!(slot, Some(Resume::Observed(..))) {
+            return Err(Error::WaitResult);
+        }
+        Ok(Self(slot))
+    }
+
+    pub(crate) fn publish(self, wait: TockId, outcome: WaitResult) {
+        *self.0 = Some(Resume::Observed(wait, outcome));
+    }
+}
+
 /// Concrete native storage: its record owns a real continuation lease.
 pub type UnitRecord<Binding> = Record<Binding, Resident>;
 pub type KernelPool<Binding> = Pool<Binding, Resident, StackPool>;
@@ -149,18 +170,17 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(self.resume(id)?, Some(Resume::Observed(..))) {
-            return Err(Error::WaitResult);
-        }
-        Ok(())
+        WaitRecipient::check(self.resume(id)?).map(|_| ())
     }
 
-    /// The settlement owner checked the live destination and its empty result
-    /// slot under this same Turn before committing the Room transition.
-    pub(crate) fn set_observed_result(&mut self, id: UnitId, wait: TockId, outcome: WaitResult) {
-        let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(resume, Some(Resume::Observed(..))));
-        *resume = Some(Resume::Observed(wait, outcome));
+    pub(crate) fn wait_destination(&mut self, id: UnitId) -> Result<WaitDestination<'_>, Error> {
+        match &mut self.record(id)?.state {
+            State::Living(bound) => {
+                WaitRecipient::check(&mut bound.material.resume).map(WaitDestination::Receive)
+            }
+            State::Ending { .. } => Ok(WaitDestination::SettleOnly),
+            _ => Err(Error::Gone),
+        }
     }
 
     pub(crate) fn take_wait_result(

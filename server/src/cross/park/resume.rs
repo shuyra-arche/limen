@@ -4,7 +4,7 @@ use crate::{
     basis::{
         room::{self, Class, Occupancy, Room},
         sign::{TockId, WaitResult},
-        unit::{Lifecycle, UnitId},
+        unit::WaitDestination,
     },
     metal::{
         processor::treaty::{Continuation, ProcessorId},
@@ -46,31 +46,14 @@ pub(super) fn deliver_result(
     original: Occupancy,
     outcome: WaitResult,
 ) -> Result<bool, Error> {
-    enum Destination {
-        Receive(UnitId),
-        SettleOnly,
-    }
-
-    let pool = held.access(&units.state).expect("Unit");
-    let unit = original.unit();
-    let destination = match pool.lifecycle(unit)? {
-        Lifecycle::Living => {
-            pool.check_wait_result_slot(unit)?;
-            Destination::Receive(unit)
-        }
-        Lifecycle::Ending => Destination::SettleOnly,
-        Lifecycle::Ended(_) => return Err(Error::Gone),
-    };
-    match held
-        .access(&room.state)
-        .expect("Room")
-        .settle_observation(original, wait)
-    {
+    let (units, room) = held
+        .access_pair(&units.state, &room.state)
+        .expect("Unit and Room");
+    let destination = units.wait_destination(original.unit())?;
+    match room.settle_observation(original, wait) {
         Ok(()) => {
-            if let Destination::Receive(unit) = destination {
-                held.access(&units.state)
-                    .expect("Unit")
-                    .set_observed_result(unit, wait, outcome);
+            if let WaitDestination::Receive(recipient) = destination {
+                recipient.publish(wait, outcome);
             }
             Ok(true)
         }
