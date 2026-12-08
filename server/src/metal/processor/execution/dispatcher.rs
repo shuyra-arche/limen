@@ -115,6 +115,22 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
         unsafe { self.run_in(None, entry) }
     }
 
+    /// Transfer to the permanent dispatcher stack of an already admitted
+    /// Metal context without creating a Room or a Nest relationship.
+    ///
+    /// # Safety
+    /// The caller retains the actual original installation owner, exact
+    /// dispatcher stack and executable mappings. The context is only a
+    /// readback key, not ownership. Settle or transfer abandoned-frame
+    /// obligations before this nonreturning switch, as for run.
+    pub unsafe fn run_in_context<T>(
+        &self,
+        context: crate::metal::memory::mmu::treaty::Context,
+        entry: &'static RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
+        unsafe { self.run_in(Some(context), entry) }
+    }
+
     /// Enter only while the supplied, previously admitted native Context
     /// still matches the actual local controls.
     ///
@@ -122,7 +138,7 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// As for run. The caller retains the original context through entry
     /// and the resident dispatcher stack and its executable paths are
     /// already mapped there.
-    pub(crate) unsafe fn run_in<T>(
+    unsafe fn run_in<T>(
         &self,
         context: Option<crate::metal::memory::mmu::treaty::Context>,
         entry: &'static RuntimeEntry<T>,

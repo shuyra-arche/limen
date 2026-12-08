@@ -2,6 +2,7 @@
 use super::*;
 use core::{
     ops::Range,
+    ptr,
     sync::atomic::{
         AtomicU64,
         Ordering::{Acquire, Release},
@@ -16,23 +17,139 @@ use limen_server::{
         custody::internal::{Binding, SharedAssociations, SharedPeers},
         founding::create_with_context_permit,
         occupancy::{self, leave, peer, prepared},
+        participation,
     },
     metal::{
-        memory::mmu::{internal::Peer, table::TableProgress},
+        memory::mmu::{internal::Peer, table::TableProgress, treaty::LocalContext},
         platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::RiscvCpus,
+        processor::treaty::{RiscvCpus, RuntimeEntry, Stack},
         sync::treaty::TurnLock,
     },
 };
 
 struct Input {
     kernel: QualifiedRoot<CellPage>,
+    firmware: Range<usize>,
+    run: Run,
+}
+
+struct Run {
     kernel_satp: Context,
     target_satp: Context,
-    firmware: Range<usize>,
     binding: Binding,
     permit: HoldingAccess<DeckPermit>,
     founding: &'static Peer,
+}
+
+const HIGH_BYTES: usize = 64 * 1024;
+const HIGH_BASE: usize = ALIAS as usize + 0x4_0000;
+
+#[repr(C, align(4096))]
+struct SharedStack(Stack<HIGH_BYTES>);
+static mut HIGH_BACKING: SharedStack = SharedStack(Stack::new());
+static mut HIGH_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
+static mut HIGH_RUNTIME: MaybeUninit<High> = MaybeUninit::uninit();
+static HIGH_ENTRY: RuntimeEntry<()> = RuntimeEntry::new(run_high, ());
+static HIGH_DONE: AtomicU64 = AtomicU64::new(0);
+
+struct High {
+    kernel: Usage<'static, 'static, CellPage>,
+    run: Run,
+}
+
+/// Both roots install the same exclusively owned stack bytes, not two copies
+/// at the same VA. The rest of the mutable image keeps its original mapping.
+pub(super) fn map_high_stack(tree: &mut Tree<'_>, image: PhysicalRange) {
+    let physical = (&raw mut HIGH_BACKING).addr() as u64;
+    assert!(physical.is_multiple_of(PAGE));
+    let bytes = HIGH_BYTES as u64;
+    assert!(image.covers(extent(physical, physical + bytes)));
+    let start = image.start().get();
+    let end = image.end().get();
+    if start < physical {
+        tree.identity(extent(start, physical), LeafAccess::ReadWrite);
+    }
+    if physical + bytes < end {
+        tree.identity(extent(physical + bytes, end), LeafAccess::ReadWrite);
+    }
+    for offset in (0..bytes).step_by(PAGE as usize) {
+        tree.map(
+            HIGH_BASE as u64 + offset,
+            PhysicalAddress::new(physical + offset),
+            LeafAccess::ReadWrite,
+        );
+    }
+    let guard = HIGH_BASE as u64 - PAGE;
+    let leaf = tree.find(0, guard).expect("original guard neighbor table");
+    let index = FORMAT.index(InternalAddress::new(guard), 0).unwrap();
+    assert_eq!(read_private(leaf.store, leaf.id, index, Fast).unwrap(), 0);
+}
+
+fn inspect_dispatcher(execution: &Resident) {
+    if crate::HIGH_PEER_STACK {
+        let stack = execution.dispatchers.resident_stack_range().unwrap();
+        assert_eq!(stack, HIGH_BASE..HIGH_BASE + HIGH_BYTES);
+        let sp: usize;
+        unsafe { asm!("mv {}, sp", out(reg) sp, options(nostack, nomem)) };
+        assert!(stack.contains(&sp));
+    }
+}
+
+fn high_permissions() {
+    assert_eq!(unsafe { load_guard(HIGH_BASE - PAGE as usize) }, 1);
+    assert_eq!(unsafe { load_guard((&raw mut HIGH_BACKING).addr()) }, 1);
+    // If fetch were erroneously allowed, this is the known two-instruction
+    // witness initialized while the exclusive stack was still unused.
+    assert_eq!(
+        unsafe { (HIGH_BASE as *const u64).read_volatile() },
+        0x0000_8067_0250_0513
+    );
+    unsafe { super::mapping::image::expect_fetch_fault(HIGH_BASE as u64) };
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn load_guard(address: usize) -> usize {
+    core::arch::naked_asm!(
+        ".option push",
+        ".option norvc",
+        "csrrci a1, sstatus, 2",
+        "csrr a2, stvec",
+        "csrr a3, sepc",
+        "csrr a4, scause",
+        "csrr a5, stval",
+        "lla t0, 2f",
+        "csrw stvec, t0",
+        "1:",
+        "ld zero, 0(a0)",
+        "li a0, 0",
+        "j 3f",
+        ".balign 4",
+        "2:",
+        "csrr t0, scause",
+        "li t1, 13",
+        "bne t0, t1, 4f",
+        "csrr t0, stval",
+        "bne t0, a0, 4f",
+        "csrr t0, sepc",
+        "lla t1, 1b",
+        "bne t0, t1, 4f",
+        "li a0, 1",
+        "j 5f",
+        "4:",
+        "li a0, 0",
+        "5:",
+        "lla t0, 3f",
+        "csrw sepc, t0",
+        "sret",
+        "3:",
+        "csrw stvec, a2",
+        "csrw sepc, a3",
+        "csrw scause, a4",
+        "csrw stval, a5",
+        "csrw sstatus, a1",
+        "ret",
+        ".option pop",
+    )
 }
 
 static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
@@ -70,7 +187,7 @@ fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &
 pub(super) fn check(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
-    boot: &Boot<'_>,
+    boot: &mut Boot<'_>,
     range: PhysicalRange,
     permit: HoldingAccess<DeckPermit>,
 ) {
@@ -93,20 +210,32 @@ pub(super) fn check(
         .supply_shared_peers(unsafe { &mut *(&raw mut PAID_PEERS) })
         .ok()
         .unwrap();
+    let binding = owner.execution_binding();
+    if crate::HIGH_PEER_STACK {
+        // T is already confirmed on this owner and both frozen roots have
+        // the exact high RW mapping. No high Rust reference existed earlier.
+        let stack = ptr::with_exposed_provenance_mut::<Stack<HIGH_BYTES>>(HIGH_BASE);
+        unsafe { stack.cast::<u64>().write_volatile(0x0000_8067_0250_0513) };
+        smp::start_high(boot, binding, unsafe { &mut *stack });
+    }
     let founding = offer(owner, unsafe { &mut *(&raw mut FIRST) });
     let input = Input {
         kernel: root,
-        kernel_satp,
-        target_satp,
         firmware: boot.device_tree().unwrap(),
-        binding: owner.execution_binding(),
-        permit,
-        founding,
+        run: Run {
+            kernel_satp,
+            target_satp,
+            binding,
+            permit,
+            founding,
+        },
     };
     INPUT
         .acquire(|slot| assert!(slot.replace(input).is_none()))
         .unwrap();
-    smp::start_peer_unit_switch();
+    if !crate::HIGH_PEER_STACK {
+        smp::start_peer_unit_switch();
+    }
     smp::await_condition(
         || FOUNDED.load(Acquire) == 1,
         "original Unit published on target",
@@ -134,10 +263,28 @@ pub(super) fn check(
     OFFER
         .acquire(|slot| assert!(slot.replace(resumed).is_none()))
         .unwrap();
-    smp::wait_peer_unit_switch();
+    if crate::HIGH_PEER_STACK {
+        smp::await_condition(
+            || HIGH_DONE.load(Acquire) == 1,
+            "high Dispatcher finished at K",
+        );
+    } else {
+        smp::wait_peer_unit_switch();
+    }
     assert_eq!(RAN.load(Acquire), 2);
     assert!(resumed.returned());
     assert_eq!(Context::current(), Some(target_satp));
+    if crate::HIGH_PEER_STACK {
+        assert_eq!(
+            tree.allowance.balance().unwrap().occupied().get(),
+            original.occupied().get() + kernel.count as u64 * PAGE
+        );
+        assert!(RETURNED.acquire(|slot| slot.is_none()).unwrap());
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS high Dispatcher: two owned roots, exact shared stack, native Guard and NX, yielded frame, K restored, both roots retained\n",
+        );
+        guest::finish()
+    }
     let kernel_root = RETURNED.acquire(|slot| slot.take().unwrap()).unwrap();
     assert_eq!(kernel_root.id(), node.id);
     let mut retirement = kernel_root.begin_retirement(Fast).ok().unwrap();
@@ -201,33 +348,116 @@ fn unit_body(current: &mut Current) -> u64 {
 }
 
 #[inline(never)]
-pub(super) fn run(execution: &'static Resident) {
-    let Input {
-        kernel,
-        kernel_satp,
-        target_satp,
-        firmware,
-        binding,
-        permit,
-        founding,
-    } = INPUT.acquire(|slot| slot.take().unwrap()).unwrap();
-    let original_stack = execution.dispatchers.resident_stack_range().unwrap();
+fn describe(firmware: &Range<usize>) -> RiscvMmu<'static> {
+    // The original Boot retains these immutable pages in both actual roots.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
-    let mmu = RiscvMmu::describe(&cpus.cpu(smp::peer() as u64).unwrap())
+    RiscvMmu::describe(&cpus.cpu(smp::peer() as u64).unwrap())
         .unwrap()
+        .unwrap()
+}
+
+pub(super) fn start_high(processor: usize, _: usize) -> ! {
+    assert_eq!(processor, smp::peer());
+    let mut input = None;
+    smp::await_condition(
+        || {
+            input = INPUT.acquire(|slot| slot.take()).unwrap();
+            input.is_some()
+        },
+        "original bound roots supplied",
+    );
+    let Input {
+        kernel,
+        firmware,
+        run,
+    } = input.unwrap();
+    let native = describe(&firmware);
+    // This original CPU is the only accessor. The control is not on the
+    // abandoned bootstrap stack and is moved with the held kernel root.
+    let control = unsafe { (&mut *(&raw mut HIGH_CONTROL)).write(admit_context(native).unwrap()) };
+    let expected = unsafe { control.prepare_context(run.kernel_satp) }.unwrap();
+    let mut kernel = unsafe { kernel.bind(control, Fast) }
+        .map_err(|(_, e)| e)
         .unwrap();
-    let mut control = unsafe { admit_context(mmu) }.unwrap();
+    unsafe { kernel.install() }.unwrap();
+    assert_eq!(Context::current(), Some(run.kernel_satp));
+    unsafe { (&raw mut HIGH_RUNTIME).write(MaybeUninit::new(High { kernel, run })) };
+    unsafe {
+        smp::execution()
+            .dispatchers
+            .run_in_context(expected, &HIGH_ENTRY)
+    }
+    .unwrap()
+}
+
+fn run_high(_: &'static ()) -> ! {
+    let High { mut kernel, run } = unsafe { (&raw mut HIGH_RUNTIME).read().assume_init() };
+    let execution = smp::execution();
+    inspect_dispatcher(execution);
+    high_permissions();
+    drive(execution, &mut kernel, run);
+    HIGH_DONE.store(1, Release);
+    // The original high stack and both roots remain live through the
+    // terminal witness. This case never switches the active stack to Bare.
+    loop {
+        core::hint::black_box(&kernel);
+        core::hint::spin_loop();
+    }
+}
+
+#[inline(never)]
+pub(super) fn run(execution: &'static Resident) {
+    let Input {
+        kernel,
+        firmware,
+        run,
+    } = INPUT.acquire(|slot| slot.take().unwrap()).unwrap();
+    let mut control = unsafe { admit_context(describe(&firmware)) }.unwrap();
     let mut kernel = unsafe { kernel.bind(&mut control, Fast) }
         .map_err(|(_, e)| e)
         .unwrap();
     unsafe { kernel.install() }.unwrap();
+    drive(execution, &mut kernel, run);
+    unsafe { kernel.restore() }.unwrap();
+    let kernel = kernel.detach(Fast).map_err(|(_, e)| e).unwrap();
+    RETURNED
+        .acquire(|slot| assert!(slot.replace(kernel).is_none()))
+        .unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+}
+
+#[inline(never)]
+fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run: Run) {
+    let Run {
+        kernel_satp,
+        target_satp,
+        binding,
+        permit,
+        founding,
+    } = run;
+    let original_stack = execution.dispatchers.resident_stack_range().unwrap();
     observe(kernel_satp, REPLACEMENT.0[0]);
+    inspect_dispatcher(execution);
+    let value = 0x53c6_2a87_4de1_b90bu64;
+    let shared_word = &raw const value;
+    if crate::HIGH_PEER_STACK {
+        assert!(original_stack.contains(&shared_word.addr()));
+    }
     let unit = {
-        let mut target = unsafe { founding.bind_over(&mut kernel) }.unwrap();
+        let mut target = unsafe { founding.bind_over(&mut *kernel) }.unwrap();
         unsafe { target.install() }.unwrap();
         observe(target_satp, WITNESS.0[0]);
+        inspect_dispatcher(execution);
+        if crate::HIGH_PEER_STACK {
+            high_permissions();
+            assert_eq!(
+                unsafe { shared_word.read_volatile() },
+                0x53c6_2a87_4de1_b90b
+            );
+            participation::attach_in(&execution.room, &execution.dispatchers, binding).unwrap();
+        }
         let unit = unsafe {
             create_with_context_permit(&execution.units, unit_body, binding, permit, None)
         }
@@ -245,7 +475,7 @@ pub(super) fn run(execution: &'static Resident) {
     // Even after a real target install, closing its exact Peer defeats the
     // final entry check. K must be restored before Room can recycle Ready.
     let closing = wait_offer();
-    let mut withdrawn = unsafe { peer::prepare(units, room, set, &mut kernel, closing) }
+    let mut withdrawn = unsafe { peer::prepare(units, room, set, &mut *kernel, closing) }
         .unwrap()
         .unwrap();
     let unused = withdrawn.occupancy();
@@ -276,7 +506,7 @@ pub(super) fn run(execution: &'static Resident) {
     WITHDRAWN.store(1, Release);
 
     let offered = wait_offer();
-    let mut duty = unsafe { peer::prepare(units, room, set, &mut kernel, offered) }
+    let mut duty = unsafe { peer::prepare(units, room, set, &mut *kernel, offered) }
         .unwrap()
         .unwrap();
     let occupancy = duty.occupancy();
@@ -325,13 +555,13 @@ pub(super) fn run(execution: &'static Resident) {
     );
     assert_eq!(set.pending_leave(), Ok(None));
     assert!(matches!(
-        unsafe { peer::prepare(units, room, set, &mut kernel, offered) },
+        unsafe { peer::prepare(units, room, set, &mut *kernel, offered) },
         Err(occupancy::Error::Nest(nest::Error::Shut))
     ));
     YIELDED.store(1, Release);
 
     let next_offer = wait_offer();
-    let mut resumed = unsafe { peer::prepare(units, room, set, &mut kernel, next_offer) }
+    let mut resumed = unsafe { peer::prepare(units, room, set, &mut *kernel, next_offer) }
         .unwrap()
         .unwrap();
     let next = resumed.occupancy();
@@ -355,6 +585,11 @@ pub(super) fn run(execution: &'static Resident) {
     resumed.restore().unwrap();
     observe(kernel_satp, REPLACEMENT.0[0]);
     assert_eq!(set.resident_stack_range(), Ok(original_stack));
+    inspect_dispatcher(execution);
+    assert_eq!(
+        unsafe { shared_word.read_volatile() },
+        0x53c6_2a87_4de1_b90b
+    );
     assert_eq!(resumed.finish().map_err(|(e, _)| e), Ok(Some(next)));
     leave::vacate(units, room, set, next).unwrap();
     ending::finish_end(units, room, unit).unwrap();
@@ -364,10 +599,4 @@ pub(super) fn run(execution: &'static Resident) {
             value: WITNESS.0[0]
         })
     );
-    unsafe { kernel.restore() }.unwrap();
-    let kernel = kernel.detach(Fast).map_err(|(_, e)| e).unwrap();
-    RETURNED
-        .acquire(|slot| assert!(slot.replace(kernel).is_none()))
-        .unwrap();
-    assert_eq!(Context::current(), Some(Context::BARE));
 }

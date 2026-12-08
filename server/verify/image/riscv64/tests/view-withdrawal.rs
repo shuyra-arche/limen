@@ -6,6 +6,8 @@
 
 use guest::platform;
 
+const HIGH_PEER_STACK: bool = false;
+
 const PEER_UNIT_SWITCH: bool = false;
 
 const ROOT_ROUND_TRIP: bool = false;

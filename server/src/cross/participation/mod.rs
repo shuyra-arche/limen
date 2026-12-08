@@ -74,7 +74,7 @@ pub unsafe fn run_in<T>(
     entry: &'static RuntimeEntry<T>,
 ) -> Result<!, Error> {
     let context = current(binding)?;
-    match unsafe { dispatchers.run_in(Some(context), entry) } {
+    match unsafe { dispatchers.run_in_context(context, entry) } {
         Ok(never) => never,
         Err(error) => Err(error.into()),
     }

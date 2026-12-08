@@ -689,11 +689,11 @@ pub(super) fn await_condition(mut complete: impl FnMut() -> bool, label: &str) {
     }
 }
 
-fn execution() -> &'static Resident {
+pub(super) fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
-pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+fn select_peer(boot: &Boot<'_>) -> usize {
     let peer = (0..2)
         .find(|processor| {
             *processor != boot.processor()
@@ -707,7 +707,10 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let tree = boot.device_tree_description().unwrap();
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
+    peer
+}
 
+fn configure_stacks() -> &'static mut Stacks {
     // The first slot also joins the translated Projection admission in Debug.
     // The second pays for the Pager's nested Flat/Cell maintenance operations.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
@@ -718,11 +721,16 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         .supply(1, unsafe { &mut *(&raw mut PAGER_STACK) })
         .ok()
         .unwrap();
+    stacks
+}
+
+pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+    let peer = select_peer(boot);
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
         KernelProfile::Context,
-        stacks,
+        configure_stacks(),
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -730,6 +738,43 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     )
     .map_err(|failure| failure.reason)
     .unwrap();
+    launch(boot, peer, minor::<VIEW_ONLY>, instance);
+}
+
+pub(super) fn start_high<const BYTES: usize>(
+    boot: &mut Boot<'_>,
+    target: Binding,
+    stack: &'static mut Stack<BYTES>,
+) {
+    let peer = select_peer(boot);
+    let records = unsafe { &mut *(&raw mut DISPATCHERS) };
+    records.supply(0, stack).ok().unwrap();
+    let terminal = boot.terminal();
+    let (units, room, dispatchers) = participation::establishment::establish_in(
+        boot.take_major().unwrap(),
+        target,
+        configure_stacks(),
+        unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        records,
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    launch(
+        boot,
+        peer,
+        super::peer_unit::start_high,
+        Resident {
+            units,
+            room,
+            dispatchers,
+            terminal,
+        },
+    );
+}
+
+fn launch(boot: &Boot<'_>, peer: usize, entry: fn(usize, usize) -> !, instance: Resident) {
     unsafe { (&mut *(&raw mut EXECUTION)).write(instance) };
     let mut startup = Startup::Sbi(
         boot.sbi_services()
@@ -737,7 +782,7 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
             .unwrap()
             .unwrap(),
     );
-    unsafe { MINOR.start(peer, minor::<VIEW_ONLY>, 0, &mut startup) }.unwrap();
+    unsafe { MINOR.start(peer, entry, 0, &mut startup) }.unwrap();
 }
 
 fn minor<const VIEW_ONLY: bool>(processor: usize, _: usize) -> ! {

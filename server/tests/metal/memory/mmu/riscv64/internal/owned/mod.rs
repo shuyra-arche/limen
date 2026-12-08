@@ -379,7 +379,11 @@ fn prepare_working_tree(
     assert!(text < read_only && read_only < writable && writable < image.end().get());
     tree.identity(extent(text, read_only), LeafAccess::ReadExecute);
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
-    tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
+    if crate::HIGH_PEER_STACK {
+        peer_unit::map_high_stack(tree, extent(writable, image.end().get()));
+    } else {
+        tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
+    }
     tree.identity(range, LeafAccess::ReadWrite);
     for base in [
         PEND_BASE,
@@ -1299,7 +1303,11 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         round_trip::check(boot);
         return;
     }
-    smp::start::<VIEW_ONLY>(boot);
+    if crate::HIGH_PEER_STACK {
+        assert!(VIEW_ONLY && crate::PEER_UNIT_SWITCH);
+    } else {
+        smp::start::<VIEW_ONLY>(boot);
+    }
     if !VIEW_ONLY {
         smp::check_pool(boot);
     }
