@@ -92,8 +92,23 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// settle or transfer all obligations of the abandoned frames. The owner
     /// of the boot material must establish its independent retirement evidence.
     pub unsafe fn run<T>(&self, entry: &'static RuntimeEntry<T>) -> Result<!, DispatchError> {
+        unsafe { self.run_in(None, entry) }
+    }
+
+    /// Enter only while the supplied, previously admitted native Context
+    /// still matches the actual local controls.
+    ///
+    /// # Safety
+    /// As for run. The caller retains the original context through entry
+    /// and the resident dispatcher stack and its executable paths are
+    /// already mapped there.
+    pub(crate) unsafe fn run_in<T>(
+        &self,
+        context: Option<crate::metal::memory::mmu::treaty::Context>,
+        entry: &'static RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
-        if !cooperative_ready() {
+        if !cooperative_ready_in(context) {
             return Err(DispatchError::Unsupported);
         }
         if !can_switch() {

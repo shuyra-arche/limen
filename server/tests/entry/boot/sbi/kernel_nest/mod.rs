@@ -251,7 +251,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u
     let original = *original;
     assert_eq!(Context::current(), Some(original));
     assert_ne!(original, current);
-    let _major = entry
+    let major = entry
         .take()
         .unwrap()
         .confirm()
@@ -359,5 +359,113 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u
             PRIVATE
         );
     }
+    if crate::DISPATCHER_HANDOFF {
+        enter_dispatcher(major, custody.execution_binding(), current);
+    }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }
+}
+
+// This slice establishes and attaches one real resident dispatcher after M2.
+// It neither starts a Unit nor substitutes its unused resident stack supply
+// for the subsequent ordinary privately mapped Unit stack witness.
+#[inline(never)]
+fn enter_dispatcher(
+    major: limen_server::metal::processor::treaty::Major,
+    binding: limen_server::cross::custody::internal::Binding,
+    original: Context,
+) -> ! {
+    use limen_server::{
+        basis::{
+            room::{Admissions, Occupancy, Participants, Room},
+            unit::{KernelProfile, Stacks, UnitRecord},
+        },
+        cross::{
+            continuation::KernelBinding,
+            participation::{
+                self,
+                establishment::{EstablishError, establish_in, establish_with_stacks},
+            },
+        },
+        metal::processor::treaty::{DispatchSet, Dispatchers, RuntimeEntry},
+    };
+    static mut STACKS: Stacks<1> = Stacks::new();
+    static mut UNITS: [UnitRecord<KernelBinding>; 1] = [UnitRecord::EMPTY];
+    static mut ADMISSIONS: Admissions<1> = Admissions::new();
+    static mut PARTICIPANTS: Participants<1> = Participants::new();
+    static mut DISPATCH: Dispatchers<Occupancy, 1> = Dispatchers::new();
+    static mut ROOM: MaybeUninit<Room> = MaybeUninit::uninit();
+    static mut SET: MaybeUninit<DispatchSet<Occupancy>> = MaybeUninit::uninit();
+    static mut ENTRY: MaybeUninit<RuntimeEntry<Attached>> = MaybeUninit::uninit();
+
+    struct Attached {
+        room: &'static Room,
+        set: &'static DispatchSet<Occupancy>,
+        binding: limen_server::cross::custody::internal::Binding,
+        original: Context,
+    }
+    fn schedule(attached: &'static Attached) -> ! {
+        assert_eq!(Context::current(), Some(attached.original));
+        let stack = attached.set.resident_stack_range().unwrap();
+        let sp: usize;
+        unsafe { asm!("mv {}, sp", out(reg) sp, options(nostack, nomem)) };
+        assert!(stack.contains(&sp) && sp < STABLE);
+        assert_eq!(
+            participation::attach(attached.room, attached.set),
+            Err(participation::Error::Unsupported)
+        );
+        participation::attach_in(attached.room, attached.set, attached.binding).unwrap();
+        assert_eq!(attached.set.pending_leave(), Ok(None));
+        if let Some(mut console) = treaty::console() {
+            let _ = writeln!(
+                console,
+                "M3 RV64 dispatcher: native={:#x} resident-sp={:#x} attached=1 unit-started=0",
+                attached.original.bits(),
+                sp
+            );
+        }
+        guest::finish()
+    }
+
+    let original_setup = establish_with_stacks(
+        major,
+        KernelProfile::Context,
+        unsafe { &mut *(&raw mut STACKS) },
+        unsafe { &mut *(&raw mut UNITS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCH) },
+    );
+    let failure = original_setup
+        .err()
+        .expect("the old entry path must not accept the paged root");
+    assert_eq!(failure.reason, EstablishError::Unsupported);
+    let (_units, room, set) = establish_in(
+        failure.major,
+        binding,
+        failure.stacks,
+        failure.records,
+        failure.admissions,
+        failure.participants,
+        failure.dispatchers,
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    let room = unsafe { (&mut *(&raw mut ROOM)).write(room) };
+    let set = unsafe { (&mut *(&raw mut SET)).write(set) };
+    let entry = unsafe {
+        (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(
+            schedule,
+            Attached {
+                room,
+                set,
+                binding,
+                original,
+            },
+        ))
+    };
+    assert!(matches!(
+        unsafe { set.run(entry) },
+        Err(limen_server::metal::processor::treaty::DispatchError::Unsupported)
+    ));
+    unsafe { participation::run_in(set, binding, entry) }.unwrap()
 }

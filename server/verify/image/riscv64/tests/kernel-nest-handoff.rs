@@ -6,6 +6,8 @@
 
 use guest::platform;
 
+const DISPATCHER_HANDOFF: bool = false;
+
 #[path = "../../../../tests/entry/boot/sbi/kernel_nest/mod.rs"]
 mod handoff;
 
