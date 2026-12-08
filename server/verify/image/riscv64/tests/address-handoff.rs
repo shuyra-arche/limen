@@ -28,7 +28,9 @@ guest::entry! {
 
 fn check(boot: Boot<'_>) -> ! {
     let layout = Image {
-        low_entry: (&raw const limen_test_image_entry).addr(),
+        // These are linker aliases, not distinct Rust allocations. Keep their
+        // numerical equality outside the optimizer's static object reasoning.
+        low_entry: core::hint::black_box((&raw const limen_test_image_entry).addr()),
         low_read_only: (&raw const limen_test_read_only).addr(),
         low_writable: (&raw const limen_test_writable).addr(),
         stable_load: (&raw const _limen_low_edge).addr(),

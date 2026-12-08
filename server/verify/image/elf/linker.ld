@@ -4,6 +4,13 @@ SECTIONS {
 }
 INSERT BEFORE .text;
 
+/* The runner reads this section by name. Keep it in the original read-only
+   segment even when a guest also has a higher read-only runtime segment. */
+SECTIONS {
+  .testenv : { KEEP(*(.testenv)) } :read_only
+}
+INSERT BEFORE .data;
+
 /* Select the actual linked entry; an image without a prelude uses _start. */
 limen_test_image_entry = DEFINED(limen_test_entry) ? limen_test_entry : _start;
 
