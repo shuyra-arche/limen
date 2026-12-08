@@ -123,6 +123,11 @@ impl<const N: usize> Queue<N> {
     /// lock failure retains the Claim, while permanent loss of its original
     /// admission restores the same message at the same FIFO position.
     pub fn advance_claim(&self, id: QueueId, mode: TurnMode) -> Result<bool, Error> {
+        enum Recovery {
+            RetainClaim,
+            CancelOriginal,
+        }
+
         let original = self.front_claim(id)?;
         let Some((message, claim)) = original else {
             return Ok(false);
@@ -143,35 +148,41 @@ impl<const N: usize> Queue<N> {
             let (shutting, payload, current) =
                 self.recovering_claim(held, message, claim.request)?;
             let consumer = authority.and_then(|()| current.authority.resolve(held));
-            let admitted = match consumer {
+            let recovery = match consumer {
                 Ok(permit) => {
                     permit.check(id, Rights::PULL)?;
-                    true
+                    if shutting {
+                        Recovery::CancelOriginal
+                    } else {
+                        use crate::basis::cage::Error as CageError;
+                        match current.destination.check(held, id, payload.length()) {
+                            Ok(()) => Recovery::RetainClaim,
+                            Err(
+                                CageError::Cancelled
+                                | CageError::Shutting
+                                | CageError::StaleReceive
+                                | CageError::Gone
+                                | CageError::StaleBinding,
+                            ) => Recovery::CancelOriginal,
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
                 }
                 Err(
                     crate::basis::pend::Error::Revoked
                     | crate::basis::pend::Error::Receiver
                     | crate::basis::pend::Error::Exhausted,
-                ) => false,
+                ) => Recovery::CancelOriginal,
                 Err(error) => return Err(error.into()),
             };
-            if !shutting && admitted {
-                use crate::basis::cage::Error as CageError;
-                match current.destination.check(held, id, payload.length()) {
-                    Ok(()) => return Ok(false),
-                    Err(
-                        CageError::Cancelled
-                        | CageError::Shutting
-                        | CageError::StaleReceive
-                        | CageError::Gone
-                        | CageError::StaleBinding,
-                    ) => {}
-                    Err(error) => return Err(error.into()),
+            match recovery {
+                Recovery::RetainClaim => Ok(false),
+                Recovery::CancelOriginal => {
+                    current.destination.cancel_original(held)?;
+                    self.settle_claim(held, message, claim.request, PullOutcome::Cancelled);
+                    Ok(true)
                 }
             }
-            current.destination.cancel_original(held)?;
-            self.settle_claim(held, message, claim.request, PullOutcome::Cancelled);
-            Ok(true)
         })?
     }
 }

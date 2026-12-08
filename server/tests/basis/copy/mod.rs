@@ -415,6 +415,9 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     let key = queue
         .claim(id, original, &target, receive, a, Slow)
         .unwrap();
+    assert_eq!(queue.advance_claim(id, Slow), Ok(false));
+    assert_eq!(key.recall(), Ok(None));
+    assert_eq!(target.receipts().bytes_result(receive), Ok(None));
     revoke.revoke().unwrap();
     assert_eq!(
         queue.receive(key, Slow),
