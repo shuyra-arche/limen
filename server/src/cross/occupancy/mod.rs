@@ -8,5 +8,5 @@ pub mod stop;
 mod error;
 pub use error::Error;
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_target)]
 pub mod peer;

@@ -366,10 +366,8 @@ pub(crate) fn cooperative_ready_in(
 enum State<Occupancy> {
     Idle,
     Prepared(Occupancy),
-    #[cfg(target_arch = "riscv64")]
     PreparedPeer(Occupancy),
     Running(Occupancy),
-    #[cfg(target_arch = "riscv64")]
     Restoring(LeaveReceipt<Occupancy>),
     Stopped(LeaveReceipt<Occupancy>),
 }
@@ -542,18 +540,15 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn prepare_peer(&self, occupancy: Occupancy) {
         assert!(self.can_prepare());
         self.record.state.set(State::PreparedPeer(occupancy));
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn prepared_peer(&self, occupancy: Occupancy) -> bool {
         matches!(self.record.state.get(), State::PreparedPeer(exact) if exact == occupancy)
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn arm_peer(&self, occupancy: Occupancy) {
         assert!(self.prepared_peer(occupancy));
         self.record.state.set(State::Running(occupancy));
@@ -561,7 +556,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 
     /// The original caller retains the predecessor and the actual installed
     /// target until both native execution and translation have returned.
-    #[cfg(target_arch = "riscv64")]
     pub(crate) unsafe fn enter_peer(
         &self,
         occupancy: Occupancy,
@@ -578,7 +572,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             .set(State::Restoring(self.receipt(occupancy)));
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn release_peer(&self, occupancy: Occupancy) -> bool {
         match self.record.state.get() {
             State::Restoring(receipt) if receipt.occupancy() == occupancy => {

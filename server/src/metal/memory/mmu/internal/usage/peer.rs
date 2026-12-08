@@ -98,14 +98,22 @@ impl Peer {
     /// # Safety
     /// Keep both working environments continuous and retain the returned
     /// installation through confirmation, withdrawal or recovery.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_target)]
     pub unsafe fn bind_over<'a, 'scope, M: TableMaterial>(
         &self,
         predecessor: &'a mut Usage<'_, 'scope, M>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
-        let local = predecessor.scope.local_mut()?;
-        local.confirmed().ok_or(SwitchError::Current)?;
-        self.bind_selected(&mut *local.control, LocalContext::prepare_owned_successor)
+        #[cfg(target_arch = "riscv64")]
+        {
+            let local = predecessor.scope.local_mut()?;
+            local.confirmed().ok_or(SwitchError::Current)?;
+            self.bind_selected(&mut *local.control, LocalContext::prepare_owned_successor)
+        }
+        #[cfg(not(target_arch = "riscv64"))]
+        {
+            let _ = predecessor;
+            Err(SwitchError::Scope)
+        }
     }
 
     fn bind_selected<'a, 'scope>(
@@ -159,12 +167,12 @@ pub struct SharedInstallation<'peer, 'a, 'scope> {
 }
 
 impl SharedInstallation<'_, '_, '_> {
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_target)]
     pub(crate) fn installed_target(&self) -> Option<Context> {
         self.installed.then(|| self.peer.native_here()).flatten()
     }
 
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_target)]
     pub(crate) fn restored_predecessor(&self) -> bool {
         self.peer.returned()
             && !self.installed

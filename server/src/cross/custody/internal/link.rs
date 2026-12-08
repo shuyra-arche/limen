@@ -225,7 +225,7 @@ impl Binding {
 
     /// The exact published peer may be prepared before its hardware root
     /// is current. The original Source and Nest retain both associations.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_target)]
     pub(crate) fn check_peer(self, held: &mut TurnAccess<'_>, peer: &Peer) -> Result<(), Error> {
         self.check_continuation(held)?;
         let native = self.original.state(held)?;
