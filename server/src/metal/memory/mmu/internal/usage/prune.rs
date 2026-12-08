@@ -149,7 +149,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         } = pruning;
         match phase {
             Phase::Breaking => {
-                unsafe { self.control.synchronize_tree(self.next) }?;
+                let local = self.scope.local_mut()?;
+                unsafe { local.control.synchronize_tree(local.next) }?;
                 parent.store.with_branch(
                     parent.id,
                     branch,

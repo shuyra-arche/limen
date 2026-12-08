@@ -1,7 +1,7 @@
 //! A frozen CPU translation tree between exclusive native uses.
 
 use super::{
-    BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
+    BorrowedBranch, Exposure, LocalTableError, Node, Scope, TableError, TableId, TableMaterial,
     TableStore, TurnMode, Usage, descriptor, private_entry,
 };
 use crate::metal::memory::mmu::internal::{InternalFormat, format::CLAIM_WORDS};
@@ -175,7 +175,11 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         mode: TurnMode,
     ) -> Result<(QualifiedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
     {
-        if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
+        if !self
+            .scope
+            .local()
+            .is_ok_and(|local| local.is_transferable())
+        {
             return Err((self, TableError::State));
         }
         let transferable = self
@@ -192,6 +196,9 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         if let Err(error) = transferable {
             return Err((self, error));
         }
-        Ok((self.tree, self.control))
+        let Scope::Local(local) = self.scope else {
+            unreachable!("transferable local use")
+        };
+        Ok((self.tree, local.control))
     }
 }

@@ -325,9 +325,10 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             TranslationPhase::Installing => {}
             _ => return Err(TableError::State.into()),
         }
+        let local = self.scope.local_mut()?;
         unsafe {
-            self.control.synchronize_leaf(
-                self.next,
+            local.control.synchronize_leaf(
+                local.next,
                 address,
                 translation.access == LeafAccess::ReadExecute,
             )
@@ -453,7 +454,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             })?;
         }
         if leaf.phase == TranslationPhase::Removing {
-            unsafe { self.control.synchronize_leaf(self.next, address, false) }?;
+            let local = self.scope.local_mut()?;
+            unsafe { local.control.synchronize_leaf(local.next, address, false) }?;
         } else if leaf.phase != TranslationPhase::Prepared {
             return Err(TableError::State.into());
         }

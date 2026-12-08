@@ -1,0 +1,96 @@
+//! The original processor's control, before, during and after a root switch.
+
+use super::{Context, LocalContext, SwitchError};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Phase {
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    AwaitingPredecessor,
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    BorrowingPredecessor,
+    Prepared,
+    Installing,
+    Installed,
+    Restoring,
+    Restored,
+}
+
+pub(super) struct Installation<'control, 'scope> {
+    pub(super) control: &'control mut LocalContext<'scope>,
+    pub(super) previous: Context,
+    pub(super) next: Context,
+    pub(super) phase: Phase,
+}
+
+impl<'control, 'scope> Installation<'control, 'scope> {
+    pub(super) fn prepare(
+        control: &'control mut LocalContext<'scope>,
+        previous: Context,
+        next: Context,
+    ) -> Self {
+        Self {
+            control,
+            previous,
+            next,
+            phase: Phase::Prepared,
+        }
+    }
+
+    pub(super) fn confirmed(&self) -> Option<Context> {
+        (self.phase == Phase::Installed
+            && self.control.current() == Some(self.next)
+            && self.next.is_current())
+        .then_some(self.next)
+    }
+
+    pub(super) fn is_transferable(&self) -> bool {
+        matches!(self.phase, Phase::Prepared | Phase::Restored)
+    }
+
+    /// Called under the original owner admission gate. No machine write yet.
+    pub(super) fn claim_step(&mut self, open: bool) {
+        self.phase = match self.phase {
+            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            Phase::AwaitingPredecessor if open => Phase::BorrowingPredecessor,
+            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            Phase::AwaitingPredecessor => Phase::Prepared,
+            Phase::Prepared if open => Phase::Installing,
+            Phase::Installed if !open => Phase::Restoring,
+            phase => phase,
+        };
+    }
+
+    /// Keep every possibly issued write at its original processor.
+    pub(super) unsafe fn install(&mut self) -> Result<(), SwitchError> {
+        if !matches!(self.phase, Phase::Prepared | Phase::Installing) {
+            return Err(SwitchError::Current);
+        }
+        self.phase = Phase::Installing;
+        unsafe { self.switch(self.previous, self.next) }?;
+        self.phase = Phase::Installed;
+        Ok(())
+    }
+
+    /// The tree owner has already excluded users and unfinished edits.
+    pub(super) unsafe fn restore(&mut self) -> Result<(), SwitchError> {
+        if !matches!(self.phase, Phase::Installed | Phase::Restoring) {
+            return Err(SwitchError::Current);
+        }
+        self.phase = Phase::Restoring;
+        unsafe { self.switch(self.next, self.previous) }?;
+        self.phase = Phase::Restored;
+        Ok(())
+    }
+
+    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
+        let installed = match self.control.pending() {
+            Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
+            Some(_) => return Err(SwitchError::Unconfirmed),
+            None => unsafe { self.control.install(from, to) }?,
+        };
+        if installed.previous() != from || installed.installed() != to {
+            return Err(SwitchError::Unconfirmed);
+        }
+        Ok(())
+    }
+}

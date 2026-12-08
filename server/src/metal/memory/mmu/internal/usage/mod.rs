@@ -21,6 +21,7 @@ mod control;
 mod edit;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 mod firmware_branch;
+mod installation;
 mod path;
 mod peer;
 mod prune;
@@ -32,22 +33,33 @@ pub use edit::{Translation, TranslationPhase};
 pub use peer::{Peer, PeerSlots, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
 
+use installation::{Installation, Phase};
+
 type Exposure = table::Exposure<Option<BorrowedBranch>>;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Stage {
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
-    AwaitingPredecessor,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
-    BorrowingPredecessor,
-    Prepared,
-    Installing,
-    Installed,
-    Restoring,
-    Restored,
+// Only a live local use retains the original processor control. Final
+// tree settlement has no local installation to consult or move.
+enum Scope<'control, 'scope> {
+    Local(Installation<'control, 'scope>),
     Finished,
     Retiring,
     Retired,
+}
+
+impl<'control, 'scope> Scope<'control, 'scope> {
+    fn local(&self) -> Result<&Installation<'control, 'scope>, SwitchError> {
+        match self {
+            Self::Local(local) => Ok(local),
+            _ => Err(SwitchError::Current),
+        }
+    }
+
+    fn local_mut(&mut self) -> Result<&mut Installation<'control, 'scope>, SwitchError> {
+        match self {
+            Self::Local(local) => Ok(local),
+            _ => Err(SwitchError::Current),
+        }
+    }
 }
 
 /// The original owned root and its exclusive Processor control scope.
@@ -55,10 +67,7 @@ enum Stage {
 #[must_use]
 pub struct Usage<'control, 'scope, M: TableMaterial> {
     tree: QualifiedRoot<M>,
-    control: &'control mut LocalContext<'scope>,
-    previous: Context,
-    next: Context,
-    stage: Stage,
+    scope: Scope<'control, 'scope>,
     peers: &'static mut [Option<&'static Peer>],
     translations: usize,
     supply: Option<supply::Pending<M>>,
@@ -166,10 +175,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         let retirement = retirement::Traversal::new(tree.root.table, tree.root.id());
         Usage {
             tree,
-            control,
-            previous,
-            next,
-            stage: Stage::Prepared,
+            scope: Scope::Local(Installation::prepare(control, previous, next)),
             peers: &mut [],
             translations: 0,
             supply: None,
@@ -181,19 +187,21 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(crate) fn root_id(&self) -> Option<TableId> {
-        (self.stage != Stage::Retired).then_some(self.tree.root.id())
+        (!matches!(self.scope, Scope::Retired)).then_some(self.tree.root.id())
     }
 
     pub(crate) fn has_live_peer(&self) -> bool {
         self.peers.iter().flatten().any(|peer| !peer.returned())
     }
 
+    fn local_phase(&self) -> Option<Phase> {
+        self.scope.local().ok().map(|local| local.phase)
+    }
+
     /// Evidence from this original installed and retained root.
     pub(crate) fn installed(&self) -> Option<(TableId, Context)> {
-        (self.stage == Stage::Installed
-            && self.control.current() == Some(self.next)
-            && self.next.is_current())
-        .then_some((self.tree.root.id(), self.next))
+        let native = self.scope.local().ok()?.confirmed()?;
+        Some((self.tree.root.id(), native))
     }
 
     pub(crate) fn has_translations(&self) -> bool {
@@ -263,22 +271,23 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             unsafe { self.advance_prune(mode) }?;
             return Ok(TableProgress::Pending);
         }
-        match self.stage {
-            Stage::Installed | Stage::Restoring => {
-                unsafe { self.restore() }?;
-            }
-            Stage::Restored => {
-                self.release_exposure(mode, Exposure::Retiring(self.tree.root.id()))?;
-                self.stage = Stage::Retiring;
-            }
-            Stage::Retiring => {
+        match &self.scope {
+            Scope::Local(local) => match local.phase {
+                Phase::Installed | Phase::Restoring => unsafe { self.restore() }?,
+                Phase::Restored => {
+                    self.release_exposure(mode, Exposure::Retiring(self.tree.root.id()))?;
+                    self.scope = Scope::Retiring;
+                }
+                _ => return Err(TableError::State.into()),
+            },
+            Scope::Retiring => {
                 if self.retirement.advance(mode)? == TableProgress::Complete {
-                    self.stage = Stage::Retired;
+                    self.scope = Scope::Retired;
                     return Ok(TableProgress::Complete);
                 }
             }
-            Stage::Retired => return Ok(TableProgress::Complete),
-            _ => return Err(TableError::State.into()),
+            Scope::Retired => return Ok(TableProgress::Complete),
+            Scope::Finished => return Err(TableError::State.into()),
         }
         Ok(TableProgress::Pending)
     }
@@ -288,15 +297,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// # Safety
     /// Continue the original tree and context obligations on this processor.
     pub unsafe fn install(&mut self) -> Result<(), SwitchError> {
-        match self.stage {
-            Stage::Prepared | Stage::Installing => {
-                self.stage = Stage::Installing;
-                unsafe { self.switch(self.previous, self.next) }?;
-                self.stage = Stage::Installed;
-                Ok(())
-            }
-            _ => Err(SwitchError::Current),
-        }
+        unsafe { self.scope.local_mut()?.install() }
     }
 
     /// Withdraw the original tree, with native maintenance and readback.
@@ -309,36 +310,16 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if self.has_live_peer() || self.translations != 0 || self.has_pending_edit() {
             return Err(SwitchError::Current);
         }
-        match self.stage {
-            Stage::Installed | Stage::Restoring => {
-                self.stage = Stage::Restoring;
-                unsafe { self.switch(self.next, self.previous) }?;
-                self.stage = Stage::Restored;
-                Ok(())
-            }
-            _ => Err(SwitchError::Current),
-        }
-    }
-
-    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
-        let installed = match self.control.pending() {
-            Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
-            Some(_) => return Err(SwitchError::Unconfirmed),
-            None => unsafe { self.control.install(from, to) }?,
-        };
-        if installed.previous() != from || installed.installed() != to {
-            return Err(SwitchError::Unconfirmed);
-        }
-        Ok(())
+        unsafe { self.scope.local_mut()?.restore() }
     }
 
     /// Reopen the original access after withdrawal, or cancel before any write.
     pub fn finish(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
-        if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
+        if !self.scope.local().is_ok_and(Installation::is_transferable) {
             return Err(TableError::State);
         }
         self.release_exposure(mode, Exposure::Private)?;
-        self.stage = Stage::Finished;
+        self.scope = Scope::Finished;
         Ok(())
     }
 
@@ -347,6 +328,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         mode: TurnMode,
         next: Exposure,
     ) -> Result<(), TableError<M::Error>> {
+        let previous = self.scope.local().map_err(|_| TableError::State)?.previous;
         self.tree
             .root
             .table
@@ -357,7 +339,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 let Exposure::Root(borrowed) = page.exposure else {
                     return Err(TableError::State);
                 };
-                if borrowed.is_some_and(|branch| self.previous.root() != Some(branch.original)) {
+                if borrowed.is_some_and(|branch| previous.root() != Some(branch.original)) {
                     return Err(TableError::Scope);
                 }
                 // Either the native write never started, or the original control

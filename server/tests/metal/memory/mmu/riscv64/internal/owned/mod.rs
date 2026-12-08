@@ -506,17 +506,11 @@ fn check_retained_root<'control, 'scope>(
 ) -> Usage<'control, 'scope, CellPage> {
     let charged = tree.allowance.balance().unwrap();
     let physical = root.store.material(root.id).unwrap().1.start();
-    // Two independently frozen roots. Retire the unused tree through its
-    // own return pipeline while the complete successor stays retained.
+    // Two independently frozen roots; the second will be retired while
+    // the first is between confirmed local uses.
     let retained_root = unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.unwrap();
     let (unused, unused_root) = retained_node(tree, StandaloneRoot::Unused);
     assert!(unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.is_err());
-    let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
-    use limen_server::metal::memory::mmu::table::TableProgress;
-    while unused_retirement.advance(Fast).unwrap() == TableProgress::Pending {}
-    assert_eq!(unused_retirement.advance(Fast), Ok(TableProgress::Complete));
-    assert_eq!(unused.store.locate(unused.allocation), Ok(None));
-    assert_eq!(tree.allowance.balance(), Ok(charged));
 
     let mut active = unsafe { retained_root.bind(control, Fast) }.ok().unwrap();
     let mut retired = None;
@@ -536,12 +530,31 @@ fn check_retained_root<'control, 'scope>(
     unsafe { active.restore() }.unwrap();
     assert_eq!(Context::current(), Some(Context::BARE));
     let detached = active.detach(Fast).ok().unwrap();
-    let detached = smp::use_retained_root(detached, boot.device_tree().unwrap());
+    assert_eq!(detached.id(), root.id);
+    assert_eq!(control.current().unwrap().root(), None);
+
+    // There is no installation of the original root on either hart. An
+    // unrelated complete refund cannot spend its actual reserved pages.
+    let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
+    use limen_server::metal::memory::mmu::table::TableProgress;
+    assert!((0..8).any(|_| unused_retirement.advance(Fast).unwrap() == TableProgress::Complete));
+    assert_eq!(unused_retirement.advance(Fast), Ok(TableProgress::Complete));
+    assert_eq!(unused.store.locate(unused.allocation), Ok(None));
+    assert_eq!(tree.allowance.balance(), Ok(charged));
+    for node in tree.nodes.iter().flatten() {
+        assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+    }
+    assert_eq!(Context::current(), Some(Context::BARE));
+
+    let detached = smp::use_retained_root(detached, physical, boot.device_tree().unwrap());
+    assert_eq!(detached.id(), root.id);
+    assert_eq!(control.current().unwrap().root(), None);
+    assert_eq!(tree.allowance.balance(), Ok(charged));
     let mut active = unsafe { detached.bind(control, Fast) }.ok().unwrap();
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Context::paged(FORMAT, physical));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS retained-root harts=2 withdrawn=2 independent-refund=1 live-detach-denied=1\n",
+        "PASS retained-root harts=2 withdrawn=2 zero-resident=1 independent-refund=1 same-root=1 live-detach-denied=1\n",
     );
     active
 }

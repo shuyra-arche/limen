@@ -274,7 +274,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
             #[cfg(all(limen_target, target_arch = "x86_64"))]
-            predecessor: self.previous.root(),
+            predecessor: self.scope.local()?.previous.root(),
             #[cfg(all(limen_target, target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),
             stage: AtomicU8::new(OFFERED),

@@ -107,8 +107,12 @@ static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
 
 /// The major keeps the checked firmware bytes mapped until this handshake
 /// returns. The root covers the peer's resident stack, text and data.
-pub(super) fn use_retained_root(root: FrozenRoot, firmware: core::ops::Range<usize>) -> FrozenRoot {
-    issue(Work::UseRoot(root, firmware));
+pub(super) fn use_retained_root(
+    root: FrozenRoot,
+    physical: PhysicalAddress,
+    firmware: core::ops::Range<usize>,
+) -> FrozenRoot {
+    issue(Work::UseRoot(root, physical, firmware));
     await_flag(&DONE, "peer withdrew the original frozen tree");
     RETURNED_ROOT.acquire(|slot| slot.take().unwrap()).unwrap()
 }
@@ -134,7 +138,7 @@ pub(super) fn distinct_nest(
     await_flag(&DONE, "peer Nest returned its Mapping and original root");
 }
 
-fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
+fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
     use limen_server::metal::{
         memory::mmu::internal::riscv64::{
             context::Context, description::RiscvMmu, installation::admit_context,
@@ -151,6 +155,7 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
     assert_eq!(Context::current(), Some(Context::BARE));
     let mut installed = unsafe { root.bind(&mut control, Fast) }.ok().unwrap();
     unsafe { installed.install() }.unwrap();
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
     let value: u64;
     unsafe {
         asm!("ld {}, 0({})", out(reg) value, in(reg) super::ALIAS, options(nostack, readonly))
@@ -493,7 +498,7 @@ enum Work {
     ClaimContext(&'static Nest, DeckId),
     CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
     ClosedQualification(&'static Nest, DeckId),
-    UseRoot(FrozenRoot, core::ops::Range<usize>),
+    UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ViewRetirement, ViewId),
@@ -674,7 +679,7 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
-            Work::UseRoot(root, firmware) => use_root(root, firmware),
+            Work::UseRoot(root, physical, firmware) => use_root(root, physical, firmware),
             Work::DistinctStart(root, firmware, domain) => {
                 super::distinct::start(root, firmware, domain)
             }
