@@ -1,6 +1,7 @@
 //! Two independently authorized and physically disjoint maintenance sides.
 
 use super::super::{Error, Flat, data::Boundary};
+use super::receiver::Exit;
 use super::{
     CareControl, CareOutcome, CareReceiver, CareSlice, ObservedSlice,
     receiver::{Operation, Side},
@@ -204,7 +205,7 @@ impl Flat {
         receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_copy(destination, accesses, receiver, true, mode)
+        self.settle_copy(destination, accesses, receiver, Exit::Abort, mode)
     }
 
     /// Settle both original accepted uses after actual copy completion.
@@ -217,7 +218,7 @@ impl Flat {
         receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_copy(destination, accesses, receiver, false, mode)
+        self.settle_copy(destination, accesses, receiver, Exit::Finish, mode)
     }
 
     fn settle_copy(
@@ -225,13 +226,13 @@ impl Flat {
         destination: &Self,
         accesses: [UseId; 2],
         receiver: &'static CareCopy,
-        cancel: bool,
+        exit: Exit,
         mode: TurnMode,
     ) -> Result<(), Error> {
         receiver.0.settle::<9>(
             accesses,
             CareReceiver::Copy(receiver),
-            cancel,
+            exit,
             mode,
             |sides| [self.id, destination.id] == sides.map(|side| side.held.flat),
         )

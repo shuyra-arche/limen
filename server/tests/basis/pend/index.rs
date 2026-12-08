@@ -21,3 +21,19 @@ fn terminal_ordinal_refuses_new_edges_without_consuming_index_capacity() {
     assert!(uses.is_empty());
     assert_eq!(uses.last, u64::MAX);
 }
+
+#[test]
+fn same_index_group_needs_a_prefix_before_any_publication() {
+    let mut uses = Index::<UseTarget, 2>::new();
+    let access = uses.access();
+    let first = access.prepare().unwrap();
+    let repeated = access.prepare().unwrap();
+    let second = access.prepare_after(1).unwrap();
+
+    assert_eq!((first.index, first.ordinal), (0, 1));
+    assert_eq!((repeated.index, repeated.ordinal), (0, 1));
+    assert_eq!((second.index, second.ordinal), (1, 2));
+    assert!(matches!(access.prepare_after(2), Err(Error::Capacity)));
+    assert!(uses.is_empty());
+    assert_eq!(uses.last, 0);
+}

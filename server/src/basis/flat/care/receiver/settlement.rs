@@ -1,6 +1,7 @@
 //! Exact cancel, completion and recovery of the original receiver positions.
 use super::{
-    COMPLETED, CareOutcome, CareReceiver, History, Operation, Position, Receipt, Settlement, Work,
+    COMPLETED, CareOutcome, CareReceiver, Exit, History, Operation, Position, Receipt, Settlement,
+    Work,
 };
 use crate::basis::{
     cell::{CellLocator, UseId, care::usage},
@@ -17,11 +18,11 @@ impl<const N: usize> Operation<N> {
         &self,
         accesses: [UseId; N],
         receiver: CareReceiver,
-        cancel: bool,
+        exit: Exit,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
     ) -> Result<(), Error> {
-        if self.replay(accesses, cancel, &matches)? {
+        if self.replay(accesses, exit, &matches)? {
             return Ok(());
         }
         let attempt = (|| {
@@ -32,9 +33,9 @@ impl<const N: usize> Operation<N> {
                 }
                 Ok(original)
             })??;
-            self.settle_observed::<TURNS>(&original, receiver, cancel, mode)
+            self.settle_observed::<TURNS>(&original, receiver, exit, mode)
         })();
-        if attempt.is_err() && self.replay(accesses, cancel, matches)? {
+        if attempt.is_err() && self.replay(accesses, exit, matches)? {
             return Ok(());
         }
         attempt
@@ -48,7 +49,7 @@ impl<const N: usize> Operation<N> {
         &self,
         original: &Settlement<N>,
         receiver: CareReceiver,
-        cancel: bool,
+        exit: Exit,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut candidates = [None; N];
@@ -68,7 +69,7 @@ impl<const N: usize> Operation<N> {
         }
         plan.acquire(mode, |held| {
             let cells = candidates.map(|candidate| candidate.reference());
-            self.settle_locked(held, cells, original, receiver, cancel)
+            self.settle_locked(held, cells, original, receiver, exit)
         })?
     }
 
@@ -78,10 +79,10 @@ impl<const N: usize> Operation<N> {
         cells: [CellLocator; N],
         original: &Settlement<N>,
         receiver: CareReceiver,
-        cancel: bool,
+        exit: Exit,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        let outcome = CareOutcome::settlement(cancel);
+        let outcome = exit.outcome();
         if let Some(receipt) = position.receipt(original.ids()) {
             return if receipt.outcome == outcome {
                 Ok(())
@@ -96,19 +97,18 @@ impl<const N: usize> Operation<N> {
         if current.registrations != original.registrations {
             return Err(TurnAcquireError::Busy.into());
         }
-        match position {
-            Position::Prepared(_) if cancel => {}
-            Position::Accepted(_) if !cancel && self.effect.load(Acquire) == COMPLETED => {}
+        match (position, exit) {
+            (Position::Prepared(_), Exit::Abort) => {}
+            (Position::Accepted(_), Exit::Finish) if self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
         for (side, cell) in current.sides.into_iter().zip(cells) {
             side.holding.check_receiver(held, cell, Some(receiver))?;
         }
-        if cancel {
-            self.cancel_prepared(held, cells)?;
-        } else {
+        match exit {
+            Exit::Abort => self.cancel_prepared(held, cells)?,
             // The matching resident effect published actual completion.
-            unsafe { self.finish_accepted(held, cells) }?;
+            Exit::Finish => unsafe { self.finish_accepted(held, cells) }?,
         }
         for side in current.sides {
             side.holding.detach_receiver(held, receiver);
@@ -192,9 +192,12 @@ impl<const N: usize> Operation<N> {
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
-        let cancel = original.registrations.is_none();
-        match self.settle_observed::<TURNS>(&original, receiver, cancel, mode) {
-            Ok(()) => Ok(CareOutcome::settlement(cancel)),
+        let exit = match original.registrations {
+            None => Exit::Abort,
+            Some(_) => Exit::Finish,
+        };
+        match self.settle_observed::<TURNS>(&original, receiver, exit, mode) {
+            Ok(()) => Ok(exit.outcome()),
             // Another recovery may have retired the original Holdings
             // between observation and collection of the original Cells.
             Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),

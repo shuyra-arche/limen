@@ -3653,6 +3653,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         target_flat.maintenance_phase(to, write_round, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
+    assert_eq!(copy.observe(), Ok(None));
     let mut history = None;
     // Two Flat slots, two Cell slots and the Copy receiver: five.
     // Each shallow pooled path costs four Turns (holding, record, Origin
@@ -3835,6 +3836,17 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             source_flat.finish_copy(&target_flat, next, copy, Fast),
             Err(flat::Error::Conflict)
         );
+        for (flat, slice, access) in [
+            (&source_flat, read, next[0]),
+            (&target_flat, write, next[1]),
+        ] {
+            assert_eq!(
+                flat.maintenance_phase(slice.held, slice.round, Fast),
+                Ok(CarePhase::Synchronizing {
+                    after: Some(access)
+                })
+            );
+        }
         history = Some(next);
         read.after = Some(next[0]);
         write.after = Some(next[1]);
