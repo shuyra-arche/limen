@@ -71,6 +71,7 @@ static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut CLIENT_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static CLIENT_STACK_BASE: AtomicUsize = AtomicUsize::new(0);
 static mut PAGER_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
@@ -142,6 +143,22 @@ pub(super) fn distinct_nest(
 pub(super) fn run_root_round_trip() {
     issue(Work::RootRoundTrip);
     await_flag(&DONE, "minor returned both exact roots");
+}
+
+pub(super) fn start_peer_unit_switch() {
+    issue(Work::PeerUnitSwitch);
+}
+
+pub(super) fn wait_peer_unit_switch() {
+    await_flag(
+        &DONE,
+        "peer ran the original Unit and returned both local duties",
+    );
+}
+
+pub(super) fn client_stack() -> core::ops::Range<usize> {
+    let base = CLIENT_STACK_BASE.load(Relaxed);
+    base..base + 32 * 1024
 }
 
 fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
@@ -633,6 +650,7 @@ enum Work {
     ClosedQualification(&'static Nest, DeckId),
     UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
     RootRoundTrip,
+    PeerUnitSwitch,
     HoldPool(&'static CagePool),
     HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ViewRetirement, ViewId),
@@ -693,10 +711,9 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     // The first slot also joins the translated Projection admission in Debug.
     // The second pays for the Pager's nested Flat/Cell maintenance operations.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
-    stacks
-        .supply(0, unsafe { &mut *(&raw mut CLIENT_STACK) })
-        .ok()
-        .unwrap();
+    let client = unsafe { &mut *(&raw mut CLIENT_STACK) };
+    CLIENT_STACK_BASE.store(client.range().start, Relaxed);
+    stacks.supply(0, client).ok().unwrap();
     stacks
         .supply(1, unsafe { &mut *(&raw mut PAGER_STACK) })
         .ok()
@@ -821,6 +838,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, physical, firmware) => use_root(root, physical, firmware),
+            Work::PeerUnitSwitch => super::peer_unit::run(execution),
             Work::RootRoundTrip => {
                 let stack = execution.dispatchers.resident_stack_range().unwrap();
                 super::round_trip::on_resident_stack(stack);

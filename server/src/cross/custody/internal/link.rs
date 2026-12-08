@@ -223,6 +223,29 @@ impl Binding {
         self.current_held(held)
     }
 
+    /// The exact published peer may be prepared before its hardware root
+    /// is current. The original Source and Nest retain both associations.
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub(crate) fn check_peer(self, held: &mut TurnAccess<'_>, peer: &Peer) -> Result<(), Error> {
+        self.check_continuation(held)?;
+        let native = self.original.state(held)?;
+        if !matches!(native.residence, Some(Residence::Installed(_)))
+            || !native
+                .peers
+                .iter()
+                .flatten()
+                .any(|use_| ptr::eq(use_.native, peer))
+        {
+            return Err(Error::Scope);
+        }
+        if peer.closing() || peer.returned() {
+            return Err(Error::Shut);
+        }
+        held.access(self.logical.state())
+            .expect("Nest")
+            .check_shared_dispatch(self.context())
+    }
+
     fn current_held(self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
         let (fixed, shared) = {
             let state = self.original.state(held)?;

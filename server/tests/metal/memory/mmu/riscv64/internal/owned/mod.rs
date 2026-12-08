@@ -76,6 +76,7 @@ mod distinct;
 mod fault;
 mod fault_delivery;
 mod fixed;
+mod peer_unit;
 mod projections;
 mod shared;
 mod shared_peers;
@@ -1557,7 +1558,11 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         .ok()
         .unwrap();
     if VIEW_ONLY {
-        view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);
+        if crate::PEER_UNIT_SWITCH {
+            peer_unit::check(&mut owner, &tree, boot, range, bootstrap);
+        } else {
+            view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);
+        }
         bootstrap.release().unwrap();
         context_authority::settle(nest, owner.id(), context_supply);
         owner.begin_delete().unwrap();
@@ -1779,9 +1784,12 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
     if VIEW_ONLY {
-        limen_server::metal::platform::boot::treaty::write(
-            "PASS view-withdrawal supplies-restored=1\n",
-        );
+        let marker = if crate::PEER_UNIT_SWITCH {
+            "PASS peer-unit-switch supplies-restored=1\n"
+        } else {
+            "PASS view-withdrawal supplies-restored=1\n"
+        };
+        limen_server::metal::platform::boot::treaty::write(marker);
     } else {
         limen_server::metal::platform::boot::treaty::write(
             "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",

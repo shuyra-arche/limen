@@ -6,6 +6,8 @@
 
 use guest::platform;
 
+const PEER_UNIT_SWITCH: bool = false;
+
 const ROOT_ROUND_TRIP: bool = true;
 
 #[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]

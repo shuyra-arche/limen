@@ -87,15 +87,47 @@ impl Peer {
         &self,
         control: &'a mut LocalContext<'scope>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        self.bind_selected(control, |control, format, root| unsafe {
+            control.prepare_table(format, root)
+        })
+    }
+
+    /// Claim the exact published peer using the currently installed owned
+    /// predecessor. No register write is issued by this claim.
+    ///
+    /// # Safety
+    /// Keep both working environments continuous and retain the returned
+    /// installation through confirmation, withdrawal or recovery.
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub unsafe fn bind_over<'a, 'scope, M: TableMaterial>(
+        &self,
+        predecessor: &'a mut Usage<'_, 'scope, M>,
+    ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        let local = predecessor.scope.local_mut()?;
+        local.confirmed().ok_or(SwitchError::Current)?;
+        self.bind_selected(&mut *local.control, LocalContext::prepare_owned_successor)
+    }
+
+    fn bind_selected<'a, 'scope>(
+        &self,
+        control: &'a mut LocalContext<'scope>,
+        prepare: impl FnOnce(
+            &LocalContext<'scope>,
+            InternalFormat,
+            limen_treaty::model::PhysicalAddress,
+        ) -> Result<Context, SwitchError>,
+    ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         // The x86 successor can borrow the original firmware branch.
         #[cfg(all(limen_target, target_arch = "x86_64"))]
         if previous.root() != self.predecessor {
             return Err(SwitchError::Scope);
         }
-        let candidate = unsafe {
-            control.prepare_table(self.format, self.native.root().ok_or(SwitchError::Scope)?)
-        }?;
+        let candidate = prepare(
+            control,
+            self.format,
+            self.native.root().ok_or(SwitchError::Scope)?,
+        )?;
         let expected = self.native;
         #[cfg(all(limen_target, target_arch = "x86_64"))]
         let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
@@ -127,6 +159,19 @@ pub struct SharedInstallation<'peer, 'a, 'scope> {
 }
 
 impl SharedInstallation<'_, '_, '_> {
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub(crate) fn installed_target(&self) -> Option<Context> {
+        self.installed.then(|| self.peer.native_here()).flatten()
+    }
+
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub(crate) fn restored_predecessor(&self) -> bool {
+        self.peer.returned()
+            && !self.installed
+            && self.control.current() == Some(self.previous)
+            && self.previous.is_current()
+    }
+
     /// # Safety
     /// Maintain the continuity and stop guarantees from bind across retries.
     pub unsafe fn install(&mut self) -> Result<(), SwitchError> {

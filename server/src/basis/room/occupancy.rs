@@ -60,11 +60,22 @@ impl RoomState {
         &mut self,
         candidate: DispatchCandidate,
     ) -> Result<Occupancy, Error> {
+        self.check_preparation(candidate)?;
+        self.commit_occupancy(candidate, false)
+    }
+
+    pub(crate) fn check_preparation(&self, candidate: DispatchCandidate) -> Result<(), Error> {
         if self.nominate(candidate.processor())? != Some(candidate) {
             return Err(Error::Busy);
         }
-        // Even a never-entered withdrawal may have exposed this identity.
-        self.commit_occupancy(candidate, true)
+        // Even a never-entered withdrawal may expose this identity.
+        candidate
+            .occupancy
+            .id
+            .0
+            .checked_add(1)
+            .ok_or(Error::IdentityExhausted)?;
+        Ok(())
     }
 
     /// The dispatcher still owns the exact unentered start opportunity.

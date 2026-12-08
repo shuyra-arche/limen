@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-fn dispatcher(
+pub(super) fn dispatcher(
     units: &UnitPool,
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
@@ -134,7 +134,7 @@ pub fn withdraw(
 
 type Records = crate::basis::unit::Units<crate::cross::continuation::KernelBinding>;
 
-fn source(units: &mut Records, unit: UnitId) -> Result<Binding, Error> {
+pub(super) fn source(units: &mut Records, unit: UnitId) -> Result<Binding, Error> {
     units
         .live_binding(unit)?
         .memory
@@ -142,7 +142,7 @@ fn source(units: &mut Records, unit: UnitId) -> Result<Binding, Error> {
         .ok_or(Error::State)
 }
 
-fn original(
+pub(super) fn original(
     units: &mut Records,
     unit: UnitId,
     target: Binding,
@@ -165,7 +165,7 @@ fn original(
     Ok((binding, continuation))
 }
 
-fn joint<R>(
+pub(super) fn joint<R>(
     units: &UnitPool,
     room: &Room,
     target: Binding,
@@ -189,7 +189,7 @@ fn cooperative(target: Binding) -> Result<Context, Error> {
     Ok(native)
 }
 
-fn check_current(
+pub(super) fn check_current(
     held: &mut TurnAccess<'_>,
     target: Binding,
     expected: Context,

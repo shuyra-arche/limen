@@ -366,7 +366,11 @@ pub(crate) fn cooperative_ready_in(
 enum State<Occupancy> {
     Idle,
     Prepared(Occupancy),
+    #[cfg(target_arch = "riscv64")]
+    PreparedPeer(Occupancy),
     Running(Occupancy),
+    #[cfg(target_arch = "riscv64")]
+    Restoring(LeaveReceipt<Occupancy>),
     Stopped(LeaveReceipt<Occupancy>),
 }
 
@@ -538,6 +542,57 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn prepare_peer(&self, occupancy: Occupancy) {
+        assert!(self.can_prepare());
+        self.record.state.set(State::PreparedPeer(occupancy));
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn prepared_peer(&self, occupancy: Occupancy) -> bool {
+        matches!(self.record.state.get(), State::PreparedPeer(exact) if exact == occupancy)
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn arm_peer(&self, occupancy: Occupancy) {
+        assert!(self.prepared_peer(occupancy));
+        self.record.state.set(State::Running(occupancy));
+    }
+
+    /// The original caller retains the predecessor and the actual installed
+    /// target until both native execution and translation have returned.
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) unsafe fn enter_peer(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        argument: *const (),
+    ) {
+        assert!(self.running() == Some(occupancy) && can_switch());
+        assert!(!unsafe { context.suspended() });
+        unsafe { self.record.dispatcher.switch(context, argument) };
+        // Receipt is real, but ordinary Room settlement is still closed
+        // until this processor proves the predecessor is current again.
+        self.record
+            .state
+            .set(State::Restoring(self.receipt(occupancy)));
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn release_peer(&self, occupancy: Occupancy) -> bool {
+        match self.record.state.get() {
+            State::Restoring(receipt) if receipt.occupancy() == occupancy => {
+                self.record.state.set(State::Stopped(receipt));
+                true
+            }
+            State::PreparedPeer(exact) if exact == occupancy => {
+                self.record.state.set(State::Idle);
+                false
+            }
+            _ => unreachable!("exact peer occupation on its original processor"),
+        }
+    }
+
     /// The caller holds the exact execution occupancy. Its live kernel stack
     /// and continuation must persist until the caller settles the receipt.
     pub(crate) unsafe fn enter(
@@ -565,13 +620,19 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         enter(&self.record.dispatcher);
         // The dispatcher is executing on its original stack again. Only now
         // does it publish a Leave receipt for the original occupancy.
-        self.record.state.set(State::Stopped(LeaveReceipt {
+        self.record
+            .state
+            .set(State::Stopped(self.receipt(occupancy)));
+    }
+
+    fn receipt(&self, occupancy: Occupancy) -> LeaveReceipt<Occupancy> {
+        LeaveReceipt {
             occupancy,
             departure: match self.record.stop.replace(Stop::Closed) {
                 Stop::Returning(departure) => departure,
                 _ => Departure::Cooperative,
             },
-        }));
+        }
     }
 
     /// Requires invocation on the stack of this exact running occupancy.
