@@ -1,12 +1,12 @@
 //! Independently advance two paid participants at each publication boundary.
 use super::*;
 use core::sync::atomic::{
-    AtomicUsize,
+    AtomicPtr, AtomicUsize,
     Ordering::{Acquire, Release},
 };
 use limen_server::cross::custody::internal::{Custody, SharedAssociations};
 use limen_server::metal::{
-    memory::mmu::internal::Peer,
+    memory::mmu::{internal::Peer, treaty::SwitchError},
     platform::description::treaty::devicetree::DeviceTree,
     processor::treaty::{LocalStorage, Minor, RiscvCpus, Stack, Startup},
     sync::treaty::Supply,
@@ -19,28 +19,46 @@ static MINORS: [Minor; 2] = [
     Minor::new(&STACKS[1], &LOCALS[1]),
 ];
 static mut SLOTS: [MaybeUninit<Peer>; 2] = [const { MaybeUninit::uninit() }; 2];
+static mut REPLACEMENT: MaybeUninit<Peer> = MaybeUninit::uninit();
 
 struct Input {
     original: &'static Peer,
     firmware: core::ops::Range<usize>,
     satp: Context,
     rendezvous: &'static Rendezvous,
+    delay_install: bool,
+}
+
+#[repr(usize)]
+#[derive(Clone, Copy)]
+pub(super) enum Step {
+    Begin = 1,
+    Install,
+    Break,
+    Make,
+    Unmap,
+    Withdraw,
+    ClaimReplacement,
+    RejectClosed,
+    ReturnClosed,
 }
 
 struct Rendezvous {
     command: AtomicUsize,
     done: AtomicUsize,
+    replacement: AtomicPtr<Peer>,
 }
 
 static SIGNALS: [Rendezvous; 2] = [const {
     Rendezvous {
         command: AtomicUsize::new(0),
         done: AtomicUsize::new(0),
+        replacement: AtomicPtr::new(core::ptr::null_mut()),
     }
 }; 2];
 
-pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>, index: usize) -> &'static Peer {
-    let hart = (0..(SHARE_PEERS + 1))
+fn hart(boot: &Boot<'_>, index: usize) -> usize {
+    (0..(SHARE_PEERS + 1))
         .filter(|hart| {
             *hart != boot.processor()
                 && *hart != smp::peer()
@@ -50,23 +68,37 @@ pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>, index: usize) 
                     .is_some_and(|c| c.enabled())
         })
         .nth(index)
-        .expect("actual enabled secondary hart");
+        .expect("actual enabled secondary hart")
+}
+
+fn offer(
+    owner: &mut Custody<'_, '_>,
+    hart: usize,
+    slot: &'static mut MaybeUninit<Peer>,
+) -> &'static Peer {
     let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
-    let original = unsafe {
+    unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
                 .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),
             hart,
-            &mut *(&raw mut SLOTS).cast::<MaybeUninit<Peer>>().add(index),
+            slot,
         )
     }
-    .unwrap();
+    .unwrap()
+}
+
+pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>, index: usize) -> &'static Peer {
+    let hart = hart(boot, index);
+    let slot = unsafe { &mut *(&raw mut SLOTS).cast::<MaybeUninit<Peer>>().add(index) };
+    let original = offer(owner, hart, slot);
     let input = Input {
         original,
         firmware: boot.device_tree().unwrap(),
         satp: Context::current().unwrap(),
         rendezvous: &SIGNALS[index],
+        delay_install: index == 1,
     };
     let hsm = boot
         .sbi_services()
@@ -83,19 +115,44 @@ pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>, index: usize) 
         )
     }
     .unwrap();
-    wait(&SIGNALS[index], 1);
+    wait(&SIGNALS[index], Step::Begin);
     original
 }
-fn wait(rendezvous: &Rendezvous, step: usize) {
+
+pub(super) fn claim_replacement(owner: &mut Custody<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
+    let original = offer(owner, hart(boot, 1), unsafe {
+        &mut *(&raw mut REPLACEMENT)
+    });
+    SIGNALS[1]
+        .replacement
+        .store(core::ptr::from_ref(original).cast_mut(), Release);
+    advance(1, Step::ClaimReplacement);
+    original
+}
+
+fn wait(rendezvous: &Rendezvous, step: Step) {
     smp::await_condition(
-        || rendezvous.done.load(Acquire) == step,
+        || rendezvous.done.load(Acquire) == step as usize,
         "shared secondary hart",
     );
 }
-pub(super) fn advance(index: usize, step: usize) {
+pub(super) fn advance(index: usize, step: Step) {
     let rendezvous = &SIGNALS[index];
-    rendezvous.command.store(step, Release);
+    rendezvous.command.store(step as usize, Release);
     wait(rendezvous, step);
+}
+
+impl Rendezvous {
+    fn receive(&self, step: Step) {
+        smp::await_condition(
+            || self.command.load(Acquire) == step as usize,
+            "shared secondary command",
+        );
+    }
+
+    fn acknowledge(&self, step: Step) {
+        self.done.store(step as usize, Release);
+    }
 }
 
 fn worker(hart: usize, argument: usize) -> ! {
@@ -103,6 +160,7 @@ fn worker(hart: usize, argument: usize) -> ! {
     let original = input.original;
     let rendezvous = input.rendezvous;
     let satp = input.satp;
+    let delay_install = input.delay_install;
     let bytes = unsafe {
         core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
     };
@@ -111,29 +169,58 @@ fn worker(hart: usize, argument: usize) -> ! {
     let cpu = cpus.cpu(hart as u64).unwrap();
     let mut control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let mut installation = unsafe { original.bind(&mut control) }.unwrap();
-    unsafe { installation.install() }.unwrap();
-    assert_eq!(Context::current(), Some(satp));
-    assert_eq!(
-        unsafe { (shared::VA as *const u64).read_volatile() },
-        shared::WORD - 1
-    );
-    rendezvous.done.store(1, Release);
-    for n in 2..=5 {
-        smp::await_condition(
-            || rendezvous.command.load(Acquire) == n,
-            "shared secondary command",
+    if delay_install {
+        // The original claim exists, but the real SATP still names Bare.
+        assert_eq!(Context::current(), Some(Context::BARE));
+        rendezvous.acknowledge(Step::Begin);
+        rendezvous.receive(Step::Install);
+        assert_eq!(Context::current(), Some(Context::BARE));
+        unsafe { installation.install() }.unwrap();
+        assert_eq!(Context::current(), Some(satp));
+        // This root's working image is mapped, but the edited leaf may be
+        // absent. Do not use the leaf or acknowledge the edit yet.
+        rendezvous.acknowledge(Step::Install);
+    } else {
+        unsafe { installation.install() }.unwrap();
+        assert_eq!(Context::current(), Some(satp));
+        assert_eq!(
+            unsafe { (shared::VA as *const u64).read_volatile() },
+            shared::WORD - 1
         );
-        if n == 5 {
-            assert!(original.closing());
-            unsafe { installation.withdraw() }.unwrap();
-            assert_eq!(Context::current(), Some(Context::BARE));
-        } else {
-            assert!(installation.synchronize().unwrap());
-            if n == 3 {
-                shared::read_only();
-            }
+        rendezvous.acknowledge(Step::Begin);
+    }
+    for step in [Step::Break, Step::Make, Step::Unmap] {
+        rendezvous.receive(step);
+        assert!(installation.synchronize().unwrap());
+        if matches!(step, Step::Make) {
+            shared::read_only();
         }
-        rendezvous.done.store(n, Release);
+        rendezvous.acknowledge(step);
+    }
+    rendezvous.receive(Step::Withdraw);
+    assert!(original.closing());
+    unsafe { installation.withdraw() }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    rendezvous.acknowledge(Step::Withdraw);
+
+    if delay_install {
+        rendezvous.receive(Step::ClaimReplacement);
+        let original = rendezvous.replacement.load(Acquire);
+        // The Major publishes a distinct, permanently prepaid Peer slot.
+        let replacement = unsafe { original.as_ref() }.unwrap();
+        let mut pending = unsafe { replacement.bind(&mut control) }.unwrap();
+        assert_eq!(Context::current(), Some(Context::BARE));
+        rendezvous.acknowledge(Step::ClaimReplacement);
+        rendezvous.receive(Step::RejectClosed);
+        assert!(replacement.closing());
+        assert_eq!(unsafe { pending.install() }, Err(SwitchError::Current));
+        assert_eq!(Context::current(), Some(Context::BARE));
+        assert!(!replacement.returned());
+        rendezvous.acknowledge(Step::RejectClosed);
+        rendezvous.receive(Step::ReturnClosed);
+        unsafe { pending.withdraw() }.unwrap();
+        assert_eq!(Context::current(), Some(Context::BARE));
+        rendezvous.acknowledge(Step::ReturnClosed);
     }
     loop {
         core::hint::spin_loop();

@@ -241,6 +241,7 @@ pub(super) fn check(
         Placement,
         ViewProgress::{Active, Pending, Removed},
     };
+    use shared_peers::Step as PeerStep;
     static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
@@ -426,9 +427,16 @@ pub(super) fn check(
     wait(Step::BreakFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
-    shared_peers::advance(0, 2);
+    shared_peers::advance(0, PeerStep::Break);
+    // Every already-installed hart fenced. The fourth had claimed before
+    // Break but had not installed the root; it still owes this exact fence.
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    shared_peers::advance(1, 2);
+    assert_eq!(PROTECT.observe(ticket), Ok(None));
+    assert_eq!(tree.allowance.balance(), Ok(charged));
+    shared_peers::advance(1, PeerStep::Install);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(PROTECT.observe(ticket), Ok(None));
+    shared_peers::advance(1, PeerStep::Break);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
@@ -436,9 +444,9 @@ pub(super) fn check(
     wait(Step::MakeFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
-    shared_peers::advance(0, 3);
+    shared_peers::advance(0, PeerStep::Make);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    shared_peers::advance(1, 3);
+    shared_peers::advance(1, PeerStep::Make);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
     let result = PROTECT.observe(ticket).unwrap().unwrap();
     assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
@@ -464,9 +472,9 @@ pub(super) fn check(
     wait(Step::UnmapFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
-    shared_peers::advance(0, 4);
+    shared_peers::advance(0, PeerStep::Unmap);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    shared_peers::advance(1, 4);
+    shared_peers::advance(1, PeerStep::Unmap);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
     RETIRE
         .acknowledge(RETIRE.observe(mapping.mapping()).unwrap().unwrap())
@@ -482,7 +490,7 @@ pub(super) fn check(
         Err(nest::Error::Table(TableError::State))
     );
     third.close();
-    shared_peers::advance(0, 5);
+    shared_peers::advance(0, PeerStep::Withdraw);
     assert!(third.returned());
     assert!(!fourth.returned());
     assert_eq!(
@@ -490,7 +498,28 @@ pub(super) fn check(
         Err(nest::Error::Table(TableError::State))
     );
     fourth.close();
-    shared_peers::advance(1, 5);
+    shared_peers::advance(1, PeerStep::Withdraw);
+    assert!(fourth.returned());
+
+    // Offer the now vacant position to the same actual hart with distinct
+    // material. Close after it claims, with no write of the target root.
+    let replacement = shared_peers::claim_replacement(owner, boot);
+    assert!(!core::ptr::eq(fourth, replacement));
+    replacement.close();
+    assert!(!replacement.returned());
+    assert_eq!(
+        unsafe { owner.begin_prune(addr, Fast) },
+        Err(nest::Error::Table(TableError::State))
+    );
+    shared_peers::advance(1, PeerStep::RejectClosed);
+    assert!(!replacement.returned());
+    assert_eq!(
+        unsafe { owner.begin_prune(addr, Fast) },
+        Err(nest::Error::Table(TableError::State))
+    );
+    assert_eq!(tree.allowance.balance(), Ok(charged));
+    shared_peers::advance(1, PeerStep::ReturnClosed);
+    assert!(replacement.returned());
     assert!(fourth.returned());
 
     let second_view =
@@ -557,5 +586,8 @@ pub(super) fn check(
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
         "PASS shared-root harts=4 prepaid-peers=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS shared-root-window claimed-bare=1 installed-before-ack=1 close-claimed=1 reject-closed-install=1 retain-tables-before-return=1 exact-peer-return=1\n",
     );
 }
