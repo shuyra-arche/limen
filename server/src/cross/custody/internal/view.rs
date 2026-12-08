@@ -1194,23 +1194,42 @@ impl Editor<'_, '_, '_> {
                 self.project_checked(project, receiver, input.access, Some(&work), mode)
             };
         }
-        let candidate = self.map_input(
-            Placement::Reserved(original.terms.span),
+        self.publish_recovered_mapping(
             InternalAddress::new(extent.range.start().get()),
             receiver,
-            input.access,
+            &work,
+            mode,
+        )
+    }
+
+    // Only a new Mapping needs this workspace. Leave it off the stack when
+    // the existing Mapping's Projection or observation takes its own Turn.
+    #[inline(never)]
+    fn publish_recovered_mapping(
+        &mut self,
+        address: InternalAddress,
+        receiver: &'static UseReceiver,
+        work: &Publish,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
+        let candidate = self.map_input(
+            Placement::Reserved(work.original.terms.span),
+            address,
+            receiver,
+            work.input.access,
             true,
             mode,
         )?;
-        let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
+        let mut workspace = TurnWorkspace::<
             { 5 + BoundSource::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
         >::new();
         let mut pins = [const { None }; BoundSource::PINS + 4 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        self.stage_map(&candidate, Some(&work), &mut plan, mode)?;
+        self.stage_map(&candidate, Some(work), &mut plan, mode)?;
         let result = plan
             .acquire(mode, |held| {
-                let projection = self.publish_map(held, &candidate, Some(&work), Some(permit))?;
+                let projection =
+                    self.publish_map(held, &candidate, Some(work), Some(work.permit))?;
                 work.record(held, projection, 1);
                 Ok(projection)
             })
