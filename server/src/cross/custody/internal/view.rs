@@ -262,6 +262,74 @@ impl Custody<'_, '_> {
     }
 }
 
+#[cfg(limen_target)]
+impl Custody<'static, 'static> {
+    /// Supply the exact original writable View to a resident one-slot Unit
+    /// pool. The native editor is exclusively retained for the rest of the
+    /// runtime: no Protect, Unproject, reuse or root withdrawal is offered.
+    /// End releases the continuation lease, not this permanent mapping.
+    ///
+    /// # Safety
+    /// The platform dedicates the complete View exclusively to this stack
+    /// pool, keeps its resident native environment available, and excludes
+    /// conflicting physical access through any alias or independent grant.
+    /// No peer can subsequently install this local root.
+    pub unsafe fn supply_resident_stack(
+        &'static mut self,
+        view: ViewId,
+        stacks: &mut crate::basis::unit::Stacks<1>,
+        mode: TurnMode,
+    ) -> Result<super::Binding, (&'static mut Self, Error)> {
+        let range = match self.resident_stack_range(view, mode) {
+            Ok(range) => range,
+            Err(error) => return Err((self, error)),
+        };
+        if !unsafe { stacks.supply_mapping(view, range) } {
+            return Err((self, Error::State));
+        }
+        Ok(self.execution_binding())
+    }
+
+    fn resident_stack_range(
+        &self,
+        id: ViewId,
+        mode: TurnMode,
+    ) -> Result<core::ops::Range<usize>, Error> {
+        let root = &self.payload.root;
+        let work = &self.payload.work;
+        if id.context() != self.context() || root.installed().is_none() {
+            return Err(Error::Scope);
+        }
+        if root.has_live_peer()
+            || root.has_pending_edit()
+            || work.has_preparation()
+            || work.is_editing()
+        {
+            return Err(Error::Busy);
+        }
+        self.locator()
+            .with_view_gates(id, self.qualification(), mode, |original, _| {
+                if original.projection().phase() != ViewPhase::Active
+                    || original.projection().rights() != Rights::READ_WRITE
+                    || !matches!(original.placement, Placement::Reserved(_))
+                {
+                    return Err(Error::State);
+                }
+                let effect = work.effect(effect_ticket(original.projection(), id)?)?;
+                if effect.phase() != TranslationPhase::Active
+                    || NestRange::from(effect.range()) != original.range
+                    || effect.access() != LeafAccess::ReadWrite
+                {
+                    return Err(Error::State);
+                }
+                Ok(
+                    usize::try_from(original.range.start().get()).map_err(|_| Error::Scope)?
+                        ..usize::try_from(original.range.end().get()).map_err(|_| Error::Scope)?,
+                )
+            })
+    }
+}
+
 /// The Cell preparation, selected logical range and original Span grant discovered
 /// before taking the joint Turn. Publication revalidates all three under protection.
 pub(crate) struct MapInput {

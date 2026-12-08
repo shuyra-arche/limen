@@ -9,6 +9,12 @@ pub(super) unsafe fn finish(root: u64, header: usize, expected: u64, alias: usiz
     }
 }
 
+/// Probe one exact read fault on the already installed fixture vector.
+pub(super) unsafe fn expect_unmapped(address: u64) {
+    let probe: extern "C" fn(u64) -> usize = unsafe { core::mem::transmute(super::STABLE + 0x400) };
+    assert_eq!(probe(address), 1);
+}
+
 global_asm!(
     r#"
     .section .limen.stable.text, "ax", @progbits
@@ -115,6 +121,21 @@ global_asm!(
 1:  wfi
     j 1b
     .option pop
+
+    .balign 1024
+.Lguard_probe:
+    addi sp, sp, -16
+    sd s0, 0(sp)
+    li s0, 0
+    mv t2, a0
+    li t3, 13
+    la t4, .Lguard_return
+    ld zero, 0(t2)
+.Lguard_return:
+    mv a0, s0
+    ld s0, 0(sp)
+    addi sp, sp, 16
+    ret
 
     .section .limen.stable.read, "a", @progbits
     .dword 0x4c696d656e

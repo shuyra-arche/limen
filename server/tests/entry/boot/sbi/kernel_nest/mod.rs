@@ -9,7 +9,7 @@ use limen_server::{
             self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
             Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
         },
-        pend::{EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply},
+        pend::{EdgeMaterial, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
     },
     cross::custody::internal::{Effects, Source},
     metal::{
@@ -24,14 +24,15 @@ use limen_server::{
                     description::RiscvMmu,
                     installation::{admit_boot_successor, admit_context},
                 },
-                treaty::{LeafAccess, SwitchError},
+                treaty::{LeafAccess, LocalContext, SwitchError},
             },
         },
         platform::boot::treaty::{
             self,
             address::{DESCRIPTION, Image, STABLE, Tables},
         },
-        processor::treaty::BootEntry,
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::{BootEntry, RiscvCpus, Terminal},
         sync::treaty::TurnMode::Fast,
     },
 };
@@ -42,6 +43,7 @@ mod memory;
 #[path = "../../material/pool.rs"]
 mod pool;
 use memory::{extent, mapped, retirement};
+mod private_stack;
 mod tables;
 mod witness;
 
@@ -121,23 +123,37 @@ fn fund(boot: &Boot<'_>) -> Funding {
     }
 }
 
-struct Handoff<'dtb> {
+struct Handoff {
     entry: Option<BootEntry>,
     original: Context,
-    description: RiscvMmu<'dtb>,
+    description: RiscvMmu<'static>,
+    terminal: Terminal,
     original_image: usize,
     tree: tables::Owner,
     cage: CageOwner,
     funding: Funding,
+    stack: Option<private_stack::Funding>,
 }
 
 pub(super) fn check(mut boot: Boot<'_>) -> ! {
     let description = boot.device_tree().expect("original DTB");
     let header = unsafe { ptr::with_exposed_provenance::<u64>(description.start).read_volatile() };
-    let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
+    let terminal = boot.terminal();
+    // This fixture retains the actual immutable DTB at its original VA
+    // under both roots, excludes it from all allocators, and never returns.
+    // Keep the original NodeId valid for the permanent installed owner.
+    let bytes: &'static [u8] = unsafe {
+        core::slice::from_raw_parts(
+            ptr::with_exposed_provenance(description.start),
+            description.len(),
+        )
+    };
+    let dtb = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&dtb).unwrap().unwrap();
+    let cpu = cpus.cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     let image = boot.image();
-    let stack = boot.stack_range();
+    let boot_stack = boot.stack_range();
     let low_entry = core::hint::black_box((&raw const limen_test_image_entry).addr());
     let low_read_only = (&raw const limen_test_read_only).addr();
     let low_writable = (&raw const limen_test_writable).addr();
@@ -145,10 +161,16 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     assert_eq!(low_entry as u64, image.start().get());
     assert_eq!(image.end().get() - stable as u64, (2 + STACK_PAGES) * PAGE);
 
-    let window = extent(tables::range().start().get(), DECKS + 2 * PAGE);
+    let end = if crate::PRIVATE_STACK_HANDOFF {
+        private_stack::window_end()
+    } else {
+        DECKS + 2 * PAGE
+    };
+    let window = extent(tables::range().start().get(), end);
     let _scope = retirement(&boot, window);
     let mut tree = tables::Trees::qualify(&boot);
     let funding = fund(&boot);
+    let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(&boot));
     let seed = boot.take_root_cage_seed().expect("actual Boot Cage source");
     assert!(boot.take_root_cage_seed().is_none());
     let cage = seed.publish(&HOME).ok().unwrap();
@@ -206,9 +228,10 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         stable_vector: STABLE + 0x100,
     };
     let tables = unsafe { &mut *(&raw mut EARLY) };
-    let prepared =
-        unsafe { image_layout.prepare_with_ram(image, description, stack, Some(window), tables) }
-            .expect("bounded early transition");
+    let prepared = unsafe {
+        image_layout.prepare_with_ram(image, description, boot_stack, Some(window), tables)
+    }
+    .expect("bounded early transition");
     let original = prepared.context();
     let major = boot.take_major().expect("actual native Major");
     let high_stack =
@@ -220,10 +243,12 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         entry: Some(entry),
         original,
         description: mmu,
+        terminal,
         original_image: stable,
         tree,
         cage,
         funding,
+        stack,
     };
     assert_eq!(Context::current(), Some(Context::BARE));
     let result = unsafe {
@@ -236,16 +261,18 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
 }
 
 #[inline(never)]
-unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u64) -> ! {
+unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) -> ! {
     let handoff = unsafe { &mut *handoff };
     let Handoff {
         entry,
         original,
         description,
+        terminal,
         original_image,
         tree,
         cage,
         funding,
+        stack,
     } = handoff;
     let current = Context::paged(tables::FORMAT, tree.physical).unwrap();
     let original = *original;
@@ -257,19 +284,78 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u
         .confirm()
         .ok()
         .expect("actual high entry installed");
-    let mut ordinary = unsafe { admit_context(*description) }.unwrap();
+    let (custody, grant) = publish_root(*description, original, current, tree, cage, funding);
+    let (sp, vector): (usize, usize);
+    unsafe {
+        asm!("mv {}, sp", "csrr {}, stvec", out(reg) sp, out(reg) vector, options(nostack, nomem))
+    };
+    let address = NestAddress::new(PRIVATE);
+    if stack.is_none() {
+        custody
+            .reserve_span(NestRange::new(address, NestAddress::new(PRIVATE + PAGE)).unwrap())
+            .unwrap();
+    }
+    let occupied = NestRange::new(
+        NestAddress::new(STABLE as u64),
+        NestAddress::new(STABLE as u64 + PAGE),
+    )
+    .unwrap();
+    assert!(custody.reserve_span(occupied).is_err());
+    // This one-shot fixture keeps the installed custody until native completion.
+    core::hint::black_box(&custody);
+    if let Some(mut console) = treaty::console() {
+        let _ = writeln!(
+            console,
+            "M2 RV64 predecessor={:#x} successor={:#x} charged-table-pages={} high-sp={:#x} vector={:#x} private-va={:#x}",
+            original.bits(),
+            current.bits(),
+            tree.charged / PAGE,
+            sp,
+            vector,
+            PRIVATE
+        );
+    }
+    if let Some(stack) = stack.take() {
+        let mapping = private_stack::check(tree, custody, stack, cage);
+        assert_eq!(Context::current(), Some(current));
+        private_stack::run(major, custody, mapping, grant, *terminal, current);
+    }
+    if crate::DISPATCHER_HANDOFF {
+        enter_dispatcher(major, custody.execution_binding(), current);
+    }
+    unsafe { witness::finish(current.bits(), header, expected, *original_image) }
+}
+
+// Keep root admission's temporary ownership and Turn working sets off the
+// stack while normal Cell and Unit founding run.
+#[inline(never)]
+fn publish_root(
+    description: RiscvMmu<'static>,
+    original: Context,
+    current: Context,
+    tree: &mut tables::Owner,
+    cage: &CageOwner,
+    funding: &Funding,
+) -> (
+    &'static mut private_stack::ResidentCustody,
+    HoldingAccess<DeckPermit>,
+) {
+    let mut ordinary = unsafe { admit_context(description) }.unwrap();
     let root = tree.retained.take().unwrap();
     let (root, _wrong_scope) = unsafe { root.bind(&mut ordinary, Fast) }
         .err()
         .expect("ordinary admission may not replace a paged predecessor");
     drop(ordinary);
     assert!(matches!(
-        unsafe { admit_boot_successor(*description, current) },
+        unsafe { admit_boot_successor(description, current) },
         Err(SwitchError::Current)
     ));
-    let mut local = unsafe { admit_boot_successor(*description, original) }.unwrap();
+    static mut LOCAL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
+    let local = unsafe {
+        (&mut *(&raw mut LOCAL)).write(admit_boot_successor(description, original).unwrap())
+    };
     let root_id = root.id();
-    let mut active = unsafe { root.bind(&mut local, Fast) }.ok().unwrap();
+    let mut active = unsafe { root.bind(local, Fast) }.ok().unwrap();
     let (sp, vector): (usize, usize);
     unsafe {
         asm!("mv {}, sp", "csrr {}, stvec", out(reg) sp, out(reg) vector, options(nostack, nomem))
@@ -310,7 +396,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u
     assert_eq!(DECK_CLOSE.original(), Ok(None));
     assert_eq!(Context::current(), Some(current));
 
-    let (mut custody, _grant, _revoker, _published) = nest
+    let (custody, grant, _revoker, _published) = nest
         .publish(
             destination,
             active,
@@ -335,34 +421,9 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff<'_>, header: usize, expected: u
             .all(|owner| owner.balance().unwrap().occupied().get() == PAGE)
     );
 
-    let address = NestAddress::new(PRIVATE);
-    custody
-        .reserve_span(NestRange::new(address, NestAddress::new(PRIVATE + PAGE)).unwrap())
-        .unwrap();
-    let occupied = NestRange::new(
-        NestAddress::new(STABLE as u64),
-        NestAddress::new(STABLE as u64 + PAGE),
-    )
-    .unwrap();
-    assert!(custody.reserve_span(occupied).is_err());
-    // The custody stays live on the original stack until native completion.
-    core::hint::black_box(&custody);
-    if let Some(mut console) = treaty::console() {
-        let _ = writeln!(
-            console,
-            "M2 RV64 predecessor={:#x} successor={:#x} charged-table-pages={} high-sp={:#x} vector={:#x} private-va={:#x}",
-            original.bits(),
-            current.bits(),
-            tree.charged / PAGE,
-            sp,
-            vector,
-            PRIVATE
-        );
-    }
-    if crate::DISPATCHER_HANDOFF {
-        enter_dispatcher(major, custody.execution_binding(), current);
-    }
-    unsafe { witness::finish(current.bits(), header, expected, *original_image) }
+    static mut CUSTODY: MaybeUninit<private_stack::ResidentCustody> = MaybeUninit::uninit();
+    let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
+    (custody, grant)
 }
 
 // This slice establishes and attaches one real resident dispatcher after M2.

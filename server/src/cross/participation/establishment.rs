@@ -146,6 +146,10 @@ fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const
         Start::Early(profile) => *profile,
         Start::Installed(_) => KernelProfile::Context,
     };
+    let deck = match admission {
+        Start::Early(_) => None,
+        Start::Installed(binding) => Some(binding.context()),
+    };
     let ready = || match admission {
         Start::Early(_) => treaty::cooperative_ready(),
         Start::Installed(binding) => {
@@ -162,6 +166,7 @@ fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const
     } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
         Some(EstablishError::SettlementSupply)
     } else if STACKS == 0
+        || !stacks.allows(deck)
         || !Units::accepts(records)
         || !admissions.accepts()
         || !participants.accepts()

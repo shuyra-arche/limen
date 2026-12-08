@@ -150,63 +150,7 @@ impl Trees {
     }
 
     fn allocate(&self, slot: usize, level: usize, prefix: u64) -> Node {
-        let start = BASE + (ROOT_PAGES + slot as u64) * PAGE;
-        let physical = extent(start, start + PAGE);
-        let construction = &BUILD[slot];
-        let request = Request::new(
-            ByteLength::new(PAGE),
-            Alignment::new(PAGE).unwrap(),
-            physical,
-            None,
-            RamPurpose::PageTable,
-        )
-        .unwrap();
-        let mut observations = [LookupObservation::EMPTY; 1];
-        let mut lookup = self
-            .allowance
-            .source()
-            .lookup(request, None, &mut observations)
-            .unwrap();
-        let candidate = loop {
-            match lookup.step().unwrap() {
-                Search::Candidate(candidate) => break candidate,
-                Search::Pending => {}
-                Search::NoRange => panic!("original table capacity"),
-            }
-        };
-        assert_eq!(candidate.physical(), physical);
-        let allocation = self.handle.reserve(candidate, construction, Fast).unwrap();
-        assert_eq!(self.handle.issue(construction, Fast), Ok(allocation));
-        let mut received = None;
-        unsafe { construction.take(&mut received) }.unwrap();
-        let material =
-            unsafe { MappedStorage::prepare(received.take().unwrap(), mapped(physical)) }
-                .ok()
-                .unwrap();
-        let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
-        let branches = unsafe { &mut *(&raw mut BRANCHES).cast::<[Branch; NODES]>().add(slot) };
-        let branches = if level == 0 {
-            &mut branches[..0]
-        } else {
-            &mut branches[..]
-        };
-        let table = store
-            .write(Store::for_level(InternalFormat::Riscv64(FORMAT), level, branches).unwrap());
-        let id = table::publish(table, &CELLS[slot], self.handle, material, Fast)
-            .ok()
-            .unwrap();
-        table.prepare(id, Fast).unwrap();
-        table.accept(id, Fast).unwrap();
-        table.initialize(id, Fast).unwrap();
-        assert_eq!(table.locate(allocation), Ok(Some(id)));
-        assert_eq!(table.material(id).unwrap().1, physical);
-        Node {
-            level,
-            prefix,
-            table,
-            id,
-            physical: physical.start(),
-        }
+        allocate(&self.allowance, self.handle, slot, level, prefix)
     }
 
     fn node(&mut self, level: usize, va: u64) -> Node {
@@ -310,6 +254,8 @@ impl Trees {
             physical: root.physical,
             charged,
             allowance: self.allowance,
+            handle: self.handle,
+            used: self.used,
             _closing: self.closing,
         }
     }
@@ -320,5 +266,92 @@ pub(super) struct Owner {
     pub(super) physical: PhysicalAddress,
     pub(super) charged: u64,
     pub(super) allowance: Allowance,
+    handle: Handle,
+    used: usize,
     _closing: Revoker,
+}
+
+fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
+    let start = BASE + (ROOT_PAGES + slot as u64) * PAGE;
+    let physical = extent(start, start + PAGE);
+    let construction = &BUILD[slot];
+    let request = Request::new(
+        ByteLength::new(PAGE),
+        Alignment::new(PAGE).unwrap(),
+        physical,
+        None,
+        RamPurpose::PageTable,
+    )
+    .unwrap();
+    let mut observations = [LookupObservation::EMPTY; 1];
+    let mut lookup = allowance
+        .source()
+        .lookup(request, None, &mut observations)
+        .unwrap();
+    let candidate = loop {
+        match lookup.step().unwrap() {
+            Search::Candidate(candidate) => break candidate,
+            Search::Pending => {}
+            Search::NoRange => panic!("original table capacity"),
+        }
+    };
+    assert_eq!(candidate.physical(), physical);
+    let allocation = handle.reserve(candidate, construction, Fast).unwrap();
+    assert_eq!(handle.issue(construction, Fast), Ok(allocation));
+    let mut received = None;
+    unsafe { construction.take(&mut received) }.unwrap();
+    let material = unsafe { MappedStorage::prepare(received.take().unwrap(), mapped(physical)) }
+        .ok()
+        .unwrap();
+    let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
+    let branches = unsafe { &mut *(&raw mut BRANCHES).cast::<[Branch; NODES]>().add(slot) };
+    let branches = if level == 0 {
+        &mut branches[..0]
+    } else {
+        &mut branches[..]
+    };
+    let table =
+        store.write(Store::for_level(InternalFormat::Riscv64(FORMAT), level, branches).unwrap());
+    let id = table::publish(table, &CELLS[slot], handle, material, Fast)
+        .ok()
+        .unwrap();
+    table.prepare(id, Fast).unwrap();
+    table.accept(id, Fast).unwrap();
+    table.initialize(id, Fast).unwrap();
+    assert_eq!(table.locate(allocation), Ok(Some(id)));
+    assert_eq!(table.material(id).unwrap().1, physical);
+    Node {
+        level,
+        prefix,
+        table,
+        id,
+        physical: physical.start(),
+    }
+}
+
+impl Owner {
+    /// Prepare one still-private branch and its leaf table from the original
+    /// allocator. The caller publishes the whole branch through Custody.
+    pub(super) fn prepare_path(
+        &mut self,
+        address: InternalAddress,
+    ) -> ((&'static Store, TableId), PhysicalAddress) {
+        assert!(self.used + 2 <= NODES);
+        let prefix = address.get() >> 30;
+        let middle = allocate(&self.allowance, self.handle, self.used, 1, prefix);
+        let leaf = allocate(
+            &self.allowance,
+            self.handle,
+            self.used + 1,
+            0,
+            address.get() >> 21,
+        );
+        self.used += 2;
+        let index = FORMAT.index(address, 1).unwrap();
+        middle
+            .table
+            .link_child(middle.id, index, leaf.table, leaf.id, Fast)
+            .unwrap();
+        ((middle.table, middle.id), leaf.physical)
+    }
 }

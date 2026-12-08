@@ -499,7 +499,10 @@ fn commit_binding(
     // target still rejects construction when that independent supply is full.
     let cage = space.map(|target| target.prepare_now(held)).transpose()?;
     let pool = held.access(&units.state).expect("Unit owner");
-    let reservation = match pool.check_origin(origin).and_then(|()| pool.reserve()) {
+    let reservation = match pool
+        .check_origin(origin)
+        .and_then(|()| pool.reserve_in(memory.map(Binding::context)))
+    {
         Ok(reservation) => reservation,
         Err(error) => {
             if let Some(cage) = cage {

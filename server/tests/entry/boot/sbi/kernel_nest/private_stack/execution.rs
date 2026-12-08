@@ -1,0 +1,218 @@
+//! Cooperative execution on the exact original private mapping.
+use super::{BYTES, GUARD, Mapping, STACK};
+use core::{
+    arch::asm,
+    fmt::Write,
+    mem::MaybeUninit,
+    ptr,
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed},
+};
+use limen_server::{
+    basis::{
+        nest::{DeckPermit, Nest, ViewPhase},
+        pend::HoldingAccess,
+        room::{Admissions, Occupancy, Participants, Room},
+        unit::{End, Lifecycle, Stacks, UnitRecord},
+    },
+    cross::{
+        admission,
+        continuation::{Current, KernelBinding, UnitPool, ending},
+        custody::internal::{Binding, Custody},
+        founding::create_with_context_permit,
+        occupancy::{self, entry, leave},
+        participation::{self, establishment::establish_in},
+    },
+    metal::{
+        memory::mmu::internal::riscv64::context::Context,
+        platform::boot::treaty,
+        processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Terminal},
+        sync::treaty::TurnMode::Fast,
+    },
+};
+
+pub(in super::super) type ResidentCustody = Custody<'static, 'static>;
+
+struct Execution {
+    units: UnitPool,
+    room: Room,
+    dispatchers: &'static DispatchSet<Occupancy>,
+    binding: Binding,
+    terminal: Terminal,
+    native: Context,
+    permit: HoldingAccess<DeckPermit>,
+    mapping: Mapping,
+    nest: &'static Nest,
+}
+
+#[inline(never)]
+pub(in super::super) fn run(
+    major: Major,
+    custody: &'static mut ResidentCustody,
+    mapping: Mapping,
+    permit: HoldingAccess<DeckPermit>,
+    terminal: Terminal,
+    native: Context,
+) -> ! {
+    static mut STACKS: Stacks<1> = Stacks::new();
+    static mut UNITS: [UnitRecord<KernelBinding>; 1] = [UnitRecord::EMPTY];
+    static mut ADMISSIONS: Admissions<1> = Admissions::new();
+    static mut PARTICIPANTS: Participants<1> = Participants::new();
+    static mut DISPATCH: Dispatchers<Occupancy, 1> = Dispatchers::new();
+    static mut SET: MaybeUninit<DispatchSet<Occupancy>> = MaybeUninit::uninit();
+    static mut ENTRY: MaybeUninit<RuntimeEntry<Execution>> = MaybeUninit::uninit();
+
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    // The Cell above has exactly one accepted use; neither the physical
+    // identity alias nor any other grant is used. The sole native Custody
+    // remains in its permanent receiving position after this transfer.
+    let nest = custody.nest();
+    let binding = unsafe { custody.supply_resident_stack(mapping.view, stacks, Fast) }
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    let (units, room, dispatchers) = establish_in(
+        major,
+        binding,
+        stacks,
+        unsafe { &mut *(&raw mut UNITS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCH) },
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    let dispatchers = unsafe { (&mut *(&raw mut SET)).write(dispatchers) };
+    let entry = unsafe {
+        (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(
+            schedule,
+            Execution {
+                units,
+                room,
+                dispatchers,
+                binding,
+                terminal,
+                native,
+                permit,
+                mapping,
+                nest,
+            },
+        ))
+    };
+    unsafe { participation::run_in(dispatchers, binding, entry) }.unwrap()
+}
+
+static FRAME: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
+static FIRST_SP: AtomicUsize = AtomicUsize::new(0);
+static RESUMED_SP: AtomicUsize = AtomicUsize::new(0);
+const WORD: u64 = 0x674b_1b52_c87e_3194;
+const EXIT: u64 = 0x6186_73fe;
+
+fn sample_stack() -> usize {
+    let sp: usize;
+    unsafe { asm!("mv {}, sp", out(reg) sp, options(nostack, nomem)) }
+    assert!((STACK as usize..(STACK + BYTES) as usize).contains(&sp));
+    sp
+}
+
+#[inline(never)]
+fn unit_entry(current: &mut Current) -> u64 {
+    let mut frame = MaybeUninit::<u64>::uninit();
+    let word = frame.as_mut_ptr();
+    assert!((STACK as usize..(STACK + BYTES - 7) as usize).contains(&word.addr()));
+    FIRST_SP.store(sample_stack(), Relaxed);
+    FRAME.store(word, Relaxed);
+    unsafe { word.write_volatile(WORD) };
+    current.yield_now().unwrap();
+    RESUMED_SP.store(sample_stack(), Relaxed);
+    assert_eq!(FRAME.load(Relaxed), word);
+    assert_eq!(unsafe { word.read_volatile() }, WORD);
+    EXIT
+}
+
+fn schedule(execution: &'static Execution) -> ! {
+    let Execution {
+        units,
+        room,
+        dispatchers,
+        binding,
+        terminal,
+        native,
+        permit,
+        mapping,
+        nest,
+    } = execution;
+    assert_eq!(Context::current(), Some(*native));
+    participation::attach_in(room, dispatchers, *binding).unwrap();
+    let unit =
+        unsafe { create_with_context_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
+    assert_eq!(units.context(unit), Ok(Some(mapping.view.context())));
+    admission::submit(units, room, unit).unwrap();
+    let first = entry::enter(units, room, dispatchers, *terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.unit(), unit);
+    assert_eq!(dispatchers.pending_leave(), Ok(Some(first)));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(RESUMED_SP.load(Relaxed), 0);
+    let frame = FRAME.load(Relaxed);
+    assert!((STACK as usize..(STACK + BYTES - 7) as usize).contains(&frame.addr()));
+    // The Unit is stopped on the exact first departure; no mutable Rust
+    // reference to this word crosses that stop, and the original View stays live.
+    assert_eq!(unsafe { frame.read_volatile() }, WORD);
+    leave::vacate(units, room, dispatchers, first).unwrap();
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(Context::current(), Some(*native));
+
+    let second = entry::enter(units, room, dispatchers, *terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.unit(), unit);
+    assert_ne!(second, first);
+    assert_eq!(dispatchers.pending_leave(), Ok(Some(second)));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ending));
+    assert_ne!(RESUMED_SP.load(Relaxed), 0);
+    assert_eq!(
+        leave::vacate(units, room, dispatchers, first),
+        Err(occupancy::Error::Gone)
+    );
+    assert_eq!(dispatchers.pending_leave(), Ok(Some(second)));
+    assert_eq!(
+        ending::finish_end(units, room, unit),
+        Err(ending::Error::Busy)
+    );
+    leave::vacate(units, room, dispatchers, second).unwrap();
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(
+        units.lifecycle(unit),
+        Ok(Lifecycle::Ended(End::Returned { value: EXIT }))
+    );
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: EXIT }));
+    assert_eq!(entry::enter(units, room, dispatchers, *terminal), Ok(None));
+    assert_eq!(
+        nest.observe_view(mapping.view).unwrap().phase,
+        ViewPhase::Active
+    );
+    assert_eq!(
+        mapping
+            .funding
+            .allowance
+            .balance()
+            .unwrap()
+            .occupied()
+            .get(),
+        BYTES
+    );
+    assert_eq!(Context::current(), Some(*native));
+    if let Some(mut console) = treaty::console() {
+        let _ = writeln!(
+            console,
+            "M3 RV64 private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} dispatches=2 stale-leave=rejected end={EXIT:#x}",
+            native.bits(),
+            frame.addr(),
+            FIRST_SP.load(Relaxed),
+            RESUMED_SP.load(Relaxed)
+        );
+    }
+    guest::finish()
+}

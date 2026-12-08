@@ -6,6 +6,7 @@
 
 use guest::platform;
 
+const PRIVATE_STACK_HANDOFF: bool = false;
 const DISPATCHER_HANDOFF: bool = false;
 
 #[path = "../../../../tests/entry/boot/sbi/kernel_nest/mod.rs"]

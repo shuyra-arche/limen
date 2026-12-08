@@ -384,7 +384,7 @@ fn reserve_unit(
     let reservation = held
         .access(&request.units.state)
         .expect("Unit owner")
-        .reserve()?;
+        .reserve_in(request.memory.map(Binding::context))?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
     Ok(reservation)
