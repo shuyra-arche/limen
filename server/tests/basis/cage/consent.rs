@@ -101,6 +101,23 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
             issue_group(&issuer, offer, [one, one], &domain),
             Err(Error::Receiver)
         );
+        // Both tokens have the correct issue and ordered role, but name
+        // different generations of the same physical receiving position.
+        receiver.withdraw(one).unwrap();
+        let reused = receiver
+            .consent(offer, 1, SOURCE, Permit::Recovery, TurnMode::Fast)
+            .unwrap();
+        assert_ne!(reused.id(), one.id());
+        assert_eq!(
+            issue_group(&issuer, offer, [one, reused], &domain),
+            Err(Error::Receiver)
+        );
+        assert_eq!(domain.acquire(|id| *id), Ok(None));
+        assert_eq!(offer.receipt(), Ok(None));
+        receiver.withdraw(reused).unwrap();
+        let one = receiver
+            .consent(offer, 0, SOURCE, Permit::Content, TurnMode::Fast)
+            .unwrap();
         sibling.withdraw(old_two).unwrap();
         assert_eq!(sibling.holding_generation_for_test(), Ok(None));
         assert_eq!(
