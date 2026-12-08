@@ -1,0 +1,80 @@
+#![no_std]
+#![no_main]
+#![feature(custom_test_frameworks)]
+#![test_runner(harness)]
+#![reexport_test_harness_main = "collected"]
+
+use guest::{Boot, platform};
+use limen_server::metal::platform::boot::treaty::address::{Image, Reject, STABLE, Tables};
+
+#[path = "../../../../tests/entry/boot/sbi/address.rs"]
+mod witness;
+
+static mut TABLES: Tables = Tables::empty();
+
+unsafe extern "C" {
+    static _kernel_base: u8;
+    static _limen_low_edge: u8;
+    static limen_test_image_entry: u8;
+    static limen_test_read_only: u8;
+    static limen_test_writable: u8;
+}
+
+guest::entry! {
+    platform: platform::Platform::native(1),
+    major: (32 * 1024, 5),
+    test: |boot| check(boot),
+}
+
+fn check(boot: Boot<'_>) -> ! {
+    let layout = Image {
+        low_entry: (&raw const limen_test_image_entry).addr(),
+        low_read_only: (&raw const limen_test_read_only).addr(),
+        low_writable: (&raw const limen_test_writable).addr(),
+        stable_load: (&raw const _limen_low_edge).addr(),
+        stable_entry: STABLE,
+        stable_vector: STABLE + 0x100,
+    };
+    assert_eq!(layout.low_entry, (&raw const _kernel_base).addr());
+    let image = boot.image();
+    let stack = boot.stack_range();
+    let description = boot.device_tree().expect("actual firmware DTB");
+    let mut bad_entry = layout.clone();
+    bad_entry.low_entry += 4;
+    let mut bad_range = layout.clone();
+    bad_range.stable_load = usize::MAX & !0xfff;
+    let mut bad_vector = layout.clone();
+    bad_vector.stable_vector = STABLE + 0x2000;
+    let mut bad_permissions = layout.clone();
+    bad_permissions.low_writable = bad_permissions.low_read_only;
+    for (candidate, dtb, expected) in [
+        (bad_entry, description.clone(), Reject::Entry),
+        (bad_range, description.clone(), Reject::Geometry),
+        (bad_vector, description.clone(), Reject::Entry),
+        (bad_permissions, description.clone(), Reject::Geometry),
+        (
+            layout.clone(),
+            layout.stable_load + 0x2000..layout.stable_load + 0x2008,
+            Reject::Overlap,
+        ),
+    ] {
+        let tables = unsafe { &mut *(&raw mut TABLES) };
+        assert!(matches!(
+            unsafe { candidate.prepare(image, dtb, stack.clone(), tables) },
+            Err(error) if error == expected
+        ));
+        assert_eq!(
+            unsafe { core::ptr::read_volatile((&raw const TABLES).cast::<u64>()) },
+            0
+        );
+    }
+    let tables = unsafe { &mut *(&raw mut TABLES) };
+    let ready = unsafe { layout.prepare(image, description, stack, tables) }
+        .unwrap_or_else(|error| panic!("address handoff preparation: {error:?}"));
+
+    // No old Boot borrow or Local/Turn guard crosses the native transfer.
+    match unsafe { ready.enter() } {
+        Ok(never) => match never {},
+        Err(error) => panic!("address handoff machine: {error:?}"),
+    }
+}

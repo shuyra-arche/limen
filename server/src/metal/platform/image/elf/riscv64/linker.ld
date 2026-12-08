@@ -7,6 +7,9 @@ PHDRS
   code PT_LOAD FLAGS(5);
   read_only PT_LOAD FLAGS(4);
   writable PT_LOAD FLAGS(6);
+  stable_code PT_LOAD FLAGS(5);
+  stable_read_only PT_LOAD FLAGS(4);
+  stable_stack PT_LOAD FLAGS(6);
 }
 
 SECTIONS
@@ -47,5 +50,28 @@ SECTIONS
     _bss_end = .;
   } :writable
 
-  _kernel_edge = .;
+  _limen_low_edge = ABSOLUTE(.);
+
+  /* Optional high runtime pages. Their physical reservation remains part
+     of the original loader image; the stable stack has a virtual guard. */
+  .limen_stable_text 0xffffffc000000000 : AT(_limen_low_edge) {
+    KEEP(*(.limen.stable.text))
+    . = ALIGN(0x1000);
+  } :stable_code
+  .limen_stable_read 0xffffffc000001000 : AT(_limen_low_edge + SIZEOF(.limen_stable_text)) {
+    KEEP(*(.limen.stable.read))
+    . = ALIGN(0x1000);
+  } :stable_read_only
+  .limen_stable_stack 0xffffffc000003000 (NOLOAD) :
+    AT(_limen_low_edge + SIZEOF(.limen_stable_text) + SIZEOF(.limen_stable_read)) {
+    KEEP(*(.limen.stable.stack))
+    . = ALIGN(0x1000);
+  } :stable_stack
+
+  ASSERT((SIZEOF(.limen_stable_text) == 0 && SIZEOF(.limen_stable_read) == 0
+          && SIZEOF(.limen_stable_stack) == 0)
+         || (SIZEOF(.limen_stable_text) == 0x1000 && SIZEOF(.limen_stable_read) == 0x1000
+          && SIZEOF(.limen_stable_stack) == 0x1000), "incomplete RV64 stable boot image")
+  _kernel_edge = ABSOLUTE(_limen_low_edge + SIZEOF(.limen_stable_text)
+                         + SIZEOF(.limen_stable_read) + SIZEOF(.limen_stable_stack));
 }
