@@ -300,6 +300,7 @@ fn reject_group(
     ));
     let group =
         UnitIssues::supervised(stop_owner, &OBJECT, supply, [grant, other, stop_grant]).unwrap();
+    reject_closed_binding(input, group, owner, submit, stop_owner, stop);
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
@@ -323,6 +324,45 @@ fn reject_group(
     );
     write("PASS unit founding group refused without partial publication\n");
     (submit, other, stop, failed_offer)
+}
+
+// Reach the fallible resource callback with a valid first-issue group.
+// Closing its independent binding target must return the same preparation
+// without spending that group's Pend supply or publishing either receipt.
+#[inline(never)]
+fn reject_closed_binding(
+    input: &CreateInput,
+    group: UnitIssues,
+    owner: &CageOwner,
+    submit: UnitReceivers,
+    stop_owner: &CageOwner,
+    stop: UnitReceivers,
+) {
+    let binding = EXISTING.create().unwrap();
+    let key = SLOT.key().unwrap();
+    let token = prepared(CreateInput {
+        issues: Some(group),
+        cage: Some(CageTarget::Existing(binding.reference())),
+        ..*input
+    });
+    let records = super::unit_material::records();
+    let free = records.capacity().unwrap().free;
+    assert!(free >= 3);
+    binding.begin_close().unwrap();
+    let Err((FoundingError::Cage(cage::Error::Shutting), token)) = creation::publish_unit(token)
+    else {
+        panic!("closed binding must return the original prepared group");
+    };
+    assert!(matches!(key.recall(), Ok(CreateStatus::InProgress)));
+    assert_eq!(records.capacity().unwrap().free, free);
+    assert_eq!(owner.receipts().initial_result(submit.receipt()), Ok(None));
+    assert_eq!(
+        stop_owner.receipts().initial_result(stop.receipt()),
+        Ok(None)
+    );
+    creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
+    key.acknowledge().unwrap();
+    close(&binding);
 }
 
 struct IssuedGroup {
