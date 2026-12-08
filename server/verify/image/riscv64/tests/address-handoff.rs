@@ -98,7 +98,7 @@ fn check(boot: Boot<'_>) -> ! {
         .unwrap_or_else(|error| panic!("address handoff preparation: {error:?}"));
 
     // No old Boot borrow or Local/Turn guard crosses the native transfer.
-    match unsafe { ready.enter(expected) } {
+    match unsafe { ready.enter(expected, [0; 2]) } {
         Ok(never) => match never {},
         Err(error) => panic!("address handoff machine: {error:?}"),
     }

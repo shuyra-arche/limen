@@ -1,15 +1,18 @@
 //! Bounded Sv39 address handoff for a trusted RV64 major image.
+use crate::metal::memory::mmu::internal::riscv64::{context::Context, format::Format};
 use core::{arch::asm, ops::Range};
-use limen_treaty::model::PhysicalRange;
+use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
 const SPAN: usize = PAGE * SLOTS;
 const LOW_END: usize = 1 << 38;
 pub const STABLE: usize = 0xffff_ffc0_0000_0000;
-const STACK_TOP: usize = STABLE + 4 * PAGE;
-const DESCRIPTION_SLOT: usize = 8;
-const DESCRIPTION_VA: usize = STABLE + DESCRIPTION_SLOT * PAGE;
+const STACK_SLOT: usize = 3;
+const IMAGE_FIXED_PAGES: usize = 2;
+const MAX_STACK_PAGES: usize = 16;
+const DESCRIPTION_SLOT: usize = 32;
+pub const DESCRIPTION: usize = STABLE + DESCRIPTION_SLOT * PAGE;
 // A bounded DTB header view, not a claim that the full tree survives.
 const HEADER_BYTES: usize = 40;
 
@@ -19,10 +22,10 @@ const WRITE: u64 = 1 << 2;
 const EXECUTE: u64 = 1 << 3;
 const ACCESSED: u64 = 1 << 6;
 const DIRTY: u64 = 1 << 7;
-const SV39: usize = 8 << 60;
 
 /// Physical boundaries from the trusted linker image, plus its stable entry.
-/// The stable load is three pages: code, read-only data and stack.
+/// The stable load contains one page each of code and read-only data,
+/// followed by the aligned, bounded stack supplied by this image.
 #[derive(Clone)]
 pub struct Image {
     pub low_entry: usize,
@@ -53,6 +56,8 @@ pub struct Tables {
     low_leaf: Table,
     high_branch: Table,
     high_leaf: Table,
+    ram_leaf: Table,
+    description_leaf: Table,
 }
 
 impl Tables {
@@ -63,6 +68,8 @@ impl Tables {
             low_leaf: Table([0; SLOTS]),
             high_branch: Table([0; SLOTS]),
             high_leaf: Table([0; SLOTS]),
+            ram_leaf: Table([0; SLOTS]),
+            description_leaf: Table([0; SLOTS]),
         }
     }
 }
@@ -73,6 +80,7 @@ pub struct Prepared<'a> {
     tables: &'a mut Tables,
     code: Range<usize>,
     stack: Range<usize>,
+    stack_top: usize,
     entry: usize,
     vector: usize,
     load: usize,
@@ -96,12 +104,17 @@ impl Image {
     ) -> Result<(), Reject> {
         let start = image.start().get() as usize;
         let end = image.end().get() as usize;
-        let stable_end = self
-            .stable_load
-            .checked_add(3 * PAGE)
+        let stack_bytes = end
+            .checked_sub(
+                self.stable_load
+                    .checked_add(IMAGE_FIXED_PAGES * PAGE)
+                    .ok_or(Reject::Geometry)?,
+            )
             .ok_or(Reject::Geometry)?;
         if start == 0
-            || stable_end != end
+            || stack_bytes == 0
+            || !stack_bytes.is_multiple_of(PAGE)
+            || stack_bytes / PAGE > MAX_STACK_PAGES
             || end > LOW_END
             || [
                 start,
@@ -166,6 +179,28 @@ impl Image {
         stack: Range<usize>,
         tables: &'a mut Tables,
     ) -> Result<Prepared<'a>, Reject> {
+        unsafe { self.prepare_with_ram(image, description, stack, None, tables) }
+    }
+
+    /// Retain a qualified writable identity RAM window and its live DTB.
+    ///
+    /// Without the window, only the bounded stable DTB header is retained.
+    /// The window path also preserves the original read-only identity pages
+    /// so an already borrowed firmware description can outlive the switch.
+    ///
+    /// # Safety
+    /// The same ownership and continuity requirements as prepare apply. RAM
+    /// has been independently checked and admitted for this exact major, is
+    /// ordinary resident memory, and remains reserved through replacement.
+    /// No other code or device may access the exclusive boot materials there.
+    pub unsafe fn prepare_with_ram<'a>(
+        self,
+        image: PhysicalRange,
+        description: Range<usize>,
+        stack: Range<usize>,
+        ram: Option<PhysicalRange>,
+        tables: &'a mut Tables,
+    ) -> Result<Prepared<'a>, Reject> {
         let base = core::ptr::from_mut(tables).addr();
         let end = base
             .checked_add(core::mem::size_of::<Tables>())
@@ -178,12 +213,53 @@ impl Image {
         {
             return Err(Reject::Supply);
         }
+        let ram = if let Some(window) = ram {
+            let start = window.start().get() as usize;
+            let end = window.end().get() as usize;
+            if image.overlaps(window) || start < description.end && description.start < end {
+                return Err(Reject::Overlap);
+            }
+            if start == 0
+                || end > LOW_END
+                || !start.is_multiple_of(PAGE)
+                || !end.is_multiple_of(PAGE)
+                || index(start, 2) != index(self.low_entry, 2)
+                || start / SPAN != (end - 1) / SPAN
+                || index(start, 1) == index(self.low_entry, 1)
+            {
+                return Err(Reject::Geometry);
+            }
+            Some(start..end)
+        } else {
+            None
+        };
+        let description_pages = if let Some(window) = &ram {
+            let first = description.start & !(PAGE - 1);
+            let end = description
+                .end
+                .checked_add(PAGE - 1)
+                .ok_or(Reject::Geometry)?
+                & !(PAGE - 1);
+            if first == 0
+                || index(first, 2) != index(self.low_entry, 2)
+                || first / SPAN != (end - 1) / SPAN
+                || index(first, 1) == index(self.low_entry, 1)
+                || index(first, 1) == index(window.start, 1)
+            {
+                return Err(Reject::Geometry);
+            }
+            Some(first..end)
+        } else {
+            None
+        };
         for table in [
             &mut tables.root,
             &mut tables.low_branch,
             &mut tables.low_leaf,
             &mut tables.high_branch,
             &mut tables.high_leaf,
+            &mut tables.ram_leaf,
+            &mut tables.description_leaf,
         ] {
             table.0.fill(0);
         }
@@ -201,22 +277,53 @@ impl Image {
                 tables.low_leaf.0[index(page, 0)] = pte(page, flags | ACCESSED);
             }
         }
+        if let Some(window) = ram {
+            tables.low_branch.0[index(window.start, 1)] = pte(address(&tables.ram_leaf), 0);
+            for page in window.step_by(PAGE) {
+                tables.ram_leaf.0[index(page, 0)] = pte(page, READ | WRITE | ACCESSED | DIRTY);
+            }
+        }
+        if let Some(range) = description_pages {
+            tables.low_branch.0[index(range.start, 1)] = pte(address(&tables.description_leaf), 0);
+            for page in range.step_by(PAGE) {
+                tables.description_leaf.0[index(page, 0)] = pte(page, READ | ACCESSED);
+            }
+        }
         // The stable physical pages have no low alias. The page before the
         // stable stack, page zero and all other private leaves stay absent.
         tables.high_leaf.0[0] = pte(self.stable_load, READ | EXECUTE | ACCESSED);
         tables.high_leaf.0[1] = pte(self.stable_load + PAGE, READ | ACCESSED);
-        tables.high_leaf.0[3] = pte(self.stable_load + 2 * PAGE, READ | WRITE | ACCESSED | DIRTY);
+        let stack_pages =
+            (image.end().get() as usize - self.stable_load) / PAGE - IMAGE_FIXED_PAGES;
+        for page in 0..stack_pages {
+            tables.high_leaf.0[STACK_SLOT + page] = pte(
+                self.stable_load + (IMAGE_FIXED_PAGES + page) * PAGE,
+                READ | WRITE | ACCESSED | DIRTY,
+            );
+        }
         let offset = description.start % PAGE;
         tables.high_leaf.0[DESCRIPTION_SLOT] = pte(description.start - offset, READ | ACCESSED);
         Ok(Prepared {
             tables,
             code: self.low_entry..self.low_read_only,
             stack,
+            stack_top: STABLE + (STACK_SLOT + stack_pages) * PAGE,
             entry: self.stable_entry,
             vector: self.stable_vector,
             load: self.stable_load,
-            description: DESCRIPTION_VA + offset,
+            description: DESCRIPTION + offset,
         })
+    }
+}
+
+impl Prepared<'_> {
+    /// The exact planned context, not proof of admission or installation.
+    pub fn context(&self) -> Context {
+        Context::paged(
+            Format::Sv39,
+            PhysicalAddress::new(core::ptr::from_ref(self.tables).addr() as u64),
+        )
+        .expect("original table pages checked before preparation")
     }
 }
 
@@ -229,9 +336,14 @@ impl Prepared<'static> {
     /// The original terminal vector, stack and backing stay live. The
     /// stable entry receives expected SATP, high SP, high STVEC and the
     /// original stable load PA in a0..a3, the stable DTB header VA in a4,
-    /// and the original first DTB word in a5. It installs SP and STVEC
+    /// the original first DTB word in a5 and caller arguments in a6/a7.
+    /// It installs SP and STVEC
     /// before ordinary calls, preserves original material and does not return.
-    pub unsafe fn enter(self, expected_header: u64) -> Result<core::convert::Infallible, Reject> {
+    pub unsafe fn enter(
+        self,
+        expected_header: u64,
+        arguments: [usize; 2],
+    ) -> Result<core::convert::Infallible, Reject> {
         let (satp, sstatus, sp, stvec, pc): (usize, usize, usize, usize, usize);
         unsafe {
             asm!(
@@ -250,7 +362,7 @@ impl Prepared<'static> {
         {
             return Err(Reject::Machine);
         }
-        let root = core::ptr::from_mut(self.tables).addr();
+        let context = self.context();
         unsafe {
             asm!(
                 "fence rw, rw",
@@ -260,9 +372,10 @@ impl Prepared<'static> {
                 // Unexpected non-Bare control never returns ownership.
                 "3: wfi", "j 3b",
                 "2: jr {entry}", "4:",
-                in("a0") SV39 | (root >> 12), in("a1") STACK_TOP,
+                in("a0") context.bits(), in("a1") self.stack_top,
                 in("a2") self.vector, in("a3") self.load,
                 in("a4") self.description, in("a5") expected_header,
+                in("a6") arguments[0], in("a7") arguments[1],
                 entry = in(reg) self.entry, out("t0") _, options(nostack),
             );
         }

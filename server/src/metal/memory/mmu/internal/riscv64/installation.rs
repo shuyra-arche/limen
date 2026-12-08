@@ -29,10 +29,38 @@ impl Context {
 /// establishes the actual supervisor environment. Preserve this
 /// qualification through all switches and old translation obligations.
 pub unsafe fn admit_context(description: RiscvMmu<'_>) -> Result<LocalContext<'_>, SwitchError> {
+    unsafe { admit(description, None) }
+}
+
+/// Bind the exact live early root as predecessor of the first owned root.
+///
+/// # Safety
+/// The caller owns the original boot root and the entire local SATP scope.
+/// The root and every live reference in the original tree remain retained
+/// until replacement is confirmed and independently settled. The caller
+/// establishes continuity of the actual code, stacks, handlers and working
+/// data under both roots. A numeric context is not that qualification.
+pub unsafe fn admit_boot_successor(
+    description: RiscvMmu<'_>,
+    original: Context,
+) -> Result<LocalContext<'_>, SwitchError> {
+    if original.mode() != Some(super::format::Format::Sv39) {
+        return Err(SwitchError::Scope);
+    }
+    unsafe { admit(description, Some(original)) }
+}
+
+unsafe fn admit(
+    description: RiscvMmu<'_>,
+    boot: Option<Context>,
+) -> Result<LocalContext<'_>, SwitchError> {
     let hart = usize::try_from(description.hart()).map_err(|_| SwitchError::Scope)?;
     NativeRoot::check(hart)?;
-    let native = NativeRoot { description };
+    let native = NativeRoot { description, boot };
     let current = Context::current().ok_or(SwitchError::Current)?;
+    if boot.is_some_and(|original| original != current) {
+        return Err(SwitchError::Current);
+    }
     if !native.supports(current, current) {
         return Err(SwitchError::Scope);
     }
@@ -41,6 +69,7 @@ pub unsafe fn admit_context(description: RiscvMmu<'_>) -> Result<LocalContext<'_
 
 pub(in crate::metal::memory::mmu) struct NativeRoot<'a> {
     description: RiscvMmu<'a>,
+    boot: Option<Context>,
 }
 
 unsafe impl NativeInstallation for NativeRoot<'_> {
@@ -89,7 +118,11 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         let InternalFormat::Riscv64(format) = table else {
             return None;
         };
-        if previous != Context::BARE {
+        if previous != Context::BARE
+            && (self.boot != Some(previous)
+                || previous.mode() != Some(format)
+                || previous.root() == Some(root))
+        {
             return None;
         }
         self.prepare(previous, Context::paged(format, root)?)

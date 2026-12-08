@@ -1,0 +1,16 @@
+#![no_std]
+#![no_main]
+#![feature(custom_test_frameworks)]
+#![test_runner(harness)]
+#![reexport_test_harness_main = "collected"]
+
+use guest::platform;
+
+#[path = "../../../../tests/entry/boot/sbi/kernel_nest/mod.rs"]
+mod handoff;
+
+guest::entry! {
+    platform: platform::Platform::native(1),
+    major: (96 * 1024, 16),
+    test: |boot| handoff::check(boot),
+}

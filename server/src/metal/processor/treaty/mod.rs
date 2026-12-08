@@ -5,6 +5,8 @@ pub use fault::{PageFaultCause, PageFaultReport, page_fault_supported};
 
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;
+#[cfg(limen_handoff = "sbi")]
+pub use super::executor::local::BootEntry;
 #[cfg(limen_target)]
 pub use super::executor::local::Major;
 pub(in crate::metal) use super::executor::local::Protection;

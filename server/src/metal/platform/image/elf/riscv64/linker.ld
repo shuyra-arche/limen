@@ -71,7 +71,8 @@ SECTIONS
   ASSERT((SIZEOF(.limen_stable_text) == 0 && SIZEOF(.limen_stable_read) == 0
           && SIZEOF(.limen_stable_stack) == 0)
          || (SIZEOF(.limen_stable_text) == 0x1000 && SIZEOF(.limen_stable_read) == 0x1000
-          && SIZEOF(.limen_stable_stack) == 0x1000), "incomplete RV64 stable boot image")
+          && SIZEOF(.limen_stable_stack) >= 0x1000 && SIZEOF(.limen_stable_stack) <= 0x10000),
+         "incomplete RV64 stable boot image")
   _kernel_edge = ABSOLUTE(_limen_low_edge + SIZEOF(.limen_stable_text)
                          + SIZEOF(.limen_stable_read) + SIZEOF(.limen_stable_stack));
 }
