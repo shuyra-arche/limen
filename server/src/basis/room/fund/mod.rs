@@ -3,18 +3,14 @@
 use core::time::Duration;
 
 use super::{
-    Class, DispatchCandidate, Error, FundId, Gate, LeaveDestination, LeaveRequest, Occupancy,
-    ParticipationId, Placement, Room, RoomState,
+    Class, DispatchCandidate, Error, FundId, Gate, Occupancy, ParticipationId, Room, RoomState,
     admission::ready::ReadyList,
     participation::{Participant, ParticipationClass},
 };
 use crate::{
     basis::sign::SignId,
     metal::identity::treaty::Slot,
-    metal::{
-        chrono::treaty::DurationBounds,
-        processor::treaty::{DispatchSet, ProcessorId},
-    },
+    metal::processor::treaty::{DispatchSet, ProcessorId},
 };
 
 mod period;
@@ -23,6 +19,7 @@ mod settlement;
 use period::Periods;
 pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 pub(crate) use schedule::Schedule;
+pub(crate) use settlement::FundedDeparture;
 
 pub(crate) struct Fund {
     pub(crate) schedule: Schedule<'static>,
@@ -59,14 +56,6 @@ impl Fund {
 pub(crate) enum FundedStack {
     Unentered,
     Interrupted,
-    Deadline,
-}
-
-#[derive(Clone, Copy)]
-enum Departure {
-    Interrupted,
-    Unused,
-    Returned,
     Deadline,
 }
 
@@ -272,61 +261,6 @@ impl RoomState {
     fn funded_departure(&self, fund: FundId, occupancy: Occupancy) -> Result<Slot, Error> {
         self.check_funded(fund, occupancy)?;
         self.active(occupancy)
-    }
-
-    /// Commit the original logical departure and its exact Charge together.
-    /// Native callers validate the real Leave and Meter before entering here.
-    fn commit_funded(
-        &mut self,
-        occupancy: Occupancy,
-        slot: Slot,
-        evidence: DurationBounds,
-        departure: Departure,
-        destination: Option<LeaveDestination>,
-    ) -> Result<ChargeSettlement, Error> {
-        let index = occupancy.participation;
-        let settlement = self.periods(index).settlement(occupancy, evidence)?;
-        match (departure, destination) {
-            (Departure::Interrupted | Departure::Unused, Some(LeaveDestination::Ready)) => {
-                self.request_leave(occupancy, LeaveDestination::Ready)?;
-            }
-            (Departure::Returned, Some(LeaveDestination::Release)) => {
-                self.request_leave(occupancy, LeaveDestination::Release)?;
-            }
-            (
-                Departure::Deadline,
-                Some(destination @ (LeaveDestination::Ready | LeaveDestination::Wait(_))),
-            ) => {
-                self.request_leave(occupancy, destination)?;
-            }
-            (Departure::Deadline, None) => {
-                let entry = self.admissions.get(slot);
-                if !matches!(
-                    entry.placement,
-                    Placement::Occupied {
-                        leave: Some(LeaveRequest::Wait { .. }),
-                        ..
-                    }
-                ) {
-                    return Err(Error::State);
-                }
-            }
-            _ => return Err(Error::State),
-        }
-        let id = self.periods(index).identity();
-        self.commit_leave(occupancy)
-            .expect("exact funded departure");
-        self.periods_mut(index).settle(settlement);
-        if !matches!(departure, Departure::Returned) {
-            let entry = self.admissions.get_mut(slot);
-            match departure {
-                Departure::Interrupted => entry.set_funded_stack(id, FundedStack::Interrupted),
-                Departure::Deadline => entry.set_funded_stack(id, FundedStack::Deadline),
-                Departure::Unused => {}
-                Departure::Returned => unreachable!("returned funded admission released"),
-            }
-        }
-        Ok(settlement)
     }
 
     fn periods(&self, id: ParticipationId) -> &Periods {

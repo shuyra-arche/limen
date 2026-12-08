@@ -13,7 +13,7 @@ use admission::ready::ReadyIndex;
 use admission::{AdmissionStore, LeaveRequest, Placement};
 pub(crate) use admission::{LeaveDestination, Processors};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
-pub(crate) use fund::{FundedStack, Schedule};
+pub(crate) use fund::{FundedDeparture, FundedStack, Schedule};
 use identity::OccupancyId;
 pub(crate) use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};

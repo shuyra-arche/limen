@@ -3,16 +3,30 @@
 use super::*;
 use crate::{
     basis::{
-        room::{Admissions, Participants, Processors, Schedule},
+        room::{Admissions, LeaveDestination, Participants, Processors, Schedule},
         sign::Sign,
         unit::room_units,
     },
-    metal::chrono::treaty::controlled_timing,
+    metal::chrono::treaty::{DurationBounds, controlled_timing},
 };
 use std::boxed::Box;
 
 fn millis(n: u64) -> Duration {
     Duration::from_millis(n)
+}
+
+fn settle(
+    state: &mut RoomState,
+    fund: FundId,
+    occupancy: Occupancy,
+    evidence: DurationBounds,
+    departure: FundedDeparture,
+) -> Result<ChargeSettlement, Error> {
+    let slot = state.funded_departure(fund, occupancy)?;
+    let settlement = state
+        .periods(occupancy.participation)
+        .settlement(occupancy, evidence)?;
+    state.commit_funded(slot, settlement, departure)
 }
 
 #[test]
@@ -104,57 +118,35 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
 
     // A rejected logical settlement must not acknowledge either placement or
     // charge. Only native code qualifies actual Leave and Meter evidence.
-    let slot = state.funded_departure(fund, first).unwrap();
     assert_eq!(
-        state.commit_funded(
+        settle(
+            &mut state,
+            fund,
             first,
-            slot,
             DurationBounds {
                 minimum: millis(4),
                 maximum: millis(3)
             },
-            Departure::Unused,
-            Some(LeaveDestination::Ready),
+            FundedDeparture::PublishedWait,
         ),
         Err(Error::Timing)
-    );
-    assert_eq!(
-        state.commit_funded(
-            first,
-            slot,
-            DurationBounds {
-                minimum: millis(3),
-                maximum: millis(4)
-            },
-            Departure::Deadline,
-            Some(LeaveDestination::Release)
-        ),
-        Err(Error::State)
     );
     let unused = DurationBounds {
         minimum: Duration::ZERO,
         maximum: Duration::ZERO,
     };
     assert_eq!(
-        state.commit_funded(
+        settle(
+            &mut state,
+            fund,
             first,
-            slot,
             unused,
-            Departure::Unused,
-            Some(LeaveDestination::Release)
+            FundedDeparture::PublishedWait
         ),
         Err(Error::State)
     );
     assert_eq!(state.check_occupied(first), Ok(()));
-    let settled = state
-        .commit_funded(
-            first,
-            slot,
-            unused,
-            Departure::Unused,
-            Some(LeaveDestination::Ready),
-        )
-        .unwrap();
+    let settled = settle(&mut state, fund, first, unused, FundedDeparture::Unused).unwrap();
     assert_eq!(settled.free, millis(100));
     assert_eq!(settled.spent, Duration::ZERO);
     assert_eq!(state.funded_departure(fund, first), Err(Error::Gone));
@@ -169,7 +161,6 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         .unwrap();
     let next = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
     assert_ne!(next, first);
-    let slot = state.funded_departure(fund, next).unwrap();
     let tock = sign
         .deadlines
         .acquire(|deadlines| deadlines.arm(next, 180))
@@ -182,9 +173,26 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         minimum: millis(10),
         maximum: millis(12),
     };
-    let settled = state
-        .commit_funded(next, slot, evidence, Departure::Deadline, None)
-        .unwrap();
+    // A deferred registration cannot replace the already published Wait.
+    assert_eq!(
+        settle(
+            &mut state,
+            fund,
+            next,
+            evidence,
+            FundedDeparture::DeferredReady
+        ),
+        Err(Error::Busy)
+    );
+    assert_eq!(state.check_occupied(next), Ok(()));
+    let settled = settle(
+        &mut state,
+        fund,
+        next,
+        evidence,
+        FundedDeparture::PublishedWait,
+    )
+    .unwrap();
     assert_eq!(settled.free, millis(88));
     assert_eq!(settled.spent, millis(12));
     assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
@@ -201,32 +209,54 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         state.retiring_stack(processor, fund, next),
         Ok(FundedStack::Deadline)
     );
+    // A dispatcher-side registration publishes a new Wait only after the
+    // original occupancy has accepted its charge settlement.
+    let (candidate, _) = state
+        .funded_candidate(processor, fund, ceiling)
+        .unwrap()
+        .unwrap();
+    let deferred = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+    let registration = sign
+        .deadlines
+        .acquire(|deadlines| deadlines.arm(deferred, 180))
+        .unwrap()
+        .unwrap();
+    settle(
+        &mut state,
+        fund,
+        deferred,
+        unused,
+        FundedDeparture::DeferredWait(registration),
+    )
+    .unwrap();
+    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert_eq!(
+        state.retiring_stack(processor, fund, deferred),
+        Err(Error::Busy)
+    );
+    state.settle_timeout(deferred, registration).unwrap();
+    assert_eq!(
+        state.retiring_stack(processor, fund, deferred),
+        Ok(FundedStack::Deadline)
+    );
     // An unused machine entry leaves the previous cooperative or IRQ stack
     // intact. Only the new, settled occupancy identifies its successor Ready.
     for (departure, stack) in [
-        (Departure::Unused, FundedStack::Deadline),
-        (Departure::Interrupted, FundedStack::Interrupted),
-        (Departure::Unused, FundedStack::Interrupted),
+        (FundedDeparture::DeferredReady, FundedStack::Deadline),
+        (FundedDeparture::Unused, FundedStack::Deadline),
+        (FundedDeparture::Interrupted, FundedStack::Interrupted),
+        (FundedDeparture::Unused, FundedStack::Interrupted),
     ] {
         let (candidate, _) = state
             .funded_candidate(processor, fund, ceiling)
             .unwrap()
             .unwrap();
         let original = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
-        let slot = state.funded_departure(fund, original).unwrap();
         assert_eq!(
             state.retiring_stack(processor, fund, original),
             Err(Error::Busy)
         );
-        state
-            .commit_funded(
-                original,
-                slot,
-                unused,
-                departure,
-                Some(LeaveDestination::Ready),
-            )
-            .unwrap();
+        settle(&mut state, fund, original, unused, departure).unwrap();
         assert_eq!(state.retiring_stack(processor, fund, original), Ok(stack));
         assert_eq!(
             state.retiring_stack(ProcessorId::new(0), fund, original),
@@ -248,20 +278,18 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     );
 
     let final_occupancy = state.occupy_funded(fund, candidate, last, ceiling).unwrap();
-    let slot = state.funded_departure(fund, final_occupancy).unwrap();
     let evidence = DurationBounds {
         minimum: millis(25),
         maximum: millis(35),
     };
-    let settled = state
-        .commit_funded(
-            final_occupancy,
-            slot,
-            evidence,
-            Departure::Returned,
-            Some(LeaveDestination::Release),
-        )
-        .unwrap();
+    let settled = settle(
+        &mut state,
+        fund,
+        final_occupancy,
+        evidence,
+        FundedDeparture::Returned,
+    )
+    .unwrap();
     assert_eq!(settled.spent, millis(35));
     assert_eq!(settled.excess, millis(5));
     assert!(!state.admitted(unit));

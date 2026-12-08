@@ -3,7 +3,7 @@ use super::{FundError, Reason as Error};
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
-        room::{ChargeSettlement, Class, FundId, LeaveDestination, Occupancy, Room},
+        room::{ChargeSettlement, Class, FundId, FundedDeparture, Occupancy, Room},
         sign::{DeadlineFailure, Sign},
         unit::{End, FundedWaitOutcome},
     },
@@ -116,9 +116,11 @@ fn settle_funded<const N: usize>(
                         }
                     }
                 };
-                let destination =
-                    registration.map_or(LeaveDestination::Ready, LeaveDestination::Wait);
-                match room.settle_funded(fund, leave, &closed.receipt, Some(destination)) {
+                let departure = registration.map_or(
+                    FundedDeparture::DeferredReady,
+                    FundedDeparture::DeferredWait,
+                );
+                match room.settle_funded(fund, leave, &closed.receipt, departure) {
                     Ok(settled) => {
                         held.access(&units.state)
                             .expect("original Unit")
@@ -140,16 +142,18 @@ fn settle_funded<const N: usize>(
             .map_err(Error::from)??;
         return Ok(result);
     }
-    let destination = match (
+    let departure = match (
         closed.result,
-        leave.suspended() || leave.unused(),
+        leave.suspended(),
+        leave.unused(),
         leave.discarded(),
     ) {
-        (None, true, false) => Some(LeaveDestination::Ready),
-        (Some(MeterExit::Returned(_)), false, false) => Some(LeaveDestination::Release),
+        (None, true, false, false) => FundedDeparture::Interrupted,
+        (None, false, true, false) => FundedDeparture::Unused,
+        (Some(MeterExit::Returned(_)), false, false, false) => FundedDeparture::Returned,
         // Cooperative Wait already published its exact destination with
         // Sign before physically leaving the Unit.
-        (None, false, false) => None,
+        (None, false, false, false) => FundedDeparture::PublishedWait,
         _ => return Err(Error::State.into()),
     };
     room.state
@@ -162,7 +166,7 @@ fn settle_funded<const N: usize>(
         if binding.class != Class::Funded(fund) {
             return Err(Error::Gone);
         }
-        let result = room.settle_funded(fund, leave, &closed.receipt, destination)?;
+        let result = room.settle_funded(fund, leave, &closed.receipt, departure)?;
         if let Some(MeterExit::Returned(value)) = closed.result {
             units
                 .begin_end(occupancy.unit(), End::Returned { value })
