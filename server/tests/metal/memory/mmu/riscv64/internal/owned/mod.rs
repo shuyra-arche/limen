@@ -80,6 +80,7 @@ mod shared;
 mod shared_peers;
 mod shared_stop;
 mod smp;
+mod view_withdrawal;
 
 #[path = "../../../internal/mapping.rs"]
 mod mapping;
@@ -1290,13 +1291,15 @@ fn drain_last_context(
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
 }
 
-pub fn check(boot: &mut Boot<'_>) {
-    smp::start(boot);
-    smp::check_pool(boot);
+pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+    smp::start::<VIEW_ONLY>(boot);
+    if !VIEW_ONLY {
+        smp::check_pool(boot);
+    }
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
     let device_tree = boot.device_tree_description().unwrap();
-    let device_registers = device::registers(&device_tree);
+    let device_registers = (!VIEW_ONLY).then(|| device::registers(&device_tree));
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
@@ -1421,16 +1424,18 @@ pub fn check(boot: &mut Boot<'_>) {
         nodes: [None; CAPACITY],
         count: 0,
     };
-    direct_bytes::check(&tree, cell_pend, controls);
-    fixed::check(
-        &tree,
-        boot,
-        cell_pend,
-        management_pend,
-        context_supply,
-        controls,
-    );
-    let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
+    if !VIEW_ONLY {
+        direct_bytes::check(&tree, cell_pend, controls);
+        fixed::check(
+            &tree,
+            boot,
+            cell_pend,
+            management_pend,
+            context_supply,
+            controls,
+        );
+    }
+    let root = prepare_working_tree(&mut tree, boot, range, device_registers);
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
     let writable = (&raw const limen_test_writable).addr() as u64;
@@ -1439,14 +1444,23 @@ pub fn check(boot: &mut Boot<'_>) {
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), tree.count as u64 * PAGE);
 
-    let mut active = check_retained_root(&tree, root, &mut control, boot);
+    let mut active = if VIEW_ONLY {
+        let mut active =
+            unsafe { Usage::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
+        unsafe { active.install() }.unwrap();
+        active
+    } else {
+        check_retained_root(&tree, root, &mut control, boot)
+    };
     let value: u64;
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);
 
-    cell_supply.check(&tree, edge_pool);
-    check_leaf(&mut active, witness, read_only, writable);
-    limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
+    if !VIEW_ONLY {
+        cell_supply.check(&tree, edge_pool);
+        check_leaf(&mut active, witness, read_only, writable);
+        limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
+    }
 
     unsafe {
         (&raw mut WRITABLE).write_volatile(0x5678);
@@ -1536,169 +1550,180 @@ pub fn check(boot: &mut Boot<'_>) {
         )
         .ok()
         .unwrap();
-    distinct::check(
-        &mut owner,
-        &tree,
-        boot,
-        range,
-        cell_pend,
-        pend_supply,
-        management_pend,
-        context_supply,
-    );
-    device::with_controller(&device_tree, device_registers, |format, source, prior| {
-        check_contexts(nest, &mut owner, &tree, format, context_supply);
-        device::check_binding(nest, &mut owner, &tree, format, source, context_supply);
-        device_projection::check(
+    if VIEW_ONLY {
+        view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);
+        bootstrap.release().unwrap();
+        context_authority::settle(nest, owner.id(), context_supply);
+        owner.begin_delete().unwrap();
+        owner.begin_drain().unwrap();
+    } else {
+        distinct::check(
+            &mut owner,
+            &tree,
+            boot,
+            range,
+            cell_pend,
+            pend_supply,
+            management_pend,
+            context_supply,
+        );
+        let device_registers = device_registers.unwrap();
+        device::with_controller(&device_tree, device_registers, |format, source, prior| {
+            check_contexts(nest, &mut owner, &tree, format, context_supply);
+            device::check_binding(nest, &mut owner, &tree, format, source, context_supply);
+            device_projection::check(
+                nest,
+                &mut owner,
+                &tree,
+                format,
+                source,
+                prior,
+                cell_pend,
+                flat_pend,
+                context_supply,
+                || {
+                    device::check_group_expansion(&device_tree, device_registers, source);
+                },
+            );
+        });
+        let pager = check_processor_context(
             nest,
             &mut owner,
             &tree,
-            format,
-            source,
-            prior,
-            cell_pend,
-            flat_pend,
-            context_supply,
-            || {
-                device::check_group_expansion(&device_tree, device_registers, source);
-            },
-        );
-    });
-    let pager = check_processor_context(
-        nest,
-        &mut owner,
-        &tree,
-        boot,
-        range,
-        bootstrap,
-        cell_pend,
-        flat_pend,
-        pend_supply,
-        context_supply,
-        delivery_supplies,
-    );
-    assert_eq!(
-        pend_pool.capacity().unwrap().free,
-        pend_storage.geometry.slots
-    );
-    check_installation_close(nest, &mut owner, &tree, boot, range, context_supply);
-    let other = retain_other_context(&mut owner, &tree, context_supply);
-    let charged = allowance.balance().unwrap();
-    let data_start = BASE + (PAGES as u64 - 2) * PAGE;
-    assert!(data_start - 4 * PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
-    // Cross the boundary between two absent Sv39 root entries. Both
-    // private chains are required by the same two-page Mapping.
-    let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
-    assert_eq!(
-        pend_pool.capacity().unwrap().free,
-        pend_storage.geometry.slots
-    );
-    assert_eq!(
-        edge_pool.capacity().unwrap().free,
-        edge_pool.supply(edge_group).unwrap().geometry.slots
-    );
-    check_pooled_pend(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
-    check_cage_pooled_record(
-        &owner,
-        pend_pool,
-        pend_group,
-        &POOLED_RECEIVER,
-        pend_supply,
-        dynamic_address,
-    );
-    assert_eq!(
-        pend_pool.capacity().unwrap().free,
-        pend_storage.geometry.slots
-    );
-    assert_eq!(
-        edge_pool.capacity().unwrap().free,
-        edge_pool.supply(edge_group).unwrap().geometry.slots
-    );
-    let left = tree.node(1, dynamic_address);
-    let left_leaf = tree.node(0, dynamic_address);
-    let right = tree.node(1, dynamic_address + PAGE);
-    let right_leaf = tree.node(0, dynamic_address + PAGE);
-    let expanded = allowance.balance().unwrap();
-    assert_eq!(
-        expanded.occupied().get(),
-        charged.occupied().get() + 4 * PAGE
-    );
-    let left = (left.store, left.id);
-    let right = (right.store, right.id);
-    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
-    unsafe {
-        mapping::check(
-            &mut owner,
-            nest,
-            pager,
-            Some(other.1.context()),
-            allowance,
-            extent(data_start, data_start + 2 * PAGE),
-            extent(data_start - PAGE, data_start),
+            boot,
+            range,
+            bootstrap,
             cell_pend,
             flat_pend,
             pend_supply,
+            context_supply,
+            delivery_supplies,
+        );
+        assert_eq!(
+            pend_pool.capacity().unwrap().free,
+            pend_storage.geometry.slots
+        );
+        check_installation_close(nest, &mut owner, &tree, boot, range, context_supply);
+        let other = retain_other_context(&mut owner, &tree, context_supply);
+        let charged = allowance.balance().unwrap();
+        let data_start = BASE + (PAGES as u64 - 2) * PAGE;
+        assert!(data_start - 4 * PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
+        // Cross the boundary between two absent Sv39 root entries. Both
+        // private chains are required by the same two-page Mapping.
+        let dynamic_address = ALIAS + (2 << 30) - PAGE;
+        check_reserve_authority(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
+        assert_eq!(
+            pend_pool.capacity().unwrap().free,
+            pend_storage.geometry.slots
+        );
+        assert_eq!(
+            edge_pool.capacity().unwrap().free,
+            edge_pool.supply(edge_group).unwrap().geometry.slots
+        );
+        check_pooled_pend(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
+        check_cage_pooled_record(
+            &owner,
+            pend_pool,
+            pend_group,
+            &POOLED_RECEIVER,
+            pend_supply,
             dynamic_address,
-            &[left, right],
-            &[
-                (left, 511, (left_leaf.store, left_leaf.id)),
-                (right, 0, (right_leaf.store, right_leaf.id)),
-            ],
-            mapped,
-            |address| {
-                let value: u64;
-                asm!("ld {}, 0({})", out(reg) value, in(reg) address, options(nostack, readonly));
-                value
-            },
-            |address, value| {
-                asm!("sd {}, 0({})", in(reg) value, in(reg) address, options(nostack));
-            },
-            |_, physical, observed| {
-                assert_eq!(
-                    observed,
-                    FORMAT.leaf(physical, 0, LeafAccess::ReadOnly).unwrap()
-                );
-            },
-        )
-    };
-    assert_eq!(allowance.balance(), Ok(expanded));
-    assert_eq!(
-        pend_pool.capacity().unwrap().free,
-        pend_storage.geometry.slots
-    );
-    assert_eq!(
-        edge_pool.capacity().unwrap().free,
-        edge_pool.supply(edge_group).unwrap().geometry.slots
-    );
-    unsafe {
-        mapping::check_pruning(
+        );
+        assert_eq!(
+            pend_pool.capacity().unwrap().free,
+            pend_storage.geometry.slots
+        );
+        assert_eq!(
+            edge_pool.capacity().unwrap().free,
+            edge_pool.supply(edge_group).unwrap().geometry.slots
+        );
+        let left = tree.node(1, dynamic_address);
+        let left_leaf = tree.node(0, dynamic_address);
+        let right = tree.node(1, dynamic_address + PAGE);
+        let right_leaf = tree.node(0, dynamic_address + PAGE);
+        let expanded = allowance.balance().unwrap();
+        assert_eq!(
+            expanded.occupied().get(),
+            charged.occupied().get() + 4 * PAGE
+        );
+        let left = (left.store, left.id);
+        let right = (right.store, right.id);
+        limen_server::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
+        unsafe {
+            mapping::check(
+                &mut owner,
+                nest,
+                pager,
+                Some(other.1.context()),
+                allowance,
+                extent(data_start, data_start + 2 * PAGE),
+                extent(data_start - PAGE, data_start),
+                cell_pend,
+                flat_pend,
+                pend_supply,
+                dynamic_address,
+                &[left, right],
+                &[
+                    (left, 511, (left_leaf.store, left_leaf.id)),
+                    (right, 0, (right_leaf.store, right_leaf.id)),
+                ],
+                mapped,
+                |address| {
+                    let value: u64;
+                    asm!("ld {}, 0({})", out(reg) value, in(reg) address, options(nostack, readonly));
+                    value
+                },
+                |address, value| {
+                    asm!("sd {}, 0({})", in(reg) value, in(reg) address, options(nostack));
+                },
+                |_, physical, observed| {
+                    assert_eq!(
+                        observed,
+                        FORMAT.leaf(physical, 0, LeafAccess::ReadOnly).unwrap()
+                    );
+                },
+            )
+        };
+        assert_eq!(allowance.balance(), Ok(expanded));
+        assert_eq!(
+            pend_pool.capacity().unwrap().free,
+            pend_storage.geometry.slots
+        );
+        assert_eq!(
+            edge_pool.capacity().unwrap().free,
+            edge_pool.supply(edge_group).unwrap().geometry.slots
+        );
+        unsafe {
+            mapping::check_pruning(
+                &mut owner,
+                allowance,
+                dynamic_address,
+                &[left, right],
+                &[
+                    (left, 511, (left_leaf.store, left_leaf.id)),
+                    (right, 0, (right_leaf.store, right_leaf.id)),
+                ],
+            )
+        };
+        assert_eq!(allowance.balance(), Ok(charged));
+        assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+        let witness: u64;
+        unsafe {
+            asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly))
+        };
+        assert_eq!(witness, WITNESS.0[0]);
+        limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
+        drain_last_context(
+            nest,
             &mut owner,
-            allowance,
-            dynamic_address,
-            &[left, right],
-            &[
-                (left, 511, (left_leaf.store, left_leaf.id)),
-                (right, 0, (right_leaf.store, right_leaf.id)),
-            ],
-        )
-    };
-    assert_eq!(allowance.balance(), Ok(charged));
-    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
-    let witness: u64;
-    unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
-    assert_eq!(witness, WITNESS.0[0]);
-    limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(
-        nest,
-        &mut owner,
-        &tree,
-        boot,
-        other,
-        cell_pend,
-        context_supply,
-    );
-    assert_eq!(Context::current(), Some(Context::BARE));
+            &tree,
+            boot,
+            other,
+            cell_pend,
+            context_supply,
+        );
+        assert_eq!(Context::current(), Some(Context::BARE));
+    }
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.
     for _ in 0..(CAPACITY * 6 + 2) {
@@ -1707,6 +1732,7 @@ pub fn check(boot: &mut Boot<'_>) {
         }
     }
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
+    assert_eq!(Context::current(), Some(Context::BARE));
     drop(owner);
     assert_eq!(control.current().unwrap().root(), None);
     assert_eq!(unsafe { (&raw const WRITABLE).read_volatile() }, 0x5678);
@@ -1714,9 +1740,11 @@ pub fn check(boot: &mut Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root-close real-claimed-hart=1 owner-close=1 rejects-install=1 retains-exact-pages=1 local-return=1 original-refund=1\n",
-    );
+    if !VIEW_ONLY {
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS shared-root-close real-claimed-hart=1 owner-close=1 rejects-install=1 retains-exact-pages=1 local-return=1 original-refund=1\n",
+        );
+    }
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
     pull_funding.refund();
@@ -1744,9 +1772,15 @@ pub fn check(boot: &mut Boot<'_>) {
     );
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
-    );
+    if VIEW_ONLY {
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS view-withdrawal supplies-restored=1\n",
+        );
+    } else {
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
+        );
+    }
 }
 
 #[inline(never)]

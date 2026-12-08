@@ -65,7 +65,8 @@ static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // to the original receiver and Origin locks. Retain the existing stack.
 static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
+static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<false>, ());
+static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
@@ -261,6 +262,86 @@ pub(super) fn install_claimed(id: DeckId, physical: PhysicalAddress) -> Binding 
 pub(super) fn release_claimed(id: DeckId, physical: PhysicalAddress) {
     issue(Work::ReleaseClaimed(id, physical));
     await_flag(&DONE, "original hart began local withdrawal");
+}
+
+pub(super) fn probe_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAddress) {
+    issue(Work::ProbeViewWithdrawal(id, permit, physical));
+    await_flag(&DONE, "live View rejection and Room reuse");
+}
+
+fn read_withdrawal_view(_: &mut Current) -> u64 {
+    unsafe { (super::view_withdrawal::ADDRESS as *const u64).read_volatile() }
+}
+
+#[inline(never)]
+fn check_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let expected = Context::paged(super::FORMAT, physical);
+    let slot = resident_context();
+    let original = slot.execution_binding(id).unwrap();
+    assert_eq!(Context::current(), expected);
+    assert_eq!(
+        slot.begin_withdrawal(id, Fast),
+        Err(limen_server::basis::nest::Error::Busy)
+    );
+    assert_eq!(Context::current(), expected);
+    limen_server::verification::check_unchanged_binding(
+        original,
+        slot.execution_binding(id).unwrap(),
+    );
+
+    // Both prepaid Room positions are still usable, and one can be reused
+    // after the two original Occupancies have settled.
+    let execution = execution();
+    for count in [2, 1] {
+        let mut pending = [None; 2];
+        for position in pending.iter_mut().take(count) {
+            let unit = unsafe {
+                limen_server::cross::founding::create_with_context_permit(
+                    &execution.units,
+                    read_withdrawal_view,
+                    original,
+                    permit,
+                    None,
+                )
+            }
+            .unwrap();
+            admission::submit(&execution.units, &execution.room, unit).unwrap();
+            *position = Some(unit);
+        }
+        for _ in 0..count {
+            let occupancy = occupancy_entry::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap();
+            let unit = occupancy.unit();
+            pending
+                .iter_mut()
+                .find(|position| **position == Some(unit))
+                .unwrap()
+                .take();
+            occupancy_leave::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                occupancy,
+            )
+            .unwrap();
+            ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+            assert_eq!(
+                execution.units.reap(unit),
+                Ok(End::Returned {
+                    value: super::view_withdrawal::VALUE
+                })
+            );
+        }
+        assert!(pending.iter().all(Option::is_none));
+    }
+    assert_eq!(Context::current(), expected);
 }
 
 #[inline(never)]
@@ -542,6 +623,7 @@ enum Work {
     ClaimContext(&'static Nest, DeckId),
     InstallClaimed(DeckId, PhysicalAddress),
     ReleaseClaimed(DeckId, PhysicalAddress),
+    ProbeViewWithdrawal(DeckId, ContextGrant, PhysicalAddress),
     CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
     ClosedQualification(&'static Nest, DeckId),
     UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
@@ -587,7 +669,7 @@ fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
-pub(super) fn start(boot: &mut Boot<'_>) {
+pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let peer = (0..2)
         .find(|processor| {
             *processor != boot.processor()
@@ -632,12 +714,13 @@ pub(super) fn start(boot: &mut Boot<'_>) {
             .unwrap()
             .unwrap(),
     );
-    unsafe { MINOR.start(peer, minor, 0, &mut startup) }.unwrap();
+    unsafe { MINOR.start(peer, minor::<VIEW_ONLY>, 0, &mut startup) }.unwrap();
 }
 
-fn minor(processor: usize, _: usize) -> ! {
+fn minor<const VIEW_ONLY: bool>(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("original peer dispatcher")
+    let entry = if VIEW_ONLY { &VIEW_RUNTIME } else { &RUNTIME };
+    unsafe { execution().dispatchers.run(entry) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -651,7 +734,7 @@ fn issue(work: Work) {
     REQUEST.store(true, Release);
 }
 
-fn dispatch(_: &'static ()) -> ! {
+fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
     let execution = execution();
     participation::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
@@ -699,6 +782,10 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::InstallClaimed(id, physical) => confirm_claimed(id, physical),
             Work::ReleaseClaimed(id, physical) => start_claimed_withdrawal(id, physical),
+            Work::ProbeViewWithdrawal(id, permit, physical) if VIEW_ONLY => {
+                check_view_withdrawal(id, permit, physical);
+            }
+            Work::ProbeViewWithdrawal(..) => unreachable!("isolated View withdrawal fixture"),
             Work::CloseInstallation(nest, id, close, claim_first) => {
                 use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();

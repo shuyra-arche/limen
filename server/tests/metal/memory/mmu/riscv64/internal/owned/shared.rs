@@ -32,14 +32,14 @@ mod allocation;
 mod closing;
 
 static CELL_HOME: CageStorage = CageStorage::new();
-static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
-static RETURN: CellReturn = CellReturn::new();
+pub(super) static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+pub(super) static RETURN: CellReturn = CellReturn::new();
 static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ALLOC: AllocationConstruction = AllocationConstruction::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 
 #[inline(never)]
-fn publish_cell(
+pub(super) fn publish_cell(
     tree: &Tree<'_>,
     slot: &'static CellStorage,
     physical: PhysicalRange,

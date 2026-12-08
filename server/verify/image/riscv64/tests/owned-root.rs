@@ -35,7 +35,7 @@ guest::entry! {
     test: |mut boot| {
         let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
             .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });
-        native::check(&mut boot);
+        native::check::<false>(&mut boot);
         if let Some(watermark) = watermark {
             watermark.report("owned-root");
         }

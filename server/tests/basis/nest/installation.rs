@@ -17,6 +17,15 @@ pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert!(current.native().unwrap().is_current());
 }
 
+pub fn check_unchanged_binding(old: Binding, current: Binding) {
+    assert_eq!(old.context(), current.context());
+    assert!(core::ptr::eq(old.original.source, current.original.source));
+    assert_eq!(old.original.id, current.original.id);
+    let installed = old.native().unwrap();
+    assert_eq!(current.native(), Ok(installed));
+    assert!(installed.is_current());
+}
+
 /// Close between the common gate and the original control's native step.
 /// Both orderings use the same claimed source, native control and exact root.
 ///
