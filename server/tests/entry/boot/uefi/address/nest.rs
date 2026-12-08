@@ -40,16 +40,20 @@ mod tables;
 #[path = "../../material/window.rs"]
 mod window;
 
+#[cfg(target_arch = "aarch64")]
+#[path = "lower.rs"]
+mod lower;
+#[cfg(target_arch = "aarch64")]
+const RUN_LOWER: bool = crate::LOWER_HANDOFF;
 #[cfg(target_arch = "x86_64")]
+const RUN_LOWER: bool = false;
+
 #[path = "private_stack/mod.rs"]
 mod private_stack;
 
-#[cfg(target_arch = "x86_64")]
 const RUN_UNIT: bool = crate::PRIVATE_STACK_HANDOFF;
-#[cfg(target_arch = "aarch64")]
-const RUN_UNIT: bool = false;
 
-static WINDOW: window::Window<{ tables::PAGES + if RUN_UNIT { 8 } else { 0 } }> =
+static WINDOW: window::Window<{ tables::PAGES + if RUN_UNIT || RUN_LOWER { 8 } else { 0 } }> =
     window::Window::new();
 static HOME: CageStorage = CageStorage::new();
 static mut ROOTS: ObjectRoots<3> = ObjectRoots::new();
@@ -86,12 +90,10 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 
 pub(super) struct Plan {
     processor: usize,
-    #[cfg(target_arch = "x86_64")]
     runtime: Option<(
         limen_server::metal::processor::treaty::Major,
         limen_server::metal::processor::treaty::Terminal,
     )>,
-    #[cfg(target_arch = "x86_64")]
     window: PhysicalRange,
     #[cfg(target_arch = "x86_64")]
     format: native::Format,
@@ -128,7 +130,15 @@ pub(super) fn prepare(
             window,
             &evidence,
             internal,
-            if RUN_UNIT { 11 } else { 3 },
+            if RUN_UNIT && RUN_LOWER {
+                14
+            } else if RUN_UNIT {
+                11
+            } else if RUN_LOWER {
+                6
+            } else {
+                3
+            },
         )
     };
     let [leaf, _, _, root] = tree.nodes;
@@ -200,14 +210,12 @@ pub(super) fn prepare(
     CLOSED.close().unwrap();
     Plan {
         processor: boot.processor(),
-        #[cfg(target_arch = "x86_64")]
         runtime: RUN_UNIT.then(|| {
             (
                 boot.take_major().expect("original UEFI Major"),
                 boot.terminal(),
             )
         }),
-        #[cfg(target_arch = "x86_64")]
         window,
         #[cfg(target_arch = "x86_64")]
         format,
@@ -294,6 +302,7 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
             plan.window,
             plan.format,
             &plan.cage,
+            9,
         );
         native::check_owned(plan.lower, plan.formal);
         assert_eq!(
@@ -310,6 +319,10 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
             terminal,
             plan.formal as u64,
         );
+    }
+    #[cfg(target_arch = "aarch64")]
+    if RUN_LOWER {
+        lower::adopt(plan, custody);
     }
     unsafe { native::resume(plan.lower, plan.formal, plan.image) }
 }

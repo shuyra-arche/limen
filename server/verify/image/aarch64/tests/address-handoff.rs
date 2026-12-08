@@ -6,6 +6,9 @@
 
 use guest::platform;
 
+const PRIVATE_STACK_HANDOFF: bool = false;
+const LOWER_HANDOFF: bool = false;
+
 #[path = "../../../../tests/entry/boot/uefi/address/mod.rs"]
 mod address;
 

@@ -116,6 +116,30 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         unsafe { Self::retain(table, id, control, mode, Some(borrowed)) }
     }
 
+    /// Borrow slot zero from the qualified Arm boot Lower predecessor.
+    /// The new root owns its remaining layout, not the borrowed subtree.
+    ///
+    /// # Safety
+    /// The predecessor and entire original shared subtree remain stable
+    /// and retained until native withdrawal and settlement. Keep the
+    /// independently held Upper and the admitted high switch path live.
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    pub unsafe fn prepare_boot_lower(
+        table: &'static TableStore<M>,
+        id: TableId,
+        control: &'control mut LocalContext<'scope>,
+        original: core::ptr::NonNull<u64>,
+        mode: TurnMode,
+    ) -> Result<Self, LocalTableError<M::Error>> {
+        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
+        let branch = BorrowedBranch {
+            original: previous.root().ok_or(SwitchError::Scope)?,
+            index: 0,
+            descriptor: unsafe { control.boot_lower_branch(original) }?,
+        };
+        unsafe { Self::retain(table, id, control, mode, Some(branch)) }
+    }
+
     unsafe fn retain(
         table: &'static TableStore<M>,
         id: TableId,

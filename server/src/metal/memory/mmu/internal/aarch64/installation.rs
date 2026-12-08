@@ -11,9 +11,13 @@ use super::{
 };
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
-use core::arch::asm;
+use core::{
+    arch::{asm, global_asm},
+    ptr::NonNull,
+};
 use limen_treaty::model::PhysicalAddress;
 
+const LOWER_SIZE: u64 = 0x3f;
 const LOWER_WALK_DISABLED: u64 = 1 << 7;
 const UPPER_WALK_DISABLED: u64 = 1 << 23;
 // The upper root may configure only T1SZ, EPD1, walk cache/shareability
@@ -65,10 +69,7 @@ pub unsafe fn admit_root(
     NativeRoot::check(processor)?;
     let initial = unsafe { Controls::current() };
     let format = unsafe { initial.local_format(selected) }.ok_or(SwitchError::Scope)?;
-    let native = NativeRoot {
-        format,
-        upper: None,
-    };
+    let native = NativeRoot { format, boot: None };
     let root = native.root(initial);
     if initial.ttbr0 >> 48 != 0 || native.with_root(initial, root).is_none() {
         return Err(SwitchError::Scope);
@@ -105,7 +106,7 @@ pub unsafe fn admit_inactive_upper(
     let format = unsafe { candidate.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
     let native = NativeRoot {
         format,
-        upper: Some(Upper::Inactive { original, enabled }),
+        boot: Some(Boot::InactiveUpper { original, enabled }),
     };
     Ok((LocalContext::bind(processor, native, original), format))
 }
@@ -135,7 +136,7 @@ pub unsafe fn admit_boot_upper(
     let format = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
     let native = NativeRoot {
         format,
-        upper: Some(Upper::Boot { original }),
+        boot: Some(Boot::Upper { original }),
     };
     if native.with_root(original, native.root(original)) != Some(original) {
         return Err(SwitchError::Scope);
@@ -143,14 +144,119 @@ pub unsafe fn admit_boot_upper(
     Ok((LocalContext::bind(processor, native, original), format))
 }
 
-enum Upper {
-    Inactive { original: Controls, enabled: u64 },
-    Boot { original: Controls },
+/// The actual relocation-free instruction sequence for a trusted Lower
+/// transition. Place it in stable executable Upper storage before admission.
+pub fn boot_lower_code() -> &'static [u8] {
+    unsafe extern "C" {
+        static limen_boot_lower_start: u8;
+        static limen_boot_lower_end: u8;
+    }
+    let start = &raw const limen_boot_lower_start;
+    let end = (&raw const limen_boot_lower_end).addr();
+    unsafe { core::slice::from_raw_parts(start, end - start.addr()) }
+}
+
+/// Admit the exact active boot Lower root with a separately retained Upper.
+///
+/// # Safety
+/// The original owner controls this PE's translation registers and keeps the
+/// independently owned Upper resident without edits or retirement. The
+/// specified Upper mappings contain the exact immutable `boot_lower_code`,
+/// a private live SP_EL1 stack and a terminal vector usable with the Lower
+/// walk disabled. Old and new Lower trees retain the caller's complete
+/// continuity after the walk is enabled. Keep both original owners and
+/// exclude other PEs through settlement. This is not ordinary Upper access.
+pub unsafe fn admit_boot_lower(
+    processor: usize,
+    original: Controls,
+    entry: usize,
+    stack_top: usize,
+    vector: usize,
+) -> Result<(LocalContext<'static>, Format), SwitchError> {
+    NativeRoot::check(processor)?;
+    if unsafe { Controls::current() } != original {
+        return Err(SwitchError::Current);
+    }
+    let upper = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
+    let stable_address = |address: usize| {
+        upper.is_canonical(limen_treaty::model::InternalAddress::new(address as u64))
+    };
+    if original.ttbr0 == 0
+        || original.ttbr0 >> 48 != 0
+        || original.ttbr1 == 0
+        || original.ttbr1 >> 48 != 0
+        || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
+        || !(16..=24).contains(&(original.tcr & LOWER_SIZE))
+        || !stable_address(entry)
+        || !entry.is_multiple_of(4)
+        || !stable_address(stack_top)
+        || !stack_top.is_multiple_of(16)
+        || !stable_address(vector)
+        || !vector.is_multiple_of(2048)
+    {
+        return Err(SwitchError::Scope);
+    }
+    let enabled = (original.tcr & !LOWER_SIZE) | 16;
+    let format = unsafe {
+        (Controls {
+            tcr: enabled,
+            ..original
+        })
+        .local_format(Root::Lower)
+    }
+    .ok_or(SwitchError::Scope)?;
+    // This is an observation through the caller's actual retained Upper
+    // code mapping, not authority to change it.
+    let code = boot_lower_code();
+    let placed = core::ptr::with_exposed_provenance::<u8>(entry);
+    if !code
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| (unsafe { placed.add(index).read_volatile() }) == *byte)
+    {
+        return Err(SwitchError::Scope);
+    }
+    let path = LowerPath {
+        entry,
+        stack_top,
+        vector,
+    };
+    let native = NativeRoot {
+        format,
+        boot: Some(Boot::Lower {
+            original,
+            enabled,
+            path,
+        }),
+    };
+    Ok((LocalContext::bind(processor, native, original), format))
+}
+
+#[derive(Clone, Copy)]
+struct LowerPath {
+    entry: usize,
+    stack_top: usize,
+    vector: usize,
+}
+
+enum Boot {
+    InactiveUpper {
+        original: Controls,
+        enabled: u64,
+    },
+    Upper {
+        original: Controls,
+    },
+    Lower {
+        original: Controls,
+        enabled: u64,
+        path: LowerPath,
+    },
 }
 
 pub(in crate::metal::memory::mmu) struct NativeRoot {
     format: Format,
-    upper: Option<Upper>,
+    boot: Option<Boot>,
 }
 
 impl NativeRoot {
@@ -165,9 +271,22 @@ impl NativeRoot {
         if !root.get().is_multiple_of(4096) || root.get() >= 1 << self.format.physical_bits {
             return None;
         }
-        if let Some(Upper::Inactive { original, enabled }) = &self.upper {
+        if let Some(Boot::InactiveUpper { original, enabled }) = &self.boot {
             return (root.get() != 0).then_some(Controls {
                 ttbr1: root.get(),
+                tcr: *enabled,
+                ..*original
+            });
+        }
+        if let Some(Boot::Lower {
+            original, enabled, ..
+        }) = &self.boot
+        {
+            if root == self.root(*original) {
+                return Some(*original);
+            }
+            return (root.get() != 0).then_some(Controls {
+                ttbr0: root.get(),
                 tcr: *enabled,
                 ..*original
             });
@@ -208,7 +327,8 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
-        if matches!(&self.upper, Some(Upper::Inactive { original, .. }) if controls == *original) {
+        if matches!(&self.boot, Some(Boot::InactiveUpper { original, .. }) if controls == *original)
+        {
             None
         } else {
             Some(self.root(controls))
@@ -216,14 +336,24 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     fn supports(&self, previous: Controls, requested: Controls) -> bool {
-        if matches!(&self.upper, Some(Upper::Inactive { original, .. }) if requested == *original) {
+        if matches!(&self.boot, Some(Boot::InactiveUpper { original, .. }) if requested == *original)
+        {
             return true;
+        }
+        if let Some(Boot::Lower { original, .. }) = &self.boot {
+            return if previous == *original {
+                self.with_root(previous, self.root(requested)) == Some(requested)
+            } else {
+                requested == *original
+                    && self.with_root(*original, self.root(previous)) == Some(previous)
+            };
         }
         self.with_root(previous, self.root(requested)) == Some(requested)
     }
 
     fn prepare(&self, previous: Controls, root: PhysicalAddress) -> Option<Controls> {
-        self.with_root(previous, root)
+        let next = self.with_root(previous, root)?;
+        self.supports(previous, next).then_some(next)
     }
 
     fn prepare_table(
@@ -232,13 +362,18 @@ unsafe impl NativeInstallation for NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        let original = match self.upper.as_ref()? {
-            Upper::Inactive { original, .. } | Upper::Boot { original } => *original,
+        let original = match self.boot.as_ref()? {
+            Boot::InactiveUpper { original, .. } | Boot::Upper { original }
+                if self.format.root() == Root::Upper =>
+            {
+                *original
+            }
+            Boot::Lower { original, .. } if self.format.root() == Root::Lower => *original,
+            _ => return None,
         };
         if previous != original
             || root.get() == 0
             || root == self.root(original)
-            || self.format.root() != Root::Upper
             || table != InternalFormat::Aarch64(self.format)
         {
             return None;
@@ -275,6 +410,12 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn install(&self, next: Controls) {
+        if let Some(Boot::Lower { path, .. }) = &self.boot {
+            let transfer: unsafe extern "C" fn(u64, u64, usize, usize) =
+                unsafe { core::mem::transmute(path.entry) };
+            unsafe { transfer(next.tcr, next.ttbr0, path.stack_top, path.vector) };
+            return;
+        }
         let disable_walk = match self.format.root {
             Root::Lower => LOWER_WALK_DISABLED,
             Root::Upper => UPPER_WALK_DISABLED,
@@ -296,7 +437,60 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 }
 
+global_asm!(
+    r#"
+    .text
+    .p2align 2
+    .globl limen_boot_lower_start
+limen_boot_lower_start:
+    mov x9, sp
+    mrs x10, vbar_el1
+    mov sp, x2
+    stp x9, x10, [sp, #-16]!
+    msr vbar_el1, x3
+    isb
+    orr x11, x0, #0x80
+    dsb ishst
+    msr tcr_el1, x11
+    isb
+    tlbi vmalle1is
+    dsb ish
+    isb
+    msr ttbr0_el1, x1
+    isb
+    ldp x9, x10, [sp], #16
+    msr tcr_el1, x0
+    isb
+    msr vbar_el1, x10
+    isb
+    mov sp, x9
+    ret
+    .globl limen_boot_lower_end
+limen_boot_lower_end:
+"#
+);
+
 impl LocalContext<'_> {
+    /// Read the single exact Lower slot shared from the actual predecessor.
+    /// The trusted platform keeps its true identity mapping and descendants.
+    pub(crate) unsafe fn boot_lower_branch(&self, root: NonNull<u64>) -> Result<u64, SwitchError> {
+        let (native, previous) = self.confirmed_native()?;
+        if !matches!(&native.boot, Some(Boot::Lower { original, .. }) if previous == *original)
+            || root.addr().get() as u64 != previous.ttbr0
+        {
+            return Err(SwitchError::Scope);
+        }
+        let descriptor = unsafe { root.as_ptr().read_volatile() };
+        let child = PhysicalAddress::new(descriptor & 0x0000_ffff_ffff_f000);
+        if child.get() == 0
+            || child.get() == previous.ttbr0
+            || native.format.branch(child) != Some(descriptor)
+        {
+            return Err(SwitchError::Scope);
+        }
+        Ok(descriptor)
+    }
+
     /// Qualify a retained root for the original native controls and format.
     ///
     /// # Safety

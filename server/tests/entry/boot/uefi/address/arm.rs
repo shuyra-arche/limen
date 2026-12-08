@@ -82,6 +82,18 @@ impl Machine {
     }
 
     pub(super) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
+        if crate::LOWER_HANDOFF {
+            // The isolated predecessor root remains readable through its
+            // actual low view so the new owned root can borrow exactly slot 0.
+            tables.map(
+                self.lower,
+                lower,
+                self.depth,
+                lower,
+                lower,
+                LeafAccess::ReadOnly,
+            );
+        }
         // The original low exception path uses exactly this UART register
         // range. Without a Device leaf the terminal path faults recursively.
         let io = uefi_fixture::terminal_registers();
@@ -177,8 +189,40 @@ pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) ->
     }
 }
 
+pub(super) fn place_lower_switch(physical_code: usize) {
+    use limen_server::metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
+    let section = (&raw const limen_m1_start).addr();
+    let offset = (&raw const limen_m1_lower_slot).addr() - section;
+    let vector = (&raw const limen_m1_vector).addr() - section;
+    assert_eq!(offset, LOWER_SWITCH);
+    assert!(offset + boot_lower_code().len() <= vector);
+    // The writable preparation ends before the high page is published RX.
+    unsafe {
+        ptr::copy_nonoverlapping(
+            boot_lower_code().as_ptr(),
+            ptr::with_exposed_provenance_mut(physical_code + offset),
+            boot_lower_code().len(),
+        )
+    };
+}
+
+pub(super) const LOWER_SWITCH: usize = 0x400;
+pub(super) const VECTOR: usize = HIGH + 0x800;
+
+/// Use the real retained high vector for one Lower read fault. The
+/// original stack/vector are restored before leaving this native probe.
+pub(super) unsafe fn expect_unmapped(address: usize) {
+    let start = (&raw const limen_m1_start).addr();
+    let entry = HIGH + ((&raw const limen_m1_lower_guard).addr() - start);
+    let probe: extern "C" fn(usize) -> usize = unsafe { core::mem::transmute(entry) };
+    assert_eq!(probe(address), 1);
+}
+
 unsafe extern "C" {
     static limen_m1_start: u8;
+    static limen_m1_lower_slot: u8;
+    static limen_m1_vector: u8;
+    static limen_m1_lower_guard: u8;
     static limen_m1_end: u8;
 }
 
@@ -328,7 +372,35 @@ limen_m1_start:
     msr elr_el1, x16
     eret
 
+    .globl limen_m1_lower_guard
+limen_m1_lower_guard:
+    mov x9, sp
+    mrs x12, vbar_el1
+    mov x8, {high}
+    add x8, x8, #4, lsl #12
+    sub x8, x8, #32
+    mov sp, x8
+    adr x8, .Lvectors
+    msr vbar_el1, x8
+    isb
+    mov x13, #0
+    mov x14, x0
+    mov x15, #4
+    adr x16, .Llower_guard_done
+    ldr x17, [x14]
+.Llower_guard_done:
+    msr vbar_el1, x12
+    isb
+    mov sp, x9
+    mov x0, x13
+    ret
+
+    .org limen_m1_start + 1024
+    .globl limen_m1_lower_slot
+limen_m1_lower_slot:
     .p2align 11
+    .globl limen_m1_vector
+limen_m1_vector:
 .Lvectors:
     .rept 4
     b .Lfail

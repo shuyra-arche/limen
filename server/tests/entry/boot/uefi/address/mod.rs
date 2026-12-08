@@ -266,6 +266,10 @@ pub fn check(mut boot: Boot<'_>) -> ! {
             code.len(),
         )
     };
+    #[cfg(target_arch = "aarch64")]
+    if crate::LOWER_HANDOFF {
+        native::place_lower_switch(base);
+    }
     machine.prepare_read(base + PAGE);
     unsafe { ptr::with_exposed_provenance_mut::<u64>(base + PAGE + MARK).write(VALUE) };
     let description = DESCRIPTION + field % PAGE;

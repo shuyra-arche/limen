@@ -11,7 +11,10 @@ use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
-        executor::local::{self, stack::Stack},
+        executor::local::{
+            self,
+            stack::{Stack, StackExtent},
+        },
         treaty::{
             DispatchError, Interrupt, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
@@ -49,6 +52,23 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         Self {
             records: [const { Dispatcher::new() }; CAPACITY],
         }
+    }
+
+    /// Pay for a larger resident dispatcher stack before binding this set.
+    /// Rejection returns the original exclusive platform storage.
+    pub fn supply<const BYTES: usize>(
+        &mut self,
+        index: usize,
+        storage: &'static mut Stack<BYTES>,
+    ) -> Result<(), &'static mut Stack<BYTES>> {
+        let Some(record) = self.records.get_mut(index) else {
+            return Err(storage);
+        };
+        if BYTES < DISPATCH_BYTES || record.supplied_stack.is_some() {
+            return Err(storage);
+        }
+        record.supplied_stack = Some(storage.extent());
+        Ok(())
     }
 
     pub(crate) fn bind(&'static mut self) -> DispatchSet<Occupancy> {
@@ -149,7 +169,7 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// does not confer ownership or authorize access to another processor.
     pub fn resident_stack_range(&self) -> Result<Range<usize>, DispatchError> {
         let (_, local) = self.resident_dispatcher()?;
-        Ok(local.record.stack.range())
+        Ok(local.record.stack_range())
     }
 
     pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
@@ -378,6 +398,7 @@ enum Stop {
 pub(crate) struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     stack: Stack<DISPATCH_BYTES>,
+    supplied_stack: Option<StackExtent>,
     dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
@@ -398,11 +419,18 @@ impl<Occupancy> Dispatcher<Occupancy> {
         Self {
             reserved: AtomicBool::new(false),
             stack: Stack::new(),
+            supplied_stack: None,
             dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
             accounting: Accounting::new(),
         }
+    }
+
+    fn stack_range(&self) -> Range<usize> {
+        self.supplied_stack
+            .as_ref()
+            .map_or_else(|| self.stack.range(), StackExtent::range)
     }
 
     /// The caller has established that this record belongs to the current Executor.
@@ -436,7 +464,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
         })
         .ok_or(DispatchError::Capacity)?;
     unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
-    unsafe { Saved::start_stack(records[slot].stack.top(), entry, argument) }
+    unsafe { Saved::start_stack(records[slot].stack_range().end, entry, argument) }
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
@@ -449,8 +477,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 
     pub(crate) fn on_dispatcher_stack(&self) -> bool {
-        let top = self.record.stack.top();
-        self.on_stack(top - DISPATCH_BYTES..top)
+        self.on_stack(self.record.stack_range())
     }
 
     pub(crate) fn running(&self) -> Option<Occupancy> {

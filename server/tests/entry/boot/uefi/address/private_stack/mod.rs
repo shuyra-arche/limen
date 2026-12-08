@@ -1,4 +1,4 @@
-//! Paid lower-leaf stack and actual Guard in the owned x86_64 CR3.
+//! Paid ordinary private stack and native Guard in the owned UEFI root.
 use core::{mem::MaybeUninit, ptr};
 use limen_server::{
     basis::{
@@ -26,11 +26,10 @@ use limen_treaty::model::{
 
 use super::super::PAGE;
 use super::{
-    PRIVATE,
     memory::{extent, mapped},
     native, pend, tables,
 };
-const GUARD: u64 = PRIVATE as u64;
+pub(super) const GUARD: u64 = 1 << 39;
 const STACK: u64 = GUARD + PAGE as u64;
 const BYTES: u64 = 4 * PAGE as u64;
 
@@ -53,6 +52,7 @@ static ACCESS: UseReceiver = UseReceiver::new();
 pub(super) struct Mapping {
     view: ViewId,
     allowance: &'static Allowance,
+    occupied: u64,
     _object: Published<CellObject>,
     _grant: HoldingAccess<CellPermit>,
     _grant_supply: pend::Funding<CellPermit>,
@@ -66,7 +66,7 @@ impl Mapping {
         );
         assert_eq!(
             self.allowance.balance().unwrap().occupied().get(),
-            15 * PAGE as u64
+            self.occupied
         );
     }
 }
@@ -82,9 +82,11 @@ pub(super) fn map(
     window: PhysicalRange,
     format: native::Format,
     cage: &CageOwner,
+    first: u64,
 ) -> Mapping {
     let start = window.start().get();
     let page = PAGE as u64;
+    let occupied = tree.allowance.balance().unwrap().occupied().get() + 9 * page;
     let range = |first, end| extent(start + first * page, start + end * page);
     let stack = span(STACK, STACK + BYTES);
     let address = InternalAddress::new(STACK);
@@ -94,7 +96,7 @@ pub(super) fn map(
         tree.prepare_node(
             native::internal(format),
             level,
-            range(level as u64 + 9, level as u64 + 10),
+            range(first + level as u64, first + level as u64 + 1),
         )
     });
     for level in [1, 2] {
@@ -120,9 +122,10 @@ pub(super) fn map(
     }
     assert_eq!(custody.missing_table(reserved, address, Fast), Ok(None));
 
-    let grant_supply =
-        unsafe { (&mut *(&raw mut RECORDS)).fund(tree.allowance, range(12, 14), mapped) };
-    let physical = PhysicalAddress::new(start + 14 * page)
+    let grant_supply = unsafe {
+        (&mut *(&raw mut RECORDS)).fund(tree.allowance, range(first + 3, first + 5), mapped)
+    };
+    let physical = PhysicalAddress::new(start + (first + 5) * page)
         .align_up(Alignment::new(BYTES).unwrap())
         .unwrap()
         .range(ByteLength::new(BYTES))
@@ -205,7 +208,10 @@ pub(super) fn map(
                 Memory::Normal,
             )
             .unwrap();
+        #[cfg(target_arch = "x86_64")]
         const AD: u64 = 0b0110_0000;
+        #[cfg(target_arch = "aarch64")]
+        const AD: u64 = 0;
         assert_eq!(descriptor(va) & !AD, expected & !AD);
         // View has the sole access; no physical-alias Rust borrow is live.
         let pointer = ptr::with_exposed_provenance_mut::<u64>(va as usize);
@@ -227,6 +233,7 @@ pub(super) fn map(
     let mapping = Mapping {
         view,
         allowance: tree.allowance,
+        occupied,
         _object: object,
         _grant: grant,
         _grant_supply: grant_supply,

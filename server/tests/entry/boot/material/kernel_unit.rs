@@ -29,6 +29,11 @@ use limen_server::{
     },
 };
 
+#[cfg(target_arch = "aarch64")]
+type Native = limen_server::metal::memory::mmu::internal::aarch64::context::Controls;
+#[cfg(not(target_arch = "aarch64"))]
+type Native = u64;
+
 pub(in super::super) type ResidentCustody = Custody<'static, 'static>;
 
 struct Execution {
@@ -37,10 +42,12 @@ struct Execution {
     dispatchers: &'static DispatchSet<Occupancy>,
     binding: Binding,
     terminal: Terminal,
-    native: u64,
+    native: Native,
     permit: HoldingAccess<DeckPermit>,
     mapping: Mapping,
     nest: &'static Nest,
+    #[cfg(target_arch = "aarch64")]
+    dispatch_range: core::ops::Range<usize>,
 }
 
 #[inline(never)]
@@ -50,7 +57,7 @@ pub(in super::super) fn run(
     mapping: Mapping,
     permit: HoldingAccess<DeckPermit>,
     terminal: Terminal,
-    native: u64,
+    native: Native,
 ) -> ! {
     static mut STACKS: Stacks<1> = Stacks::new();
     static mut UNITS: [UnitRecord<KernelBinding>; 1] = [UnitRecord::EMPTY];
@@ -68,6 +75,18 @@ pub(in super::super) fn run(
     let binding = unsafe { custody.supply_resident_stack(mapping.view, stacks, Fast) }
         .map_err(|(_, reason)| reason)
         .unwrap();
+    let dispatch = unsafe { &mut *(&raw mut DISPATCH) };
+    #[cfg(target_arch = "aarch64")]
+    let dispatch_range = {
+        use limen_server::metal::processor::treaty::Stack;
+        // This fixture pays for the larger Debug context-founding working
+        // set without changing the default resident stack on any target.
+        static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+        let stack = unsafe { &mut *(&raw mut DISPATCH_STACK) };
+        let range = stack.range();
+        dispatch.supply(0, stack).ok().unwrap();
+        range
+    };
     let (units, room, dispatchers) = establish_in(
         major,
         binding,
@@ -75,7 +94,7 @@ pub(in super::super) fn run(
         unsafe { &mut *(&raw mut UNITS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCH) },
+        dispatch,
     )
     .map_err(|failure| failure.reason)
     .unwrap();
@@ -93,6 +112,8 @@ pub(in super::super) fn run(
                 permit,
                 mapping,
                 nest,
+                #[cfg(target_arch = "aarch64")]
+                dispatch_range,
             },
         ))
     };
@@ -114,6 +135,10 @@ fn sample_stack() -> usize {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         asm!("mov {}, rsp", out(reg) sp, options(nostack, nomem, preserves_flags))
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        asm!("mov {}, sp", out(reg) sp, options(nostack, nomem, preserves_flags))
     }
     assert!((STACK as usize..(STACK + BYTES) as usize).contains(&sp));
     sp
@@ -145,12 +170,20 @@ fn schedule(execution: &'static Execution) -> ! {
         permit,
         mapping,
         nest,
+        #[cfg(target_arch = "aarch64")]
+        dispatch_range,
     } = execution;
     assert_eq!(native_root(), *native);
     participation::attach_in(room, dispatchers, *binding).unwrap();
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(
+        dispatchers.resident_stack_range(),
+        Ok(dispatch_range.clone())
+    );
     let unit =
         unsafe { create_with_context_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
     assert_eq!(units.context(unit), Ok(Some(mapping.view.context())));
+    assert_eq!(units.member(unit), Ok(None));
     admission::submit(units, room, unit).unwrap();
     let first = entry::enter(units, room, dispatchers, *terminal)
         .unwrap()
@@ -198,11 +231,17 @@ fn schedule(execution: &'static Execution) -> ! {
     mapping.check_retained(nest);
     assert_eq!(native_root(), *native);
     if let Some(mut console) = treaty::console() {
+        #[cfg(target_arch = "aarch64")]
+        let _ = writeln!(
+            console,
+            "M3 AArch64 context lower={:#x} upper={:#x} tcr={:#x}",
+            native.ttbr0, native.ttbr1, native.tcr
+        );
         let _ = writeln!(
             console,
             "M3 {} private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} dispatches=2 stale-leave=rejected end={EXIT:#x}",
             arch_name(),
-            native,
+            root_number(*native),
             frame.addr(),
             FIRST_SP.load(Relaxed),
             RESUMED_SP.load(Relaxed)
@@ -220,9 +259,24 @@ fn arch_name() -> &'static str {
     {
         "x86_64"
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        "AArch64"
+    }
 }
 
-fn native_root() -> u64 {
+fn root_number(native: Native) -> u64 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        native.ttbr0
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        native
+    }
+}
+
+fn native_root() -> Native {
     #[cfg(target_arch = "riscv64")]
     {
         use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
@@ -232,5 +286,9 @@ fn native_root() -> u64 {
     {
         use limen_server::metal::memory::mmu::internal::x86_64::context::Controls;
         unsafe { Controls::current() }.cr3 as u64
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe { Native::current() }
     }
 }
