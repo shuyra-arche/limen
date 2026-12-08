@@ -42,10 +42,14 @@ static FOUNDED: AtomicU64 = AtomicU64::new(0);
 static WITHDRAWN: AtomicU64 = AtomicU64::new(0);
 static TARGET: AtomicU64 = AtomicU64::new(0);
 static RAN: AtomicU64 = AtomicU64::new(0);
+static YIELDED: AtomicU64 = AtomicU64::new(0);
+static FRAME: AtomicU64 = AtomicU64::new(0);
+const FRAME_WORD: u64 = 0x935f_74d2_10b3_9626;
 static mut PAID_PEERS: SharedPeers<1> = SharedPeers::new();
 static mut FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut CLOSED: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut NEXT: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
     let mut scratch = SharedAssociations::<2>::new();
@@ -123,9 +127,16 @@ pub(super) fn check(
     OFFER
         .acquire(|slot| assert!(slot.replace(dispatch).is_none()))
         .unwrap();
-    smp::wait_peer_unit_switch();
+    smp::await_condition(|| YIELDED.load(Acquire) == 1, "old Yield settled on K");
     assert_eq!(RAN.load(Acquire), 1);
     assert!(dispatch.returned());
+    let resumed = offer(owner, unsafe { &mut *(&raw mut RESUME) });
+    OFFER
+        .acquire(|slot| assert!(slot.replace(resumed).is_none()))
+        .unwrap();
+    smp::wait_peer_unit_switch();
+    assert_eq!(RAN.load(Acquire), 2);
+    assert!(resumed.returned());
     assert_eq!(Context::current(), Some(target_satp));
     let kernel_root = RETURNED.acquire(|slot| slot.take().unwrap()).unwrap();
     assert_eq!(kernel_root.id(), node.id);
@@ -139,7 +150,7 @@ pub(super) fn check(
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     limen_server::metal::platform::boot::treaty::write(
-        "PASS actual peer Unit: occupied on K, closed-T rollback without Leave, fresh occupancy entered on T, K restored before original Leave settlement\n",
+        "PASS actual peer Unit: occupied on K, closed-T rollback without Leave, fresh occupancy entered on T, Yield and exact frame resumed, K restored before each Leave settlement\n",
     );
 }
 
@@ -169,6 +180,23 @@ fn unit_body(current: &mut Current) -> u64 {
     let satp = Context::from_bits(TARGET.load(Acquire)).unwrap();
     observe(satp, WITNESS.0[0]);
     assert_eq!(RAN.fetch_add(1, Release), 0);
+    let original = current.occupancy().unwrap();
+    let frame_word = FRAME_WORD;
+    let frame = &raw const frame_word;
+    assert!(smp::client_stack().contains(&frame.addr()));
+    FRAME.store(frame.addr() as u64, Release);
+
+    current.yield_now().unwrap();
+
+    let resumed = current.occupancy().unwrap();
+    assert_eq!(resumed.unit(), original.unit());
+    assert_eq!(resumed.admission(), original.admission());
+    assert_eq!(resumed.processor(), original.processor());
+    assert_ne!(resumed, original);
+    assert_eq!(FRAME.load(Acquire), frame.addr() as u64);
+    assert_eq!(unsafe { frame.read_volatile() }, FRAME_WORD);
+    observe(satp, WITNESS.0[0]);
+    assert_eq!(RAN.fetch_add(1, Release), 1);
     WITNESS.0[0]
 }
 
@@ -287,10 +315,48 @@ pub(super) fn run(execution: &'static Resident) {
     };
     duty.restore().unwrap();
     observe(kernel_satp, REPLACEMENT.0[0]);
-    assert_eq!(set.resident_stack_range(), Ok(original_stack));
+    assert_eq!(set.resident_stack_range(), Ok(original_stack.clone()));
     assert_eq!(duty.finish().map_err(|(e, _)| e), Ok(Some(occupancy)));
     assert_eq!(set.pending_leave(), Ok(Some(occupancy)));
     leave::vacate(units, room, set, occupancy).unwrap();
+    assert_eq!(
+        units.lifecycle(unit),
+        Ok(limen_server::basis::unit::Lifecycle::Living)
+    );
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert!(matches!(
+        unsafe { peer::prepare(units, room, set, &mut kernel, offered) },
+        Err(occupancy::Error::Nest(nest::Error::Shut))
+    ));
+    YIELDED.store(1, Release);
+
+    let next_offer = wait_offer();
+    let mut resumed = unsafe { peer::prepare(units, room, set, &mut kernel, next_offer) }
+        .unwrap()
+        .unwrap();
+    let next = resumed.occupancy();
+    assert_eq!(next.unit(), unit);
+    assert_eq!(next.admission(), occupancy.admission());
+    assert_ne!(next, occupancy);
+    assert_eq!(
+        leave::vacate(units, room, set, occupancy),
+        Err(occupancy::Error::Gone)
+    );
+    observe(kernel_satp, REPLACEMENT.0[0]);
+    resumed.install().unwrap();
+    observe(target_satp, WITNESS.0[0]);
+    resumed.enter(execution.terminal).unwrap();
+    assert_eq!(RAN.load(Acquire), 2);
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(
+        leave::vacate(units, room, set, next),
+        Err(occupancy::Error::Busy)
+    );
+    resumed.restore().unwrap();
+    observe(kernel_satp, REPLACEMENT.0[0]);
+    assert_eq!(set.resident_stack_range(), Ok(original_stack));
+    assert_eq!(resumed.finish().map_err(|(e, _)| e), Ok(Some(next)));
+    leave::vacate(units, room, set, next).unwrap();
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(
         units.reap(unit),

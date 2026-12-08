@@ -838,7 +838,8 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, physical, firmware) => use_root(root, physical, firmware),
-            Work::PeerUnitSwitch => super::peer_unit::run(execution),
+            Work::PeerUnitSwitch if crate::PEER_UNIT_SWITCH => super::peer_unit::run(execution),
+            Work::PeerUnitSwitch => unreachable!("peer Unit switch is an isolated guest"),
             Work::RootRoundTrip => {
                 let stack = execution.dispatchers.resident_stack_range().unwrap();
                 super::round_trip::on_resident_stack(stack);
