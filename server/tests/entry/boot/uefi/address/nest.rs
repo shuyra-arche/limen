@@ -40,7 +40,17 @@ mod tables;
 #[path = "../../material/window.rs"]
 mod window;
 
-static WINDOW: window::Window<{ tables::PAGES }> = window::Window::new();
+#[cfg(target_arch = "x86_64")]
+#[path = "private_stack/mod.rs"]
+mod private_stack;
+
+#[cfg(target_arch = "x86_64")]
+const RUN_UNIT: bool = crate::PRIVATE_STACK_HANDOFF;
+#[cfg(target_arch = "aarch64")]
+const RUN_UNIT: bool = false;
+
+static WINDOW: window::Window<{ tables::PAGES + if RUN_UNIT { 8 } else { 0 } }> =
+    window::Window::new();
 static HOME: CageStorage = CageStorage::new();
 static mut ROOTS: ObjectRoots<3> = ObjectRoots::new();
 static CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
@@ -76,6 +86,15 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 
 pub(super) struct Plan {
     processor: usize,
+    #[cfg(target_arch = "x86_64")]
+    runtime: Option<(
+        limen_server::metal::processor::treaty::Major,
+        limen_server::metal::processor::treaty::Terminal,
+    )>,
+    #[cfg(target_arch = "x86_64")]
+    window: PhysicalRange,
+    #[cfg(target_arch = "x86_64")]
+    format: native::Format,
     tree: tables::Tree,
     funding: pend::Funding<DeckPermit>,
     cage: CageOwner,
@@ -103,7 +122,15 @@ pub(super) fn prepare(
         evidence.record(Condition::DevicesIsolated);
     }
     let internal = native::internal(format);
-    let mut tree = unsafe { tables::Tree::prepare(boot, window, &evidence, internal, 3) };
+    let mut tree = unsafe {
+        tables::Tree::prepare(
+            boot,
+            window,
+            &evidence,
+            internal,
+            if RUN_UNIT { 11 } else { 3 },
+        )
+    };
     let [leaf, _, _, root] = tree.nodes;
     for (va, pa, access) in
         image
@@ -173,6 +200,17 @@ pub(super) fn prepare(
     CLOSED.close().unwrap();
     Plan {
         processor: boot.processor(),
+        #[cfg(target_arch = "x86_64")]
+        runtime: RUN_UNIT.then(|| {
+            (
+                boot.take_major().expect("original UEFI Major"),
+                boot.terminal(),
+            )
+        }),
+        #[cfg(target_arch = "x86_64")]
+        window,
+        #[cfg(target_arch = "x86_64")]
+        format,
         tree,
         funding,
         cage,
@@ -188,55 +226,7 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
     // and vector before invoking Rust. The temporary high material is still
     // held; on Arm it is not used while the upper walk is disabled.
     let plan = unsafe { &mut *plan };
-    let root = plan.tree.nodes[3];
-    let mut control = native::admit_owned(plan.processor, plan.lower, plan.upper);
-    assert_eq!(
-        control.current().unwrap().root(),
-        Some(PhysicalAddress::new(plan.upper as u64))
-    );
-    let mut active = bind(plan, &mut control);
-    unsafe { active.install() }.expect("confirmed formal root");
-    native::check_owned(plan.lower, plan.formal);
-    let (active, _) = active
-        .detach(Fast)
-        .err()
-        .expect("live root cannot refund its pages");
-
-    let nest = unsafe {
-        (&mut *(&raw mut NEST)).write(
-            Nest::new(
-                &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPS),
-                &mut *(&raw mut VIEWS),
-                &mut *(&raw mut DECKS),
-                &mut *(&raw mut LINKS),
-            )
-            .unwrap(),
-        )
-    };
-    let destination = NestDestination::new(plan.cage.directory(), &CLOSE);
-    let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let publication = || {
-        DeckPublication::new(
-            RootSupply::new(plan.funding.pend, &DECK_HOLDING),
-            &DECK_CLOSE,
-        )
-    };
-    let (active, effects, error) = nest
-        .publish(destination, active, effects, &REJECT, publication(), Fast)
-        .err()
-        .expect("a closed new owner must return the original Native Use");
-    assert_eq!(error, nest::Error::Shut);
-    assert_eq!(DECK_CLOSE.original(), Ok(None));
-    native::check_owned(plan.lower, plan.formal);
-    let (mut custody, _permit, _revoker, _object) = nest
-        .publish(destination, active, effects, &SOURCE, publication(), Fast)
-        .ok()
-        .unwrap();
-    let observation = custody.observe_deck(custody.context()).unwrap();
-    assert_eq!(observation.root, Some(root.id));
-    assert_eq!(observation.phase, nest::Phase::Living);
-
+    let (custody, _permit) = publish(plan);
     #[cfg(target_arch = "x86_64")]
     {
         let available = NestRange::new(
@@ -244,9 +234,11 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
             NestAddress::new((PRIVATE + PAGE) as u64),
         )
         .unwrap();
-        custody
-            .reserve_span(available)
-            .expect("owned private VA in a separate lower slot");
+        if !RUN_UNIT {
+            custody
+                .reserve_span(available)
+                .expect("owned private VA in a separate lower slot");
+        }
         let borrowed = NestRange::new(
             NestAddress::new(0x400000),
             NestAddress::new(0x400000 + PAGE as u64),
@@ -294,7 +286,103 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
             native::HIGH
         );
     }
+    #[cfg(target_arch = "x86_64")]
+    if let Some((major, terminal)) = plan.runtime.take() {
+        let mapping = private_stack::map(
+            custody,
+            &mut plan.tree,
+            plan.window,
+            plan.format,
+            &plan.cage,
+        );
+        native::check_owned(plan.lower, plan.formal);
+        assert_eq!(
+            unsafe {
+                core::ptr::with_exposed_provenance::<u64>(plan.image.description).read_volatile()
+            },
+            plan.image.expected
+        );
+        private_stack::run(
+            major,
+            custody,
+            mapping,
+            _permit,
+            terminal,
+            plan.formal as u64,
+        );
+    }
     unsafe { native::resume(plan.lower, plan.formal, plan.image) }
+}
+
+// Keep the temporary formal-root publication material off the stack
+// during the independent Cell and View admission.
+#[inline(never)]
+fn publish(
+    plan: &Plan,
+) -> (
+    &'static mut limen_server::cross::custody::internal::Custody<'static, 'static>,
+    limen_server::basis::pend::HoldingAccess<DeckPermit>,
+) {
+    let root = plan.tree.nodes[3];
+    static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
+    let control = unsafe {
+        (&mut *(&raw mut CONTROL)).write(native::admit_owned(
+            plan.processor,
+            plan.lower,
+            plan.upper,
+        ))
+    };
+    assert_eq!(
+        control.current().unwrap().root(),
+        Some(PhysicalAddress::new(plan.upper as u64))
+    );
+    let mut active = bind(plan, control);
+    unsafe { active.install() }.expect("confirmed formal root");
+    native::check_owned(plan.lower, plan.formal);
+    let (active, _) = active
+        .detach(Fast)
+        .err()
+        .expect("live root cannot refund its pages");
+
+    let nest = unsafe {
+        (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
+                &mut *(&raw mut LINKS),
+            )
+            .unwrap(),
+        )
+    };
+    let destination = NestDestination::new(plan.cage.directory(), &CLOSE);
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let publication = || {
+        DeckPublication::new(
+            RootSupply::new(plan.funding.pend, &DECK_HOLDING),
+            &DECK_CLOSE,
+        )
+    };
+    let (active, effects, error) = nest
+        .publish(destination, active, effects, &REJECT, publication(), Fast)
+        .err()
+        .expect("a closed new owner must return the original Native Use");
+    assert_eq!(error, nest::Error::Shut);
+    assert_eq!(DECK_CLOSE.original(), Ok(None));
+    native::check_owned(plan.lower, plan.formal);
+    let (custody, permit, _revoker, _object) = nest
+        .publish(destination, active, effects, &SOURCE, publication(), Fast)
+        .ok()
+        .unwrap();
+    let observation = custody.observe_deck(custody.context()).unwrap();
+    assert_eq!(observation.root, Some(root.id));
+    assert_eq!(observation.phase, nest::Phase::Living);
+
+    static mut CUSTODY: MaybeUninit<
+        limen_server::cross::custody::internal::Custody<'static, 'static>,
+    > = MaybeUninit::uninit();
+    (unsafe { (&mut *(&raw mut CUSTODY)).write(custody) }, permit)
 }
 
 fn bind<'c>(plan: &Plan, control: &'c mut LocalContext<'static>) -> Usage<'c, 'static, CellPage> {

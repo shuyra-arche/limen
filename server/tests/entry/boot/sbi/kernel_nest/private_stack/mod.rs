@@ -254,5 +254,19 @@ pub(super) fn check(
     }
 }
 
+impl Mapping {
+    fn check_retained(&self, nest: &limen_server::basis::nest::Nest) {
+        assert_eq!(
+            nest.observe_view(self.view).unwrap().phase,
+            ViewPhase::Active
+        );
+        assert_eq!(
+            self.funding.allowance.balance().unwrap().occupied().get(),
+            BYTES
+        );
+    }
+}
+
+#[path = "../../../material/kernel_unit.rs"]
 mod execution;
 pub(super) use execution::{ResidentCustody, run};

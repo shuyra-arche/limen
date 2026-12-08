@@ -159,9 +159,19 @@ pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) ->
     }
 }
 
+/// Probe with the retained fixture IDT, then restore the original native
+/// entry before any scheduler setup. The high code checks CR2 and the
+/// supervisor non-present read error code in the exact exception gate.
+pub(super) unsafe fn expect_unmapped(address: usize) {
+    let entry = HIGH + offset(&raw const limen_m3_guard);
+    let probe: extern "win64" fn(usize) -> usize = unsafe { core::mem::transmute(entry) };
+    assert_eq!(probe(address), 1);
+}
+
 unsafe extern "C" {
     static limen_m1_start: u8;
     static limen_m1_fault: u8;
+    static limen_m3_guard: u8;
     static limen_m1_end: u8;
 }
 
@@ -290,6 +300,29 @@ limen_m1_fault:
     add rsp, 8
     inc ebx
     iretq
+
+    .globl limen_m3_guard
+limen_m3_guard:
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 16
+    sidt [rsp]
+    mov rax, {read}
+    lidt [rax]
+    xor ebx, ebx
+    xor esi, esi
+    mov rdx, rcx
+    lea rdi, [rip + .Lstack_guard_done]
+    mov rax, [rdx]
+.Lstack_guard_done:
+    lidt [rsp]
+    mov eax, ebx
+    add rsp, 16
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
 
     .globl limen_m1_end
 limen_m1_end:

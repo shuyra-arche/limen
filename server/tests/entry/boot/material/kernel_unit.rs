@@ -9,7 +9,7 @@ use core::{
 };
 use limen_server::{
     basis::{
-        nest::{DeckPermit, Nest, ViewPhase},
+        nest::{DeckPermit, Nest},
         pend::HoldingAccess,
         room::{Admissions, Occupancy, Participants, Room},
         unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -23,7 +23,6 @@ use limen_server::{
         participation::{self, establishment::establish_in},
     },
     metal::{
-        memory::mmu::internal::riscv64::context::Context,
         platform::boot::treaty,
         processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Terminal},
         sync::treaty::TurnMode::Fast,
@@ -38,7 +37,7 @@ struct Execution {
     dispatchers: &'static DispatchSet<Occupancy>,
     binding: Binding,
     terminal: Terminal,
-    native: Context,
+    native: u64,
     permit: HoldingAccess<DeckPermit>,
     mapping: Mapping,
     nest: &'static Nest,
@@ -51,7 +50,7 @@ pub(in super::super) fn run(
     mapping: Mapping,
     permit: HoldingAccess<DeckPermit>,
     terminal: Terminal,
-    native: Context,
+    native: u64,
 ) -> ! {
     static mut STACKS: Stacks<1> = Stacks::new();
     static mut UNITS: [UnitRecord<KernelBinding>; 1] = [UnitRecord::EMPTY];
@@ -108,7 +107,14 @@ const EXIT: u64 = 0x6186_73fe;
 
 fn sample_stack() -> usize {
     let sp: usize;
-    unsafe { asm!("mv {}, sp", out(reg) sp, options(nostack, nomem)) }
+    #[cfg(target_arch = "riscv64")]
+    unsafe {
+        asm!("mv {}, sp", out(reg) sp, options(nostack, nomem))
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        asm!("mov {}, rsp", out(reg) sp, options(nostack, nomem, preserves_flags))
+    }
     assert!((STACK as usize..(STACK + BYTES) as usize).contains(&sp));
     sp
 }
@@ -140,7 +146,7 @@ fn schedule(execution: &'static Execution) -> ! {
         mapping,
         nest,
     } = execution;
-    assert_eq!(Context::current(), Some(*native));
+    assert_eq!(native_root(), *native);
     participation::attach_in(room, dispatchers, *binding).unwrap();
     let unit =
         unsafe { create_with_context_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
@@ -161,7 +167,7 @@ fn schedule(execution: &'static Execution) -> ! {
     leave::vacate(units, room, dispatchers, first).unwrap();
     assert_eq!(dispatchers.pending_leave(), Ok(None));
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
-    assert_eq!(Context::current(), Some(*native));
+    assert_eq!(native_root(), *native);
 
     let second = entry::enter(units, room, dispatchers, *terminal)
         .unwrap()
@@ -189,30 +195,42 @@ fn schedule(execution: &'static Execution) -> ! {
     );
     assert_eq!(units.reap(unit), Ok(End::Returned { value: EXIT }));
     assert_eq!(entry::enter(units, room, dispatchers, *terminal), Ok(None));
-    assert_eq!(
-        nest.observe_view(mapping.view).unwrap().phase,
-        ViewPhase::Active
-    );
-    assert_eq!(
-        mapping
-            .funding
-            .allowance
-            .balance()
-            .unwrap()
-            .occupied()
-            .get(),
-        BYTES
-    );
-    assert_eq!(Context::current(), Some(*native));
+    mapping.check_retained(nest);
+    assert_eq!(native_root(), *native);
     if let Some(mut console) = treaty::console() {
         let _ = writeln!(
             console,
-            "M3 RV64 private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} dispatches=2 stale-leave=rejected end={EXIT:#x}",
-            native.bits(),
+            "M3 {} private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} dispatches=2 stale-leave=rejected end={EXIT:#x}",
+            arch_name(),
+            native,
             frame.addr(),
             FIRST_SP.load(Relaxed),
             RESUMED_SP.load(Relaxed)
         );
     }
     guest::finish()
+}
+
+fn arch_name() -> &'static str {
+    #[cfg(target_arch = "riscv64")]
+    {
+        "RV64"
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        "x86_64"
+    }
+}
+
+fn native_root() -> u64 {
+    #[cfg(target_arch = "riscv64")]
+    {
+        use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+        Context::current().unwrap().bits()
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        use limen_server::metal::memory::mmu::internal::x86_64::context::Controls;
+        unsafe { Controls::current() }.cr3 as u64
+    }
 }

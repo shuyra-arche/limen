@@ -318,7 +318,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
     if let Some(stack) = stack.take() {
         let mapping = private_stack::check(tree, custody, stack, cage);
         assert_eq!(Context::current(), Some(current));
-        private_stack::run(major, custody, mapping, grant, *terminal, current);
+        private_stack::run(major, custody, mapping, grant, *terminal, current.bits());
     }
     if crate::DISPATCHER_HANDOFF {
         enter_dispatcher(major, custody.execution_binding(), current);
