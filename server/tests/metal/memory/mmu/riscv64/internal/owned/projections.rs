@@ -1076,6 +1076,23 @@ fn check_protect(
     ));
     assert_eq!(PEER.observe(), Ok(Some(input)));
     let original = owner.nest().observe_view(extra).unwrap();
+    issue(Command::Protect(widen, None, Err(nest::Error::Scope)));
+    let identical = owner
+        .nest()
+        .prepare_protect(extra, 1, Rights::READ, admin)
+        .unwrap();
+    issue(Command::Protect(identical, None, Err(nest::Error::Scope)));
+    let unchanged = owner.nest().observe_view(extra).unwrap();
+    assert_eq!(
+        (
+            unchanged.revision,
+            unchanged.rights,
+            unchanged.access,
+            unchanged.target_access
+        ),
+        (original.revision, original.rights, original.access, None)
+    );
+    assert_eq!(PEER.observe(), Ok(Some(input)));
     issue(Command::Protect(widen, Some(input), Ok(2)));
     let accepted = owner.nest().observe_view(extra).unwrap();
     assert_eq!(accepted.access, original.access);
