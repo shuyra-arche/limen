@@ -1,5 +1,5 @@
 //! Relation to the original deadline entry; the deadline index owns its actual slot.
-use super::{DEADLINE_MEMBER, Decision, Slot, TockId, Tocks, WaitError, WaitOutcome};
+use super::{DEADLINE_MEMBER, Decision, Live, Slot, TockId, Tocks, WaitError, WaitOutcome};
 use crate::basis::sign::{SignId, deadlines::DeadlineId};
 
 /// The original finite comparison in its clock owner's shared deadline index.
@@ -32,7 +32,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
         deadline: ObservationDeadline,
     ) -> Result<(), WaitError> {
-        let Slot::Armed(mut observation) = self.original(id, target)? else {
+        let Live::Armed(mut observation) = self.original(id, target)? else {
             return Err(WaitError::State);
         };
         if observation.timing != Timing::Untimed {
@@ -52,8 +52,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
 
     fn timing(&self, id: TockId, target: Target) -> Result<Timing, WaitError> {
         match self.original(id, target)? {
-            Slot::Armed(observation) | Slot::Resolved(observation, _) => Ok(observation.timing),
-            _ => unreachable!("original live Tock"),
+            Live::Armed(observation) | Live::Resolved(observation, _) => Ok(observation.timing),
         }
     }
 
@@ -96,12 +95,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::State);
         }
         match self.original(id, target)? {
-            Slot::Armed(observation) => {
+            Live::Armed(observation) => {
                 self.resolve(id.slot, observation, Decision::TimedOut);
                 Ok(WaitOutcome::TimedOut)
             }
-            Slot::Resolved(_, decision) => Ok(decision.result().outcome),
-            _ => unreachable!("original live Tock"),
+            Live::Resolved(_, decision) => Ok(decision.result().outcome),
         }
     }
 
@@ -113,7 +111,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
         deadline: ObservationDeadline,
     ) -> Result<(), WaitError> {
-        let Slot::Resolved(mut observation, outcome) = self.original(id, target)? else {
+        let Live::Resolved(mut observation, outcome) = self.original(id, target)? else {
             return Err(WaitError::State);
         };
         if observation.timing != Timing::Registered(deadline) {

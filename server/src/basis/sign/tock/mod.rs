@@ -65,6 +65,12 @@ enum Slot<Target> {
     Retired,
 }
 
+// An exact live observation, not another stored lifecycle.
+enum Live<Target> {
+    Armed(Wait<Target>),
+    Resolved(Wait<Target>, Decision),
+}
+
 pub(in crate::basis::sign) struct Record<Target> {
     pub(in crate::basis::sign) generation: NonZeroU64,
     slot: Slot<Target>,
@@ -115,7 +121,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8) {
-        let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
+        let Ok(Live::Armed(mut original)) = self.original(id, target) else {
             unreachable!("new Tock");
         };
         assert!(count > 0 && count <= DEADLINE_MEMBER);
@@ -129,8 +135,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::Gone);
         }
         let original = match self.original(member.wait, target)? {
-            Slot::Armed(original) | Slot::Resolved(original, _) => original,
-            _ => unreachable!("original Tock"),
+            Live::Armed(original) | Live::Resolved(original, _) => original,
         };
         Ok(original.remaining & (1 << member.index) != 0)
     }
@@ -152,11 +157,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
     ) -> Result<Option<(WaitResult, bool)>, WaitError> {
         match self.original(id, target)? {
-            Slot::Armed(_) => Ok(None),
-            Slot::Resolved(original, decision) => {
+            Live::Armed(_) => Ok(None),
+            Live::Resolved(original, decision) => {
                 Ok(Some((decision.result(), original.remaining == 0)))
             }
-            _ => unreachable!("original Tock"),
         }
     }
 
@@ -176,14 +180,15 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(())
     }
 
-    fn original(&self, id: TockId, target: Target) -> Result<Slot<Target>, WaitError> {
+    fn original(&self, id: TockId, target: Target) -> Result<Live<Target>, WaitError> {
         let record = self.records.get(id.slot).ok_or(WaitError::Gone)?;
         if Some(id.owner()) != self.owner || id.generation != record.generation {
             return Err(WaitError::Gone);
         }
         match record.slot {
-            Slot::Armed(original) | Slot::Resolved(original, _) if target == original.target => {
-                Ok(record.slot)
+            Slot::Armed(original) if target == original.target => Ok(Live::Armed(original)),
+            Slot::Resolved(original, decision) if target == original.target => {
+                Ok(Live::Resolved(original, decision))
             }
             _ => Err(WaitError::Gone),
         }
@@ -198,7 +203,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), WaitError> {
         if !matches!(
             self.original(id, target)?,
-            Slot::Armed(Wait {
+            Live::Armed(Wait {
                 timing: Timing::Untimed,
                 remaining: 0,
                 ..
@@ -222,7 +227,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     /// The caller holds the exact Unit or admission cancellation evidence.
     pub(crate) fn cancel(&mut self, id: TockId, target: Target) -> Result<WaitOutcome, WaitError> {
         match self.original(id, target)? {
-            Slot::Armed(observation) => {
+            Live::Armed(observation) => {
                 self.resolve(
                     id.slot,
                     observation,
@@ -230,8 +235,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
                 );
                 Ok(WaitOutcome::Cancelled)
             }
-            Slot::Resolved(_, decision) => Ok(decision.result().outcome),
-            _ => unreachable!("original live Tock"),
+            Live::Resolved(_, decision) => Ok(decision.result().outcome),
         }
     }
 
@@ -251,7 +255,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
 
     /// Finish only after the original target can receive the exact winner.
     pub(crate) fn retire(&mut self, id: TockId, target: Target) -> Result<(), WaitError> {
-        let Slot::Resolved(observation, _) = self.original(id, target)? else {
+        let Live::Resolved(observation, _) = self.original(id, target)? else {
             return Err(WaitError::State);
         };
         if observation.remaining != 0 {
