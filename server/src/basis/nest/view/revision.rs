@@ -14,6 +14,44 @@ use crate::{
 use core::ptr;
 use limen_treaty::model::{NestRange, PhysicalRange};
 
+// The provider prepares a proposed native effect before this check. Only
+// the protected current revision can qualify its logical material change.
+enum Change<'a> {
+    Narrow,
+    Widen {
+        rights: Rights,
+        replacement: &'a UseCandidate,
+    },
+}
+
+impl<'a> Change<'a> {
+    fn qualify(
+        current: Rights,
+        target: Rights,
+        replacement: Option<&'a UseCandidate>,
+    ) -> Result<Self, Error> {
+        match (current, target, replacement) {
+            (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, None) => Ok(Self::Narrow),
+            (
+                Rights::READ,
+                rights @ (Rights::READ_WRITE | Rights::READ_EXECUTE),
+                Some(replacement),
+            ) => Ok(Self::Widen {
+                rights,
+                replacement,
+            }),
+            _ => Err(Error::Scope),
+        }
+    }
+
+    fn replacement(&self) -> Option<&UseCandidate> {
+        match self {
+            Self::Narrow => None,
+            Self::Widen { replacement, .. } => Some(replacement),
+        }
+    }
+}
+
 impl State {
     /// Observe the exact active revision before the provider prepares a
     /// native protection effect. Final admission repeats these checks.
@@ -146,7 +184,7 @@ impl NestLocator {
             if let Some(receiver) = completion {
                 receiver.require_empty(held)?;
             }
-            let next = {
+            let (next, change) = {
                 let (state, mut cell) = slot.together(held, self.state());
                 let parent = state.record(self.id())?.phase;
                 if parent == Phase::Draining
@@ -199,37 +237,46 @@ impl NestLocator {
                 if original.projection.current.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                match (original.projection.current.rights, rights, input.is_some()) {
-                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false)
-                    | (Rights::READ, Rights::READ_WRITE | Rights::READ_EXECUTE, true) => (),
-                    _ => return Err(Error::Scope),
-                }
+                let change = Change::qualify(original.projection.current.rights, rights, input)?;
                 let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
                 original
                     .projection
                     .current
                     .access
-                    .check_protection(&mut cell, id.consumer(), physical, native_rights, input)
+                    .check_protection(
+                        &mut cell,
+                        id.consumer(),
+                        physical,
+                        native_rights,
+                        change.replacement(),
+                    )
                     .map_err(Error::Cell)?;
-                next
+                (next, change)
             };
-            let replacement = input
-                .map(|input| {
+            let (rights, access) = match change {
+                Change::Narrow => (Rights::READ, TargetAccess::RetainCurrent),
+                Change::Widen {
+                    rights,
+                    replacement,
+                } => {
                     let audience = held
                         .access(self.state())
                         .expect("original Nest")
-                        .source_audience(id.context(), qualification, input.audience)?;
-                    let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
+                        .source_audience(id.context(), qualification, replacement.audience)?;
+                    let allowed = replacement
+                        .check_prepared(held, audience)
+                        .map_err(Error::Cell)?;
                     if !allowed.matches_scope(id.context(), qualification.id())
                         || !audience.matches_scope(id.context(), qualification.id())
                     {
                         return Err(Error::Scope);
                     }
-                    input
+                    let adopted = replacement
                         .accept(held, id.consumer(), audience)
-                        .map_err(Error::Cell)
-                })
-                .transpose()?;
+                        .map_err(Error::Cell)?;
+                    (rights, TargetAccess::Replace(adopted))
+                }
+            };
             // The first ownership transfer follows all rejectable checks.
             // Only infallible native custody and logical publication remain.
             if let Some(receiver) = completion {
@@ -254,7 +301,7 @@ impl NestLocator {
                     completion,
                     revision: next,
                     rights,
-                    access: replacement.map_or(TargetAccess::RetainCurrent, TargetAccess::Replace),
+                    access,
                 });
             Ok(next)
         })?
