@@ -14,7 +14,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
+use limen_server::cross::custody::internal::{Binding, DeckSlot, Progress as CpuProgress};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -248,6 +248,49 @@ pub(super) fn claim_context(nest: &'static Nest, id: DeckId) {
     await_flag(&DONE, "peer claimed original Context");
 }
 
+static INSTALLATION: TurnLock<Option<Binding>> = TurnLock::new(None);
+
+pub(super) fn install_claimed(id: DeckId, physical: PhysicalAddress) -> Binding {
+    issue(Work::InstallClaimed(id, physical));
+    await_flag(&DONE, "original hart confirmed installed root");
+    INSTALLATION
+        .acquire(|original| original.take().unwrap())
+        .unwrap()
+}
+
+pub(super) fn release_claimed(id: DeckId, physical: PhysicalAddress) {
+    issue(Work::ReleaseClaimed(id, physical));
+    await_flag(&DONE, "original hart began local withdrawal");
+}
+
+#[inline(never)]
+fn confirm_claimed(id: DeckId, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let slot = resident_context();
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
+    assert_eq!(
+        unsafe { (super::ALIAS as *const u64).read_volatile() },
+        super::WITNESS.0[0]
+    );
+    let binding = slot.execution_binding(id).unwrap();
+    INSTALLATION
+        .acquire(|original| assert!(original.replace(binding).is_none()))
+        .unwrap();
+}
+
+#[inline(never)]
+fn start_claimed_withdrawal(id: DeckId, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let slot = resident_context();
+    slot.begin_withdrawal(id, Fast).unwrap();
+    assert!(matches!(
+        slot.execution_binding(id),
+        Err(limen_server::basis::nest::Error::State)
+    ));
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
+}
+
 pub(super) fn close_installation(
     nest: &'static Nest,
     id: DeckId,
@@ -394,6 +437,7 @@ fn end_context_unit(grants: UnitGrants) {
     );
     let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
+    assert_eq!(slot.begin_withdrawal(id, Fast), Err(NestError::Busy));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = occupancy_entry::enter(
         &execution.units,
@@ -496,6 +540,8 @@ enum Work {
     ),
     WithdrawContext(DeckId),
     ClaimContext(&'static Nest, DeckId),
+    InstallClaimed(DeckId, PhysicalAddress),
+    ReleaseClaimed(DeckId, PhysicalAddress),
     CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
     ClosedQualification(&'static Nest, DeckId),
     UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
@@ -651,6 +697,8 @@ fn dispatch(_: &'static ()) -> ! {
                 // Bind the original control, then let the parent close before install.
                 assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
             }
+            Work::InstallClaimed(id, physical) => confirm_claimed(id, physical),
+            Work::ReleaseClaimed(id, physical) => start_claimed_withdrawal(id, physical),
             Work::CloseInstallation(nest, id, close, claim_first) => {
                 use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();

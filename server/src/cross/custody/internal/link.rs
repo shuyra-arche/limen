@@ -374,6 +374,43 @@ impl Association {
             Ok(())
         })?
     }
+
+    fn begin_withdrawal(
+        &self,
+        native: Context,
+        control: &mut NativeControl<CellPage>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let logical = self.binding.logical;
+        let original = self.binding.original;
+        let mut space = TurnWorkspace::<3>::new();
+        let mut plan = space.plan();
+        self.binding.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            self.binding.check_open(held)?;
+            let source = original.state(held)?;
+            if !matches!(source.residence, Some(Residence::Installed(current)) if current == native)
+                || source.peers.iter().any(Option::is_some)
+            {
+                return Err(Error::Busy);
+            }
+            let id = self.context();
+            let state = held.access(logical.state()).expect("Nest");
+            if state.deck_has_units(id)?
+                || state.view_count(id)? != 0
+                || state.has_deck_exclusions(id)
+                || state.deck_links(id)?.count() != 1
+            {
+                return Err(Error::Busy);
+            }
+            let position = state.link_position(original.id)?;
+            state.close_link(position, original.id)?;
+            original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
+            control.claim_step(false);
+            Ok(())
+        })?
+    }
+
     pub(crate) fn gate(
         &self,
         control: &mut NativeControl<CellPage>,
@@ -394,10 +431,14 @@ impl Association {
         self.binding.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             let open = self.binding.qualification().is_open(held);
+            let withdrawing = matches!(
+                original.state(held)?.residence,
+                Some(Residence::Withdrawing(processor)) if processor == self.processor
+            );
             let state = held.access(logical.state()).expect("Nest");
             let parent = state.record(logical.id())?.phase;
             let phase = state.deck_phase(self.context())?;
-            if open && parent == Phase::Living && phase == Phase::Living {
+            if !withdrawing && open && parent == Phase::Living && phase == Phase::Living {
                 original.state(held)?.residence = Some(match installed {
                     Some(native) => Residence::Installed(native),
                     None => Residence::Starting(self.processor),
@@ -849,6 +890,33 @@ impl DeckSlot {
         let root = local.control.installed().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
         Ok(original.execution_binding())
+    }
+
+    /// Close this quiescent local use without closing its logical Deck.
+    /// The original processor still owes its actual native withdrawal.
+    /// Advance this same slot until the original root is returned.
+    pub fn begin_withdrawal(&self, id: DeckId, mode: TurnMode) -> Result<(), Error> {
+        let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let Resident {
+            owner,
+            control,
+            work,
+        } = &mut *local;
+        let original = owner
+            .as_ref()
+            .filter(|original| original.context() == id)
+            .ok_or(Error::Gone)?;
+        let root = control.installed().ok_or(Error::Busy)?;
+        if work.has_preparation()
+            || work.is_editing()
+            || root.has_pending_edit()
+            || root.has_translations()
+            || root.has_live_peer()
+        {
+            return Err(Error::Busy);
+        }
+        let (_, native) = root.installed().ok_or(Error::Scope)?;
+        original.begin_withdrawal(native, control, mode)
     }
 
     /// Drive one local step. Closing either gate returns the original tree

@@ -1,6 +1,6 @@
 //! Exercise the actual gate-to-control boundary with an owned native tree.
 
-use super::{DeckSlot, Gate, Progress, Residence, Resident};
+use super::{Binding, DeckSlot, Gate, Progress, Residence, Resident};
 use crate::{
     basis::{
         nest::{DeckId, DeckPermit, Error, Nest},
@@ -8,6 +8,14 @@ use crate::{
     },
     metal::sync::treaty::TurnMode::Fast,
 };
+
+pub fn check_replaced_binding(old: Binding, current: Binding) {
+    assert_eq!(old.context(), current.context());
+    assert_eq!(old.original.source as *const _, current.original.source as *const _);
+    assert_ne!(old.original.id, current.original.id);
+    assert_eq!(old.native(), Err(Error::Gone));
+    assert!(current.native().unwrap().is_current());
+}
 
 /// Close between the common gate and the original control's native step.
 /// Both orderings use the same claimed source, native control and exact root.
@@ -35,6 +43,9 @@ pub unsafe fn close_installation(
         }
         (owner.binding.original, root)
     };
+    // A still-unconfirmed installation cannot enter the quiescent path,
+    // including when its native step has already been claimed.
+    assert_eq!(slot.begin_withdrawal(id, Fast), Err(Error::Busy));
     nest.close_deck_authorized(close, Fast).unwrap();
 
     if claim_first {

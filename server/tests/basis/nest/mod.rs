@@ -3,6 +3,6 @@
 mod delivery;
 
 pub use crate::cross::custody::internal::link::verification::{
-    check_closed_qualification, close_installation,
+    check_closed_qualification, check_replaced_binding, close_installation,
 };
 pub use delivery::{check_delivery, retire_delivery};

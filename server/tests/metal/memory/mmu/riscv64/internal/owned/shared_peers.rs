@@ -4,7 +4,9 @@ use core::sync::atomic::{
     AtomicPtr, AtomicUsize,
     Ordering::{Acquire, Release},
 };
-use limen_server::cross::custody::internal::{Custody, SharedAssociations};
+use limen_server::cross::custody::internal::{
+    Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
+};
 use limen_server::metal::{
     memory::mmu::{internal::Peer, treaty::SwitchError},
     platform::description::treaty::devicetree::DeviceTree,
@@ -41,6 +43,8 @@ pub(super) enum Step {
     ClaimReplacement,
     RejectClosed,
     ReturnClosed,
+    AcceptContext,
+    ReturnContext,
 }
 
 struct Rendezvous {
@@ -57,7 +61,7 @@ static SIGNALS: [Rendezvous; 2] = [const {
     }
 }; 2];
 
-fn hart(boot: &Boot<'_>, index: usize) -> usize {
+pub(super) fn hart(boot: &Boot<'_>, index: usize) -> usize {
     (0..(SHARE_PEERS + 1))
         .filter(|hart| {
             *hart != boot.processor()
@@ -128,6 +132,70 @@ pub(super) fn claim_replacement(owner: &mut Custody<'_, '_>, boot: &Boot<'_>) ->
         .store(core::ptr::from_ref(original).cast_mut(), Release);
     advance(1, Step::ClaimReplacement);
     original
+}
+
+struct Transfer {
+    nest: &'static Nest,
+    id: nest::DeckId,
+    physical: PhysicalAddress,
+    previous: Binding,
+}
+
+static TRANSFER: AtomicPtr<Transfer> = AtomicPtr::new(core::ptr::null_mut());
+
+pub(super) fn accept_context(
+    nest: &'static Nest,
+    id: nest::DeckId,
+    physical: PhysicalAddress,
+    previous: Binding,
+) {
+    let transfer = Transfer {
+        nest,
+        id,
+        physical,
+        previous,
+    };
+    TRANSFER.store(core::ptr::from_ref(&transfer).cast_mut(), Release);
+    advance(0, Step::AcceptContext);
+}
+
+fn take_context(
+    rendezvous: &Rendezvous,
+    control: limen_server::metal::memory::mmu::treaty::LocalContext<'static>,
+) {
+    rendezvous.receive(Step::AcceptContext);
+    let Transfer {
+        nest,
+        id,
+        physical,
+        previous,
+    } = *unsafe { TRANSFER.load(Acquire).as_ref() }.unwrap();
+    static mut CONTROL: MaybeUninit<
+        limen_server::metal::memory::mmu::treaty::LocalContext<'static>,
+    > = MaybeUninit::uninit();
+    static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
+    static mut EFFECTS: Effects<1> = Effects::new();
+    let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
+    let slot =
+        unsafe { (&mut *(&raw mut SLOT)).write(DeckSlot::new(control, &mut *(&raw mut EFFECTS))) };
+    assert_eq!(Context::current(), Some(Context::BARE));
+    slot.claim(nest, id, &PEER_SOURCE).unwrap();
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
+    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+    assert_eq!(
+        unsafe { (ALIAS as *const u64).read_volatile() },
+        WITNESS.0[0]
+    );
+    limen_server::verification::check_replaced_binding(
+        previous,
+        slot.execution_binding(id).unwrap(),
+    );
+    rendezvous.acknowledge(Step::AcceptContext);
+    rendezvous.receive(Step::ReturnContext);
+    slot.begin_withdrawal(id, Fast).unwrap();
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
+    assert_eq!(Context::current(), Some(Context::BARE));
+    rendezvous.acknowledge(Step::ReturnContext);
 }
 
 fn wait(rendezvous: &Rendezvous, step: Step) {
@@ -221,6 +289,9 @@ fn worker(hart: usize, argument: usize) -> ! {
         unsafe { pending.withdraw() }.unwrap();
         assert_eq!(Context::current(), Some(Context::BARE));
         rendezvous.acknowledge(Step::ReturnClosed);
+    } else {
+        drop(installation);
+        take_context(rendezvous, control);
     }
     loop {
         core::hint::spin_loop();

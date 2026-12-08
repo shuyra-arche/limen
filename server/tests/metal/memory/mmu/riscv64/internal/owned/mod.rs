@@ -1182,6 +1182,48 @@ fn check_installation_close(
             .unwrap();
         let id = custody.context();
         custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
+        if claim_first {
+            let physical = node.store.material(node.id).unwrap().1.start();
+            let paid = primary.allowance.balance().unwrap();
+            smp::claim_context(nest, id);
+            assert_eq!(custody.collect_returned(), Err(nest::Error::Busy));
+            let original = smp::install_claimed(id, physical);
+            smp::release_claimed(id, physical);
+            assert_eq!(
+                custody.observe_use(),
+                Ok(Some(Use::Withdrawing(smp::peer())))
+            );
+            assert_eq!(custody.collect_returned(), Err(nest::Error::Busy));
+            let successor = shared_peers::hart(boot, 0);
+            assert_eq!(
+                custody.offer(successor, &PEER_SOURCE),
+                Err(nest::Error::Busy)
+            );
+            assert_eq!(
+                nest.inspect_deck(admin, Fast).unwrap().phase,
+                nest::Phase::Living
+            );
+            smp::withdraw_context(id);
+            custody.collect_returned().unwrap();
+            let retained = custody.observe_deck(id).unwrap();
+            assert_eq!(retained.phase, nest::Phase::Living);
+            assert_eq!(retained.root, Some(node.id));
+            assert_eq!(custody.observe_use(), Ok(None));
+            assert_eq!(primary.allowance.balance(), Ok(paid));
+            assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            custody.offer(successor, &PEER_SOURCE).unwrap();
+            shared_peers::accept_context(nest, id, physical, original);
+            assert_eq!(custody.observe_use(), Ok(Some(Use::Installed(successor))));
+            assert_eq!(
+                nest.inspect_deck(admin, Fast).unwrap().phase,
+                nest::Phase::Living
+            );
+            shared_peers::advance(0, shared_peers::Step::ReturnContext);
+            custody.collect_returned().unwrap();
+            assert_eq!(custody.observe_deck(id).unwrap().root, Some(node.id));
+            assert_eq!(primary.allowance.balance(), Ok(paid));
+            custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
+        }
         smp::close_installation(nest, id, admin, claim_first);
         assert_eq!(custody.observe_use(), Ok(Some(Use::Returned)));
         assert_eq!(custody.observe_deck(id).unwrap().root, Some(node.id));
@@ -1200,6 +1242,9 @@ fn check_installation_close(
     }
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-install-claim close-first-no-install=1 claim-first-native-complete=1 closed-ready-denied=1 original-root-returned=2 original-refund=2\n",
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-root-reassignment same-deck=1 open=1 same-root=1 pending-not-returned=1 other-hart=1 stale-binding=1 original-refund=1\n",
     );
 }
 
