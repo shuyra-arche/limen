@@ -353,22 +353,33 @@ impl Sweep {
     /// original storage owner. The detached child's exact generation remains
     /// in its supplied slot so that owner can reclaim it after settlement.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
+        enum Visit {
+            Root,
+            Child {
+                parent: PendLocator,
+                edge: index::Edge<PendLocator>,
+            },
+        }
+
         let root = self.0;
-        let mut target = root;
-        let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
+        let mut visit = Visit::Root;
         for _ in 0..MAX_DEPTH {
+            let target = match visit {
+                Visit::Root => root,
+                Visit::Child { edge, .. } => edge.value,
+            };
             let mut work = TurnWorkspace::<4>::new();
             let mut pins = [const { None }; 3];
             let mut plan = work.plan_with_pins(&mut pins);
             root.plan(&mut plan)?;
-            if let Some((parent, _)) = via {
+            if let Visit::Child { parent, .. } = visit {
                 parent.plan(&mut plan)?;
                 parent.plan_edges(&mut plan);
             }
             target.plan(&mut plan)?;
             let candidate = plan.acquire(mode, |held| {
                 root.get(held)?;
-                if let Some((parent, edge)) = via {
+                if let Visit::Child { parent, edge } = visit {
                     parent.check_edge_supply(held, 0)?;
                     let mut original = match parent.get(held) {
                         Ok(original) => original,
@@ -385,8 +396,8 @@ impl Sweep {
                     return Err(Error::Protection);
                 }
                 let candidate = record.select();
-                if let (Candidate::Settled, Some((parent, edge))) = (&candidate, via) {
-                    record.detach_parent(parent, edge.ordinal)?;
+                if let (Candidate::Settled, Visit::Child { parent, edge }) = (&candidate, &visit) {
+                    record.detach_parent(*parent, edge.ordinal)?;
                     let mut original = parent.get(held).expect("protected parent edge");
                     original
                         .children()
@@ -399,14 +410,14 @@ impl Sweep {
             match candidate {
                 None => return Ok(Discovery::Progress),
                 Some(Candidate::Idle) => {
-                    return Ok(if via.is_none() {
+                    return Ok(if matches!(visit, Visit::Root) {
                         Discovery::Scanned
                     } else {
                         Discovery::Progress
                     });
                 }
                 Some(Candidate::Settled) => {
-                    return Ok(if via.is_none() {
+                    return Ok(if matches!(visit, Visit::Root) {
                         Discovery::Settled
                     } else {
                         Discovery::Progress
@@ -420,8 +431,10 @@ impl Sweep {
                     }));
                 }
                 Some(Candidate::Transferred(edge)) => {
-                    via = Some((target, edge));
-                    target = edge.value;
+                    visit = Visit::Child {
+                        parent: target,
+                        edge,
+                    };
                 }
                 Some(Candidate::Child(edge)) => {
                     let mut work = TurnWorkspace::<3>::new();
