@@ -501,27 +501,6 @@ pub(super) fn check(
     shared_peers::advance(1, PeerStep::Withdraw);
     assert!(fourth.returned());
 
-    // Offer the now vacant position to the same actual hart with distinct
-    // material. Close after it claims, with no write of the target root.
-    let replacement = shared_peers::claim_replacement(owner, boot);
-    assert!(!core::ptr::eq(fourth, replacement));
-    replacement.close();
-    assert!(!replacement.returned());
-    assert_eq!(
-        unsafe { owner.begin_prune(addr, Fast) },
-        Err(nest::Error::Table(TableError::State))
-    );
-    shared_peers::advance(1, PeerStep::RejectClosed);
-    assert!(!replacement.returned());
-    assert_eq!(
-        unsafe { owner.begin_prune(addr, Fast) },
-        Err(nest::Error::Table(TableError::State))
-    );
-    assert_eq!(tree.allowance.balance(), Ok(charged));
-    shared_peers::advance(1, PeerStep::ReturnClosed);
-    assert!(replacement.returned());
-    assert!(fourth.returned());
-
     let second_view =
         unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) }.unwrap();
     assert_eq!(SECOND.observe(), Ok(None));
@@ -588,6 +567,6 @@ pub(super) fn check(
         "PASS shared-root harts=4 prepaid-peers=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
     );
     limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root-window claimed-bare=1 installed-before-ack=1 close-claimed=1 reject-closed-install=1 retain-tables-before-return=1 exact-peer-return=1\n",
+        "PASS shared-root-window claimed-bare=1 installed-before-ack=1\n",
     );
 }

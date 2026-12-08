@@ -1195,6 +1195,7 @@ fn drain_last_context(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
+    boot: &Boot<'_>,
     other: (Node, RootCustody, pend::HoldingAccess<nest::DeckPermit>),
     supply: &'static PendPool<CellPermit>,
     context_supply: &'static PendPool<nest::DeckPermit>,
@@ -1207,10 +1208,7 @@ fn drain_last_context(
         last_custody.observe_use(),
         Ok(Some(Use::Starting(smp::peer())))
     );
-    distinct::protect_during_close(owner, tree, supply);
-    smp::check_closed_qualification(nest, last_context);
-    owner.begin_delete().unwrap();
-    owner.begin_drain().unwrap();
+    distinct::protect_during_close(owner, tree, boot, last_context, supply);
     smp::withdraw_context(last_context);
     assert_eq!(last_custody.observe_use(), Ok(Some(Use::Returned)));
     limen_server::metal::platform::boot::treaty::write(
@@ -1633,7 +1631,15 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(nest, &mut owner, &tree, other, cell_pend, context_supply);
+    drain_last_context(
+        nest,
+        &mut owner,
+        &tree,
+        boot,
+        other,
+        cell_pend,
+        context_supply,
+    );
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.
@@ -1650,6 +1656,9 @@ pub fn check(boot: &mut Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS shared-root-close real-claimed-hart=1 owner-close=1 rejects-install=1 retains-exact-pages=1 local-return=1 original-refund=1\n",
+    );
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
     pull_funding.refund();

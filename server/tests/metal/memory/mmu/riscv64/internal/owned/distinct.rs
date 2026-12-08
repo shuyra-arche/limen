@@ -695,13 +695,14 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
 pub(super) fn protect_during_close(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    last_context: nest::DeckId,
     supply: &'static PendPool<CellPermit>,
 ) {
-    use limen_server::metal::memory::mmu::internal::Peer;
+    use shared_peers::Step as PeerStep;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut ACCESSES: UseStorage<1> = UseStorage::new();
-    static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
     static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
 
     let balance = tree.allowance.balance().unwrap();
@@ -726,15 +727,12 @@ pub(super) fn protect_during_close(
         .unwrap();
     assert_eq!(reason, nest::Error::Capacity);
     assert!(core::ptr::eq(supply, duplicate));
-    let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
-    let offered = unsafe {
-        owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-            owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
-            smp::peer(),
-            &mut *(&raw mut PEER),
-        )
-    }
-    .unwrap();
+    // A different peer record in the original capacity. The actual fourth
+    // hart has claimed it, without writing SATP, when this returns.
+    let claimed = shared_peers::claim_replacement(owner, boot);
+    assert!(!claimed.closing() && !claimed.returned());
+    let installed = Context::current().unwrap();
+    let charged = tree.allowance.balance().unwrap();
     let request = owner
         .begin_protect_observed(view, 1, Rights::READ, None, &RESULT, Fast)
         .unwrap();
@@ -753,7 +751,36 @@ pub(super) fn protect_during_close(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
-    offered.close();
+    // Preserve the independent Qualification check before closing the Nest.
+    smp::check_closed_qualification(owner.nest(), last_context);
+    assert!(!claimed.closing() && !claimed.returned());
+    // Some earlier paths were explicitly pruned. Record which exact
+    // allocations still belong to the live root before requesting close.
+    let retained = tree.nodes.map(|node| {
+        node.is_some_and(|node| node.store.locate(node.allocation).unwrap() == Some(node.id))
+    });
+    assert!(retained.iter().filter(|present| **present).count() >= FORMAT.levels());
+    owner.begin_delete().unwrap();
+    assert!(claimed.closing() && !claimed.returned());
+    owner.begin_drain().unwrap();
+    let check_retained = |owner: &mut Custody<'_, '_>| {
+        assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+        assert_eq!(Context::current(), Some(installed));
+        assert_eq!(RESULT.observe(request), Ok(None));
+        assert!(!claimed.returned());
+        assert_eq!(tree.allowance.balance(), Ok(charged));
+        for (node, present) in tree.nodes.iter().zip(retained) {
+            if present {
+                let node = node.unwrap();
+                assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            }
+        }
+    };
+    check_retained(owner);
+    shared_peers::advance(1, PeerStep::RejectClosed);
+    check_retained(owner);
+    shared_peers::advance(1, PeerStep::ReturnClosed);
+    assert!(claimed.returned());
     assert_eq!(
         unsafe { owner.advance_projection(view, Fast) },
         Ok(ViewProgress::Removed)
