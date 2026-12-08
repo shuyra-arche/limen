@@ -32,6 +32,11 @@ limen_stable_entry:
     ld t0, -8(sp)
     bne t0, s1, .Lstable_fail
 
+    // The real admitted firmware header is read via its stable RO translation,
+    // not through its old pointer or from the linked image constant.
+    ld t0, 0(a4)
+    bne t0, a5, .Lstable_fail
+
     // Exercise the new vector, not only the value in the CSR.
     li s0, 0
     li t3, 13
@@ -57,6 +62,11 @@ limen_stable_entry:
     sd s1, 0(t2)
     li t0, 4
     bne s0, t0, .Lstable_fail
+    mv t2, a4
+.Ldescription_readonly:
+    sd a5, 0(t2)
+    li t0, 5
+    bne s0, t0, .Lstable_fail
     j .Lstable_pass
 
     .balign 256
@@ -74,6 +84,8 @@ limen_stable_vector:
     la t1, .Lprivate_empty
     beq t0, t1, .Lfaulted
     la t1, .Lreadonly
+    beq t0, t1, .Lfaulted
+    la t1, .Ldescription_readonly
     bne t0, t1, .Lstable_fail
 .Lfaulted:
     addi s0, s0, 1

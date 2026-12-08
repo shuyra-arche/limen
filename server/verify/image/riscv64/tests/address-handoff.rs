@@ -4,6 +4,7 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
+use core::fmt::Write;
 use guest::{Boot, platform};
 use limen_server::metal::platform::boot::treaty::address::{Image, Reject, STABLE, Tables};
 
@@ -41,6 +42,27 @@ fn check(boot: Boot<'_>) -> ! {
     let image = boot.image();
     let stack = boot.stack_range();
     let description = boot.device_tree().expect("actual firmware DTB");
+    let expected =
+        unsafe { core::ptr::with_exposed_provenance::<u64>(description.start).read_volatile() };
+    let bytes = expected.to_ne_bytes();
+    assert_eq!(&bytes[..4], &0xd00d_feedu32.to_be_bytes());
+    assert_eq!(
+        u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize,
+        description.len()
+    );
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+        let _ = writeln!(
+            console,
+            "M1 SBI image={:#x}..{:#x} run-pa={:#x} run-va={:#x} dtb-pa={:#x}..{:#x} word={:#x}",
+            image.start().get(),
+            image.end().get(),
+            layout.stable_load,
+            layout.stable_entry,
+            description.start,
+            description.end,
+            expected
+        );
+    }
     let mut bad_entry = layout.clone();
     bad_entry.low_entry += 4;
     let mut bad_range = layout.clone();
@@ -54,6 +76,7 @@ fn check(boot: Boot<'_>) -> ! {
         (bad_range, description.clone(), Reject::Geometry),
         (bad_vector, description.clone(), Reject::Entry),
         (bad_permissions, description.clone(), Reject::Geometry),
+        (layout.clone(), 0x9000_0ff8..0x9000_1020, Reject::Geometry),
         (
             layout.clone(),
             layout.stable_load + 0x2000..layout.stable_load + 0x2008,
@@ -75,7 +98,7 @@ fn check(boot: Boot<'_>) -> ! {
         .unwrap_or_else(|error| panic!("address handoff preparation: {error:?}"));
 
     // No old Boot borrow or Local/Turn guard crosses the native transfer.
-    match unsafe { ready.enter() } {
+    match unsafe { ready.enter(expected) } {
         Ok(never) => match never {},
         Err(error) => panic!("address handoff machine: {error:?}"),
     }

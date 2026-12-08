@@ -8,6 +8,10 @@ const SPAN: usize = PAGE * SLOTS;
 const LOW_END: usize = 1 << 38;
 pub const STABLE: usize = 0xffff_ffc0_0000_0000;
 const STACK_TOP: usize = STABLE + 4 * PAGE;
+const DESCRIPTION_SLOT: usize = 8;
+const DESCRIPTION_VA: usize = STABLE + DESCRIPTION_SLOT * PAGE;
+// A bounded DTB header view, not a claim that the full tree survives.
+const HEADER_BYTES: usize = 40;
 
 const VALID: u64 = 1;
 const READ: u64 = 1 << 1;
@@ -72,6 +76,7 @@ pub struct Prepared<'a> {
     entry: usize,
     vector: usize,
     load: usize,
+    description: usize,
 }
 
 fn index(address: usize, level: usize) -> usize {
@@ -127,6 +132,18 @@ impl Image {
         if description.start < end && start < description.end {
             return Err(Reject::Overlap);
         }
+        let header_end = description
+            .start
+            .checked_add(HEADER_BYTES)
+            .ok_or(Reject::Geometry)?;
+        if description.start == 0
+            || !description.start.is_multiple_of(8)
+            || header_end > description.end
+            || (header_end - 1) / PAGE != description.start / PAGE
+            || description.end > LOW_END
+        {
+            return Err(Reject::Geometry);
+        }
         if !(self.low_writable <= supply.start && supply.end <= self.stable_load) {
             return Err(Reject::Supply);
         }
@@ -137,7 +154,9 @@ impl Image {
     ///
     /// # Safety
     /// The linker layout must describe the actual reserved image and bytes
-    /// exposed through the current identity relationship. The tables have
+    /// exposed through the current identity relationship. The supplied description
+    /// is the original admitted, immutable DTB; its first physical page remains
+    /// reserved throughout the switch. The tables have
     /// no other writer, owner or hardware user. No low-address borrow outside
     /// the retained pages is used across entry.
     pub unsafe fn prepare<'a>(
@@ -151,7 +170,7 @@ impl Image {
         let end = base
             .checked_add(core::mem::size_of::<Tables>())
             .ok_or(Reject::Supply)?;
-        self.check(image, description, base..end)?;
+        self.check(image, description.clone(), base..end)?;
         if stack.start < self.low_writable
             || stack.end > self.stable_load
             || stack.start >= stack.end
@@ -187,6 +206,8 @@ impl Image {
         tables.high_leaf.0[0] = pte(self.stable_load, READ | EXECUTE | ACCESSED);
         tables.high_leaf.0[1] = pte(self.stable_load + PAGE, READ | ACCESSED);
         tables.high_leaf.0[3] = pte(self.stable_load + 2 * PAGE, READ | WRITE | ACCESSED | DIRTY);
+        let offset = description.start % PAGE;
+        tables.high_leaf.0[DESCRIPTION_SLOT] = pte(description.start - offset, READ | ACCESSED);
         Ok(Prepared {
             tables,
             code: self.low_entry..self.low_read_only,
@@ -194,6 +215,7 @@ impl Image {
             entry: self.stable_entry,
             vector: self.stable_vector,
             load: self.stable_load,
+            description: DESCRIPTION_VA + offset,
         })
     }
 }
@@ -206,9 +228,10 @@ impl Prepared<'static> {
     /// stage one exclusively with no live ordinary Turn or local guard.
     /// The original terminal vector, stack and backing stay live. The
     /// stable entry receives expected SATP, high SP, high STVEC and the
-    /// original stable load PA in a0..a3; it installs SP and STVEC before
-    /// ordinary calls, preserves original material and does not return.
-    pub unsafe fn enter(self) -> Result<core::convert::Infallible, Reject> {
+    /// original stable load PA in a0..a3, the stable DTB header VA in a4,
+    /// and the original first DTB word in a5. It installs SP and STVEC
+    /// before ordinary calls, preserves original material and does not return.
+    pub unsafe fn enter(self, expected_header: u64) -> Result<core::convert::Infallible, Reject> {
         let (satp, sstatus, sp, stvec, pc): (usize, usize, usize, usize, usize);
         unsafe {
             asm!(
@@ -239,6 +262,7 @@ impl Prepared<'static> {
                 "2: jr {entry}", "4:",
                 in("a0") SV39 | (root >> 12), in("a1") STACK_TOP,
                 in("a2") self.vector, in("a3") self.load,
+                in("a4") self.description, in("a5") expected_header,
                 entry = in(reg) self.entry, out("t0") _, options(nostack),
             );
         }
