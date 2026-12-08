@@ -496,6 +496,12 @@ fn check_maintenance(
     let (grant, revoke) = object
         .issue_access(RootSupply::new(funding.supply, slot), bytes, request, Fast)
         .unwrap();
+    // The cancelled original already consumed the old after boundary.
+    assert_eq!(
+        flat.prepare_zero(slice(grant, None), zero, Fast),
+        Err(flat::Error::Cell(CellError::Access))
+    );
+    assert_eq!(zero.observe(), Ok(None));
     let cleared = flat
         .prepare_zero(slice(grant, Some(access)), zero, Fast)
         .unwrap();
