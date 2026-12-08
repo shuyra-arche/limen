@@ -133,6 +133,20 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
     );
     assert_eq!(state.nominate(processor).unwrap(), Some(candidate));
     let occupancy = state.occupy_candidate(candidate, false).unwrap();
+    let deadline = Deadlines::<Occupancy, 1>::new()
+        .arm(occupancy, 100)
+        .unwrap();
+    let observation = Tocks::<_, 1>::new().arm(WaitSetId(1), occupancy).unwrap();
+    for destination in [
+        LeaveDestination::Ready,
+        LeaveDestination::Wait(deadline),
+        LeaveDestination::Observe(observation),
+    ] {
+        assert_eq!(
+            state.request_leave(occupancy, destination),
+            Err(Error::IdentityExhausted)
+        );
+    }
     state
         .request_leave(occupancy, LeaveDestination::Release)
         .unwrap();

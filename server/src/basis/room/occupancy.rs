@@ -90,23 +90,19 @@ impl RoomState {
         if gate == Gate::Closed && !matches!(destination, LeaveDestination::Release) {
             return Err(Error::Busy);
         }
+        let next = || {
+            occupancy
+                .id
+                .0
+                .checked_add(1)
+                .map(OccupancyId)
+                .ok_or(Error::IdentityExhausted)
+        };
         let request = match destination {
-            LeaveDestination::Ready => LeaveRequest::Ready(OccupancyId(
-                occupancy
-                    .id
-                    .0
-                    .checked_add(1)
-                    .ok_or(Error::IdentityExhausted)?,
-            )),
+            LeaveDestination::Ready => LeaveRequest::Ready(next()?),
             LeaveDestination::Wait(registration) => LeaveRequest::Wait {
                 park: Park::Deadline(registration),
-                next: OccupancyId(
-                    occupancy
-                        .id
-                        .0
-                        .checked_add(1)
-                        .ok_or(Error::IdentityExhausted)?,
-                ),
+                next: next()?,
             },
             LeaveDestination::Observe(wait) => {
                 if class != Class::Ordinary {
@@ -114,13 +110,7 @@ impl RoomState {
                 }
                 LeaveRequest::Wait {
                     park: Park::Observed(wait),
-                    next: OccupancyId(
-                        occupancy
-                            .id
-                            .0
-                            .checked_add(1)
-                            .ok_or(Error::IdentityExhausted)?,
-                    ),
+                    next: next()?,
                 }
             }
             LeaveDestination::Release => LeaveRequest::Release,
