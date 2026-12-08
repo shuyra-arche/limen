@@ -1,19 +1,36 @@
 //! Qualify and settle the original Fund's machine receipts.
 
-use crate::metal::{chrono::treaty::MeterReceipt, processor::treaty::LeaveReceipt};
+use crate::{
+    basis::{
+        room::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement},
+        sign::DeadlineId,
+    },
+    metal::{
+        chrono::treaty::MeterReceipt, identity::treaty::Slot, processor::treaty::LeaveReceipt,
+    },
+};
 
-use super::{ChargeSettlement, Departure, FundId, RoomState};
-use crate::basis::room::{Error, LeaveDestination, Occupancy};
+use super::{ChargeSettlement, FundId, FundedStack, RoomState};
+
+/// The dispatcher selects a successor of the actual machine departure.
+/// Deferred waits left cooperatively before registering with Sign.
+#[derive(Clone, Copy)]
+pub(crate) enum FundedDeparture {
+    Interrupted,
+    Unused,
+    DeferredReady,
+    DeferredWait(DeadlineId),
+    PublishedWait,
+    Returned,
+}
 
 impl RoomState {
-    /// A new destination is supplied for a stop or terminal return.
-    /// None consumes only an already published Wait and a cooperative Leave.
     pub(crate) fn settle_funded(
         &mut self,
         fund: FundId,
         leave: LeaveReceipt<Occupancy>,
         meter: &MeterReceipt<Occupancy>,
-        destination: Option<LeaveDestination>,
+        departure: FundedDeparture,
     ) -> Result<ChargeSettlement, Error> {
         let occupancy = leave.occupancy();
         let slot = self.funded_departure(fund, occupancy)?;
@@ -24,18 +41,65 @@ impl RoomState {
             return Err(Error::State);
         }
         let evidence = meter.evidence().ok_or(Error::Timing)?;
-        let departure = if leave.suspended() {
-            Departure::Interrupted
-        } else if leave.unused() {
-            Departure::Unused
-        } else if matches!(
-            destination,
-            None | Some(LeaveDestination::Wait(_) | LeaveDestination::Ready)
-        ) {
-            Departure::Deadline
-        } else {
-            Departure::Returned
+        let settlement = self
+            .periods(occupancy.participation)
+            .settlement(occupancy, evidence)?;
+        if leave.suspended() != matches!(departure, FundedDeparture::Interrupted)
+            || leave.unused() != matches!(departure, FundedDeparture::Unused)
+        {
+            return Err(Error::State);
+        }
+        self.commit_funded(slot, settlement, departure)
+    }
+
+    /// The exact charge and its machine receipts were checked in this Turn.
+    /// A rejection still leaves the original occupancy and charge in place.
+    pub(super) fn commit_funded(
+        &mut self,
+        slot: Slot,
+        settlement: ChargeSettlement,
+        departure: FundedDeparture,
+    ) -> Result<ChargeSettlement, Error> {
+        let occupancy = settlement.occupancy;
+        let (destination, stack) = match departure {
+            FundedDeparture::Interrupted => (
+                Some(LeaveDestination::Ready),
+                Some(FundedStack::Interrupted),
+            ),
+            FundedDeparture::Unused => (Some(LeaveDestination::Ready), None),
+            FundedDeparture::DeferredReady => {
+                (Some(LeaveDestination::Ready), Some(FundedStack::Deadline))
+            }
+            FundedDeparture::DeferredWait(registration) => (
+                Some(LeaveDestination::Wait(registration)),
+                Some(FundedStack::Deadline),
+            ),
+            FundedDeparture::PublishedWait => {
+                if !matches!(
+                    self.admissions.get(slot).placement,
+                    Placement::Occupied {
+                        leave: Some(LeaveRequest::Wait { .. }),
+                        ..
+                    }
+                ) {
+                    return Err(Error::State);
+                }
+                (None, Some(FundedStack::Deadline))
+            }
+            FundedDeparture::Returned => (Some(LeaveDestination::Release), None),
         };
-        self.commit_funded(occupancy, slot, evidence, departure, destination)
+        if let Some(destination) = destination {
+            self.request_leave(occupancy, destination)?;
+        }
+
+        let index = occupancy.participation;
+        let id = self.periods(index).identity();
+        self.commit_leave(occupancy)
+            .expect("exact funded departure");
+        self.periods_mut(index).settle(settlement);
+        if let Some(stack) = stack {
+            self.admissions.get_mut(slot).set_funded_stack(id, stack);
+        }
+        Ok(settlement)
     }
 }

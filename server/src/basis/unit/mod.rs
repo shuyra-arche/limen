@@ -16,7 +16,9 @@ pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
 pub(crate) use binding::ExecutionMemory;
 pub use binding::KernelBinding;
-pub(crate) use continuation::{FundedWaitOutcome, FundedWaitReply, UnitReservation, Units};
+pub(crate) use continuation::{
+    FundedWaitOutcome, FundedWaitReply, UnitReservation, Units, WaitDestination,
+};
 pub use continuation::{KernelPool, Stacks, UnitRecord, fault};
 pub(crate) use identity::Scope;
 pub use identity::UnitId;
