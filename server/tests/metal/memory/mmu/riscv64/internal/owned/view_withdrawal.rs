@@ -36,7 +36,7 @@ pub(super) fn check(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let root = prepare_working_tree(&mut peer_tree, boot, range, None);
+    let root = prepare_working_tree(&mut peer_tree, boot, range, None, &WITNESS);
     let native = root.store.material(root.id).unwrap().1.start();
     let root_supply = unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.unwrap();
     let (mut custody, admin, _) = owner

@@ -172,6 +172,24 @@ fn read() -> u64 {
 }
 
 impl LocalContext<'_> {
+    // Binding from a live owned predecessor supplies a stronger qualification
+    // than the Bare / early-boot table preparation path.
+    pub(in crate::metal::memory::mmu::internal) fn prepare_owned_successor(
+        &self,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Result<PreparedContext, SwitchError> {
+        let (_, previous) = self.confirmed_native()?;
+        let InternalFormat::Riscv64(format) = table else {
+            return Err(SwitchError::Scope);
+        };
+        if previous.mode() != Some(format) || previous.root() == Some(root) {
+            return Err(SwitchError::Scope);
+        }
+        let next = Context::paged(format, root).ok_or(SwitchError::Scope)?;
+        self.prepare_native(next)
+    }
+
     /// Qualify the exact retained Bare or ASID-zero paged context.
     ///
     /// # Safety

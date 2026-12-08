@@ -65,6 +65,7 @@ mod pool_material;
 
 mod cell_access;
 mod record_supply;
+mod round_trip;
 use limen_server::basis::flat::FlatPermit;
 mod device;
 mod device_projection;
@@ -367,6 +368,7 @@ fn prepare_working_tree(
     boot: &Boot<'_>,
     range: PhysicalRange,
     control: Option<device::Controls<'_>>,
+    witness: &'static Witness,
 ) -> Node {
     let image = boot.image();
     let text = (&raw const limen_test_text_start).addr() as u64;
@@ -409,7 +411,7 @@ fn prepare_working_tree(
     assert!(!image.overlaps(retained) && !range.overlaps(retained));
     tree.identity(retained, LeafAccess::ReadOnly);
 
-    let witness = ptr::from_ref(&WITNESS).addr() as u64;
+    let witness = ptr::from_ref(witness).addr() as u64;
     assert!(extent(read_only, writable).covers(extent(witness, witness + PAGE)));
     tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
     if let Some(control) = control {
@@ -861,7 +863,7 @@ fn check_processor_context(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range, None);
+    let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
@@ -1162,7 +1164,7 @@ fn check_installation_close(
             count: 0,
         };
         let (node, root) = if claim_first {
-            let node = prepare_working_tree(&mut peer, boot, range, None);
+            let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
             let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
             (node, root)
         } else {
@@ -1292,6 +1294,10 @@ fn drain_last_context(
 }
 
 pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+    if crate::ROOT_ROUND_TRIP {
+        round_trip::check(boot);
+        return;
+    }
     smp::start::<VIEW_ONLY>(boot);
     if !VIEW_ONLY {
         smp::check_pool(boot);
@@ -1435,7 +1441,7 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
             controls,
         );
     }
-    let root = prepare_working_tree(&mut tree, boot, range, device_registers);
+    let root = prepare_working_tree(&mut tree, boot, range, device_registers, &WITNESS);
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
     let writable = (&raw const limen_test_writable).addr() as u64;

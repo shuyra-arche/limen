@@ -818,7 +818,7 @@ pub(super) fn check(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range, None);
+    let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let first = unsafe {

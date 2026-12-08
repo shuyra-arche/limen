@@ -6,6 +6,8 @@
 
 use guest::platform;
 
+const ROOT_ROUND_TRIP: bool = false;
+
 #[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]
 mod native;
 

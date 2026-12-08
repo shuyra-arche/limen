@@ -139,6 +139,11 @@ pub(super) fn distinct_nest(
     await_flag(&DONE, "peer Nest returned its Mapping and original root");
 }
 
+pub(super) fn run_root_round_trip() {
+    issue(Work::RootRoundTrip);
+    await_flag(&DONE, "minor returned both exact roots");
+}
+
 fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
     use limen_server::metal::{
         memory::mmu::internal::riscv64::{
@@ -627,6 +632,7 @@ enum Work {
     CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
     ClosedQualification(&'static Nest, DeckId),
     UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
+    RootRoundTrip,
     HoldPool(&'static CagePool),
     HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ViewRetirement, ViewId),
@@ -815,6 +821,10 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, physical, firmware) => use_root(root, physical, firmware),
+            Work::RootRoundTrip => {
+                let stack = execution.dispatchers.resident_stack_range().unwrap();
+                super::round_trip::on_resident_stack(stack);
+            }
             Work::DistinctStart(root, firmware, domain) => {
                 super::distinct::start(root, firmware, domain)
             }
