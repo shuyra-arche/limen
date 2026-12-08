@@ -19,7 +19,7 @@ use limen_server::{
         continuation::{Current, KernelBinding, UnitPool, ending},
         custody::internal::{Binding, Custody},
         founding::create_with_context_permit,
-        occupancy::{self, entry, leave},
+        occupancy::{self, entry, leave, prepared},
         participation::{self, establishment::establish_in},
     },
     metal::{
@@ -159,6 +159,95 @@ fn unit_entry(current: &mut Current) -> u64 {
     EXIT
 }
 
+#[inline(never)]
+fn prepare_first(
+    execution: &'static Execution,
+    unit: limen_server::basis::unit::UnitId,
+) -> Occupancy {
+    let (units, room, dispatchers, terminal) = (
+        &execution.units,
+        &execution.room,
+        execution.dispatchers,
+        execution.terminal,
+    );
+    let participant = room.local_participation(dispatchers).unwrap();
+    let held = prepared::prepare(units, room, dispatchers)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.unit(), unit);
+    assert_eq!(dispatchers.pending_preparation(), Ok(Some(held)));
+    assert!(FRAME.load(Relaxed).is_null());
+    assert_eq!(FIRST_SP.load(Relaxed), 0);
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    assert_eq!(
+        prepared::prepare(units, room, dispatchers),
+        Err(occupancy::Error::Busy)
+    );
+    assert_eq!(
+        entry::enter(units, room, dispatchers, terminal),
+        Err(occupancy::Error::Busy)
+    );
+    assert_eq!(
+        leave::vacate(units, room, dispatchers, held),
+        Err(occupancy::Error::Busy)
+    );
+    assert_eq!(room.begin_detach(participant), Ok(Some(held)));
+    assert_eq!(
+        room.detach(dispatchers, participant),
+        Err(limen_server::basis::room::Error::Busy)
+    );
+    assert_eq!(
+        prepared::enter(units, room, dispatchers, held, terminal),
+        Err(occupancy::Error::Busy)
+    );
+    assert_eq!(FIRST_SP.load(Relaxed), 0);
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    assert_eq!(dispatchers.pending_preparation(), Ok(Some(held)));
+    prepared::withdraw(units, room, dispatchers, held).unwrap();
+    assert_eq!(dispatchers.pending_preparation(), Ok(None));
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    room.detach(dispatchers, participant).unwrap();
+    assert_eq!(native_root(), execution.native);
+    participation::attach_in(room, dispatchers, execution.binding).unwrap();
+
+    let first = prepared::prepare(units, room, dispatchers)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.unit(), unit);
+    assert_ne!(first, held);
+    assert_eq!(
+        prepared::enter(units, room, dispatchers, held, terminal),
+        Err(occupancy::Error::Gone)
+    );
+    assert_eq!(
+        prepared::withdraw(units, room, dispatchers, held),
+        Err(occupancy::Error::Gone)
+    );
+    assert_eq!(FIRST_SP.load(Relaxed), 0);
+    #[cfg(target_arch = "riscv64")]
+    {
+        // No individual interrupt source is enabled in this fixture. Turn
+        // may mask the global enable temporarily, but cannot qualify entry
+        // from an unmasked dispatcher.
+        unsafe { asm!("csrsi sstatus, 2", options(nostack)) };
+        let refused = prepared::enter(units, room, dispatchers, first, terminal);
+        unsafe { asm!("csrci sstatus, 2", options(nostack)) };
+        assert_eq!(refused, Err(occupancy::Error::Unsupported));
+        assert_eq!(dispatchers.pending_preparation(), Ok(Some(first)));
+        assert_eq!(dispatchers.pending_leave(), Ok(None));
+        assert_eq!(FIRST_SP.load(Relaxed), 0);
+    }
+    assert_eq!(
+        prepared::enter(units, room, dispatchers, first, terminal),
+        Ok(first)
+    );
+    assert_eq!(
+        prepared::enter(units, room, dispatchers, first, terminal),
+        Err(occupancy::Error::Gone)
+    );
+    first
+}
+
 fn schedule(execution: &'static Execution) -> ! {
     let Execution {
         units,
@@ -185,9 +274,7 @@ fn schedule(execution: &'static Execution) -> ! {
     assert_eq!(units.context(unit), Ok(Some(mapping.view.context())));
     assert_eq!(units.member(unit), Ok(None));
     admission::submit(units, room, unit).unwrap();
-    let first = entry::enter(units, room, dispatchers, *terminal)
-        .unwrap()
-        .unwrap();
+    let first = prepare_first(execution, unit);
     assert_eq!(first.unit(), unit);
     assert_eq!(dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
@@ -239,7 +326,7 @@ fn schedule(execution: &'static Execution) -> ! {
         );
         let _ = writeln!(
             console,
-            "M3 {} private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} dispatches=2 stale-leave=rejected end={EXIT:#x}",
+            "M3 {} private-stack: native={:#x} guard-fault={GUARD:#x} frame={:#x} first-sp={:#x} resumed-sp={:#x} prepared=unentered closed-entry=rejected withdrawal=no-leave dispatches=2 stale-leave=rejected end={EXIT:#x}",
             arch_name(),
             root_number(*native),
             frame.addr(),

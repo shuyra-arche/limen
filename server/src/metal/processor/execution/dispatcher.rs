@@ -172,6 +172,12 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
         Ok(local.record.stack_range())
     }
 
+    /// Recover the original locally prepared opportunity on its resident
+    /// dispatcher stack. This is not native entry or departure evidence.
+    pub fn pending_preparation(&self) -> Result<Option<Occupancy>, DispatchError> {
+        Ok(self.resident_dispatcher()?.1.prepared())
+    }
+
     pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
         Ok(current(self.records)
@@ -359,6 +365,7 @@ pub(crate) fn cooperative_ready_in(
 #[derive(Clone, Copy)]
 enum State<Occupancy> {
     Idle,
+    Prepared(Occupancy),
     Running(Occupancy),
     Stopped(LeaveReceipt<Occupancy>),
 }
@@ -487,6 +494,50 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         }
     }
 
+    pub(crate) fn prepared(&self) -> Option<Occupancy> {
+        match self.record.state.get() {
+            State::Prepared(occupancy) => Some(occupancy),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn can_prepare(&self) -> bool {
+        matches!(self.record.state.get(), State::Idle)
+            && matches!(self.record.stop.get(), Stop::Closed)
+            && self.record.accounting.available()
+    }
+
+    pub(crate) fn prepare(&self, occupancy: Occupancy) {
+        assert!(self.can_prepare());
+        self.record.state.set(State::Prepared(occupancy));
+    }
+
+    pub(crate) fn withdraw_prepared(&self, occupancy: Occupancy) {
+        assert!(self.prepared() == Some(occupancy));
+        self.record.state.set(State::Idle);
+    }
+
+    // Commit the entry window, not evidence that a Unit instruction ran.
+    pub(crate) fn arm_prepared(&self, occupancy: Occupancy) {
+        assert!(self.prepared() == Some(occupancy));
+        self.record.state.set(State::Running(occupancy));
+    }
+
+    /// Switch the armed cooperative window. The caller owns the checked
+    /// continuation and current translation until actual machine departure.
+    pub(crate) unsafe fn enter_armed(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        argument: *const (),
+    ) {
+        assert!(self.running() == Some(occupancy) && can_switch());
+        assert!(!unsafe { context.suspended() });
+        self.switch(occupancy, |dispatcher| unsafe {
+            dispatcher.switch(context, argument)
+        });
+    }
+
     /// The caller holds the exact execution occupancy. Its live kernel stack
     /// and continuation must persist until the caller settles the receipt.
     pub(crate) unsafe fn enter(
@@ -507,6 +558,10 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
         self.record.state.set(State::Running(occupancy));
+        self.switch(occupancy, enter);
+    }
+
+    fn switch(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
         enter(&self.record.dispatcher);
         // The dispatcher is executing on its original stack again. Only now
         // does it publish a Leave receipt for the original occupancy.

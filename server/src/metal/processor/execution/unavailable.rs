@@ -85,6 +85,30 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
+    pub(crate) fn prepared(&self) -> Option<Occupancy> {
+        match self.record.0 {}
+    }
+
+    pub(crate) fn can_prepare(&self) -> bool {
+        match self.record.0 {}
+    }
+
+    pub(crate) fn prepare(&self, _: Occupancy) {
+        match self.record.0 {}
+    }
+
+    pub(crate) fn withdraw_prepared(&self, _: Occupancy) {
+        match self.record.0 {}
+    }
+
+    pub(crate) fn arm_prepared(&self, _: Occupancy) {
+        match self.record.0 {}
+    }
+
+    pub(crate) unsafe fn enter_armed(&self, _: Occupancy, _: &Continuation, _: *const ()) {
+        match self.record.0 {}
+    }
+
     pub(crate) unsafe fn cancel_unstarted(&self, _: Occupancy) {
         match self.record.0 {}
     }

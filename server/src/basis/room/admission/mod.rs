@@ -17,7 +17,6 @@ use crate::{
     basis::unit::UnitId,
     metal::{identity::treaty::Slot, processor::treaty::ProcessorId},
 };
-use core::num::NonZeroU64;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Processors {
@@ -61,6 +60,7 @@ pub(super) struct Admission {
     class: AdmissionClass,
     pub(super) placement: Placement,
     pub(super) gate: Gate,
+    pub(super) started: bool,
 }
 
 impl Admission {
@@ -123,14 +123,15 @@ impl RoomState {
     }
 
     /// An exact Ready proves the original machine has no active write to its
-    /// continuation. Report whether this admission already reached Occupy.
+    /// continuation. Report whether this admission already committed entry.
     pub(crate) fn ready_started(
         &self,
         unit: UnitId,
         admission: AdmissionId,
     ) -> Result<bool, Error> {
         let slot = self.admission_slot(unit, admission)?;
-        Ok(self.ready_id(slot)?.0 != NonZeroU64::MIN)
+        self.ready_id(slot)?;
+        Ok(self.admissions.get(slot).started)
     }
 
     /// A saved native frame can qualify Stop only while the exact next Ready
@@ -149,7 +150,8 @@ impl RoomState {
         admission: AdmissionId,
     ) -> Result<(), Error> {
         let slot = self.admission_slot(unit, admission)?;
-        if self.ready_id(slot)?.0 != NonZeroU64::MIN {
+        self.ready_id(slot)?;
+        if self.admissions.get(slot).started {
             return Err(Error::Busy);
         }
         self.release_ready(slot);
@@ -164,7 +166,7 @@ impl RoomState {
             return Ok(());
         };
         match self.admissions.get(slot).placement {
-            Placement::Ready(ready) if stoppable || ready.id.0 == NonZeroU64::MIN => {
+            Placement::Ready(_) if stoppable || !self.admissions.get(slot).started => {
                 self.release_ready(slot);
                 Ok(())
             }
@@ -203,7 +205,7 @@ impl RoomState {
 }
 
 impl Room {
-    /// Release this exact admission before its first Occupy. A suspended
+    /// Release this exact admission before its first committed entry. A suspended
     /// continuation still needs its original return or settlement path.
     pub fn withdraw_unstarted(&self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
         self.check_scope(unit.scope())?;
