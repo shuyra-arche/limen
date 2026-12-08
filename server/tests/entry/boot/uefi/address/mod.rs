@@ -24,6 +24,7 @@ mod native;
 #[cfg(target_arch = "aarch64")]
 #[path = "arm.rs"]
 mod native;
+mod nest;
 
 const PAGE: usize = 4096;
 const READ: usize = native::HIGH + PAGE;
@@ -31,6 +32,9 @@ const GUARD: usize = native::HIGH + 2 * PAGE;
 const STACK: usize = native::HIGH + 3 * PAGE;
 const TOP: usize = STACK + PAGE;
 const DESCRIPTION: usize = native::HIGH + 8 * PAGE;
+const ROOT_ONLY: usize = native::HIGH + 9 * PAGE;
+const MARK: usize = 0x800;
+const VALUE: u64 = 0x4c696d656e;
 const PAGES: usize = 32;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 static SUPPLY: AtomicUsize = AtomicUsize::new(0);
@@ -42,7 +46,7 @@ pub fn reserve() -> Result<(), Status> {
         SUPPLY.swap(pages.as_ptr().expose_provenance(), Ordering::Relaxed),
         0
     );
-    Ok(())
+    nest::reserve()
 }
 
 struct Tables {
@@ -72,6 +76,19 @@ impl Tables {
         pa: usize,
         access: LeafAccess,
     ) {
+        self.map_with(format, root, depth, va, pa, access, Memory::Normal);
+    }
+
+    fn map_with(
+        &mut self,
+        format: native::Format,
+        root: usize,
+        depth: usize,
+        va: usize,
+        pa: usize,
+        access: LeafAccess,
+        memory: Memory,
+    ) {
         let address = InternalAddress::new(va as u64);
         let mut table = root;
         for level in (1..depth).rev() {
@@ -91,7 +108,7 @@ impl Tables {
                 0,
                 Privilege::Kernel,
                 access,
-                Memory::Normal,
+                memory,
             )
             .unwrap();
         assert!(
@@ -175,7 +192,26 @@ fn disjoint(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.end <= b.start || b.end <= a.start
 }
 
-pub fn check(boot: Boot<'_>) -> ! {
+#[derive(Clone, Copy)]
+struct HandoffImage {
+    base: usize,
+    descriptor_page: usize,
+    description: usize,
+    expected: u64,
+}
+
+impl HandoffImage {
+    fn pages(self) -> [(usize, usize, LeafAccess); 4] {
+        [
+            (native::HIGH, self.base, LeafAccess::ReadExecute),
+            (READ, self.base + PAGE, LeafAccess::ReadOnly),
+            (STACK, self.base + 2 * PAGE, LeafAccess::ReadWrite),
+            (DESCRIPTION, self.descriptor_page, LeafAccess::ReadOnly),
+        ]
+    }
+}
+
+pub fn check(mut boot: Boot<'_>) -> ! {
     let map = boot.firmware_map().expect("final UEFI map");
     let base = SUPPLY.load(Ordering::Relaxed);
     assert!(base != 0 && base.is_multiple_of(PAGE));
@@ -215,9 +251,11 @@ pub fn check(boot: Boot<'_>) -> ! {
     assert!(image.contains(stack.start) && image.contains(stack.end - 1));
 
     unsafe { ptr::with_exposed_provenance_mut::<u8>(base).write_bytes(0, reserved.len()) };
+    let window = nest::inspect(&boot);
     let mut tables = Tables::new(base);
     let machine = native::Machine::current(boot.processor(), &image);
     let (lower, upper) = machine.roots(&mut tables, &image);
+    machine.retain_window(&mut tables, lower, window);
     let high = machine.high();
     let code = native::code();
     assert!(!code.is_empty() && code.len() <= PAGE);
@@ -229,15 +267,18 @@ pub fn check(boot: Boot<'_>) -> ! {
         )
     };
     machine.prepare_read(base + PAGE);
-    for (va, pa, access) in [
-        (native::HIGH, base, LeafAccess::ReadExecute),
-        (READ, base + PAGE, LeafAccess::ReadOnly),
-        (STACK, base + 2 * PAGE, LeafAccess::ReadWrite),
-        (DESCRIPTION, descriptor_page, LeafAccess::ReadOnly),
-    ] {
+    unsafe { ptr::with_exposed_provenance_mut::<u64>(base + PAGE + MARK).write(VALUE) };
+    let description = DESCRIPTION + field % PAGE;
+    let image = HandoffImage {
+        base,
+        descriptor_page,
+        description,
+        expected,
+    };
+    for (va, pa, access) in image.pages() {
         tables.map(high, upper, 4, va, pa, access);
     }
-    let description = DESCRIPTION + field % PAGE;
+    let mut plan = nest::prepare(&mut boot, window, high, image, lower, upper);
     // Only integers representing the new mapping and original physical
     // extents cross the transition; no borrow of the low Boot is live.
     if let Some(mut console) = treaty::console() {
@@ -257,5 +298,5 @@ pub fn check(boot: Boot<'_>) -> ! {
             expected
         );
     }
-    unsafe { machine.enter(lower, upper, description, expected, base) }
+    unsafe { machine.enter(lower, upper, image, &mut plan) }
 }

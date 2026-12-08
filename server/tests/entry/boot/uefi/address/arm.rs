@@ -1,13 +1,20 @@
-use super::{Image, Tables};
+use super::{HandoffImage, Image, MARK, PAGE, Tables, nest};
 use core::{
     arch::{asm, global_asm},
     ptr,
 };
 pub(super) use limen_server::metal::memory::mmu::internal::aarch64::format::Format;
 use limen_server::metal::memory::mmu::internal::aarch64::{
-    context::Controls, description::Aarch64Mmu, format::Root, installation::admit_inactive_upper,
+    context::Controls,
+    description::Aarch64Mmu,
+    format::Root,
+    installation::{admit_boot_upper, admit_inactive_upper},
 };
-use limen_treaty::model::PhysicalAddress;
+use limen_server::metal::memory::mmu::{
+    internal::InternalFormat,
+    treaty::{LeafAccess, LocalContext, Memory, SwitchError},
+};
+use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) const HIGH: usize = 0xffff_0000_0000_0000;
 const UPPER_FIELDS: u64 = 0xffbf << 16;
@@ -74,32 +81,99 @@ impl Machine {
         unsafe { ptr::with_exposed_provenance_mut::<u64>(physical).write(0x4c696d656e) };
     }
 
+    pub(super) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
+        // The original low exception path uses exactly this UART register
+        // range. Without a Device leaf the terminal path faults recursively.
+        let io = uefi_fixture::terminal_registers();
+        let first = io.start().get() as usize & !(PAGE - 1);
+        let end = super::align_up(io.end().get() as usize);
+        for page in (first..end).step_by(PAGE) {
+            tables.map_with(
+                self.lower,
+                lower,
+                self.depth,
+                page,
+                page,
+                LeafAccess::ReadWrite,
+                Memory::Device,
+            );
+        }
+        let bits = 64 - (self.original.tcr & LOWER_SIZE);
+        assert!(range.end().get() <= 1 << bits);
+        for page in (range.start().get() as usize..range.end().get() as usize).step_by(PAGE) {
+            tables.map(
+                self.lower,
+                lower,
+                self.depth,
+                page,
+                page,
+                LeafAccess::ReadWrite,
+            );
+        }
+    }
+
     pub(super) unsafe fn enter(
         self,
         lower: usize,
         upper: usize,
-        description: usize,
-        expected: u64,
-        missing: usize,
+        image: HandoffImage,
+        plan: &mut nest::Plan,
     ) -> ! {
         assert_eq!(unsafe { Controls::current() }, self.original);
         let enabled = (self.original.tcr & !UPPER_FIELDS) | UPPER_WALK;
         unsafe {
             asm!(
                 "msr daifset, #15",
-                // Make the copy visible to instruction fetch on the admitted PE.
+                "mov x19, x7", "mov x20, sp", "mrs x22, vbar_el1",
                 "dsb ish", "ic iallu", "dsb ish", "isb",
-                // The lower trampoline and its exception path retain their exact
-                // addresses. Drop the inherited writable aliases before enabling
-                // or entering the independently prepared upper root.
                 "msr ttbr0_el1, x0", "isb", "tlbi vmalle1is", "dsb ish", "isb",
                 "msr ttbr1_el1, x1", "msr tcr_el1, x5", "isb",
                 "tlbi vmalle1is", "dsb ish", "isb",
                 "br x6",
-                in("x0") lower, in("x1") upper, in("x2") description, in("x3") expected,
-                in("x4") missing, in("x5") enabled, in("x6") HIGH, options(noreturn),
+                in("x0") lower, in("x1") upper, in("x2") image.description, in("x3") image.expected,
+                in("x4") image.base, in("x5") enabled, in("x6") HIGH,
+                in("x7") nest::replace as *const (), in("x21") plan, options(noreturn),
             )
         }
+    }
+}
+
+pub(super) fn internal(format: Format) -> InternalFormat {
+    InternalFormat::Aarch64(format)
+}
+
+pub(super) fn admit_owned(processor: usize, lower: usize, upper: usize) -> LocalContext<'static> {
+    let original = unsafe { Controls::current() };
+    let wrong = Controls {
+        ttbr1: 0,
+        ..original
+    };
+    assert!(matches!(
+        unsafe { admit_boot_upper(processor, wrong) },
+        Err(SwitchError::Current)
+    ));
+    assert_eq!(original.ttbr0 as usize, lower);
+    assert_eq!(original.ttbr1 as usize, upper);
+    let (control, _) = unsafe { admit_boot_upper(processor, original) }
+        .expect("actual early TTBR1 and the retained lower path");
+    control
+}
+
+pub(super) fn check_owned(lower: usize, formal: usize) {
+    let now = unsafe { Controls::current() };
+    assert_eq!(now.ttbr0 as usize, lower);
+    assert_eq!(now.ttbr1 as usize, formal);
+}
+
+pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) -> ! {
+    check_owned(lower, formal);
+    let tcr = unsafe { Controls::current() }.tcr;
+    unsafe {
+        asm!(
+            "mov x19, #0", "br x6",
+            in("x0") lower, in("x1") formal, in("x2") image.description, in("x3") image.expected,
+            in("x4") image.base, in("x5") tcr, in("x6") HIGH, options(noreturn),
+        )
     }
 }
 
@@ -143,7 +217,13 @@ limen_m1_start:
     cmp x10, x5
     b.ne .Lfail
     ldur x10, [sp, #-8]
+    cbz x19, .Lcheck_preserved
     cbnz x10, .Lfail
+    b .Lstack_ready
+.Lcheck_preserved:
+    cmp x10, x3
+    b.ne .Lfail
+.Lstack_ready:
     ldr x10, [x2]
     cmp x10, x3
     b.ne .Lfail
@@ -192,6 +272,33 @@ limen_m1_start:
 .Limage_done:
     cmp x13, #5
     b.ne .Lfail
+    cbz x19, .Lformal
+
+    // The first high witness cannot read the successor-only leaf.
+    mov x15, #4
+    add x14, x8, #9, lsl #12
+    adr x16, .Learly_done
+    ldr x17, [x14]
+.Learly_done:
+    cmp x13, #6
+    b.ne .Lfail
+    // The ordinary low entry and stack are valid even while replacement
+    // disables TTBR1. The high stack/vector remain owned, not borrowed here.
+    msr vbar_el1, x22
+    isb
+    mov sp, x20
+    mov x0, x21
+    blr x19
+    b .Lfail
+
+.Lformal:
+    add x14, x8, #9, lsl #12
+    ldr x10, [x14, {mark}]
+    movz x11, #0x656e
+    movk x11, #0x696d, lsl #16
+    movk x11, #0x004c, lsl #32
+    cmp x10, x11
+    b.ne .Lfail
     mov x9, #97
     b .Lexit
 .Lfail:
@@ -237,4 +344,5 @@ limen_m1_start:
 limen_m1_end:
 "#,
     high = const HIGH,
+    mark = const MARK,
 );

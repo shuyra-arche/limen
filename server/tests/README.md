@@ -159,6 +159,15 @@ handoff metadata through the Host `verification-build` library.
 The real guest ELF extension is in `verify/image/elf/`, separate from the
 Kernel linker layout. Only the independent Module package builds extra ELFs.
 
+The UEFI address witness exercises both the early root and its owned
+successor. It temporarily uses the original low ordinary stack and
+exception entry to perform the native replacement; the original high stack,
+image, and vector are checked again under the final root. The x86 fixture
+borrows one exact original lower branch and only reserves ordinary space in
+a different lower slot. The AArch64 fixture owns the replacement TTBR1 and
+retains the independent early TTBR0; it does not grant private lower address
+authority through the upper Deck.
+
 The linked `.testenv` record describes the selected execution purpose
 independently of the machine configuration (firmware, interrupt controller,
 processor count, serial topology, IOMMU and PCI devices). The Runner rejects a
@@ -231,7 +240,7 @@ semihosting is enabled to report completion.
 | --- | --- |
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Major address handoff | `riscv64-guest:address-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: actual high PC, stack and exception entry, and one admitted firmware value through a new read-only address |
-| Owned Kernel Nest handoff | `riscv64-guest:kernel-nest-handoff`: checked boot RAM → Allocator / Allowance → dedicated CellPage → owned Sv39 Table → confirmed Major replacement → published Nest and Deck; the original boot root is retained |
+| Owned Kernel Nest handoff | `riscv64-guest:kernel-nest-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: checked boot RAM → Allocator / Allowance → dedicated CellPage → owned native table → confirmed Major replacement → published Nest and Deck; the original boot material is retained |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
 | Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. A timer interrupts A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields. A resumes and waits on an empty Copy queue. B fills its single slot and returns; revoking B’s PUSH still allows A to receive the accepted byte under its own PULL, finish and reap. |
 | Copy | `kernel-guest:execution-lifecycle` verifies Bytes and sealed Cell payload delivery, inline promotion, original-head recovery, independent receipts and the allocator's original physical refund. |

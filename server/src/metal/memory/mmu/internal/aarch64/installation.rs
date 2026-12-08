@@ -105,19 +105,52 @@ pub unsafe fn admit_inactive_upper(
     let format = unsafe { candidate.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
     let native = NativeRoot {
         format,
-        upper: Some(InactiveUpper { original, enabled }),
+        upper: Some(Upper::Inactive { original, enabled }),
     };
     Ok((LocalContext::bind(processor, native, original), format))
 }
 
-struct InactiveUpper {
+/// Admit the exact active boot upper root as predecessor of an owned tree.
+///
+/// # Safety
+/// The caller owns EL1 stage one and both independent roots. The complete
+/// native installation path (including the active stack and terminal
+/// handler) must remain reachable through TTBR0 while the upper walk is
+/// disabled. Keep that lower path and both upper trees through readback
+/// and independent settlement. This does not grant authority over TTBR0.
+pub unsafe fn admit_boot_upper(
+    processor: usize,
     original: Controls,
-    enabled: u64,
+) -> Result<(LocalContext<'static>, Format), SwitchError> {
+    NativeRoot::check(processor)?;
+    if unsafe { Controls::current() } != original {
+        return Err(SwitchError::Current);
+    }
+    if original.ttbr0 >> 48 != 0
+        || original.ttbr1 == 0
+        || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
+    {
+        return Err(SwitchError::Scope);
+    }
+    let format = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
+    let native = NativeRoot {
+        format,
+        upper: Some(Upper::Boot { original }),
+    };
+    if native.with_root(original, native.root(original)) != Some(original) {
+        return Err(SwitchError::Scope);
+    }
+    Ok((LocalContext::bind(processor, native, original), format))
+}
+
+enum Upper {
+    Inactive { original: Controls, enabled: u64 },
+    Boot { original: Controls },
 }
 
 pub(in crate::metal::memory::mmu) struct NativeRoot {
     format: Format,
-    upper: Option<InactiveUpper>,
+    upper: Option<Upper>,
 }
 
 impl NativeRoot {
@@ -132,11 +165,11 @@ impl NativeRoot {
         if !root.get().is_multiple_of(4096) || root.get() >= 1 << self.format.physical_bits {
             return None;
         }
-        if let Some(upper) = &self.upper {
+        if let Some(Upper::Inactive { original, enabled }) = &self.upper {
             return (root.get() != 0).then_some(Controls {
                 ttbr1: root.get(),
-                tcr: upper.enabled,
-                ..upper.original
+                tcr: *enabled,
+                ..*original
             });
         }
         Some(match self.format.root {
@@ -175,11 +208,7 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
-        if self
-            .upper
-            .as_ref()
-            .is_some_and(|upper| controls == upper.original)
-        {
+        if matches!(&self.upper, Some(Upper::Inactive { original, .. }) if controls == *original) {
             None
         } else {
             Some(self.root(controls))
@@ -187,10 +216,8 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     fn supports(&self, previous: Controls, requested: Controls) -> bool {
-        if let Some(upper) = &self.upper {
-            if requested == upper.original {
-                return true;
-            }
+        if matches!(&self.upper, Some(Upper::Inactive { original, .. }) if requested == *original) {
+            return true;
         }
         self.with_root(previous, self.root(requested)) == Some(requested)
     }
@@ -205,7 +232,12 @@ unsafe impl NativeInstallation for NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if self.physical_root(previous).is_some()
+        let original = match self.upper.as_ref()? {
+            Upper::Inactive { original, .. } | Upper::Boot { original } => *original,
+        };
+        if previous != original
+            || root.get() == 0
+            || root == self.root(original)
             || self.format.root() != Root::Upper
             || table != InternalFormat::Aarch64(self.format)
         {

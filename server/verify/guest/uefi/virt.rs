@@ -121,6 +121,14 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
     Ok(())
 }
 
+/// Bytes the admitted early diagnostic path actually accesses, from the
+/// same qualified stdout device that its writer uses.
+pub fn terminal_registers() -> limen_treaty::model::PhysicalRange {
+    let start = UART.load(Ordering::Acquire) as u64;
+    assert_ne!(start, 0);
+    extent(start, start + 0x1c)
+}
+
 pub fn processor() -> usize {
     let mpidr: usize;
     unsafe { asm!("mrs {}, MPIDR_EL1", out(reg) mpidr, options(nomem, nostack)) };

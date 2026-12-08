@@ -12,5 +12,6 @@ mod address;
 guest::entry! {
     platform: platform::Platform::native(1),
     prepare: address::reserve,
+    major: (96 * 1024, 16),
     test: |boot| address::check(boot),
 }
