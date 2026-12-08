@@ -239,13 +239,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         self.plan_history(offer, plan)?;
         self.1.plan_publication(plan);
         for (index, consent) in accepted.iter().enumerate() {
-            if !consent.matches_role(offer.id, index)
-                || accepted[..index]
-                    .iter()
-                    .any(|other| consent.same_position(other))
-            {
-                return Err(Error::Receiver);
-            }
+            check_group_member(offer.id, consent, &accepted[..index])?;
             consent.plan_position(plan)?;
         }
         Ok(())
@@ -271,13 +265,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         }
 
         for (index, consent) in accepted.iter().enumerate() {
-            if !consent.matches_role(offer.id, index)
-                || accepted[..index]
-                    .iter()
-                    .any(|other| consent.same_position(other))
-            {
-                return Err(Error::Receiver);
-            }
+            check_group_member(offer.id, consent, &accepted[..index])?;
             consent.check_publication(held, source, permits[index])?;
         }
         self.1.check_publications(held, N)?;
@@ -285,6 +273,22 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
             self.1, offer, source, permits, accepted, held,
         ))
     }
+}
+
+/// Check the fixed offer, role and receiver position for this member only.
+/// Planning and preflight interleave this check with their own per-member
+/// operations; a later shape error must not move ahead of an earlier error.
+fn check_group_member<Source, Permit>(
+    issue: IssueId,
+    consent: &Consent<Source, Permit>,
+    earlier: &[Consent<Source, Permit>],
+) -> Result<(), Error> {
+    if !consent.matches_role(issue, earlier.len())
+        || earlier.iter().any(|other| consent.same_position(other))
+    {
+        return Err(Error::Receiver);
+    }
+    Ok(())
 }
 
 impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
