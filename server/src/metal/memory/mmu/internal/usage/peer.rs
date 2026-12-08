@@ -200,8 +200,42 @@ impl SharedInstallation<'_, '_, '_> {
     }
 }
 
+/// Resident registry positions for the exact native Users of one root.
+pub struct PeerSlots<const N: usize> {
+    entries: [Option<&'static Peer>; N],
+}
+
+impl<const N: usize> PeerSlots<N> {
+    pub const fn new() -> Self {
+        Self { entries: [None; N] }
+    }
+}
+
+impl<const N: usize> Default for PeerSlots<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<M: TableMaterial> Usage<'_, '_, M> {
-    /// Retain a secondary installation of this unpublished owned root.
+    pub(crate) fn needs_peer_slots(&self) -> bool {
+        self.peers.is_empty() && self.installed().is_some()
+    }
+
+    /// Pay for secondary positions on the confirmed root before offering
+    /// any native Peer. The original Usage retains the entire supplied span.
+    pub fn supply_peer_slots<const N: usize>(
+        &mut self,
+        supply: &'static mut PeerSlots<N>,
+    ) -> Result<(), &'static mut PeerSlots<N>> {
+        if N == 0 || !self.needs_peer_slots() {
+            return Err(supply);
+        }
+        self.peers = &mut supply.entries;
+        Ok(())
+    }
+
+    /// Offer this installed root in a previously supplied native position.
     ///
     /// # Safety
     /// The platform qualifies every mapping, memory attribute, stack and

@@ -1,4 +1,4 @@
-//! One installed root, one ordinary Projection, two harts and an actual Unit.
+//! One installed root, one ordinary Projection, four harts and an actual Unit.
 use super::*;
 use core::sync::atomic::{
     AtomicUsize,
@@ -8,7 +8,7 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -241,6 +241,16 @@ pub(super) fn check(
         Placement,
         ViewProgress::{Active, Pending, Removed},
     };
+    static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
+    owner
+        .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
+        .map_err(|(error, _)| error)
+        .unwrap();
+    assert!(matches!(
+        owner.prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, 0>(&mut SharedAssociations::new()),
+        Err(nest::Error::Capacity)
+    ));
+    let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
     static ACCESS: UseReceiver = UseReceiver::new();
     static SECOND: UseReceiver = UseReceiver::new();
     static mut ACCESSES: UseStorage<2> = UseStorage::new();
@@ -286,7 +296,7 @@ pub(super) fn check(
         .reserve_span_authorized(interval, reserve, Fast)
         .unwrap();
     let underfunded = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
         .unwrap();
     assert!(matches!(
         unsafe {
@@ -299,7 +309,7 @@ pub(super) fn check(
         Err(nest::Error::Capacity)
     ));
     let discovered = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
         .unwrap();
     let revoked = map(owner, Placement::Reserved(span));
     assert!(matches!(
@@ -321,7 +331,7 @@ pub(super) fn check(
         unsafe {
             owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut REVOKED_OFFER),
@@ -350,7 +360,7 @@ pub(super) fn check(
     let original = unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
-                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),
             smp::peer(),
             &mut *(&raw mut PEER),
@@ -362,7 +372,7 @@ pub(super) fn check(
         unsafe {
             owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut DUPLICATE),
@@ -375,7 +385,8 @@ pub(super) fn check(
         Err(nest::Error::Table(TableError::State))
     );
     let charged = tree.allowance.balance().unwrap();
-    let third = shared_third::start(owner, boot);
+    let third = shared_peers::start(owner, boot, 0);
+    let fourth = shared_peers::start(owner, boot, 1);
     smp::start_shared(Peer {
         binding: owner.execution_binding(),
         original,
@@ -415,7 +426,9 @@ pub(super) fn check(
     wait(Step::BreakFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
-    shared_third::advance(2);
+    shared_peers::advance(0, 2);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    shared_peers::advance(1, 2);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
@@ -423,7 +436,9 @@ pub(super) fn check(
     wait(Step::MakeFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
-    shared_third::advance(3);
+    shared_peers::advance(0, 3);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    shared_peers::advance(1, 3);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
     let result = PROTECT.observe(ticket).unwrap().unwrap();
     assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
@@ -449,7 +464,9 @@ pub(super) fn check(
     wait(Step::UnmapFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
-    shared_third::advance(4);
+    shared_peers::advance(0, 4);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    shared_peers::advance(1, 4);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
     RETIRE
         .acknowledge(RETIRE.observe(mapping.mapping()).unwrap().unwrap())
@@ -465,8 +482,16 @@ pub(super) fn check(
         Err(nest::Error::Table(TableError::State))
     );
     third.close();
-    shared_third::advance(5);
+    shared_peers::advance(0, 5);
     assert!(third.returned());
+    assert!(!fourth.returned());
+    assert_eq!(
+        unsafe { owner.begin_prune(addr, Fast) },
+        Err(nest::Error::Table(TableError::State))
+    );
+    fourth.close();
+    shared_peers::advance(1, 5);
+    assert!(fourth.returned());
 
     let second_view =
         unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) }.unwrap();
@@ -503,7 +528,7 @@ pub(super) fn check(
         unsafe {
             owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut CLOSED_CELL_OFFER),
@@ -518,7 +543,7 @@ pub(super) fn check(
     let after = unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
-                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),
             smp::peer(),
             &mut *(&raw mut AFTER_REJECTION),
@@ -531,6 +556,6 @@ pub(super) fn check(
     refund_cell(home, object, authority, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
+        "PASS shared-root harts=4 prepaid-peers=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
     );
 }

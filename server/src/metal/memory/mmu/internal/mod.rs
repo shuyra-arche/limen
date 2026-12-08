@@ -13,7 +13,7 @@ mod native_installation;
 mod table;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 pub mod usage;
-pub use usage::{Peer, SharedInstallation};
+pub use usage::{Peer, PeerSlots, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 

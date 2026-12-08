@@ -11,7 +11,7 @@ use crate::{
     metal::{
         identity::treaty::Generation,
         memory::mmu::{
-            internal::{Peer, QualifiedRoot, usage::Control as NativeControl},
+            internal::{Peer, PeerSlots, QualifiedRoot, usage::Control as NativeControl},
             table::TableId,
             treaty::{Context, LocalContext},
         },
@@ -39,7 +39,7 @@ pub(super) struct SourceState {
     generation: Option<Generation>,
     original: Option<LinkId>,
     pub(super) residence: Option<Residence>,
-    pub(super) peers: [Option<PeerUse>; 2],
+    pub(super) peers: &'static mut [Option<PeerUse>],
 }
 /// The permanent source slot uses its original Turn for generation and handoff.
 /// No native material or return position is stored in the logical Nest.
@@ -60,7 +60,7 @@ impl Source {
                 generation: None,
                 original: None,
                 residence: None,
-                peers: [None; 2],
+                peers: &mut [],
             }),
         }
     }
@@ -120,17 +120,18 @@ impl SourceUse {
         assert!(state.peers.iter().all(Option::is_none));
         state.residence = None;
         state.original = None;
+        state.peers = &mut [];
     }
     pub(super) fn reap(self, logical: DeckLocator, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let peers = self.state(held)?.peers;
-        for (i, peer) in peers.into_iter().enumerate() {
-            if let Some(peer) = peer
+        let count = self.state(held)?.peers.len();
+        for index in 0..count {
+            if let Some(peer) = self.state(held)?.peers[index]
                 && peer.native.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
                 let slot = state.link_position(peer.association)?;
                 state.detach_link(slot, peer.association);
-                self.state(held)?.peers[i] = None;
+                self.state(held)?.peers[index] = None;
             }
         }
         Ok(())
@@ -420,41 +421,70 @@ impl Association {
     }
 }
 
-// The actual root supports one primary and two peer sources. Basis only
-// exposes its complete logical association list, independent of that bound.
-fn shared_associations(
-    state: &mut crate::basis::nest::State,
+/// Two views of the same prepaid positions: native walks owned by Usage,
+/// and their exact logical associations owned by the original Source.
+pub struct SharedPeers<const N: usize> {
+    native: PeerSlots<N>,
+    logical: [Option<PeerUse>; N],
+}
+
+impl<const N: usize> SharedPeers<N> {
+    pub const fn new() -> Self {
+        Self {
+            native: PeerSlots::new(),
+            logical: [None; N],
+        }
+    }
+}
+
+impl<const N: usize> Default for SharedPeers<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+type ObservedLink = (LinkId, crate::basis::nest::deck::link::Stage);
+
+/// The caller pays for the scratch used to discover the exact logical list.
+pub struct SharedAssociations<const N: usize> {
+    entries: [Option<ObservedLink>; N],
+}
+
+impl<const N: usize> SharedAssociations<N> {
+    pub const fn new() -> Self {
+        Self { entries: [None; N] }
+    }
+}
+
+impl<const N: usize> Default for SharedAssociations<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn shared_associations<'state>(
+    state: &'state mut crate::basis::nest::State,
     context: DeckId,
     qualification: &'static Qualification,
-) -> Result<[Option<(LinkId, crate::basis::nest::deck::link::Stage)>; 3], Error> {
-    let count = state.deck_link_count(context)?;
-    let mut snapshot = [None; 3];
-    let mut entries = state.deck_links(context)?;
-    for entry in &mut snapshot {
-        let Some((_, original)) = entries.next() else {
-            break;
-        };
+) -> Result<impl Iterator<Item = Result<Option<ObservedLink>, Error>> + 'state, Error> {
+    Ok(state.deck_links(context)?.map(move |(_, original)| {
         if original.id.source().qualification() != qualification.id() || original.grant.is_some() {
             return Err(Error::Scope);
         }
-        *entry = Some((original.id, original.stage));
-    }
-    if entries.next().is_some() || snapshot.iter().flatten().count() != count {
-        return Err(Error::Busy);
-    }
-    Ok(snapshot)
+        Ok(Some((original.id, original.stage)))
+    }))
 }
 
 /// The exact shared-root membership observed before an offer is attempted.
 #[must_use]
-pub struct PreparedSharedOffer<const P: usize, const U: usize> {
+pub struct PreparedSharedOffer<'obs, const P: usize, const U: usize> {
     context: DeckId,
     views: crate::basis::nest::view::DeckViews<P>,
-    associations: [Option<(LinkId, crate::basis::nest::deck::link::Stage)>; 3],
+    associations: &'obs [Option<ObservedLink>],
     members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
 }
 
-impl<const P: usize, const U: usize> PreparedSharedOffer<P, U> {
+impl<const P: usize, const U: usize> PreparedSharedOffer<'_, P, U> {
     /// Prepaid workspace bound for independent projection and access paths.
     /// Physical overlap can reduce the executor nodes used by the final plan.
     pub const fn turn_bound() -> Option<usize> {
@@ -466,24 +496,72 @@ impl<const P: usize, const U: usize> PreparedSharedOffer<P, U> {
 }
 
 impl super::Custody<'_, '_> {
+    /// Pair the native registry with the original Source's link positions.
+    /// A failed preflight retains the supplied positions with their caller.
+    pub fn supply_shared_peers<const N: usize>(
+        &mut self,
+        supply: &'static mut SharedPeers<N>,
+    ) -> Result<(), (Error, &'static mut SharedPeers<N>)> {
+        let binding = self.execution_binding();
+        let source = self.payload.source;
+        let mut space = TurnWorkspace::<3>::new();
+        let mut plan = space.plan();
+        if let Err(error) = binding.plan(&mut plan) {
+            return Err((error, supply));
+        }
+        let mut supply = Some(supply);
+        let outcome = plan.acquire(TurnMode::Fast, |held| {
+            binding.check_admission(held)?;
+            let state = source.state(held)?;
+            if N == 0 || !state.peers.is_empty() || !self.payload.root.needs_peer_slots() {
+                return Err(Error::Capacity);
+            }
+            let SharedPeers { native, logical } = supply.take().expect("original positions");
+            self.payload
+                .root
+                .supply_peer_slots(native)
+                .ok()
+                .expect("qualified native position");
+            state.peers = logical;
+            Ok(())
+        });
+        match outcome {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err((error, supply.expect("unchanged positions"))),
+            Err(error) => Err((error.into(), supply.expect("unchanged positions"))),
+        }
+    }
+
     /// Capture the retained projection, source and Unit membership for one offer.
-    pub fn prepare_shared_offer<const P: usize, const U: usize>(
+    pub fn prepare_shared_offer<'obs, const P: usize, const U: usize, const N: usize>(
         &self,
-    ) -> Result<PreparedSharedOffer<P, U>, Error> {
+        scratch: &'obs mut SharedAssociations<N>,
+    ) -> Result<PreparedSharedOffer<'obs, P, U>, Error> {
         let context = self.context();
         let qualification = self.qualification();
         let views = self.binding().deck_views::<P>(qualification)?;
         self.locator().state().acquire(|state| {
+            let count = state.deck_link_count(context)?;
+            let snapshot = scratch.entries.get_mut(..count).ok_or(Error::Capacity)?;
+            {
+                let mut associations = shared_associations(state, context, qualification)?;
+                for entry in &mut *snapshot {
+                    *entry = associations.next().ok_or(Error::Busy)??;
+                }
+                if associations.next().is_some() {
+                    return Err(Error::Busy);
+                }
+            }
             Ok(PreparedSharedOffer {
                 context,
                 views,
-                associations: shared_associations(state, context, qualification)?,
+                associations: snapshot,
                 members: state.shared_members::<U>(context)?,
             })
         })?
     }
 
-    /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
+    /// Offer the installed tree to an additional CPU from the original supply.
     ///
     /// # Safety
     /// Qualify the peer for all trusted mappings, attributes and code in the
@@ -495,7 +573,7 @@ impl super::Custody<'_, '_> {
     /// TURNS must cover the full union of dependencies before any new offer.
     pub unsafe fn share_installed_context<const P: usize, const U: usize, const TURNS: usize>(
         &mut self,
-        offer: PreparedSharedOffer<P, U>,
+        offer: PreparedSharedOffer<'_, P, U>,
         processor: usize,
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
@@ -529,9 +607,21 @@ impl super::Custody<'_, '_> {
             if state.record(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
-            if shared_associations(state, context, qualification)? != original_associations
-                || state.shared_members::<U>(context)? != original_members
+            if state.deck_link_count(context)? != original_associations.len() {
+                return Err(Error::Busy);
+            }
             {
+                let mut actual = shared_associations(state, context, qualification)?;
+                for original in original_associations {
+                    if actual.next().ok_or(Error::Busy)?? != *original {
+                        return Err(Error::Busy);
+                    }
+                }
+                if actual.next().is_some() {
+                    return Err(Error::Busy);
+                }
+            }
+            if state.shared_members::<U>(context)? != original_members {
                 return Err(Error::Busy);
             }
             self.payload.source.reap(self.binding(), held)?;

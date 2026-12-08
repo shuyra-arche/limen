@@ -29,7 +29,7 @@ mod supply;
 
 pub use control::Control;
 pub use edit::{Translation, TranslationPhase};
-pub use peer::{Peer, SharedInstallation};
+pub use peer::{Peer, PeerSlots, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
 
 type Exposure = table::Exposure<Option<BorrowedBranch>>;
@@ -59,7 +59,7 @@ pub struct Usage<'control, 'scope, M: TableMaterial> {
     previous: Context,
     next: Context,
     stage: Stage,
-    peers: [Option<&'static Peer>; 2],
+    peers: &'static mut [Option<&'static Peer>],
     translations: usize,
     supply: Option<supply::Pending<M>>,
     pruning: Option<prune::Pruning<M>>,
@@ -170,7 +170,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             previous,
             next,
             stage: Stage::Prepared,
-            peers: [None; 2],
+            peers: &mut [],
             translations: 0,
             supply: None,
             pruning: None,

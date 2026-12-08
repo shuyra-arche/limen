@@ -77,8 +77,8 @@ mod fault_delivery;
 mod fixed;
 mod projections;
 mod shared;
+mod shared_peers;
 mod shared_stop;
-mod shared_third;
 mod smp;
 
 #[path = "../../../internal/mapping.rs"]
@@ -142,6 +142,9 @@ static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static SUCCESSOR_ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static LAST_ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 const SHARE_MEMBERS: usize = 2;
+// This fixture pays for three real secondary harts besides the Major.
+const SHARE_PEERS: usize = 3;
+const SHARE_ASSOCIATIONS: usize = SHARE_PEERS + 1;
 static mut MEMBERS: nest::MemberStorage<SHARE_MEMBERS> = nest::MemberStorage::new();
 static mut CONTEXTS: DeckStorage<3> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
@@ -1401,7 +1404,7 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(active.finish(Fast), Err(TableError::State));
     assert_eq!(allowance.balance(), Ok(charged));
 
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<SHARE_ASSOCIATIONS> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
