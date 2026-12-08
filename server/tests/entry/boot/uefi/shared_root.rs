@@ -7,9 +7,10 @@ use core::{
     },
 };
 use limen_server::metal::memory::mmu::{
-    internal::{Peer, Usage},
+    internal::{Peer, PeerSlots, Usage},
     treaty::TableMaterial,
 };
+static mut PEERS: PeerSlots<1> = PeerSlots::new();
 static mut SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
@@ -28,6 +29,12 @@ pub(crate) fn start<M: TableMaterial>(
     original: u64,
     replacement: u64,
 ) -> &'static Peer {
+    // This fixture starts one secondary on this root; the root retains
+    // the same original registry for the entire native use.
+    assert!(
+        root.supply_peer_slots(unsafe { &mut *(&raw mut PEERS) })
+            .is_ok()
+    );
     let peer =
         unsafe { root.share_processor(uefi_fixture::target(), &mut *(&raw mut SLOT)) }.unwrap();
     let input = Input {
