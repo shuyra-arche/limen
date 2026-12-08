@@ -3367,14 +3367,14 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<21, false>)
+    std::thread::spawn(check_maintenance_copy::<21, false, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<20, false>)
+    std::thread::spawn(check_maintenance_copy::<20, false, false>)
         .join()
         .unwrap();
 }
@@ -3385,15 +3385,22 @@ const COPY_DEEP_TURNS: usize = 5 + 4 * HOLDING_TURNS;
 
 #[test]
 fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
-    std::thread::spawn(check_maintenance_copy::<COPY_DEEP_TURNS, true>)
+    std::thread::spawn(check_maintenance_copy::<COPY_DEEP_TURNS, true, false>)
         .join()
         .unwrap();
-    std::thread::spawn(check_maintenance_copy::<{ COPY_DEEP_TURNS - 1 }, true>)
+    std::thread::spawn(check_maintenance_copy::<{ COPY_DEEP_TURNS - 1 }, true, false>)
         .join()
         .unwrap();
 }
 
-fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
+#[test]
+fn maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side() {
+    std::thread::spawn(check_maintenance_copy::<20, false, true>)
+        .join()
+        .unwrap();
+}
+
+fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>() {
     use crate::basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
@@ -3577,47 +3584,53 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     }
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(16)).unwrap();
     let copy: &'static CareCopy = Box::leak(Box::new(CareCopy::new()));
-    // Each physical path has its own actual root, branch records, and,
-    // for the maximum case, an independently installed final holding.
-    let deepen_physical = |object: &crate::basis::cage::Published<CellObject>, request| {
-        let funding = super::fund_pend_pool::<CellPermit>();
-        let root = Box::leak(Box::new(HoldingSlot::new()));
-        let (mut grant, revoker) = object
-            .issue_access(RootSupply::new(funding.supply, root), range, request, Fast)
-            .unwrap();
-        let mut path = Vec::new();
-        path.push((funding.root(object, grant.pend_id()), grant));
-        if DEEP {
-            for _ in 1..MAX_DEPTH {
-                let position = Box::leak(Box::new(HoldingSlot::new()));
-                grant = derive_access(grant, funding.supply, position, range, request, Fast)
-                    .unwrap()
-                    .0;
-                path.push((funding.child(grant.pend_id()), grant));
-            }
-            let receiver = Box::leak(Box::new(HoldingSlot::<CellPermit>::new()));
-            let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
-            let mut pins = [const { None }; HOLDING_PINS];
-            let mut plan = work.plan_with_pins(&mut pins);
-            grant.plan(&mut plan).unwrap();
-            receiver.plan(&mut plan);
-            grant = plan
-                .acquire(Fast, |held| {
-                    grant.deliver(held, receiver, DeliveryMode::Transfer)
-                })
-                .unwrap()
+    // The roots and branches remain independent even if their edges have
+    // one shared supply. The deepest case uses independent supplies.
+    let source_funding = super::fund_pend_pool::<CellPermit>();
+    let target_funding = (!SHARED).then(super::fund_pend_pool::<CellPermit>);
+    let deepen_physical =
+        |object: &crate::basis::cage::Published<CellObject>,
+         request,
+         funding: &super::pool::FundedPendPool<CellPermit>| {
+            let root = Box::leak(Box::new(HoldingSlot::new()));
+            let (mut grant, revoker) = object
+                .issue_access(RootSupply::new(funding.supply, root), range, request, Fast)
                 .unwrap();
-            path.last_mut().unwrap().1 = grant;
-        }
-        (grant, revoker, path, funding)
-    };
-    let (source_authority, _, source_path, source_funding) = deepen_physical(
+            let mut path = Vec::new();
+            path.push((funding.root(object, grant.pend_id()), grant));
+            if DEEP {
+                for _ in 1..MAX_DEPTH {
+                    let position = Box::leak(Box::new(HoldingSlot::new()));
+                    grant = derive_access(grant, funding.supply, position, range, request, Fast)
+                        .unwrap()
+                        .0;
+                    path.push((funding.child(grant.pend_id()), grant));
+                }
+                let receiver = Box::leak(Box::new(HoldingSlot::<CellPermit>::new()));
+                let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+                let mut pins = [const { None }; HOLDING_PINS];
+                let mut plan = work.plan_with_pins(&mut pins);
+                grant.plan(&mut plan).unwrap();
+                receiver.plan(&mut plan);
+                grant = plan
+                    .acquire(Fast, |held| {
+                        grant.deliver(held, receiver, DeliveryMode::Transfer)
+                    })
+                    .unwrap()
+                    .unwrap();
+                path.last_mut().unwrap().1 = grant;
+            }
+            (grant, revoker, path)
+        };
+    let (source_authority, _, source_path) = deepen_physical(
         &source_object,
         copy.access_request(read_round, Rights::READ),
+        &source_funding,
     );
-    let (target_authority, revoke_target, target_path, target_funding) = deepen_physical(
+    let (target_authority, revoke_target, target_path) = deepen_physical(
         &target_object,
         copy.access_request(write_round, Rights::WRITE),
+        target_funding.as_ref().unwrap_or(&source_funding),
     );
     let mut read = CareSlice {
         held: from,
@@ -3658,7 +3671,15 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     // Two Flat slots, two Cell slots and the Copy receiver: five.
     // Each shallow pooled path costs four Turns (holding, record, Origin
     // and Edge Pool), with no overlap across the four original trees.
-    let required = if DEEP { COPY_DEEP_TURNS } else { 21 };
+    let required = if DEEP {
+        COPY_DEEP_TURNS
+    } else if SHARED {
+        // Both the record Pool and the Edge Pool are shared. Only the
+        // protected Edge Pool is a deduplicated Turn, not the two records.
+        20
+    } else {
+        21
+    };
     if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),
@@ -3692,6 +3713,40 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             ),
             Err(flat::Error::Scope)
         );
+        let mut reserved = Vec::new();
+        let pool = source_funding.edges;
+        let original = pool.capacity().unwrap().free;
+        if SHARED {
+            assert!(original >= 2);
+            for _ in 1..original {
+                let mut position = None;
+                pool.reserve(&mut position).unwrap();
+                reserved.push(position.unwrap());
+            }
+            assert_eq!(pool.capacity().unwrap().free, 1);
+            assert_eq!(
+                source_flat.accept_copy(
+                    &target_flat,
+                    ids,
+                    [source_control, target_control],
+                    copy,
+                    Fast,
+                ),
+                Err(flat::Error::Cell(CellError::Pend(PendError::Pool(
+                    crate::metal::memory::allocator::treaty::pool::Error::Full
+                ))))
+            );
+            assert_eq!(pool.capacity().unwrap().free, 1);
+            assert_eq!(copy.observe(), Ok(Some(ids)));
+            assert_eq!(unsafe { copy.copy(ids) }, Err(flat::Error::Conflict));
+            reserved
+                .pop()
+                .unwrap()
+                .cancel()
+                .map_err(|(_, error)| error)
+                .unwrap();
+            assert_eq!(pool.capacity().unwrap().free, 2);
+        }
         source_flat
             .accept_copy(
                 &target_flat,
@@ -3701,6 +3756,13 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
                 Fast,
             )
             .unwrap();
+        if SHARED {
+            assert_eq!(pool.capacity().unwrap().free, 0);
+            for position in reserved {
+                position.cancel().map_err(|(_, error)| error).unwrap();
+            }
+            assert_eq!(pool.capacity().unwrap().free, original - 2);
+        }
         revoke_source_control.revoke().unwrap();
         assert_eq!(
             source_flat.finish_copy(&target_flat, ids, copy, Fast),
@@ -3883,7 +3945,6 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         returning,
         object,
         path,
-        funding,
         cell,
         allocation,
         physical,
@@ -3898,7 +3959,6 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             source_return,
             source_object,
             source_path,
-            source_funding,
             source_cell,
             source_allocation,
             source_physical,
@@ -3913,7 +3973,6 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             target_return,
             target_object,
             target_path,
-            target_funding,
             target_cell,
             target_allocation,
             target_physical,
@@ -3939,7 +3998,6 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             grant.release().unwrap();
             record.reclaim(Fast).unwrap();
         }
-        funding.finish();
         object.revoke(Fast).unwrap();
         assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
         let returned = position.returned().unwrap().unwrap();
@@ -3957,6 +4015,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         assert_eq!(returned.physical, physical);
         receipt.acknowledge().unwrap();
     }
+    if let Some(funding) = target_funding {
+        funding.finish();
+    }
+    source_funding.finish();
     if let Some(ids) = history {
         assert_eq!(source_flat.inspect(from.start), Ok(None));
         assert_eq!(target_flat.inspect(to.start), Ok(None));
