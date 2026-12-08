@@ -99,6 +99,8 @@ impl PreparedUse {
     /// Check the actual combined slot demand before publishing any member.
     /// All candidates belong to this same held Turn. Equal pool addresses
     /// describe one supply, even when the branches and permit types differ.
+    /// This does not validate index positions. Callers must establish
+    /// distinct branches or prepare and publish each branch in prefix order.
     pub(crate) fn check_group<'a>(
         held: &mut TurnAccess<'_>,
         group: impl Iterator<Item = &'a Self> + Clone,

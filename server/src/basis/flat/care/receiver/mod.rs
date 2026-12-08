@@ -91,12 +91,17 @@ pub enum CareOutcome {
     Completed,
 }
 
-impl CareOutcome {
-    fn settlement(cancel: bool) -> Self {
-        if cancel {
-            Self::Cancelled
-        } else {
-            Self::Completed
+#[derive(Clone, Copy)]
+pub(super) enum Exit {
+    Abort,
+    Finish,
+}
+
+impl Exit {
+    fn outcome(self) -> CareOutcome {
+        match self {
+            Self::Abort => CareOutcome::Cancelled,
+            Self::Finish => CareOutcome::Completed,
         }
     }
 }
@@ -421,7 +426,7 @@ impl<const N: usize> Operation<N> {
     fn replay(
         &self,
         accesses: [UseId; N],
-        cancel: bool,
+        exit: Exit,
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
         self.position.acquire(|position| {
@@ -431,7 +436,7 @@ impl<const N: usize> Operation<N> {
             if !matches(receipt.sides) {
                 return Err(Error::Scope);
             }
-            if receipt.outcome != CareOutcome::settlement(cancel) {
+            if receipt.outcome != exit.outcome() {
                 return Err(Error::Conflict);
             }
             Ok(true)

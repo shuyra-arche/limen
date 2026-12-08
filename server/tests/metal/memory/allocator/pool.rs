@@ -97,7 +97,7 @@ fn supply() -> ([Option<Plot>; 2], Allowance) {
 pub(crate) struct FundedPendPool<P: 'static> {
     pub supply: &'static crate::basis::pend::PendPool<P>,
     pub records: &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
-    edges: &'static Pool<'static, crate::basis::pend::EdgeMaterial>,
+    pub(super) edges: &'static Pool<'static, crate::basis::pend::EdgeMaterial>,
     record_group: crate::metal::memory::allocator::treaty::pool::GroupId,
     edge_group: crate::metal::memory::allocator::treaty::pool::GroupId,
     record_receipt: crate::metal::memory::allocator::treaty::pool::GroupReceipt,

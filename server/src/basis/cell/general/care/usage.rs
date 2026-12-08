@@ -4,11 +4,11 @@ use core::{marker::PhantomData, mem, ptr};
 
 use limen_treaty::model::ByteRange;
 
-use super::{CareId, CareMode, CarePhase, ControlRef, phase, set_progress};
+use super::{CareId, CareMode, CarePhase, ControlRef, Maintained, RoundProgress};
 use crate::{
     basis::cell::{
-        CellLocator, CellPermit, Error, GeneralMaterial, GeneralStorage, Generation, Key, Rights,
-        Slot, TurnAccess, Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
+        CellLocator, CellPermit, Error, GeneralMaterial, Generation, Key, Rights, Slot, TurnAccess,
+        Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
     },
     basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
@@ -185,7 +185,7 @@ fn check_authority(
 }
 
 fn check_record(
-    state: &mut GeneralStorage,
+    state: &Maintained<'_>,
     Check {
         spec,
         rights,
@@ -202,14 +202,10 @@ fn check_record(
     Ok(())
 }
 
-fn check_mode(state: &GeneralStorage, rights: Rights) -> Result<(), Error> {
-    let cell = state.record().expect("live Cell");
-    let super::Admission::Maintaining(maintenance) = cell.admission else {
-        unreachable!("validated maintenance round");
-    };
+fn check_mode(state: &Maintained<'_>, rights: Rights) -> Result<(), Error> {
     if !matches!(rights, Rights::READ | Rights::WRITE)
-        || (rights == Rights::WRITE && maintenance.mode != CareMode::ReadWrite)
-        || !matches!(cell.storage, GeneralMaterial::Retained(_))
+        || (rights == Rights::WRITE && state.care.mode != CareMode::ReadWrite)
+        || !matches!(state.material, GeneralMaterial::Retained(_))
     {
         return Err(Error::Access);
     }
@@ -225,23 +221,19 @@ enum CareUse {
     Adopted(UseId),
 }
 
-fn care_use(state: &GeneralStorage) -> Result<Option<CareUse>, Error> {
-    let cell = state.record()?;
+fn care_use(state: &Maintained<'_>) -> Result<Option<CareUse>, Error> {
     let Some(exception) = state.accesses.exception.current() else {
-        return match cell.storage {
+        return match state.material {
             GeneralMaterial::Retained(_) => Ok(None),
             GeneralMaterial::WithCareReceiver => Err(Error::Access),
         };
     };
-    let super::Admission::Maintaining(maintenance) = cell.admission else {
-        return Err(Error::Access);
-    };
-    if !matches!(maintenance.progress, super::RoundProgress::Quiescent { .. })
+    if !matches!(state.care.progress, RoundProgress::Quiescent { .. })
         || !state.accesses.ordinary_empty()
     {
         return Err(Error::Access);
     }
-    Ok(Some(match cell.storage {
+    Ok(Some(match state.material {
         GeneralMaterial::Retained(_) => CareUse::Issued(exception.id()),
         GeneralMaterial::WithCareReceiver => CareUse::Adopted(exception.id()),
     }))
@@ -262,13 +254,13 @@ impl CellLocator {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if phase(state) != (CarePhase::Quiescent { after: spec.after })
-            || care_use(state)?.is_some()
+        if state.phase() != (CarePhase::Quiescent { after: spec.after })
+            || care_use(&state)?.is_some()
             || !state.accesses.ordinary_empty()
         {
             return Err(Error::Access);
         }
-        check_mode(state, rights)?;
+        check_mode(&state, rights)?;
         let store = &state.accesses;
         let generation = store.exception.next()?;
         let slot = Slot::new(store.capacity()).expect("prepaid exception position");
@@ -298,7 +290,7 @@ impl CellLocator {
         let state = self
             .maintained(held, spec.round)
             .expect("preflighted round");
-        let store = &mut state.accesses;
+        let store = state.accesses;
         let (record, access) = UseRecord::prepare(id, spec.range, rights, spec.authority);
         store.exception.publish(Exception { record, receiver });
         IssuedUse {
@@ -314,11 +306,11 @@ impl CellLocator {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, access.rights, access.receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if care_use(state)? != Some(CareUse::Issued(access.id)) {
+        if care_use(&state)? != Some(CareUse::Issued(access.id)) {
             return Err(Error::Access);
         }
-        check_record(state, access)?;
-        check_mode(state, access.rights)
+        check_record(&state, access)?;
+        check_mode(&state, access.rights)
     }
 
     /// Move the original material after all sides are checked in this Turn.
@@ -331,9 +323,8 @@ impl CellLocator {
         let state = self
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
-        let cell = state.record_mut().expect("live Cell");
         let GeneralMaterial::Retained(storage) =
-            mem::replace(&mut cell.storage, GeneralMaterial::WithCareReceiver)
+            mem::replace(state.material, GeneralMaterial::WithCareReceiver)
         else {
             unreachable!("preflighted retained mapping");
         };
@@ -355,10 +346,10 @@ impl CellLocator {
             UsePhase::Issued => CareUse::Issued(access.id),
             UsePhase::Adopted => CareUse::Adopted(access.id),
         };
-        if care_use(state)? != Some(expected) {
+        if care_use(&state)? != Some(expected) {
             return Err(Error::Access);
         }
-        check_record(state, access)
+        check_record(&state, access)
     }
 
     fn check_cancellation(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
@@ -394,18 +385,15 @@ impl CellLocator {
             .maintained(held, access.spec().round)
             .expect("preflighted round");
         if let Some(storage) = storage {
-            state.record_mut().expect("live Cell").storage = GeneralMaterial::Retained(storage);
+            *state.material = GeneralMaterial::Retained(storage);
         }
         state
             .accesses
             .exception
             .settle(access.id(), access.receiver);
-        set_progress(
-            state,
-            super::RoundProgress::Synchronizing {
-                after: Some(access.id()),
-            },
-        );
+        state.care.progress = RoundProgress::Synchronizing {
+            after: Some(access.id()),
+        };
     }
 
     pub(in crate::basis) fn check_maintenance_receiver(
@@ -417,7 +405,7 @@ impl CellLocator {
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
         if !matches!(
-            care_use(state)?,
+            care_use(&state)?,
             Some(CareUse::Issued(id) | CareUse::Adopted(id)) if id == access
         ) {
             return Err(Error::Scope);
@@ -468,8 +456,10 @@ pub(in crate::basis) fn accept_all<const N: usize>(
         Ok(uses) => uses,
         Err(error) => return Err((error, accesses)),
     };
-    // Each physical grant covers one distinct Cell. The checked positions
-    // cannot alias between sides; no rejectable step follows publication.
+    // Distinct Cell slots and nonoverlapping extents were checked above.
+    // Each exact physical permit was then checked against its Cell; a branch
+    // cannot authorize two Cells. Their pools can still coincide, which is
+    // why aggregate supply was checked separately before publication.
     let mut accesses = accesses.into_iter();
     let mut uses = uses.into_iter();
     Ok(core::array::from_fn(|index| {

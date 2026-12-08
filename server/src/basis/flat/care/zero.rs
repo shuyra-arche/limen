@@ -1,6 +1,7 @@
 //! One authorized Zero operation and its Flat entry points.
 
 use super::super::{Error, Flat, HeldAt, data::Boundary};
+use super::receiver::Exit;
 use super::{
     CareControl, CareOutcome, CareReceiver, CareSlice, ObservedSlice,
     receiver::{Operation, Side},
@@ -170,7 +171,7 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, true, mode)
+        self.settle_zero(expected, id, access, receiver, Exit::Abort, mode)
     }
 
     /// Finish the original completed operation even when its grant or
@@ -184,7 +185,7 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, false, mode)
+        self.settle_zero(expected, id, access, receiver, Exit::Finish, mode)
     }
 
     fn settle_zero(
@@ -193,7 +194,7 @@ impl Flat {
         id: CareId,
         access: UseId,
         receiver: &'static CareZero,
-        cancel: bool,
+        exit: Exit,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if expected.flat != self.id {
@@ -202,7 +203,7 @@ impl Flat {
         receiver.0.settle::<5>(
             [access],
             CareReceiver::Zero(receiver),
-            cancel,
+            exit,
             mode,
             |[side]| side.held == expected && side.round == id,
         )
