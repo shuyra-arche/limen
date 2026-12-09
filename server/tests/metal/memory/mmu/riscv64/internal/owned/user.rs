@@ -91,6 +91,11 @@ unsafe extern "C" {
     static limen_published_doorbell_wait_first_end: u8;
     static limen_published_doorbell_wait_second: u8;
     static limen_published_doorbell_wait_second_end: u8;
+    static limen_published_plic: u8;
+    static limen_published_plic_wait_first: u8;
+    static limen_published_plic_wait_first_end: u8;
+    static limen_published_plic_wait_second: u8;
+    static limen_published_plic_wait_second_end: u8;
 }
 
 global_asm!(
@@ -415,11 +420,50 @@ limen_published_doorbell_wait_second_end:
     bne gp, t0, .Lbad_unit
     li a3, 0x751
     j .Lexit_unit
+    .globl limen_published_plic
+limen_published_plic:
+    li tp, 0x54
+    li gp, 0x72
+    li s7, 0x67e5
+    li s0, {plic_word}
+    .globl limen_published_plic_wait_first
+limen_published_plic_wait_first:
+    ld t0, 0(s0)
+    li t1, 1
+    bne t0, t1, limen_published_plic_wait_first
+    .globl limen_published_plic_wait_first_end
+limen_published_plic_wait_first_end:
+    li a7, {request}
+    li a0, 0
+    li a1, 1
+    li a2, 1
+    li a3, 0
+    li a4, 0
+    li a5, 0
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    .globl limen_published_plic_wait_second
+limen_published_plic_wait_second:
+    ld t0, 0(s0)
+    li t1, 2
+    bne t0, t1, limen_published_plic_wait_second
+    .globl limen_published_plic_wait_second_end
+limen_published_plic_wait_second_end:
+    li t0, 0x67e5
+    bne s7, t0, .Lbad_unit
+    li t0, 0x54
+    bne tp, t0, .Lbad_unit
+    li t0, 0x72
+    bne gp, t0, .Lbad_unit
+    li a3, 0x781
+    j .Lexit_unit
     .option pop
     .balign 4096
     .popsection
 "#,
     doorbell_word = const STACK + 8,
+    plic_word = const STACK + 16,
     start_bytes = const START_BYTES,
     magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     profile = const PROFILE,
@@ -1430,6 +1474,26 @@ pub(super) fn prepare_wait(trap: &'static RuntimeTrap, root: Context) -> UserCon
         )
         .unwrap()
     }
+}
+
+pub(super) fn published_plic_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_published_plic),
+        ..pager_image()
+    }
+}
+
+pub(super) fn published_plic_waits() -> [core::ops::Range<usize>; 2] {
+    [
+        user_address(&raw const limen_published_plic_wait_first)
+            ..user_address(&raw const limen_published_plic_wait_first_end),
+        user_address(&raw const limen_published_plic_wait_second)
+            ..user_address(&raw const limen_published_plic_wait_second_end),
+    ]
+}
+
+pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(2)) }
 }
 
 pub(super) fn published_doorbell_image() -> limen_server::metal::processor::treaty::user::Image {

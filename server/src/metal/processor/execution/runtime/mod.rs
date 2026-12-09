@@ -67,3 +67,9 @@ pub use super::backend::runtime::{UserTimerLease, UserTimerObservation, UserTime
 
 #[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
 pub use super::backend::runtime::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};
+
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{
+    PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
+    UserPlicStorage,
+};

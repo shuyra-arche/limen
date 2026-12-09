@@ -43,6 +43,7 @@ impl UserTimerStorage {
 #[derive(Clone, Copy)]
 pub(super) enum UserAppointment {
     Timer(&'static UserTimerStorage),
+    External(&'static super::ext_appointment::UserPlicStorage),
     #[cfg(limen_firmware = "sbi")]
     Software(&'static super::doorbell::UserIpiStorage),
 }
@@ -119,7 +120,6 @@ impl Appointment {
 
 pub(in crate::metal::processor) enum NativeUserStep {
     Trap(UserCapture),
-    #[cfg(limen_firmware = "sbi")]
     Recheck(UserContinuation),
     Interrupted {
         next: Option<UserContinuation>,
@@ -195,6 +195,9 @@ impl RuntimeTrap {
         match unsafe { *self.material.user_appointment.get() } {
             Some(UserAppointment::Timer(storage)) => unsafe {
                 self.step_timer(continuation, storage)
+            },
+            Some(UserAppointment::External(storage)) => unsafe {
+                self.step_external(continuation, storage)
             },
             #[cfg(limen_firmware = "sbi")]
             Some(UserAppointment::Software(storage)) => unsafe {

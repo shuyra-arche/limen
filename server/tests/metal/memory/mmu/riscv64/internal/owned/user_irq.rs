@@ -98,6 +98,15 @@ pub(super) fn check(
     }
     .unwrap();
     let mut access = unsafe { controller.access(&mut registers, Barrier::native()) }.unwrap();
+    unsafe { access.prepare(destination, 1) }.unwrap();
+    let mut original_route = unsafe { access.reserve(route, 3) }.unwrap();
+    unsafe {
+        access
+            .control(&mut original_route)
+            .unwrap()
+            .publish()
+            .unwrap();
+    }
     let mut prior: Option<ClaimId> = None;
     for _ in 0..2 {
         user::user_wait(false);
@@ -114,20 +123,15 @@ pub(super) fn check(
         );
         let original = initial.after_call().unwrap();
 
-        unsafe { access.prepare(destination, 1) }.unwrap();
-        let mut original_route = unsafe { access.reserve(route, 3) }.unwrap();
-        unsafe {
-            access
-                .control(&mut original_route)
-                .unwrap()
-                .publish()
-                .unwrap();
-        }
         let (accepted, report) = current
             .enter_user_step(current.user_step().unwrap(), || {
                 // Room's ordinary continuation gate still requires every
                 // individual line masked. Arm only after that Turn returns.
-                unsafe { access.open(index, &mut line) }.unwrap();
+                if prior.is_none() {
+                    unsafe { access.open(index, &mut line) }.unwrap();
+                } else {
+                    unsafe { access.resume_reception(index, &mut line) }.unwrap();
+                }
                 let mut receiver = access.receiver(destination, &line).unwrap();
                 // The delay is a guest stimulus, not a processor bound.
                 rtc::arm(&mut alarm, 20_000_000);
@@ -198,14 +202,8 @@ pub(super) fn check(
             })
             .unwrap();
         let receipt = accepted.claim();
-        {
-            let mut route = access.control(&mut original_route).unwrap();
-            route.mask().unwrap();
-            unsafe { route.retire().unwrap() };
-        }
-        unsafe { access.shut(index, &mut line) }.unwrap();
-        assert_eq!(access.state(index), Ok(State::Shut));
-        access.detach(index).unwrap();
+        access.pause_reception(index, &mut line).unwrap();
+        assert_eq!(access.state(index), Ok(State::Open));
         let next = accepted.resume().unwrap();
         user::user_wait(true);
         let exit = current
@@ -224,6 +222,14 @@ pub(super) fn check(
         assert_eq!(current.occupancy(), Ok(occupied));
         prior = Some(receipt);
     }
+    {
+        let mut route = access.control(&mut original_route).unwrap();
+        route.mask().unwrap();
+        unsafe { route.retire().unwrap() };
+    }
+    unsafe { access.shut(index, &mut line) }.unwrap();
+    assert_eq!(access.state(index), Ok(State::Shut));
+    access.detach(index).unwrap();
     write(
         "PASS actual User RTC external IRQ, exact PLIC claim drained and occupied frame resumed\n",
     );

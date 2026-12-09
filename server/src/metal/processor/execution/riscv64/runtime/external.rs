@@ -20,6 +20,13 @@ pub enum UserExternalError {
     Controller(Failure),
 }
 
+/// An already-pending controller hint belongs to its original ordinary
+/// service; there is no native User frame to attribute to that hint.
+pub(super) enum ExternalEntryError {
+    Pending,
+    Rejected(UserExternalError),
+}
+
 pub enum UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree> {
     External(UserPlicCapture<'run, 'scope, 'access, 'storage, 'tree>),
     Trap(UserCapture),
@@ -28,14 +35,14 @@ pub enum UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree> {
 #[must_use]
 pub struct UserPlicCapture<'run, 'scope, 'access, 'storage, 'tree> {
     receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
-    capture: UserCapture,
-    original: Option<ClaimId>,
+    pub(super) capture: UserCapture,
+    pub(super) original: Option<ClaimId>,
 }
 
 #[must_use]
 pub struct UserExternalCapture {
-    capture: UserCapture,
-    claim: ClaimId,
+    pub(super) capture: UserCapture,
+    pub(super) claim: ClaimId,
 }
 
 impl UserExternalCapture {
@@ -109,14 +116,49 @@ impl RuntimeTrap {
         UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree>,
         (UserContinuation, UserExternalError),
     > {
+        unsafe { self.enter_user_external(continuation, receiver) }.map_err(|(frame, known)| {
+            (
+                frame,
+                match known {
+                    ExternalEntryError::Pending => UserExternalError::Controller(Failure::Busy),
+                    ExternalEntryError::Rejected(error) => error,
+                },
+            )
+        })
+    }
+
+    pub(super) unsafe fn enter_user_external<'run, 'scope, 'access, 'storage, 'tree>(
+        &'static self,
+        continuation: UserContinuation,
+        receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
+    ) -> Result<
+        UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree>,
+        (UserContinuation, ExternalEntryError),
+    > {
         if !self.material.sources.external() {
-            return Err((continuation, UserExternalError::Source));
+            return Err((
+                continuation,
+                ExternalEntryError::Rejected(UserExternalError::Source),
+            ));
         }
-        if let Err(error) = receiver.user_window_ready() {
-            return Err((continuation, UserExternalError::Controller(error)));
+        match receiver.user_window_pending() {
+            Ok(false) => {}
+            Ok(true) => return Err((continuation, ExternalEntryError::Pending)),
+            Err(error) => {
+                return Err((
+                    continuation,
+                    ExternalEntryError::Rejected(UserExternalError::Controller(error)),
+                ));
+            }
         }
-        let capture = unsafe { self.capture_user(continuation, UserSource::External) }
-            .map_err(|(original, error)| (original, UserExternalError::Native(error)))?;
+        let capture = unsafe { self.capture_user(continuation, UserSource::External) }.map_err(
+            |(original, error)| {
+                (
+                    original,
+                    ExternalEntryError::Rejected(UserExternalError::Native(error)),
+                )
+            },
+        )?;
         if capture.report().cause == EXTERNAL_CAUSE {
             Ok(UserExternalReturn::External(UserPlicCapture {
                 receiver,

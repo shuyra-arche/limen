@@ -154,15 +154,15 @@ pub struct Receiver<'scope, 'access, 'storage, 'tree> {
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 impl Receiver<'_, '_, '_, '_> {
-    /// The exact local context is open, with no retained claim or old
-    /// pending hint. Only the Receiver owns the next destructive read.
-    pub(in crate::metal) fn user_window_ready(&self) -> Result<(), Failure> {
+    /// Observe any old hint on the exact enabled, claim-free context.
+    /// Only this Receiver owns the next destructive read.
+    pub(in crate::metal) fn user_window_pending(&self) -> Result<bool, Failure> {
         let context = self.owner.controller.contexts[self.slot].0.unwrap();
         self.owner.check(context, self.local)?;
-        if context.state != State::Open || !self.local.enabled() || self.local.pending() {
+        if context.state != State::Open || !self.local.enabled() {
             return Err(Failure::Busy);
         }
-        Ok(())
+        Ok(self.local.pending())
     }
 }
 
@@ -376,6 +376,52 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         }
         self.set_context(slot, State::Open);
         Ok(())
+    }
+
+    /// Observe the original hart's pending external line without claiming
+    /// an event or changing the context or its reception.
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub fn pending_hint(&self, index: usize, local: &Reception) -> Result<bool, Failure> {
+        let slot = self.lookup_context(index)?;
+        let context = self.controller.contexts[slot].0.unwrap();
+        self.check(context, local)?;
+        if context.state != State::Open {
+            return Err(Failure::Busy);
+        }
+        Ok(local.pending())
+    }
+
+    /// Mask only the original hart's reception. The admitted context,
+    /// threshold, routes and any pending but unclaimed source stay live.
+    pub fn pause_reception(&mut self, index: usize, local: &mut Reception) -> Result<(), Failure> {
+        let slot = self.lookup_context(index)?;
+        let context = self.controller.contexts[slot].0.unwrap();
+        self.check(context, local)?;
+        if context.state != State::Open {
+            return Err(Failure::Busy);
+        }
+        local.set(false);
+        (!local.enabled()).then_some(()).ok_or(Failure::Unconfirmed)
+    }
+
+    /// Re-enable only the original published context's owned hart line.
+    ///
+    /// # Safety
+    /// A trusted bounded receiver for this still-resident context is ready.
+    /// Any old device obligations under the mask still belong to that owner.
+    pub unsafe fn resume_reception(
+        &mut self,
+        index: usize,
+        local: &mut Reception,
+    ) -> Result<(), Failure> {
+        let slot = self.lookup_context(index)?;
+        let context = self.controller.contexts[slot].0.unwrap();
+        self.check(context, local)?;
+        if context.state != State::Open || local.enabled() {
+            return Err(Failure::Busy);
+        }
+        local.set(true);
+        local.enabled().then_some(()).ok_or(Failure::Unconfirmed)
     }
 
     pub fn claim<'slot>(

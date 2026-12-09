@@ -36,7 +36,7 @@ use super::{shared::Peer, smp, user};
 
 pub(super) struct Lines {
     pub(super) description: DeviceTree<'static>,
-    pub(super) external: Reception,
+    pub(super) external: Option<Reception>,
     pub(super) timer: Timer<'static>,
     pub(super) clock: &'static Clock,
 }
@@ -50,6 +50,14 @@ static LINES: Slot = Slot(UnsafeCell::new(None));
 pub(super) fn take_lines(current: &limen_server::cross::continuation::Current) -> Lines {
     assert_eq!(current.processor(), smp::peer());
     unsafe { (&mut *LINES.0.get()).take().unwrap() }
+}
+
+pub(super) fn with_external(use_line: impl FnOnce(Reception, &DeviceTree<'static>) -> Reception) {
+    // This is still the same ordinary peer, before its Kernel fixture
+    // consumes the original lines. The User service does not access LINES.
+    let owner = unsafe { (&mut *LINES.0.get()).as_mut().unwrap() };
+    let line = owner.external.take().unwrap();
+    owner.external = Some(use_line(line, &owner.description));
 }
 
 #[inline(never)]
@@ -83,7 +91,7 @@ pub(super) fn check_and_supply(
     assert!(local.is_none());
     *local = Some(Lines {
         description,
-        external: lines.external,
+        external: Some(lines.external),
         timer,
         clock,
     });

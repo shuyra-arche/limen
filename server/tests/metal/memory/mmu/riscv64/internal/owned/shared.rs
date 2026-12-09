@@ -156,7 +156,7 @@ fn run_unit(current: &mut Current) -> u64 {
         current,
         &shared_stop::TRAP,
         &original.description,
-        original.external,
+        original.external.take().unwrap(),
     );
     super::user::check_timer(
         current,
@@ -201,6 +201,9 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     );
 
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
+    super::user_timer::with_external(|line, tree| {
+        super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line)
+    });
     super::user_doorbell::check(execution, &input, &shared_stop::TRAP);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(

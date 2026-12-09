@@ -32,3 +32,9 @@ pub use appointment::{UserTimerLease, UserTimerObservation, UserTimerStorage};
 mod doorbell;
 #[cfg(limen_firmware = "sbi")]
 pub use doorbell::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};
+
+mod ext_appointment;
+pub use ext_appointment::{
+    PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
+    UserPlicStorage,
+};
