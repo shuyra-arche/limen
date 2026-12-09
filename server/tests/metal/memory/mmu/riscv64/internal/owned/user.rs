@@ -423,10 +423,11 @@ pub(super) fn check_unit(
         cross::{
             admission,
             continuation::ending,
+            fault,
             founding::{Error, create_user_local},
             occupancy::{entry, leave},
         },
-        metal::processor::treaty::user::Image,
+        metal::processor::treaty::{PageFaultCause, PageFaultOrigin, user::Image},
     };
 
     static CAGE: CageStorage = CageStorage::new();
@@ -523,8 +524,40 @@ pub(super) fn check_unit(
     .unwrap()
     .unwrap();
     assert_eq!(receipt.unit(), bad);
-    assert_eq!(execution.units.lifecycle(bad), Ok(Lifecycle::Ending));
-    leave::vacate(
+    assert_eq!(execution.units.lifecycle(bad), Ok(Lifecycle::Living));
+    let report = execution
+        .dispatchers
+        .pending_page_fault(receipt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.origin, PageFaultOrigin::User);
+    assert_eq!(report.pc, InternalAddress::new(fault_pc as u64));
+    assert_eq!(report.address, InternalAddress::new(0));
+    assert_eq!(report.cause, PageFaultCause::Store);
+    assert_eq!(report.processor.get(), receipt.processor());
+    assert_eq!(
+        execution.dispatchers.pending_page_fault(ended).unwrap(),
+        None
+    );
+    assert!(
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            receipt,
+        )
+        .is_err()
+    );
+    assert!(matches!(
+        fault::Stopped::discover(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            receipt,
+        ),
+        Err(fault::Error::Unsupported)
+    ));
+    fault::end_page_fault(
         &execution.units,
         &execution.room,
         &execution.dispatchers,
@@ -540,7 +573,7 @@ pub(super) fn check_unit(
             reason: FaultReason::NoRecoveryPath,
         }))
     );
-    write("PASS User Unit page fault settled as End without retry or supervisor downgrade\n");
+    write("PASS Native User fault receipt settled as End without retry or supervisor downgrade\n");
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     write(

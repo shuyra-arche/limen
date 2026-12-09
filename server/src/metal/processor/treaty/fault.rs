@@ -12,10 +12,17 @@ pub enum PageFaultCause {
     Store,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageFaultOrigin {
+    Supervisor,
+    User,
+}
+
 /// Facts captured before the handler ran. Only an original live frame and its
 /// matching dispatcher Leave receipt can authorize retention or recovery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PageFaultReport {
+    pub origin: PageFaultOrigin,
     pub processor: ProcessorId,
     pub pc: InternalAddress,
     pub address: InternalAddress,

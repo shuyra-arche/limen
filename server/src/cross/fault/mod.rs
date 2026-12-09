@@ -114,6 +114,10 @@ impl<'a> Stopped<'a> {
         let report = dispatchers
             .pending_page_fault(occupancy)?
             .ok_or(Error::Gone)?;
+        if report.origin == treaty::PageFaultOrigin::User {
+            // A supervisor suspension cannot restore this capture.
+            return Err(Error::Unsupported);
+        }
         let (context, native, slot) = units.state.acquire(|u| {
             let (binding, _) = u.live(occupancy.unit())?;
             Ok::<_, Error>((

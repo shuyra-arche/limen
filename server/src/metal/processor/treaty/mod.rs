@@ -1,7 +1,7 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
 mod fault;
-pub use fault::{PageFaultCause, PageFaultReport, page_fault_supported};
+pub use fault::{PageFaultCause, PageFaultOrigin, PageFaultReport, page_fault_supported};
 
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;

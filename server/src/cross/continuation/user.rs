@@ -13,7 +13,7 @@ use crate::{
     metal::processor::treaty::user::{self, Image},
 };
 
-use super::Current;
+use super::{Current, Error, with_unit_room};
 
 const UNKNOWN: u64 = 1;
 const INVALID: u64 = 2;
@@ -90,9 +90,23 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
         };
         pc = Some(frame.pc());
         if let Some(report) = frame.page_fault() {
-            // No User Pager has accepted this exact frame in this path.
-            // End the original Unit; do not retry the instruction or turn
-            // it into a supervisor page fault.
+            // The original occupancy owns even this terminal fault, until
+            // the real dispatcher receives its native Leave.
+            if let Ok(running) = current.running()
+                && running.check_leave().is_ok()
+                && let Ok(context) = with_unit_room(current.units, current.room, |units, room| {
+                    room.check_unfunded(running.occupancy)?;
+                    let (_, context) = units.live(current.id())?;
+                    if !running.local.on_stack(units.stack_range(current.id())?) {
+                        return Err(Error::Protection);
+                    }
+                    Ok(context)
+                })
+            {
+                unsafe { frame.depart_page_fault(&running.local, running.occupancy, context) };
+            }
+            // A refused native departure is not a stopped fault. Use the
+            // normal terminal path, preserving a Stop already selected.
             return End::Faulted(ExecutionFault {
                 instruction: Some(report.pc),
                 cause: ExecutionCause::Page,

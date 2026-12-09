@@ -18,7 +18,7 @@ use crate::metal::{
             local,
             riscv64::{entry as machine, local as native},
         },
-        treaty::{self, PageFaultReport, ProcessorId},
+        treaty::{self, PageFaultOrigin, PageFaultReport, ProcessorId},
     },
 };
 
@@ -104,6 +104,7 @@ impl UserCapture {
         use limen_treaty::model::InternalAddress;
 
         Some(PageFaultReport {
+            origin: PageFaultOrigin::User,
             processor: self.continuation.processor,
             pc: InternalAddress::new(self.continuation.frame.pc as u64),
             address: InternalAddress::new(self.address as u64),

@@ -671,6 +671,34 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
     }
 
+    /// The User trap has already returned to its original supervisor
+    /// window. This selects a cooperative departure, not a native frame
+    /// that the supervisor fault-resume path could restore.
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::metal::processor) unsafe fn depart_user_page_fault(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        report: crate::metal::processor::treaty::PageFaultReport,
+    ) -> bool {
+        let Some((current, Some(root))) = self.running_context() else {
+            return false;
+        };
+        if current != occupancy
+            || report.origin != crate::metal::processor::treaty::PageFaultOrigin::User
+            || !report.matches_context(root)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || !can_switch()
+        {
+            return false;
+        }
+        self.record
+            .stop
+            .set(Stop::Returning(Departure::PageFault(report)));
+        unsafe { self.leave(occupancy, context) };
+        true
+    }
+
     pub(crate) fn stopped(&self) -> Option<LeaveReceipt<Occupancy>> {
         match self.record.state.get() {
             State::Stopped(receipt) => Some(receipt),
@@ -743,6 +771,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             return false;
         };
         self.on_dispatcher_stack()
+            && report.origin == crate::metal::processor::treaty::PageFaultOrigin::Supervisor
             && cooperative_ready_in(Some(native))
             && report.matches_context(native)
             && local::ordinary_local()

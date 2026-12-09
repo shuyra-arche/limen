@@ -164,6 +164,31 @@ mod live {
             match self.unavailable {}
         }
 
+        /// Its genuine capture may leave through this local dispatcher.
+        /// This slice admits no return to the faulted User.
+        ///
+        /// # Safety
+        /// The caller owns this exact occupied supervisor continuation and
+        /// its native context. No guard may cross the cooperative switch.
+        pub(crate) unsafe fn depart_page_fault<Occupancy: Copy + Eq>(
+            self,
+            local: &crate::metal::processor::treaty::LocalExecution<'_, Occupancy>,
+            occupancy: Occupancy,
+            continuation: &crate::metal::processor::treaty::Continuation,
+        ) {
+            #[cfg(target_arch = "riscv64")]
+            if let Some(report) = self.native.page_fault() {
+                if unsafe { local.depart_user_page_fault(occupancy, continuation, report) } {
+                    unreachable!("terminal User fault resumed without recovery authority");
+                }
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            {
+                let _ = (local, occupancy, continuation);
+                match self.unavailable {}
+            }
+        }
+
         pub(crate) fn pc(&self) -> u64 {
             #[cfg(target_arch = "riscv64")]
             {

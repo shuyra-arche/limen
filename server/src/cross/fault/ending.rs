@@ -1,15 +1,16 @@
 //! Select one Unit End from the original stopped fault or its accepted wait.
 use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
-use crate::cross::continuation::{UnitPool, check_dispatchers};
+use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers, with_unit_room};
 use crate::{
     basis::{
         nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
         room::LeaveDestination,
         sign::{Sign, SignId},
-        unit::{End, ExecutionFault, FaultReason},
+        unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
     },
     metal::{
         chrono::treaty::Clock,
+        processor::treaty::PageFaultOrigin,
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
@@ -86,6 +87,37 @@ fn end_stopped(
         .filter(|r| r.occupancy() == occupancy)
         .ok_or(Error::Gone)?;
     let report = receipt.page_fault().ok_or(Error::State)?;
+    if report.origin == PageFaultOrigin::User {
+        if rejected.is_some() {
+            return Err(Error::Unsupported);
+        }
+        return with_unit_room(units, room, |units, room| {
+            let phase = units.lifecycle(occupancy.unit())?;
+            let binding = units.binding(occupancy.unit())?.ok_or(Error::Gone)?;
+            if !matches!(binding.entry, ExecutionEntry::User8004(_)) || binding.fault().is_some() {
+                return Err(Error::Unsupported);
+            }
+            room.check_unfunded(occupancy)?;
+            room.request_leave(occupancy, LeaveDestination::Release)?;
+            if phase == Lifecycle::Living {
+                units
+                    .begin_end(
+                        occupancy.unit(),
+                        End::Faulted(ExecutionFault {
+                            instruction: Some(report.pc),
+                            cause: ExecutionCause::Page,
+                            reason: FaultReason::NoRecoveryPath,
+                        }),
+                    )
+                    .expect("original live User Unit");
+            }
+            // If a concurrent Stop already selected End, this only settles
+            // its original machine departure. The decision is not replaced.
+            room.vacate(receipt).expect("original User departure");
+            local.settle(receipt);
+            Ok(())
+        });
+    }
     let origin = units.state.acquire(|u| {
         let (binding, _) = u.live(occupancy.unit())?;
         Ok::<_, Error>(
