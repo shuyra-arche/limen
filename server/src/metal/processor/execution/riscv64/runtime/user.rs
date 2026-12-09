@@ -1,0 +1,326 @@
+//! Fixed-local integer User entry and native capture back to its supervisor.
+
+use core::{
+    arch::{asm, naked_asm},
+    marker::PhantomData,
+    mem::offset_of,
+    ops::Range,
+    ptr,
+};
+
+use crate::metal::{
+    interrupt::riscv64::internal::supervisor,
+    memory::mmu::internal::riscv64::{context::Context, format::Format},
+    processor::{
+        description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
+        execution::runtime::RuntimeTrap,
+        executor::{
+            local,
+            riscv64::{entry as machine, local as native},
+        },
+        treaty::{self, ProcessorId},
+    },
+};
+
+use super::super::{
+    continuation::{Frame, resume_frame},
+    profile,
+};
+
+const USER_ECALL: usize = 8;
+const INTERRUPTS_PREVIOUS: usize = 1 << 5;
+const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
+const USER_END: usize = 1 << 38;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UserError {
+    Context,
+    Root,
+    Position,
+    Cause,
+    Busy,
+}
+
+/// Native first entry. The argument pair becomes a0/a1, not a call ABI.
+pub struct UserStart {
+    pub entry: usize,
+    pub stack: usize,
+    pub arguments: [usize; 2],
+}
+
+/// Executable and stack ranges in the exact retained Sv39 root.
+pub struct UserMemory {
+    pub root: Context,
+    pub executable: Range<usize>,
+    pub stack: Range<usize>,
+}
+
+/// One fixed-local native continuation, consumed for each actual entry.
+/// Its owner retains the original execution and translation qualification.
+pub struct UserContinuation {
+    origin: &'static RuntimeTrap,
+    processor: ProcessorId,
+    memory: UserMemory,
+    frame: Frame,
+    local: PhantomData<*mut ()>,
+}
+
+/// The trusted observations of one real User-origin trap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UserReport {
+    pub cause: usize,
+    pub address: usize,
+    pub pc: usize,
+    pub stack: usize,
+    pub tp: usize,
+    pub gp: usize,
+    pub arguments: [usize; 2],
+}
+
+/// A captured continuation still owned by its supervisor caller.
+pub struct UserCapture {
+    continuation: UserContinuation,
+    cause: usize,
+    address: usize,
+}
+
+impl UserCapture {
+    pub fn report(&self) -> UserReport {
+        let frame = &self.continuation.frame;
+        UserReport {
+            cause: self.cause,
+            address: self.address,
+            pc: frame.pc,
+            stack: frame.registers[2],
+            tp: frame.registers[4],
+            gp: frame.registers[3],
+            arguments: [frame.registers[10], frame.registers[11]],
+        }
+    }
+
+    /// Select the next instruction after the original ECALL. No call
+    /// is interpreted here and no grant to enter is conferred by this result.
+    pub fn after_call(mut self) -> Result<UserContinuation, UserError> {
+        if self.cause != USER_ECALL {
+            return Err(UserError::Cause);
+        }
+        self.continuation.frame.pc = self
+            .continuation
+            .frame
+            .pc
+            .checked_add(4)
+            .ok_or(UserError::Position)?;
+        self.continuation.check_position()?;
+        Ok(self.continuation)
+    }
+}
+
+impl UserContinuation {
+    fn check_position(&self) -> Result<(), UserError> {
+        let sp = self.frame.registers[2];
+        let pc = self.frame.pc;
+        // A captured SP may name arbitrary data. Only a checked point in
+        // the original stack (or its exclusive top) is eligible to reenter.
+        if pc.is_multiple_of(2)
+            && self.memory.executable.contains(&pc)
+            && pc
+                .checked_add(4)
+                .is_some_and(|end| end <= self.memory.executable.end)
+            && sp.is_multiple_of(16)
+            && sp < USER_END
+            && self.memory.stack.start < sp
+            && sp <= self.memory.stack.end
+        {
+            Ok(())
+        } else {
+            Err(UserError::Position)
+        }
+    }
+}
+
+pub(super) struct Window {
+    supervisor: Frame,
+    capture: Option<(Frame, usize, usize)>,
+    processor: ProcessorId,
+    root: Context,
+}
+
+impl RuntimeTrap {
+    /// Prepare integer User entry on the exact installed runtime and root.
+    ///
+    /// # Safety
+    /// The original translation owner supplies these User RX and RW/NX
+    /// ranges, the start and argument pair. Their mapping and underlying
+    /// objects remain held until the continuing owner settles execution.
+    /// Supervisor image and both trusted stacks stay supervisor-only.
+    pub unsafe fn prepare_user(
+        &'static self,
+        memory: UserMemory,
+        start: UserStart,
+    ) -> Result<UserContinuation, UserError> {
+        let (processor, status) = self.user_context(memory.root)?;
+        let low = |range: &Range<usize>| {
+            0 < range.start && range.start < range.end && range.end <= USER_END
+        };
+        if !low(&memory.executable)
+            || !low(&memory.stack)
+            || (memory.executable.start < memory.stack.end
+                && memory.stack.start < memory.executable.end)
+        {
+            return Err(UserError::Position);
+        }
+        let mut frame = empty_frame();
+        frame.registers[2] = start.stack;
+        frame.registers[10..12].copy_from_slice(&start.arguments);
+        frame.pc = start.entry;
+        frame.status = user_status(status.bits());
+        let continuation = UserContinuation {
+            origin: self,
+            processor,
+            memory,
+            frame,
+            local: PhantomData,
+        };
+        continuation.check_position()?;
+        Ok(continuation)
+    }
+
+    /// Enter the original continuation and capture its next real User trap.
+    ///
+    /// # Safety
+    /// The original frame and both held ranges remain valid while a
+    /// possible rejection is checked. Before an entry can succeed, the
+    /// caller must revalidate exact live execution authorization on this
+    /// processor and retain the mappings for the entire step. No protected
+    /// Turn or exclusive machine borrow may straddle User instructions.
+    /// Capturing does not leave the occupancy.
+    pub unsafe fn enter_user(
+        &'static self,
+        mut continuation: UserContinuation,
+    ) -> Result<UserCapture, UserError> {
+        let (processor, status) = self.user_context(continuation.memory.root)?;
+        if !ptr::eq(self, continuation.origin) || processor != continuation.processor {
+            return Err(UserError::Context);
+        }
+        continuation.check_position()?;
+        continuation.frame.status = user_status(status.bits());
+        let mut window = Window {
+            supervisor: empty_frame(),
+            capture: None,
+            processor,
+            root: continuation.memory.root,
+        };
+        let active = self.material.active_user();
+        // The slot belongs exclusively to the admitted hart. Supervisor
+        // admission and the actual interrupt masks precede publication.
+        if !unsafe { active.read() }.is_null() {
+            return Err(UserError::Busy);
+        }
+        unsafe {
+            active.write(&raw mut window);
+            enter(&raw const continuation.frame, &raw mut window.supervisor);
+            active.write(ptr::null_mut());
+        }
+        let (frame, cause, address) = window.capture.expect("exact native User capture");
+        continuation.frame = frame;
+        Ok(UserCapture {
+            continuation,
+            cause,
+            address,
+        })
+    }
+
+    fn user_context(&self, root: Context) -> Result<(ProcessorId, Status), UserError> {
+        let owner = local::ordinary_local().ok_or(UserError::Context)?;
+        let status = machine::status();
+        if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
+            || !profile::integer(status)
+            || !supervisor::all_masked()
+            || status.bits() & SUPERVISOR_USER_MEMORY != 0
+            || !native::trap_storage_integer()
+            || !treaty::can_switch()
+        {
+            return Err(UserError::Context);
+        }
+        if root.mode() != Some(Format::Sv39) || Context::current() != Some(root) {
+            return Err(UserError::Root);
+        }
+        Ok((owner.identity(), status))
+    }
+}
+
+fn empty_frame() -> Frame {
+    Frame {
+        registers: [0; 32],
+        status: 0,
+        pc: 0,
+        extension: 0,
+        reserved: 0,
+    }
+}
+
+fn user_status(status: usize) -> usize {
+    status & !(SUPERVISOR_PREVIOUS | INTERRUPTS_PREVIOUS | SUPERVISOR_USER_MEMORY)
+}
+
+/// Called only after the original vector restores trusted TP and GP.
+pub(super) extern "C" fn capture(frame: &Frame, cause: usize) -> *const Frame {
+    let status = Status::from_bits(frame.status);
+    let Some((processor, runtime)) = local::interrupt_local() else {
+        return ptr::null();
+    };
+    if status.previous_supervisor() || !profile::integer(status) {
+        return ptr::null();
+    }
+    // Only that verified hart may read its armed caller window.
+    let window = unsafe { runtime.material.active_user().read().as_mut() };
+    let Some(window) = window else {
+        return ptr::null();
+    };
+    if processor != window.processor
+        || window.capture.is_some()
+        || Context::current() != Some(window.root)
+    {
+        return ptr::null();
+    }
+    let address;
+    unsafe { asm!("csrr {}, stval", out(reg) address, options(nomem, nostack)) };
+    window.capture = Some((*frame, cause, address));
+    &raw const window.supervisor
+}
+
+/// Save the actual supervisor ABI continuation on its own stack, then
+/// restore the separately checked User frame. The captured User SP is never
+/// the frame-restoration stack or a source of supervisor authority.
+#[unsafe(naked)]
+unsafe extern "C" fn enter(_user: *const Frame, _supervisor: *mut Frame) {
+    naked_asm!(
+        "sd ra, 1*8(a1)",
+        "sd sp, 2*8(a1)",
+        "sd gp, 3*8(a1)",
+        "sd tp, 4*8(a1)",
+        "sd s0, 8*8(a1)",
+        "sd s1, 9*8(a1)",
+        "sd s2, 18*8(a1)",
+        "sd s3, 19*8(a1)",
+        "sd s4, 20*8(a1)",
+        "sd s5, 21*8(a1)",
+        "sd s6, 22*8(a1)",
+        "sd s7, 23*8(a1)",
+        "sd s8, 24*8(a1)",
+        "sd s9, 25*8(a1)",
+        "sd s10, 26*8(a1)",
+        "sd s11, 27*8(a1)",
+        "sd ra, {pc}(a1)",
+        "csrr t0, sstatus",
+        "ori t0, t0, {supervisor}",
+        "andi t0, t0, {interrupts_off}",
+        "sd t0, {status}(a1)",
+        "tail {resume}",
+        pc = const offset_of!(Frame, pc),
+        status = const offset_of!(Frame, status),
+        supervisor = const SUPERVISOR_PREVIOUS,
+        interrupts_off = const !(INTERRUPTS_PREVIOUS as isize),
+        resume = sym resume_frame,
+    )
+}

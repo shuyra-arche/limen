@@ -1508,7 +1508,12 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     assert_eq!(value, WITNESS.0[0]);
 
     if !VIEW_ONLY {
-        user::check(Context::paged(FORMAT, physical).unwrap());
+        let saved = user::check(Context::paged(FORMAT, physical).unwrap());
+        unsafe { active.restore() }.unwrap();
+        let retained = active.detach(Fast).ok().unwrap();
+        user::reject_wrong_root(saved);
+        active = unsafe { retained.bind(&mut control, Fast) }.ok().unwrap();
+        unsafe { active.install() }.unwrap();
         cell_supply.check(&tree, edge_pool);
         check_leaf(&mut active, witness, read_only, writable);
         limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
