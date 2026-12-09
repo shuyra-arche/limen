@@ -32,6 +32,8 @@ use crate::{
 };
 pub use error::Error;
 pub use funded::{create_funded, create_funded_segment};
+#[cfg(limen_target)]
+pub use immediate::create_migratable_in_context;
 use immediate::ordinary_binding;
 pub use immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,

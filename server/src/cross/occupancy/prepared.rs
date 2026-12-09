@@ -49,7 +49,14 @@ pub fn prepare(
         let Some(candidate) = room.nominate(processor)? else {
             return Ok::<_, Error>(None);
         };
-        Ok(Some((candidate, source(units, candidate.unit())?)))
+        let binding = units.live_binding(candidate.unit())?;
+        if binding.affinity.paired() {
+            return Err(Error::Unsupported);
+        }
+        Ok(Some((
+            candidate,
+            binding.memory.native().ok_or(Error::State)?,
+        )))
     })?
     else {
         return Ok(None);

@@ -18,5 +18,5 @@ mod native;
 guest::entry! {
     platform: platform::Platform::native(2),
     major: (192 * 1024, 21),
-    test: |mut boot| native::check::<true>(&mut boot),
+    test: |mut boot| native::check::<true, false>(&mut boot),
 }

@@ -76,6 +76,7 @@ mod distinct;
 mod fault;
 mod fault_delivery;
 mod fixed;
+mod paired_unit;
 mod peer_unit;
 mod projections;
 mod shared;
@@ -371,6 +372,24 @@ fn prepare_working_tree(
     control: Option<device::Controls<'_>>,
     witness: &'static Witness,
 ) -> Node {
+    prepare_tree(tree, boot, range, control, witness, |tree, writable| {
+        if crate::HIGH_PEER_STACK {
+            peer_unit::map_high_stack(tree, writable);
+        } else {
+            tree.identity(writable, LeafAccess::ReadWrite);
+        }
+    })
+}
+
+#[inline(never)]
+fn prepare_tree(
+    tree: &mut Tree<'_>,
+    boot: &Boot<'_>,
+    range: PhysicalRange,
+    control: Option<device::Controls<'_>>,
+    witness: &'static Witness,
+    map_writable: impl FnOnce(&mut Tree<'_>, PhysicalRange),
+) -> Node {
     let image = boot.image();
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -379,11 +398,7 @@ fn prepare_working_tree(
     assert!(text < read_only && read_only < writable && writable < image.end().get());
     tree.identity(extent(text, read_only), LeafAccess::ReadExecute);
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
-    if crate::HIGH_PEER_STACK {
-        peer_unit::map_high_stack(tree, extent(writable, image.end().get()));
-    } else {
-        tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
-    }
+    map_writable(tree, extent(writable, image.end().get()));
     tree.identity(range, LeafAccess::ReadWrite);
     for base in [
         PEND_BASE,
@@ -1298,12 +1313,14 @@ fn drain_last_context(
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
 }
 
-pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     if crate::ROOT_ROUND_TRIP {
         round_trip::check(boot);
         return;
     }
-    if crate::HIGH_PEER_STACK {
+    if PAIRED {
+        assert!(VIEW_ONLY);
+    } else if crate::HIGH_PEER_STACK {
         assert!(VIEW_ONLY && crate::PEER_UNIT_SWITCH);
     } else {
         smp::start::<VIEW_ONLY>(boot);
@@ -1450,7 +1467,13 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
             controls,
         );
     }
-    let root = prepare_working_tree(&mut tree, boot, range, device_registers, &WITNESS);
+    let root = if PAIRED {
+        prepare_tree(&mut tree, boot, range, None, &WITNESS, |tree, writable| {
+            paired_unit::map_dispatchers(tree, writable, None);
+        })
+    } else {
+        prepare_working_tree(&mut tree, boot, range, device_registers, &WITNESS)
+    };
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
     let writable = (&raw const limen_test_writable).addr() as u64;
@@ -1566,7 +1589,9 @@ pub fn check<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         .ok()
         .unwrap();
     if VIEW_ONLY {
-        if crate::PEER_UNIT_SWITCH {
+        if PAIRED {
+            paired_unit::check(&mut owner, &tree, boot, range, bootstrap);
+        } else if crate::PEER_UNIT_SWITCH {
             peer_unit::check(&mut owner, &tree, boot, range, bootstrap);
         } else {
             view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);

@@ -51,6 +51,10 @@ pub fn enter(
             return Ok::<_, Error>(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
+        if binding.affinity.paired() {
+            // Only a PeerDispatch retains K until the original Leave settles.
+            return Err(Error::Unsupported);
+        }
         Ok(Some((candidate, binding.memory.native())))
     })?;
     let Some((candidate, memory)) = prepared else {
@@ -82,7 +86,7 @@ pub fn enter(
         if let Some(span) = &span {
             // Only create_preemptible appoints a span on the ordinary queue.
             // Its binding survives yield, interception and redispatch.
-            if binding.affinity != Some(id)
+            if !binding.affinity.fixed(id)
                 || !crate::metal::processor::treaty::stop_ready()
                 || !unsafe { local.permits_recovery(context, span) }
             {
@@ -237,7 +241,7 @@ unsafe fn enter_with_stop(
             || binding.span.is_some()
             || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
-            || binding.affinity != Some(id)
+            || !binding.affinity.fixed(id)
             || !unsafe { local.permits_recovery(context, &span) }
         {
             return Err(Error::Unsupported);

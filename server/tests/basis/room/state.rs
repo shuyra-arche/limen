@@ -112,6 +112,32 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
 }
 
 #[test]
+fn ordinary_paired_admission_never_nominates_a_third_participant() {
+    let (_units, [unit]) = room_units::<1>();
+    let mut room = RoomState::new(
+        unit.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<3>::new())),
+    );
+    let [a, b, other] = [1, 2, 3].map(ProcessorId::new);
+    for processor in [a, b, other] {
+        room.attach(processor).unwrap();
+    }
+    let admission = room
+        .submit(unit, Processors::Qualified(a, Some(b)), Class::Ordinary)
+        .unwrap();
+    assert_eq!(room.candidate(other), Ok(None));
+    let first = dispatch(&mut room, a, unit);
+    room.request_leave(first, LeaveDestination::Ready).unwrap();
+    assert_eq!(room.candidate(b), Ok(None));
+    room.commit_leave(first).unwrap();
+    assert_eq!(room.candidate(other), Ok(None));
+    let second = dispatch(&mut room, b, unit);
+    assert_eq!(second.admission(), admission);
+    assert_eq!(room.check_occupied(first), Err(Error::Gone));
+}
+
+#[test]
 fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
     let (_units, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(1);

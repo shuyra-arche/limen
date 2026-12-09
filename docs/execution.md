@@ -88,6 +88,16 @@ The fixed-local profile uses `create_local` to bind each Unit to an exact
 installed Nest and optional Cage. Dispatch rechecks that Unit’s original
 Nest before admitting an occupancy. The matching End returns its reference.
 
+On RV64 a trusted image can instead use `create_migratable_in_context` for
+ordinary integer cooperative execution on two named processors. The original
+Deck must be installed on the creator, and the second processor must have an
+exact live Peer published from that same Deck. The Unit retains its original
+Seat, Deck and stack. Each executor admits a fresh peer and native
+qualification for the current occupancy, and restores its own predecessor
+before Room can settle Leave and make the Unit Ready again. Delegated BindUnit
+remains fixed-local. This profile supports Yield and End, not Wait, fault
+recovery, Fund or interrupt preemption.
+
 Ordinary `enter` checks the installed trap and native execution profile
 before occupying a Unit with a registered span. If that check fails, the
 Unit stays Ready and the caller receives `Unsupported`. On the current

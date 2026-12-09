@@ -41,12 +41,48 @@ impl<Native: Copy> ExecutionMemory<Native> {
     }
 }
 
+/// Which processors may nominate this Unit. This permits nomination, not
+/// native entry or use of a Deck on another processor.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Affinity {
+    Any,
+    Fixed(ProcessorId),
+    #[cfg(limen_target)]
+    Paired {
+        original: ProcessorId,
+        peer: ProcessorId,
+    },
+}
+
+impl Affinity {
+    pub(crate) fn original(self) -> Option<ProcessorId> {
+        match self {
+            Self::Any => None,
+            Self::Fixed(processor) => Some(processor),
+            #[cfg(limen_target)]
+            Self::Paired { original, .. } => Some(original),
+        }
+    }
+
+    pub(crate) fn fixed(self, processor: ProcessorId) -> bool {
+        self == Self::Fixed(processor)
+    }
+
+    pub(crate) fn paired(self) -> bool {
+        match self {
+            #[cfg(limen_target)]
+            Self::Paired { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 /// Trusted entry and actual execution binding retained by one Unit.
 pub struct KernelBinding<Entry, Native> {
     pub(super) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
-    pub(crate) affinity: Option<ProcessorId>,
+    pub(crate) affinity: Affinity,
     pub(crate) class: Class,
     pub(crate) memory: ExecutionMemory<Native>,
     pub(crate) cage: Option<cage::Binding>,
@@ -61,7 +97,7 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
             fault: None,
             entry: entry_point,
             stoppable: false,
-            affinity,
+            affinity: affinity.map_or(Affinity::Any, Affinity::Fixed),
             class: Class::Ordinary,
             memory: ExecutionMemory::Direct,
             cage: None,

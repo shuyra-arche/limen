@@ -288,7 +288,7 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
     let context = plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&units.state).expect("Unit protection");
         let (binding, context) = units.live(current.id())?;
-        if binding.affinity != Some(processor) {
+        if !binding.affinity.fixed(processor) {
             return Err(Error::Unsupported);
         }
         let class = binding.class;

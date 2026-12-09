@@ -74,6 +74,11 @@ impl Peer {
             .compare_exchange(OFFERED, RETURNED, AcqRel, Acquire);
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn processor(&self) -> usize {
+        self.native.processor()
+    }
+
     pub fn closing(&self) -> bool {
         self.closing.load(Acquire)
     }

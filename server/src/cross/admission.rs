@@ -94,13 +94,16 @@ fn submit_held<Entry, Native, Material, Supply>(
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {
     let binding = units.live_binding(unit)?;
+    use crate::basis::unit::Affinity;
     let processors = match (&binding.extension, binding.affinity) {
         (Some(lease), _) => {
             let (original, peer) = lease.supply().processors();
             Processors::Qualified(original, peer)
         }
-        (None, Some(original)) => Processors::Qualified(original, None),
-        (None, None) => Processors::Any,
+        (None, Affinity::Fixed(original)) => Processors::Qualified(original, None),
+        (None, Affinity::Any) => Processors::Any,
+        #[cfg(limen_target)]
+        (None, Affinity::Paired { original, peer }) => Processors::Qualified(original, Some(peer)),
     };
     Ok(room.submit(unit, processors, binding.class)?)
 }
