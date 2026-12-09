@@ -66,11 +66,15 @@ pub fn enter_funded<const N: usize>(
     let outcome = prepared.enter(&local)?;
     match outcome {
         EntryOutcome::Entered(occupancy) => Ok(Some(occupancy)),
-        EntryOutcome::Unused(occupancy) | EntryOutcome::PreparationDenied(occupancy) => {
+        EntryOutcome::Unused(occupancy) => {
             // An unsettled timer effect retains the original receipts
             // for a later Vacate. No other occupation may consume them.
             vacate_funded(units, room, dispatchers, fund, occupancy)?;
             Err(Error::Timing.into())
+        }
+        EntryOutcome::PreparationDenied(occupancy, reason) => {
+            vacate_funded(units, room, dispatchers, fund, occupancy)?;
+            Err(reason.into())
         }
     }
 }
@@ -83,6 +87,7 @@ struct Prepared {
     start: Start,
     span: Range<usize>,
     native: Option<NativeContext>,
+    memory: Option<Binding>,
     opens: Deadline<'static>,
     planned: Deadline<'static>,
 }
@@ -90,7 +95,7 @@ struct Prepared {
 enum EntryOutcome {
     Entered(Occupancy),
     Unused(Occupancy),
-    PreparationDenied(Occupancy),
+    PreparationDenied(Occupancy, Error),
 }
 
 /// One live Meter after Start and before the Unit's entry decision.
@@ -278,6 +283,7 @@ fn prepare_funded<const N: usize>(
             start,
             span,
             native,
+            memory,
             opens,
             planned,
         },
@@ -325,6 +331,50 @@ impl Prepared {
         })
     }
 
+    /// Start paid the original reservation, not the right to enter it.
+    /// Recheck the retained logical source and occupancy at the final gate.
+    fn check_entry(&self) -> Result<(), Error> {
+        let occupancy = self.occupancy;
+        let fund = self.start.funded.expect("prepared Fund").id;
+        let units = self.start.units;
+        let room = self.start.room;
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&units.state).expect("original Unit");
+        plan.insert(&room.state).expect("original Room");
+        if let Some(memory) = self.memory {
+            memory.plan(&mut plan).map_err(|_| Error::Protection)?;
+        }
+        plan.acquire(TurnMode::Slow, |held| {
+            if let Some(memory) = self.memory {
+                let actual = memory
+                    .check_execution(held)
+                    .map_err(|_| Error::Protection)?;
+                if Some(actual) != self.native {
+                    return Err(Error::Protection);
+                }
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original Fund owners");
+            room.check_funded(fund, occupancy)?;
+            room.check_continuing(occupancy)?;
+            let (binding, context) = units.live(occupancy.unit())?;
+            let link = self.memory.map(|memory| memory.original.id);
+            if binding.class != Class::Funded(fund)
+                || binding.memory.native().map(|memory| memory.original.id) != link
+                || room
+                    .fund(binding.affinity.original().ok_or(Error::State)?, fund)?
+                    .link
+                    != link
+                || !core::ptr::eq(context, self.context)
+            {
+                return Err(Error::Protection);
+            }
+            Ok(())
+        })?
+    }
+
     fn start_meter(
         self,
         local: &LocalExecution<'static, Occupancy>,
@@ -351,13 +401,19 @@ impl Measuring {
         if !treaty::stop_ready_in(self.0.native) || !treaty::can_switch() {
             return Err((Error::Protection, self));
         }
-        if self.0.opening(local).is_none() {
+        // The final clock sample follows the Turn release too; waiting for
+        // either owner must not renew the original comparator or budget.
+        let admission = self
+            .0
+            .check_entry()
+            .and_then(|()| self.0.opening(local).map(|_| ()).ok_or(Error::Timing));
+        if let Err(reason) = admission {
             let occupancy = self.0.occupancy;
             if !local.deny_metered_entry(occupancy) {
                 return Err((Error::Protection, self));
             }
             Self::close(local, occupancy);
-            return Ok(EntryOutcome::PreparationDenied(occupancy));
+            return Ok(EntryOutcome::PreparationDenied(occupancy, reason));
         }
         let Prepared {
             occupancy,

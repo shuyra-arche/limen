@@ -153,6 +153,8 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert_eq!(sstc_comparison(), armed_count);
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     // Neither attempt can publish a Leave on the actual T hardware root.
+    // A real native root is still not the original protected Fund source.
+    assert_eq!(measuring.0.check_entry(), Err(Error::Protection));
     let measuring = match measuring.enter(&local) {
         Err((Error::Protection, original)) => original,
         _ => panic!("an un-restored target cannot admit a Unit or publish Leave"),
@@ -195,6 +197,8 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert!(origin.synchronize().unwrap());
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     assert_eq!(dispatchers.pending_leave(), Ok(None));
+    // The original qualification is valid again, independently of time.
+    assert_eq!(measuring.0.check_entry(), Ok(()));
 
     match exhaustion {
         Exhaustion::NearDeadline => {
@@ -210,7 +214,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     }
     assert!(matches!(
         measuring.enter(&local),
-        Ok(EntryOutcome::PreparationDenied(occupancy)) if occupancy == original
+        Ok(EntryOutcome::PreparationDenied(occupancy, Error::Timing)) if occupancy == original
     ));
     let closed_by = clock.sample().unwrap();
     assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
@@ -225,6 +229,11 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
         vacate_funded(units, room, dispatchers, fund, original),
         Err(FundError::Execution(Error::Gone))
     );
+    if matches!(exhaustion, Exhaustion::PendingOnTarget) {
+        crate::metal::platform::boot::treaty::write(
+            "PASS funded-entry-gate false-on-t=1 true-after-k-restore=1 original-expiry-paid=1\n",
+        );
+    }
     (settlement, root)
 }
 
