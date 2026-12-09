@@ -81,6 +81,7 @@ mod fixed;
 mod paired_unit;
 mod peer_unit;
 mod projections;
+mod rooted_fund;
 mod shared;
 mod shared_peers;
 mod shared_stop;

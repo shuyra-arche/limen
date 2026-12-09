@@ -44,6 +44,46 @@ pub unsafe fn create_funded(
     publish_unit(units, binding)
 }
 
+/// Publish one fixed-local funded Kernel span on the original certified root.
+///
+/// # Safety
+/// The exact installed translation, trusted entry, native stack and stop
+/// span satisfy create_funded and the original rooted Fund's timing bounds.
+pub unsafe fn create_funded_in_context(
+    units: &UnitPool,
+    room: &Room,
+    fund: FundId,
+    entry: Entry,
+    span: Range<usize>,
+    native: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+) -> Result<UnitId, Error> {
+    use crate::metal::processor::treaty;
+    if span.is_empty() {
+        return Err(Error::State);
+    }
+    room.check_scope(units.scope)?;
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let context = native.native()?;
+    if !treaty::stop_ready_in(Some(context)) {
+        return Err(Error::Unsupported);
+    }
+    if room
+        .state
+        .acquire(|room| room.fund(processor, fund).map(|assigned| assigned.link))??
+        != Some(native.original.id)
+    {
+        return Err(Error::Unsupported);
+    }
+    let mut binding = KernelBinding::new(
+        crate::cross::continuation::ExecutionEntry::Kernel(entry),
+        Some(processor),
+    );
+    binding.class = Class::Funded(fund);
+    binding.span = Some((span.start, span.end));
+    super::immediate::publish_funded_context(units, binding, native, permit)
+}
+
 /// Admit the original native segment under this Fund's recoverable span.
 ///
 /// # Safety

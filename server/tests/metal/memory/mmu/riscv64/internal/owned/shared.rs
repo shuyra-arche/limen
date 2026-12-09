@@ -165,6 +165,7 @@ fn run_unit(current: &mut Current) -> u64 {
         &mut original.timer,
     );
 
+    super::rooted_fund::retain_timer(current, original.timer, original.clock);
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
     current.yield_now().unwrap();
     assert_eq!(current.processor(), smp::peer());
@@ -261,6 +262,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         execution.units.reap(unit),
         Ok(End::Returned { value: WORD })
     );
+    super::rooted_fund::check(execution, &input);
     shared_stop::dispatch(execution, &input);
     signal(Step::UnitEnded);
     wait(Step::CheckUnmap);

@@ -1,0 +1,261 @@
+//! One real fixed-local Fund remains on the original installed shared root.
+
+use core::{
+    arch::{asm, naked_asm},
+    cell::UnsafeCell,
+    hint::spin_loop,
+    mem::MaybeUninit,
+    num::NonZeroUsize,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{Acquire, Release},
+    },
+    time::Duration,
+};
+
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        room::{Occupancy, PeriodRecord},
+        sign::Sign,
+        unit::{End, Lifecycle},
+    },
+    cross::{
+        admission,
+        continuation::{Current, ending},
+        founding::create_funded_in_context,
+        occupancy::charge::{self, entry::enter_funded, settlement::vacate_funded},
+        park::{DeadlineProgress, deadline::service_funded_deadlines},
+        participation::{self, funded},
+    },
+    metal::{
+        chrono::treaty::{Clock, LocalTiming, StopBounds, TimingBounds},
+        interrupt::{
+            riscv64::internal::timer::{Failure, Timer},
+            treaty::{StopFailure, StopSource},
+        },
+        memory::mmu::internal::riscv64::context::Context,
+        platform::boot::treaty::write,
+    },
+};
+
+use super::{shared::Peer, shared_stop, smp};
+
+type OriginalTimer = (Timer<'static>, &'static Clock);
+struct LocalTimer(UnsafeCell<Option<OriginalTimer>>);
+// Only the original peer publishes and then consumes this exact timer.
+unsafe impl Sync for LocalTimer {}
+static SOURCE: LocalTimer = LocalTimer(UnsafeCell::new(None));
+
+pub(super) fn retain_timer(current: &Current, timer: Timer<'static>, clock: &'static Clock) {
+    assert_eq!(current.processor(), smp::peer());
+    let position = unsafe { &mut *SOURCE.0.get() };
+    assert!(position.replace((timer, clock)).is_none());
+}
+
+static RELEASE: AtomicUsize = AtomicUsize::new(0);
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+static NATIVE_ROOT: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" {
+    static limen_rooted_fund_span_start: u8;
+    static limen_rooted_fund_span_end: u8;
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn spend(_ready: *const usize) -> u64 {
+    naked_asm!(
+        ".global limen_rooted_fund_span_start",
+        "limen_rooted_fund_span_start:",
+        "csrsi sstatus, 2",
+        "2: ld t0, 0(a0)",
+        "beqz t0, 2b",
+        "fence r, rw",
+        "csrci sstatus, 2",
+        ".global limen_rooted_fund_span_end",
+        "limen_rooted_fund_span_end:",
+        "li a0, 0x734",
+        "ret",
+    );
+}
+
+fn work(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), smp::peer());
+    assert_eq!(
+        Context::current().unwrap().bits() as usize,
+        NATIVE_ROOT.load(Acquire)
+    );
+    STARTED.fetch_add(1, Release);
+    let result = unsafe { spend(RELEASE.as_ptr()) };
+    assert_eq!(
+        Context::current().unwrap().bits() as usize,
+        NATIVE_ROOT.load(Acquire)
+    );
+    result
+}
+
+#[inline(never)]
+pub(super) fn check(execution: &'static Resident, input: &Peer) {
+    let root = Context::current().unwrap();
+    assert_ne!(root, Context::BARE);
+    NATIVE_ROOT.store(root.bits() as usize, Release);
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let ordinary = room.local_participation(set).unwrap();
+    assert_eq!(room.begin_detach(ordinary), Ok(None));
+    room.detach(set, ordinary).unwrap();
+    shared_stop::funded_receiver(execution);
+
+    let (timer, clock) = unsafe { (&mut *SOURCE.0.get()).take().unwrap() };
+    static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
+    static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
+    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
+    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
+    let start = clock.sample().unwrap();
+    let width = Duration::from_millis(900);
+    let limit = start.after(width).unwrap();
+    let hertz = clock.frequency();
+    // Same virtual counter proof style as the existing native Fund fixture.
+    // These test values confer no bound for other profiles or silicon.
+    let timing = unsafe {
+        LocalTiming::admit(
+            clock,
+            TimingBounds {
+                minimum_hertz: hertz,
+                maximum_hertz: hertz,
+                count_error: 1,
+                valid: 0..=start.count() + 3 * hertz.get(),
+            },
+        )
+    }
+    .unwrap();
+    let prepared = unsafe {
+        funded::PreparedFund::new(
+            timer,
+            timing,
+            funded::FundConfig {
+                opens: clock.deadline(start.count()),
+                shuts: limit,
+                quota: Duration::from_millis(800),
+                ceiling: Duration::from_millis(260),
+                stop: StopBounds {
+                    elapsed: Duration::from_millis(120),
+                    charged: Duration::from_millis(120),
+                    start: Duration::from_millis(20),
+                },
+            },
+            sign,
+            &mut *(&raw mut PERIODS),
+        )
+    }
+    .unwrap();
+    let fund =
+        unsafe { funded::attach_fund_in_context(room, set, prepared, input.binding) }.unwrap();
+    let span = (&raw const limen_rooted_fund_span_start).addr()
+        ..(&raw const limen_rooted_fund_span_end).addr();
+    let unit = unsafe {
+        create_funded_in_context(units, room, fund, work, span, input.binding, input.permit)
+    }
+    .unwrap();
+    admission::submit(units, room, unit).unwrap();
+    let period = room.funded_period(set, fund).unwrap();
+    let enter = || {
+        enter_funded(units, room, set, execution.terminal, fund, sign)
+            .unwrap()
+            .unwrap()
+    };
+    let first = enter();
+    assert_eq!(first.unit(), unit);
+    assert_eq!(set.pending_leave().unwrap(), Some(first));
+    assert_eq!(Context::current(), Some(root));
+    assert_eq!(STARTED.load(Acquire), 1);
+    assert_eq!(shared_stop::FUND_INTERRUPTS.load(Acquire), 1);
+    let first_meter = vacate_funded(units, room, set, fund, first).unwrap();
+    assert_eq!((first_meter.period, first_meter.occupancy), (period, first));
+    assert!(first_meter.evidence.maximum > Duration::ZERO);
+    assert_eq!(first_meter.spent, first_meter.evidence.maximum);
+    assert_eq!(
+        vacate_funded(units, room, set, fund, first),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+
+    RELEASE.store(1, Release);
+    let second = enter();
+    assert_eq!(second.unit(), unit);
+    assert_ne!(second, first);
+    assert_eq!(set.pending_leave().unwrap(), Some(second));
+    assert_eq!(Context::current(), Some(root));
+    assert_eq!(STARTED.load(Acquire), 1);
+    let second_meter = vacate_funded(units, room, set, fund, second).unwrap();
+    assert_eq!(
+        (second_meter.period, second_meter.occupancy),
+        (period, second)
+    );
+    assert!(second_meter.evidence.maximum > Duration::ZERO);
+    assert_eq!(
+        second_meter.spent,
+        first_meter.spent + second_meter.evidence.maximum
+    );
+    assert_eq!(
+        second_meter.free + second_meter.spent,
+        Duration::from_millis(800)
+    );
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x734 }));
+
+    funded::begin_fund_detach(room, fund).unwrap();
+    smp::await_condition(
+        || clock.sample().unwrap().elapsed_since(start).unwrap() >= width,
+        "formal-root Fund reaches the original finite period",
+    );
+    let closed = funded::advance_funded_period(room, set, fund, period).unwrap();
+    assert_eq!(closed.spent, second_meter.spent);
+    let until = clock.sample().unwrap().count() + hertz.get();
+    loop {
+        match service_funded_deadlines(room, set, fund, sign, NonZeroUsize::MIN) {
+            Ok(DeadlineProgress::Idle) => break,
+            Ok(DeadlineProgress::AwaitInterrupt) => receive_idle(until),
+            Ok(DeadlineProgress::Recheck)
+            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => spin_loop(),
+            other => panic!("unexpected original Sign service: {other:?}"),
+        }
+        assert!(
+            clock.sample().unwrap().count() < until,
+            "rooted Fund comparison still owns a native effect"
+        );
+    }
+    let _original_supply = funded::detach_fund(room, set, fund, sign).unwrap();
+    participation::attach_in(room, set, input.binding).unwrap();
+    assert!(matches!(
+        funded::detach_fund(room, set, fund, sign),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    ));
+    assert_eq!(Context::current(), Some(root));
+    write(
+        "PASS rooted RV64 Fund: original Sstc stop, same resumed frame, exact native Meter and Charge\n",
+    );
+}
+
+fn receive_idle(until: u64) {
+    let previous = shared_stop::FUND_INTERRUPTS.load(Acquire);
+    // Only an expired original Fund comparison is admitted in this idle
+    // window. Keep the Rust dispatcher and timer borrows out of the window.
+    unsafe {
+        asm!(
+            "csrsi sstatus, 2",
+            "2: ld t0, 0({interrupts})",
+            "bne t0, {previous}, 3f",
+            "rdtime t1",
+            "bltu t1, {until}, 2b",
+            "3: csrci sstatus, 2",
+            interrupts = in(reg) shared_stop::FUND_INTERRUPTS.as_ptr(),
+            previous = in(reg) previous,
+            until = in(reg) until,
+            out("t0") _,
+            out("t1") _,
+            options(nostack),
+        );
+    }
+    assert_eq!(shared_stop::FUND_INTERRUPTS.load(Acquire), previous + 1);
+}

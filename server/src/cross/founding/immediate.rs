@@ -479,6 +479,26 @@ pub unsafe fn create_with_context_permit(
     .map(|(unit, _)| unit)
 }
 
+pub(super) fn publish_funded_context(
+    units: &UnitPool,
+    binding: KernelBinding,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+) -> Result<UnitId, Error> {
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    publish_context(
+        units,
+        binding,
+        None,
+        native,
+        ContextAdmission::Permit(permit),
+        Origin::default(),
+        None,
+        &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
 /// Publish a cooperative Kernel Unit for the current processor and one
 /// explicitly designated, original peer of the same installed Deck.
 ///

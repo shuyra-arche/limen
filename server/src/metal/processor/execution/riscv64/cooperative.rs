@@ -31,6 +31,17 @@ pub(in crate::metal::processor::execution) fn ready_in(
         && supervisor::all_masked()
 }
 
+/// The caller must separately check the installed timer receiver and its
+/// actual comparator coverage. This only admits the exact rooted save
+/// shape; it does not relax the all-masked ordinary cooperative gate.
+pub(in crate::metal::processor::execution) fn rooted_stop_floor(
+    context: crate::metal::memory::mmu::treaty::Context,
+) -> bool {
+    context.root().is_some()
+        && context.is_current()
+        && profile::integer(crate::metal::processor::executor::riscv64::entry::status())
+}
+
 global_asm!(
     r#"
 .section .text.execution,"ax"

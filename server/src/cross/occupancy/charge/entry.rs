@@ -1,18 +1,19 @@
 //! Program coverage and enter the exact paid Occupancy.
-use super::{FundError, Reason as Error, settlement::vacate_funded};
-use crate::cross::continuation::{UnitPool, current::FundEntry, with_unit_room};
+use super::{FundError, Reason as Error, dispatcher, settlement::vacate_funded};
+use crate::cross::continuation::{UnitPool, current::FundEntry};
 use crate::{
     basis::{
         room::{Class, FundId, Occupancy, Room},
         sign::Sign,
     },
     cross::{
-        continuation::check_funded_local as check_local,
-        occupancy::entry::{Start, dispatcher},
-        park::DeadlineProgress,
+        custody::internal::Binding, occupancy::entry::Start, park::DeadlineProgress,
         park::deadline::service_funded_deadlines,
     },
-    metal::processor::treaty::{DispatchSet, Terminal, TimerRecovery},
+    metal::{
+        processor::treaty::{DispatchSet, Terminal, TimerRecovery},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 #[cfg(limen_target)]
 use crate::{
@@ -23,12 +24,20 @@ use core::num::NonZeroUsize;
 
 #[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
-    if !treaty::stop_ready() || !treaty::can_switch() {
-        terminal.reject(format_args!("FAIL Fund terminal gate"));
-    }
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     };
+    let Some(native) = running
+        .local
+        .accounting()
+        .qualification()
+        .map(|fund| fund.native)
+    else {
+        terminal.reject(format_args!("FAIL Fund terminal source"));
+    };
+    if !treaty::stop_ready_in(native) || !treaty::can_switch() {
+        terminal.reject(format_args!("FAIL Fund terminal gate"));
+    }
     let Some(context) = running
         .local
         .record_metered_exit(running.occupancy, MeterExit::Returned(value))
@@ -50,8 +59,7 @@ pub fn enter_funded<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<Occupancy>, FundError> {
     room.check_scope(units.scope).map_err(Error::from)?;
-    let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local().map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers, fund)?;
     if !local.accounting().idle() {
         return Err(Error::Busy.into());
     }
@@ -87,6 +95,23 @@ pub fn enter_funded<const N: usize>(
         return Ok(None);
     };
     let qualification = local.accounting().qualification().ok_or(Error::State)?;
+    let native = qualification.native;
+    let memory: Option<Binding> = if native.is_some() {
+        units
+            .state
+            .acquire(|units| {
+                units
+                    .live(candidate.unit())
+                    .map(|(binding, _)| binding.memory.native())
+            })
+            .map_err(Error::from)?
+            .map_err(Error::from)?
+    } else {
+        None
+    };
+    if native.is_some() != memory.is_some() {
+        return Err(Error::Protection.into());
+    }
     let timing = &qualification.timing;
     let stop = qualification.stop;
     let estimate = timing.sample().ok_or(Error::Timing)?;
@@ -110,16 +135,41 @@ pub fn enter_funded<const N: usize>(
             Some(_) => {}
         }
         let confirmed = timer.coverage()?;
-        Ok(with_unit_room(units, room, |units, room| {
+        let occupy = |held: &mut TurnAccess<'_>| {
+            if let Some(memory) = memory {
+                if Some(
+                    memory
+                        .check_execution(held)
+                        .map_err(|_| Error::Protection)?,
+                ) != native
+                {
+                    return Err(Error::Protection);
+                }
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original Fund owners");
             room.check_candidate_ready(candidate)?;
             let wait_reply = units.funded_wait_reply(candidate.unit())?;
             let (binding, context) = units.live(candidate.unit())?;
-            if binding.class != Class::Funded(fund) {
+            if binding.class != Class::Funded(fund)
+                || !binding.affinity.fixed(processor)
+                || !matches!(
+                    binding.entry,
+                    crate::cross::continuation::ExecutionEntry::Kernel(_)
+                )
+            {
                 return Err(Error::Gone);
+            }
+            let link = memory.map(|memory| memory.original.id);
+            if binding.memory.native().map(|memory| memory.original.id) != link
+                || room.fund(processor, fund)?.link != link
+            {
+                return Err(Error::Protection);
             }
             let entry = binding.entry;
             let (begin, end) = binding.span.ok_or(Error::State)?;
-            if !unsafe { local.permits_recovery(context, &(begin..end)) } {
+            if !unsafe { local.permits_recovery_in(context, &(begin..end), native) } {
                 return Err(Error::Unsupported);
             }
             let opening = timing.sample().ok_or(Error::Timing)?;
@@ -138,7 +188,17 @@ pub fn enter_funded<const N: usize>(
                 binding.extension.is_some(),
                 wait_reply,
             ))
-        })?)
+        };
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&units.state).expect("Fund Unit");
+        plan.insert(&room.state).expect("Fund Room");
+        if let Some(memory) = memory {
+            memory.plan(&mut plan).map_err(|_| Error::Protection)?;
+        }
+        Ok(plan
+            .acquire(TurnMode::Slow, occupy)
+            .map_err(Error::from)??)
     })();
     let (occupancy, context, entry, span, segment, wait_reply) = match prepared {
         Ok(prepared) => prepared,
@@ -174,7 +234,7 @@ pub fn enter_funded<const N: usize>(
             .sample()
             .filter(|sample| timing.can_start(*sample, opens, planned, confirmed, stop.start))
     });
-    if !unsafe { local.start_meter(occupancy, context, opening) } {
+    if !unsafe { local.start_meter(occupancy, context, native, opening) } {
         // On an unsettled timer effect the exact unused receipts remain
         // pending and the dispatcher can retry vacate_funded.
         vacate_funded(units, room, dispatchers, fund, occupancy)?;
@@ -183,7 +243,7 @@ pub fn enter_funded<const N: usize>(
     unsafe {
         local.enter_recoverable(
             occupancy,
-            None,
+            native,
             TimerRecovery::Targeted(context),
             (&raw const start).cast(),
             span,

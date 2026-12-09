@@ -57,6 +57,10 @@ pub(crate) fn cooperative_ready_in(_: Option<Context>) -> bool {
 }
 
 pub(crate) fn stop_ready() -> bool {
+    stop_ready_in(None)
+}
+
+pub(crate) fn stop_ready_in(_: Option<Context>) -> bool {
     false
 }
 
@@ -113,12 +117,21 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
-    pub(crate) unsafe fn cancel_unstarted(&self, _: Occupancy) {
+    pub(crate) unsafe fn cancel_unstarted(&self, _: Occupancy, _: Option<Context>) {
         match self.record.0 {}
     }
 
     pub(crate) unsafe fn permits_recovery(&self, _: &Continuation, _: &Range<usize>) -> bool {
         match self.record.0 {}
+    }
+
+    pub(crate) unsafe fn permits_recovery_in(
+        &self,
+        _: &Continuation,
+        _: &Range<usize>,
+        _: Option<Context>,
+    ) -> bool {
+        false
     }
 
     pub(crate) unsafe fn enter(

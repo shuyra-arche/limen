@@ -338,6 +338,22 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .accounting()
             .observed()
             .map_err(|()| DispatchError::Context)?;
+        #[cfg(target_arch = "riscv64")]
+        if let Some(native) = local
+            .accounting()
+            .qualification()
+            .and_then(|proof| proof.native)
+        {
+            let exact = active
+                .is_none_or(|occupancy| local.running_context() == Some((occupancy, Some(native))))
+                && native.is_current_on_interrupt(&interrupt);
+            if !exact {
+                if active.is_some() {
+                    terminal.reject(format_args!("FAIL Fund original native context"));
+                }
+                return Err(DispatchError::Context);
+            }
+        }
         let mut timer = local
             .accounting()
             .timer()
@@ -374,6 +390,23 @@ pub(crate) fn cooperative_ready_in(context: Option<NativeContext>) -> bool {
     #[cfg(not(target_arch = "riscv64"))]
     {
         context.is_current() && cooperative_ready()
+    }
+}
+
+/// Select the actual save shape for a stop-eligible local entry. This does
+/// not grant timer authority or attest to a Charge or occupation.
+pub(crate) fn stop_execution_profile_in(context: Option<NativeContext>) -> bool {
+    let Some(context) = context else {
+        return cooperative_ready();
+    };
+    #[cfg(target_arch = "riscv64")]
+    {
+        cooperative::rooted_stop_floor(context)
+    }
+    #[cfg(not(target_arch = "riscv64"))]
+    {
+        let _ = context;
+        false
     }
 }
 
@@ -725,8 +758,12 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     /// The ordinary caller owns the exact original Room reservation and has
     /// excluded every future start under it. It has never transferred to
     /// the Unit or started charging this occupancy.
-    pub(crate) unsafe fn cancel_unstarted(&self, occupancy: Occupancy) {
-        assert!(self.on_dispatcher_stack() && cooperative_ready() && can_switch());
+    pub(crate) unsafe fn cancel_unstarted(
+        &self,
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+    ) {
+        assert!(self.on_dispatcher_stack() && stop_execution_profile_in(native) && can_switch());
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(matches!(self.record.stop.get(), Stop::Closed));
         self.record.state.set(State::Stopped(LeaveReceipt {
@@ -747,6 +784,16 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         context: &Continuation,
         span: &Range<usize>,
     ) -> bool {
+        unsafe { self.permits_recovery_in(context, span, None) }
+    }
+
+    /// Check a retained stop span under its actual local address profile.
+    pub(crate) unsafe fn permits_recovery_in(
+        &self,
+        context: &Continuation,
+        span: &Range<usize>,
+        native: Option<NativeContext>,
+    ) -> bool {
         if span.is_empty()
             || !matches!(self.record.state.get(), State::Idle)
             || !matches!(self.record.stop.get(), Stop::Closed)
@@ -756,7 +803,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         let Some(executor) = local::ordinary_local() else {
             return false;
         };
-        if executor.runtime().is_none() || !cooperative_ready() {
+        if executor.runtime().is_none() || !stop_execution_profile_in(native) {
             return false;
         }
         unsafe { context.permits_recovery(executor.identity(), span) }
@@ -841,7 +888,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         span: Range<usize>,
     ) {
         let context = recovery.continuation();
-        assert!(can_switch() && unsafe { self.permits_recovery(context, &span) });
+        assert!(can_switch() && unsafe { self.permits_recovery_in(context, &span, native) });
         let suspended = unsafe { context.take_suspension() };
         self.record.stop.set(Stop::Allowed {
             start: span.start,

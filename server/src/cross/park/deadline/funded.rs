@@ -5,10 +5,9 @@ use crate::{
         sign::Sign,
     },
     cross::{
-        continuation::check_funded_local as check_local,
         occupancy::{
+            charge::dispatcher,
             charge::{FundError, Reason as Error},
-            entry::dispatcher,
         },
         park::{DeadlineProgress, program_deadlines, settle_deadlines},
     },
@@ -25,8 +24,7 @@ pub fn service_funded_deadlines<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     budget: NonZeroUsize,
 ) -> Result<DeadlineProgress, FundError> {
-    let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local().map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers, fund)?;
     let qualification = local.accounting().qualification().ok_or(Error::State)?;
     let original = room
         .state

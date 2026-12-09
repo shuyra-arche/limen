@@ -4,7 +4,7 @@ use core::{
     arch::naked_asm,
     cell::UnsafeCell,
     sync::atomic::{
-        AtomicBool,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
@@ -51,8 +51,25 @@ pub(super) static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Al
 static READY: AtomicBool = AtomicBool::new(false);
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
+pub(super) static FUND_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn funded_receiver(execution: &'static Resident) {
+    // The actual peer owns the hook slot and interrupts are still masked.
+    unsafe { (&mut *HOOK.owner().0.get()).resident = Some(execution) };
+}
 
 fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
+    use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
+    if interrupt.cause() == Cause::Timer {
+        let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
+        assert!(
+            exec.dispatchers
+                .funded_interrupt(exec.terminal, interrupt)
+                .unwrap()
+        );
+        FUND_INTERRUPTS.fetch_add(1, Release);
+        return;
+    }
     assert!(REQUESTED.load(Acquire));
     let local = unsafe { &mut *slot.0.get() };
     let exec = local.resident.unwrap();

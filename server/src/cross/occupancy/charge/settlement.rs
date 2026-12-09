@@ -1,5 +1,5 @@
 //! Confirm and settle the original Charge, Meter and Leave exactly once.
-use super::{FundError, Reason as Error};
+use super::{FundError, Reason as Error, dispatcher};
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
@@ -7,7 +7,6 @@ use crate::{
         sign::{DeadlineFailure, Sign},
         unit::{End, FundedWaitOutcome},
     },
-    cross::{continuation::check_funded_local as check_local, occupancy::entry::dispatcher},
     metal::{
         processor::treaty::{DispatchSet, LocalExecution, MeterExit},
         sync::treaty::{TurnMode, TurnWorkspace},
@@ -53,9 +52,8 @@ fn settle_funded<const N: usize>(
     occupancy: Occupancy,
     sign: Option<&Sign<'_, N, Occupancy>>,
 ) -> Result<ChargeSettlement, FundError> {
-    check_local().map_err(Error::from)?;
     room.check_scope(units.scope).map_err(Error::from)?;
-    let (processor, local) = dispatcher(room, dispatchers)?;
+    let (processor, local) = dispatcher(room, dispatchers, fund)?;
     let leave = local
         .stopped()
         .filter(|leave| leave.occupancy() == occupancy)

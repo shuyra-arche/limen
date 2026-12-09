@@ -8,7 +8,7 @@ use super::{
     participation::{Participant, ParticipationClass},
 };
 use crate::{
-    basis::sign::SignId,
+    basis::{nest::LinkId, sign::SignId},
     metal::identity::treaty::Slot,
     metal::processor::treaty::{DispatchSet, ProcessorId},
 };
@@ -24,6 +24,7 @@ pub(crate) use settlement::FundedDeparture;
 pub(crate) struct Fund {
     pub(crate) schedule: Schedule<'static>,
     pub(crate) sign: SignId,
+    pub(crate) link: Option<LinkId>,
     periods: Periods,
     admission: Gate,
     admissions: usize,
@@ -68,11 +69,24 @@ impl RoomState {
         sign: SignId,
         records: &'static mut [PeriodRecord],
     ) {
+        self.attach_fund_in(processor, fund, schedule, sign, records, None);
+    }
+
+    pub(crate) fn attach_fund_in(
+        &mut self,
+        processor: ProcessorId,
+        fund: FundId,
+        schedule: Schedule<'static>,
+        sign: SignId,
+        records: &'static mut [PeriodRecord],
+        link: Option<LinkId>,
+    ) {
         debug_assert_eq!(self.attachment_position(processor), Ok(fund.participant));
         let periods = Periods::new(fund, schedule.quota, records);
         let material = Fund {
             schedule,
             sign,
+            link,
             periods,
             admission: Gate::Opened,
             admissions: 0,
@@ -289,7 +303,14 @@ impl Room {
         dispatchers: &DispatchSet<Occupancy>,
         fund: FundId,
     ) -> Result<PeriodKey, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(
+                crate::metal::processor::treaty::DispatchError::Context,
+            ));
+        }
+        let processor = dispatchers
+            .resident_processor()
+            .map_err(Error::Dispatcher)?;
         self.state
             .acquire(|state| state.funded_period(processor, fund))
             .map_err(Error::Acquire)?
@@ -302,7 +323,14 @@ impl Room {
         fund: FundId,
         key: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(
+                crate::metal::processor::treaty::DispatchError::Context,
+            ));
+        }
+        let processor = dispatchers
+            .resident_processor()
+            .map_err(Error::Dispatcher)?;
         self.state
             .acquire(|state| state.closed_period(processor, fund, key))
             .map_err(Error::Acquire)?
