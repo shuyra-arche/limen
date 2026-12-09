@@ -10,6 +10,11 @@ pub(in crate::metal::processor::execution) use capture::{Native, request_ipi_ret
 pub(in crate::metal::processor::execution) use material::Material;
 pub use material::Sources;
 
+#[cfg(limen_firmware = "sbi")]
+mod software;
+#[cfg(limen_firmware = "sbi")]
+pub use software::{UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture};
+
 mod user;
 pub use user::{
     UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart, UserTimedCapture,

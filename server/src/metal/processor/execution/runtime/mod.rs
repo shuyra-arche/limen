@@ -12,6 +12,10 @@ pub use super::backend::runtime::{
     Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
     UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
+#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::backend::runtime::{
+    UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
+};
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
 

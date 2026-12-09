@@ -101,6 +101,10 @@ pub use super::execution::runtime::{
     Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
     UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
+#[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::execution::runtime::{
+    UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
+};
 
 #[cfg(limen_target)]
 pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;

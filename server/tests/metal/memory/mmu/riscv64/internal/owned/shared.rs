@@ -147,6 +147,7 @@ fn run_unit(current: &mut Current) -> u64 {
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
     unsafe { (VA as *mut u64).write_volatile(WORD) };
     let firmware = TIMER_DTB.acquire(|slot| slot.take().unwrap()).unwrap();
+    super::user::check_ipi(current, &shared_stop::TRAP);
     super::user::check_timer(current, &shared_stop::TRAP, firmware);
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
     current.yield_now().unwrap();
@@ -424,6 +425,9 @@ pub(super) fn check(
         satp: Context::current().unwrap(),
         service_supplies,
     });
+    let mut notifications =
+        limen_server::metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    shared_stop::notify_user(boot, &mut notifications);
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
     let second = SECOND
@@ -482,7 +486,7 @@ pub(super) fn check(
     PROTECT.acknowledge(result).unwrap();
     read_only();
     signal(Step::ResumeUnit);
-    shared_stop::stop(boot, original);
+    shared_stop::stop(boot, original, &mut notifications);
     wait(Step::UnitEnded);
     owner.nest().begin_unmap(mapping.mapping()).unwrap();
     for _ in 0..2 {

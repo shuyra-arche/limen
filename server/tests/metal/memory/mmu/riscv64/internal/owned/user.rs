@@ -77,6 +77,10 @@ unsafe extern "C" {
     static limen_user_timer_start: u8;
     static limen_user_timer_wait: u8;
     static limen_user_timer_done: u8;
+    static limen_user_ipi_start: u8;
+    static limen_user_ipi_post: u8;
+    static limen_user_ipi_wait: u8;
+    static limen_user_ipi_done: u8;
 }
 
 global_asm!(
@@ -286,6 +290,33 @@ limen_user_timer_done:
     mv a0, a3
     ecall
 .Ltimer_bad:
+    mv a0, zero
+    ecall
+    .globl limen_user_ipi_start
+limen_user_ipi_start:
+    li s7, 0x19b7
+    li tp, 0x25
+    li gp, 0x37
+    li a3, 0x135
+    ecall
+    .globl limen_user_ipi_post
+limen_user_ipi_post:
+    li t0, 1
+    amoswap.d.rl zero, t0, (a0)
+    .globl limen_user_ipi_wait
+limen_user_ipi_wait:
+    ld t2, 0(a0)
+    li t1, 2
+    bne t2, t1, limen_user_ipi_wait
+    .globl limen_user_ipi_done
+limen_user_ipi_done:
+    li t0, 0x19b7
+    bne s7, t0, .Lipi_bad
+    li t0, 0x135
+    bne a3, t0, .Lipi_bad
+    mv a0, a3
+    ecall
+.Lipi_bad:
     mv a0, zero
     ecall
     .option pop
@@ -1409,5 +1440,128 @@ pub(super) fn check_timer(
     assert_eq!(Context::current(), Some(root));
     write(
         "PASS actual User Sstc capture, original comparator drained and exact occupied frame resumed\n",
+    );
+}
+
+// The fixture reserves the bottom word of the existing RW User stack. No
+// argument/read-only route page is modified to publish an IRQ rendezvous.
+pub(super) fn ipi_phase() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>()) }
+}
+
+#[inline(never)]
+pub(super) fn check_ipi(current: &Current, trap: &'static RuntimeTrap) {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    use limen_server::metal::{
+        interrupt::riscv64::internal::ipi::Receiver,
+        processor::treaty::{UserIpiError, UserIpiReturn},
+    };
+
+    let occupied = current.occupancy().unwrap();
+    let root = Context::current().unwrap();
+    let mut receiver = unsafe { Receiver::admit(occupied.processor()).unwrap() };
+    let phase = ipi_phase();
+    assert_eq!(phase.load(Acquire), 0);
+    let address = STACK as usize;
+    let prepare = || unsafe {
+        trap.prepare_user(
+            UserMemory {
+                root,
+                executable: TEXT as usize..(TEXT + PAGE) as usize,
+                stack: STACK as usize..TOP,
+            },
+            UserStart {
+                entry: user_address(&raw const limen_user_ipi_start),
+                stack: TOP,
+                arguments: [address, 0],
+            },
+        )
+        .unwrap()
+    };
+
+    let entered = current
+        .enter_user_step(current.user_step().unwrap(), || {
+            let prepared = prepare();
+            unsafe { trap.enter_user_for_ipi(prepared, &mut receiver) }
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let initial = match entered.settle().ok().unwrap() {
+        UserIpiReturn::Trap(capture) => capture,
+        UserIpiReturn::Software(_) => panic!("ECALL before any publication isn't a doorbell"),
+    };
+    let start = user_address(&raw const limen_user_ipi_post);
+    let wait = user_address(&raw const limen_user_ipi_wait);
+    let stop = user_address(&raw const limen_user_ipi_done);
+    assert_eq!(
+        (initial.report().cause, initial.report().pc),
+        (8, start - 4)
+    );
+    assert!(!receiver.pending().unwrap());
+
+    let original = initial.after_call().unwrap();
+    let captured = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_for_ipi(original, &mut receiver)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let report = captured.report();
+    assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 1);
+    assert!((wait..stop).contains(&report.pc));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+    assert_eq!(report.arguments, [address, 0]);
+    assert_eq!(phase.load(Acquire), 1);
+    assert_eq!(current.occupancy(), Ok(occupied));
+    let accepted = match captured.settle().ok().unwrap() {
+        UserIpiReturn::Software(accepted) => accepted,
+        UserIpiReturn::Trap(_) => panic!("real remote doorbell not accepted"),
+    };
+    assert_eq!(accepted.report(), report);
+    assert!(!receiver.pending().unwrap());
+
+    // Publish that phase one was received, then resume with all local
+    // masks off. Another old/pending hint must not become a fresh receipt.
+    phase.store(2, Release);
+    let returned = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(accepted.resume().unwrap())
+        })
+        .unwrap()
+        .unwrap();
+    let report = returned.report();
+    assert_eq!((report.cause, report.arguments[0]), (8, 0x135));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+
+    super::smp::await_condition(|| receiver.pending().unwrap(), "second original doorbell");
+    let rejected = current
+        .enter_user_step(current.user_step().unwrap(), || {
+            let prepared = prepare();
+            unsafe { trap.enter_user_for_ipi(prepared, &mut receiver) }
+        })
+        .unwrap();
+    let Err((unentered, UserIpiError::Source)) = rejected else {
+        panic!("a pending old hint cannot open a new User receive window");
+    };
+    assert!(
+        receiver.pending().unwrap(),
+        "ordinary owner retains the old hint"
+    );
+    receiver.acknowledge().unwrap();
+    unsafe { receiver.shut() }.unwrap();
+    let replay = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(unentered)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!((replay.report().cause, replay.report().pc), (8, start - 4));
+    assert_eq!(current.occupancy(), Ok(occupied));
+    assert_eq!(Context::current(), Some(root));
+    write(
+        "PASS actual remote User SSIP, original receiver drained and exact occupied frame resumed
+",
     );
 }

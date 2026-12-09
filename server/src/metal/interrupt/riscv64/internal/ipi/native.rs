@@ -283,6 +283,18 @@ impl Receiver {
         }
     }
 
+    /// Mask this hart's original reception without clearing a pending hint.
+    /// The original mailbox owner remains responsible for its work and hint.
+    pub(in crate::metal) fn mask(&mut self) -> Result<(), Error> {
+        self.current()?;
+        self.0.set(false);
+        if self.0.enabled() {
+            Err(Error::Unconfirmed)
+        } else {
+            Ok(())
+        }
+    }
+
     /// # Safety
     /// Exclude new sends and retain any already-published mailbox work.
     /// Confirm that the receiver is shut without discarding a pending IRQ.
@@ -290,11 +302,6 @@ impl Receiver {
         if self.pending()? {
             return Err(Error::Busy);
         }
-        self.0.set(false);
-        if self.0.enabled() {
-            Err(Error::Unconfirmed)
-        } else {
-            Ok(())
-        }
+        self.mask()
     }
 }
