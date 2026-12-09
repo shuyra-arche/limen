@@ -36,8 +36,6 @@ pub struct Resident {
 enum Resume {
     Stack,
     Observed(TockId, WaitResult),
-    #[cfg(limen_target)]
-    Call(call::Call),
 }
 
 pub(crate) enum WaitDestination<'a> {

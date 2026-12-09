@@ -6,6 +6,7 @@ use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
 const SPAN: usize = PAGE * SLOTS;
+const IMAGE_LEAVES: usize = 2;
 const LOW_END: usize = 1 << 38;
 pub const STABLE: usize = 0xffff_ffc0_0000_0000;
 const STACK_SLOT: usize = 3;
@@ -53,7 +54,7 @@ struct Table([u64; SLOTS]);
 pub struct Tables {
     root: Table,
     low_branch: Table,
-    low_leaf: Table,
+    image_leaves: [Table; IMAGE_LEAVES],
     high_branch: Table,
     high_leaf: Table,
     ram_leaf: Table,
@@ -65,7 +66,7 @@ impl Tables {
         Self {
             root: Table([0; SLOTS]),
             low_branch: Table([0; SLOTS]),
-            low_leaf: Table([0; SLOTS]),
+            image_leaves: [const { Table([0; SLOTS]) }; IMAGE_LEAVES],
             high_branch: Table([0; SLOTS]),
             high_leaf: Table([0; SLOTS]),
             ram_leaf: Table([0; SLOTS]),
@@ -127,7 +128,8 @@ impl Image {
             || !(start < self.low_read_only
                 && self.low_read_only < self.low_writable
                 && self.low_writable < self.stable_load)
-            || start / SPAN != (self.stable_load - 1) / SPAN
+            || index(start, 2) != index(self.stable_load - 1, 2)
+            || (self.stable_load - 1) / SPAN - start / SPAN >= IMAGE_LEAVES
         {
             return Err(Reject::Geometry);
         }
@@ -213,6 +215,8 @@ impl Image {
         {
             return Err(Reject::Supply);
         }
+        let first_image = self.low_entry / SPAN;
+        let image_windows = first_image..=(self.stable_load - 1) / SPAN;
         let ram = if let Some(window) = ram {
             let start = window.start().get() as usize;
             let end = window.end().get() as usize;
@@ -225,7 +229,7 @@ impl Image {
                 || !end.is_multiple_of(PAGE)
                 || index(start, 2) != index(self.low_entry, 2)
                 || start / SPAN != (end - 1) / SPAN
-                || index(start, 1) == index(self.low_entry, 1)
+                || image_windows.contains(&(start / SPAN))
             {
                 return Err(Reject::Geometry);
             }
@@ -243,7 +247,7 @@ impl Image {
             if first == 0
                 || index(first, 2) != index(self.low_entry, 2)
                 || first / SPAN != (end - 1) / SPAN
-                || index(first, 1) == index(self.low_entry, 1)
+                || image_windows.contains(&(first / SPAN))
                 || index(first, 1) == index(window.start, 1)
             {
                 return Err(Reject::Geometry);
@@ -255,7 +259,6 @@ impl Image {
         for table in [
             &mut tables.root,
             &mut tables.low_branch,
-            &mut tables.low_leaf,
             &mut tables.high_branch,
             &mut tables.high_leaf,
             &mut tables.ram_leaf,
@@ -263,10 +266,18 @@ impl Image {
         ] {
             table.0.fill(0);
         }
+        for table in &mut tables.image_leaves {
+            table.0.fill(0);
+        }
         let address = |table: &Table| core::ptr::from_ref(table).addr();
         tables.root.0[index(self.low_entry, 2)] = pte(address(&tables.low_branch), 0);
         tables.root.0[index(STABLE, 2)] = pte(address(&tables.high_branch), 0);
-        tables.low_branch.0[index(self.low_entry, 1)] = pte(address(&tables.low_leaf), 0);
+        // Every linked low-image window has its own prepaid leaf table;
+        // unrelated RAM and the firmware description cannot alias these slots.
+        for window in image_windows {
+            tables.low_branch.0[index(window * SPAN, 1)] =
+                pte(address(&tables.image_leaves[window - first_image]), 0);
+        }
         tables.high_branch.0[index(STABLE, 1)] = pte(address(&tables.high_leaf), 0);
         for (range, flags) in [
             (self.low_entry..self.low_read_only, READ | EXECUTE),
@@ -274,7 +285,8 @@ impl Image {
             (self.low_writable..self.stable_load, READ | WRITE | DIRTY),
         ] {
             for page in range.step_by(PAGE) {
-                tables.low_leaf.0[index(page, 0)] = pte(page, flags | ACCESSED);
+                let leaf = &mut tables.image_leaves[page / SPAN - first_image];
+                leaf.0[index(page, 0)] = pte(page, flags | ACCESSED);
             }
         }
         if let Some(window) = ram {
