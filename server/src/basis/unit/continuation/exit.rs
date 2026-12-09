@@ -6,6 +6,10 @@ use crate::metal::processor::treaty::Continuation;
 
 use super::{End, Error, State, Units};
 
+// A profile without native User entry has no intrinsic Exit supplier.
+// Do not grow its ordinary Unit material for an unreachable request.
+pub(super) const POSITIONS: usize = crate::metal::processor::treaty::user::supported() as usize;
+
 pub(super) struct Intent {
     original: Occupancy,
     value: u64,
@@ -31,13 +35,11 @@ impl<Binding: 'static> Units<Binding> {
         let State::Living(bound) = &mut self.record(original.unit())?.state else {
             return Err(Error::NotLive);
         };
-        if bound.material.exit.is_some() {
+        let slot = bound.material.exit.first_mut().ok_or(Error::Capacity)?;
+        if slot.is_some() {
             return Err(Error::Capacity);
         }
-        Ok((
-            bound.material.stack.context(),
-            ExitRecipient(&mut bound.material.exit),
-        ))
+        Ok((bound.material.stack.context(), ExitRecipient(slot)))
     }
 
     /// Settle the exact intent. An already selected cause remains the only
@@ -49,14 +51,14 @@ impl<Binding: 'static> Units<Binding> {
             State::Ending { execution, .. } => (&mut execution.material, false),
             _ => return Err(Error::Gone),
         };
-        if material
-            .exit
+        let slot = material.exit.first_mut().ok_or(Error::Gone)?;
+        if slot
             .as_ref()
             .is_none_or(|intent| intent.original != original)
         {
             return Err(Error::Gone);
         }
-        let intent = material.exit.take().expect("original Exit intent");
+        let intent = slot.take().expect("original Exit intent");
         if living {
             state
                 .begin_end(End::Returned {
