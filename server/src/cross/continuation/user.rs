@@ -22,7 +22,6 @@ const BUSY: u64 = 5;
 const EXPIRED: u64 = 7;
 const ALREADY_PUBLISHED: u64 = 8;
 const INVALID_SEQUENCE: u64 = 9;
-const UNSUPPORTED: u64 = 12;
 const DONE: u64 = 4 << 16;
 const FORGOTTEN: u64 = 6 << 16;
 
@@ -195,5 +194,5 @@ fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
             Err(_) => [INVALID, 0, 0],
         };
     }
-    [UNSUPPORTED, 0, 0]
+    crate::cross::service::call::reply(current, selector, words)
 }

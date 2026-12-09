@@ -5,6 +5,8 @@ use crate::{
     metal::processor::treaty::Continuation,
 };
 
+#[cfg(limen_target)]
+mod call;
 mod exit;
 pub mod fault;
 mod stack;
@@ -34,6 +36,8 @@ pub struct Resident {
 enum Resume {
     Stack,
     Observed(TockId, WaitResult),
+    #[cfg(limen_target)]
+    Call(call::Call),
 }
 
 pub(crate) enum WaitDestination<'a> {
@@ -46,7 +50,7 @@ pub(crate) struct WaitRecipient<'a>(&'a mut Option<Resume>);
 
 impl<'a> WaitRecipient<'a> {
     fn check(slot: &'a mut Option<Resume>) -> Result<Self, Error> {
-        if matches!(slot, Some(Resume::Observed(..))) {
+        if !matches!(slot, None | Some(Resume::Stack)) {
             return Err(Error::WaitResult);
         }
         Ok(Self(slot))

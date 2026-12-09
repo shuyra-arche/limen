@@ -88,7 +88,7 @@ pub fn submit<Entry, Native, Material, Supply>(
     with_unit_room(units, room, |units, room| submit_held(units, room, unit))
 }
 
-fn submit_held<Entry, Native, Material, Supply>(
+pub(in crate::cross) fn submit_held<Entry, Native, Material, Supply>(
     units: &mut Records<KernelBinding<Entry, Native>, Material, Supply>,
     room: &mut RoomState,
     unit: UnitId,

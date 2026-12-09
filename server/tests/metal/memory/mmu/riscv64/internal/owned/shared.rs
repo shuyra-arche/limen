@@ -131,7 +131,7 @@ pub(super) struct Peer {
     firmware: core::ops::Range<usize>,
     pub(super) permit: Grant,
     satp: Context,
-    route_supply: &'static PendPool<RouteGrant>,
+    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
 }
 
 pub(super) fn read_only() {
@@ -166,7 +166,19 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     assert_eq!(Context::current(), Some(input.satp));
     unsafe { shared_stop::TRAP.install() }.unwrap();
     super::user::check_unit(execution, input.deck, input.binding, input.permit);
-    super::user::check_route(execution, input.binding, input.permit, input.route_supply);
+    super::user::check_route(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies.0,
+    );
+    super::user::check_submit(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies,
+    );
+
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -243,7 +255,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    route_supply: &'static PendPool<RouteGrant>,
+    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
 ) {
     use nest::{
         Placement,
@@ -403,7 +415,7 @@ pub(super) fn check(
         firmware: boot.device_tree().unwrap(),
         permit,
         satp: Context::current().unwrap(),
-        route_supply,
+        service_supplies,
     });
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);

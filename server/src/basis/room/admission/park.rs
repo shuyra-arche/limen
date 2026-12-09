@@ -16,6 +16,8 @@ use crate::{
 pub(in crate::basis::room) enum Park {
     Deadline(DeadlineId),
     Observed(TockId),
+    #[cfg(limen_target)]
+    Call,
 }
 
 impl Placement {
@@ -158,6 +160,41 @@ impl RoomState {
             self.enqueue(slot);
         }
         Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn park_call(&mut self, call: Occupancy) -> Result<(), Error> {
+        self.check_unfunded(call)?;
+        self.check_continuing(call)?;
+        let slot = self.active(call)?;
+        let next = call.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?;
+        let Placement::Occupied { leave, .. } = &mut self.admissions.get_mut(slot).placement else {
+            unreachable!("original occupied Call")
+        };
+        *leave = Some(LeaveRequest::Wait {
+            park: Park::Call,
+            next: super::super::OccupancyId(next),
+        });
+        Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn call_departed(&self, call: Occupancy) -> Result<(), Error> {
+        let entry = self
+            .admissions
+            .get(self.admission_slot(call.unit(), call.admission())?);
+        if entry.placement.park() != Some((call, Park::Call)) {
+            return Err(Error::Gone);
+        }
+        if entry.gate != Gate::Opened || !matches!(entry.placement, Placement::Waiting { .. }) {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn settle_call(&mut self, call: Occupancy) -> Result<(), Error> {
+        self.settle_wait(call, Park::Call)
     }
 
     pub(crate) fn ready_after(&self, original: Occupancy) -> bool {

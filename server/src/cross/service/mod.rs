@@ -1,12 +1,14 @@
 //! The initial Execution provider's protected publication boundary.
 
+pub(super) mod call;
 pub(super) mod identify;
+pub use call::ServiceError;
 
 use crate::{
     basis::{
-        cage::{CageOwner, InitialReceive, ObjectSlot},
+        cage::{CageOwner, InitialReceive},
         pend::PendPool,
-        service::{Error, Grant, PreparedRoute, Provision, ReceiptRights, Route, RouteAccess},
+        service::{Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot},
         unit::UnitId,
     },
     cross::continuation::{ExecutionEntry, UnitPool},
@@ -39,7 +41,7 @@ impl ExecutionProvider {
     pub fn open(
         &self,
         issuer: &CageOwner,
-        slot: &'static ObjectSlot<Route>,
+        slot: &'static RouteSlot,
         records: &'static PendPool<Grant>,
         target: RouteTarget<'_>,
         mode: TurnMode,

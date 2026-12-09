@@ -16,7 +16,7 @@ use crate::{
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
-enum Error {
+pub(super) enum Error {
     Current(CurrentError),
     Source(SourceError),
     Pend(pend::Error),
@@ -52,7 +52,7 @@ impl From<TurnAcquireError> for Error {
 }
 
 impl Error {
-    fn tag(self) -> u64 {
+    pub(super) fn tag(self) -> u64 {
         match self {
             Self::Route(service::Error::Unsupported) => 12,
             Self::Busy
@@ -71,7 +71,7 @@ impl Error {
     }
 }
 
-fn discover_route(route: &Admission<Grant>) -> Result<RouteRef, Error> {
+pub(super) fn discover_route(route: &Admission<Grant>) -> Result<RouteRef, Error> {
     let mut workspace = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 2 }>::new();
     let mut pins = [const { None }; HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);

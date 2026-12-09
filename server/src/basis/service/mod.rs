@@ -1,6 +1,9 @@
 //! Resident service relationships. The publishing provider owns the route
 //! and issuance; installed grants are only references to this relationship.
 
+mod request;
+pub(crate) use request::{Decision, History, Rejection, Submit};
+
 use core::{
     num::NonZeroU64,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -87,10 +90,11 @@ impl Provision {
     }
 }
 
-pub struct Route {
+pub(crate) struct Route {
     id: RouteId,
     origin: ExecutionBindingId,
     open: bool,
+    requests: request::Slot,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,9 +174,25 @@ impl RouteRef {
     }
 }
 
+/// An original provider supplies one route and its independent return custody.
+pub struct RouteSlot(ObjectSlot<Route>);
+
+impl RouteSlot {
+    pub const fn new() -> Self {
+        Self(ObjectSlot::new())
+    }
+}
+
+impl Default for RouteSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct RouteAccess {
     id: RouteId,
     publication: Published<Route>,
+    reference: RouteRef,
     pub route_revoker: BranchRevoker,
     pub receipt_revoker: BranchRevoker,
 }
@@ -182,8 +202,32 @@ impl RouteAccess {
         self.id
     }
 
-    pub fn publication(&self) -> &Published<Route> {
-        &self.publication
+    pub fn revoke(&self, mode: TurnMode) -> Result<(), Error> {
+        Ok(self.publication.revoke(mode)?)
+    }
+
+    pub fn advance(&self, mode: TurnMode) -> Result<cage::ObjectProgress, Error> {
+        Ok(self.publication.advance(mode)?)
+    }
+
+    pub fn discover_root(
+        &self,
+        records: &'static PendPool<Grant>,
+        cursor: &mut pend::RecordCursor,
+        budget: usize,
+    ) -> Result<pend::RecordDiscovery<Grant>, Error> {
+        Ok(self.publication.discover_root(records, cursor, budget)?)
+    }
+
+    /// Called only after the exact route has detached; a parked original
+    /// Call continues to own its reserved record after authority revocation.
+    pub fn retire(&self, mode: TurnMode) -> Result<(), Error> {
+        let (returned, material) = self
+            .reference
+            .storage
+            .take_returned_if(self.reference.origin, |route| route.pending().is_none())?;
+        drop(material);
+        Ok(returned.retire(mode)?)
     }
 
     /// Stop new admissible use without revoking the independent receipt.
@@ -214,7 +258,7 @@ pub(crate) struct PreparedRoute<'a> {
 impl<'a> PreparedRoute<'a> {
     pub(crate) fn new(
         issuer: &'a CageOwner,
-        position: &'static ObjectSlot<Route>,
+        position: &'static RouteSlot,
         records: &'static PendPool<Grant>,
         receiver: &CageOwner,
         consent: InitialReceive,
@@ -226,7 +270,7 @@ impl<'a> PreparedRoute<'a> {
         }
         Ok(Self {
             issuer,
-            position,
+            position: &position.0,
             records,
             pair: [route, receiver.initial_delivery(consent, 1)?],
             rights,
@@ -292,14 +336,20 @@ impl<'a> PreparedRoute<'a> {
                         id,
                         origin: binding,
                         open: true,
+                        requests: request::Slot::EMPTY,
                     },
                     (id, route_revoker, receipt_revoker),
                 )
             },
             FoundingSeal(()),
         )?;
+        let reference = RouteRef {
+            storage: self.position,
+            origin: publication.origin(),
+        };
         Ok(RouteAccess {
             id,
+            reference,
             publication,
             route_revoker,
             receipt_revoker,

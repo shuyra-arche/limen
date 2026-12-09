@@ -73,6 +73,7 @@ unsafe extern "C" {
     static limen_user_pager_start: u8;
     static limen_user_pager_load: u8;
     static limen_user_identify_start: u8;
+    static limen_user_submit_start: u8;
 }
 
 global_asm!(
@@ -236,6 +237,31 @@ limen_user_identify_start:
     j .Lidentify_batch
 .Lidentify_done:
     li a3, 0x723
+    j .Lexit_unit
+
+    .globl limen_user_submit_start
+limen_user_submit_start:
+    ld s0, 0(a0)
+    ld s1, 8(a0)
+.Lsubmit_case:
+    ld a7, 0(s0)
+    ld a0, 8(s0)
+    ld a1, 16(s0)
+    ld a2, 24(s0)
+    ld a3, 32(s0)
+    ld a4, 40(s0)
+    ld a5, 48(s0)
+    ecall
+    ld t0, 56(s0)
+    bne a0, t0, .Lbad_unit
+    ld t0, 64(s0)
+    bne a1, t0, .Lbad_unit
+    ld t0, 72(s0)
+    bne a2, t0, .Lbad_unit
+    addi s0, s0, 80
+    addi s1, s1, -1
+    bnez s1, .Lsubmit_case
+    li a3, 0x759
     j .Lexit_unit
     .option pop
     .balign 4096
@@ -759,9 +785,9 @@ pub(super) fn check_route(
 ) {
     use limen_server::{
         basis::{
-            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            cage::{CageStorage, CloseProgress, ObjectProgress},
             pend::{RecordCursor, RecordDiscovery},
-            service::{ReceiptRights, Route},
+            service::{ReceiptRights, RouteSlot},
             unit::End,
         },
         cross::{
@@ -777,8 +803,8 @@ pub(super) fn check_route(
 
     static ISSUER: CageStorage = CageStorage::new();
     static TARGET: CageStorage = CageStorage::new();
-    static FULL: ObjectSlot<Route> = ObjectSlot::new();
-    static STATUS: ObjectSlot<Route> = ObjectSlot::new();
+    static FULL: RouteSlot = RouteSlot::new();
+    static STATUS: RouteSlot = RouteSlot::new();
     let issuer = ISSUER.create().unwrap();
     let target = TARGET.create().unwrap();
     let provider = ExecutionProvider::new(&execution.units).unwrap();
@@ -917,20 +943,13 @@ pub(super) fn check_route(
         source.release(*handle, Fast).unwrap();
     }
     source.release(status_handles.as_slice()[0], Fast).unwrap();
-    for (access, position) in [(full, &FULL), (status, &STATUS)] {
-        access.publication().revoke(Fast).unwrap();
-        assert!(
-            (0..16)
-                .any(|_| access.publication().advance(Fast).unwrap() == ObjectProgress::Detached)
-        );
+    for access in [full, status] {
+        access.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| access.advance(Fast).unwrap() == ObjectProgress::Detached));
         let mut cursor = RecordCursor::default();
         let mut reclaimed = 0;
         for _ in 0..16 {
-            match access
-                .publication()
-                .discover_root(records, &mut cursor, 64)
-                .unwrap()
-            {
+            match access.discover_root(records, &mut cursor, 64).unwrap() {
                 RecordDiscovery::Found(root) => {
                     root.reclaim(Fast).unwrap();
                     reclaimed += 1;
@@ -940,9 +959,7 @@ pub(super) fn check_route(
             }
         }
         assert_eq!(reclaimed, 2);
-        let returned = position.returned().unwrap().unwrap();
-        drop(returned.take().unwrap());
-        returned.retire(Fast).unwrap();
+        access.retire(Fast).unwrap();
     }
     for cage in [&issuer, &target] {
         cage.begin_close().unwrap();
@@ -950,5 +967,287 @@ pub(super) fn check_route(
     }
     write(
         "PASS exact Provider pair, status-only, Shut, revoked, stale, and reused Unit Identify\n",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check_submit(
+    execution: &'static guest::execution::Resident,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    supplies: (
+        &'static super::PendPool<super::RouteGrant>,
+        &'static super::PendPool<super::UnitPermit>,
+    ),
+) {
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+            room,
+            service::{ReceiptRights, RouteSlot},
+            unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::{create_user_local, create_with_context_permit},
+            holding::{CageSource, unit::transfer_permit_to_cage},
+            occupancy::{entry, leave},
+            service::{ExecutionProvider, RouteTarget, ServiceError},
+        },
+        metal::processor::treaty::user::Image,
+    };
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    fn task(_: &mut Current) -> u64 {
+        assert_eq!(RAN.fetch_add(1, Relaxed), 0);
+        0x761
+    }
+
+    static ISSUER: CageStorage = CageStorage::new();
+    static CONSUMER: CageStorage = CageStorage::new();
+    static SUBJECTS: CageStorage = CageStorage::new();
+    static SUBJECT: ObjectSlot<UnitCustody> = ObjectSlot::new();
+    static ROUTE: RouteSlot = RouteSlot::new();
+    static SUBMIT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+
+    let issuer = ISSUER.create().unwrap();
+    let consumer = CONSUMER.create().unwrap();
+    let subjects = SUBJECTS.create().unwrap();
+    let (route_records, subject_records) = supplies;
+    let image = Image {
+        entry: user_address(&raw const limen_user_submit_start),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    };
+    let caller = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            binding,
+            permit,
+            consumer.reference(),
+        )
+    }
+    .unwrap();
+    let original =
+        unsafe { create_with_context_permit(&execution.units, task, binding, permit, None) }
+            .unwrap();
+    let subject = execution
+        .units
+        .publish_in(original, subjects.directory(), &SUBJECT, Fast)
+        .unwrap();
+    let provider = ExecutionProvider::new(&execution.units).unwrap();
+    let receive = consumer.reserve_initial(2).unwrap();
+    let route = provider
+        .open(
+            &issuer,
+            &ROUTE,
+            route_records,
+            RouteTarget {
+                unit: caller,
+                cage: &consumer,
+                receive,
+                rights: ReceiptRights::FULL,
+            },
+            Fast,
+        )
+        .unwrap();
+    let handles = consumer
+        .receipts()
+        .initial_result(receive)
+        .unwrap()
+        .unwrap();
+    consumer.receipts().forget(receive).unwrap();
+    let route_word = consumer
+        .expose_handle(handles.as_slice()[0])
+        .unwrap()
+        .word();
+    let receipt = consumer
+        .expose_handle(handles.as_slice()[1])
+        .unwrap()
+        .word();
+    let install = |rights, storage| {
+        let (permit, _) = subject
+            .issue_permit(
+                &execution.units,
+                rights,
+                RootSupply::new(subject_records, storage),
+                Fast,
+            )
+            .unwrap();
+        let position = consumer.reserve().unwrap();
+        let handle =
+            transfer_permit_to_cage(&execution.units, permit, &consumer, position, Fast).unwrap();
+        consumer.receipts().forget(position).unwrap();
+        (handle, consumer.expose_handle(handle).unwrap().word())
+    };
+    let (submit_handle, submit) = install(UnitRights::SUBMIT, &SUBMIT);
+    let (inspect_handle, inspect) = install(UnitRights::INSPECT, &INSPECT);
+    const DONE: u64 = 4 << 16;
+    const FORGOTTEN: u64 = 6 << 16;
+    let cases = [
+        [REQUEST, route_word, 0, 4, submit, 0, 0, 9, 0, 0],
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
+        [REQUEST, route_word, 1, 4, 0, 0, 0, 2, 0, 0],
+        [REQUEST, route_word, 1, 4, submit, 0, 0, DONE, 0, 0],
+        [REQUEST, route_word, 1, 0, 0, 5, 9, 8, 0, 0],
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 5, 0, 0],
+        [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+        [RECALL, receipt, 1, 1, 0, 0, 0, DONE, 0, 0],
+        [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
+        [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
+        [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
+        [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
+        [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [REQUEST, route_word, 3, 4, submit, 0, 0, 3 << 16, 2, 0],
+        [RECALL, receipt, 3, 0, 0, 0, 0, 3, 0, 0],
+    ];
+    let words = ROUTES.0.get().cast::<u64>();
+    unsafe {
+        words.write(ROUTE_CASES + 16);
+        words.add(1).write(cases.len() as u64);
+        words
+            .add(2)
+            .cast::<[u64; 10]>()
+            .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
+    }
+    let depart = |unit| {
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        occupied
+    };
+    let vacate = |occupied| {
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap()
+    };
+    let service = || provider.service_submit(&route, &execution.room, &execution.dispatchers);
+    admission::submit(&execution.units, &execution.room, caller).unwrap();
+    let first = depart(caller);
+    assert_eq!(RAN.load(Relaxed), 0);
+    assert_eq!(service(), Err(ServiceError::Room(room::Error::Busy)));
+    vacate(first);
+    assert_eq!(
+        entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    vacate(depart(original));
+    assert_eq!(RAN.load(Relaxed), 1);
+    ending::finish_end(&execution.units, &execution.room, original).unwrap();
+    assert_eq!(
+        execution.units.lifecycle(original),
+        Ok(Lifecycle::Ended(End::Returned { value: 0x761 }))
+    );
+
+    let second = depart(caller);
+    assert_ne!(first, second);
+    vacate(second);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let third = depart(caller);
+    vacate(third);
+    route.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
+    assert_eq!(
+        route.retire(Fast),
+        Err(limen_server::basis::service::Error::Cage(
+            limen_server::basis::cage::Error::Pending
+        ))
+    );
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+    vacate(depart(caller));
+    assert_eq!(RAN.load(Relaxed), 1);
+    ending::finish_end(&execution.units, &execution.room, caller).unwrap();
+    assert_eq!(
+        execution.units.reap(caller),
+        Ok(End::Returned { value: 0x759 })
+    );
+
+    let source = CageSource::from_owner(&consumer);
+    for handle in handles
+        .as_slice()
+        .iter()
+        .copied()
+        .chain([submit_handle, inspect_handle])
+    {
+        source.release(handle, Fast).unwrap();
+    }
+    assert_eq!(
+        subject.reap(&execution.units, Fast),
+        Ok(End::Returned { value: 0x761 })
+    );
+    subject.publication().revoke(Fast).unwrap();
+    assert!(
+        (0..16).any(|_| subject.publication().advance(Fast).unwrap() == ObjectProgress::Detached)
+    );
+    let mut cursor = RecordCursor::default();
+    let mut retired = 0;
+    for _ in 0..16 {
+        match subject
+            .publication()
+            .discover_root(subject_records, &mut cursor, 64)
+            .unwrap()
+        {
+            RecordDiscovery::Found(root) => {
+                root.reclaim(Fast).unwrap();
+                retired += 1;
+            }
+            RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    assert_eq!(retired, 2);
+    let returned = SUBJECT.returned().unwrap().unwrap();
+    assert_eq!(returned.take().unwrap().unit(), original);
+    returned.retire(Fast).unwrap();
+
+    let mut cursor = RecordCursor::default();
+    let mut retired = 0;
+    for _ in 0..16 {
+        match route.discover_root(route_records, &mut cursor, 64).unwrap() {
+            RecordDiscovery::Found(root) => {
+                root.reclaim(Fast).unwrap();
+                retired += 1;
+            }
+            RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    assert_eq!(retired, 2);
+    route.retire(Fast).unwrap();
+    for cage in [&consumer, &issuer, &subjects] {
+        cage.begin_close().unwrap();
+        assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
+    write(
+        "PASS routed User Submit: real Call leave, one admitted Unit, replay, Recall, Forget and detached return\n",
     );
 }
