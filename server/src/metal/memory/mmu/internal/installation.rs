@@ -150,6 +150,17 @@ mod bound {
             expected: Context,
             requested: Context,
         ) -> Result<LocalInstall, SwitchError> {
+            unsafe { self.issue_installation(expected, requested) }?;
+            self.settle(unsafe { Native::observe() }?)
+        }
+
+        // Register the exact pair before the native write. The same original
+        // operation remains pending until a separate readback settles it.
+        pub(in crate::metal::memory::mmu::internal) unsafe fn issue_installation(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
             Native::check(self.installation.processor())?;
             let previous = self
                 .installation
@@ -166,7 +177,8 @@ mod bound {
             let observed = unsafe { Native::observe() }?;
             self.installation
                 .issue(previous, observed, requested.controls)?;
-            unsafe { self.apply(requested.controls) }
+            unsafe { self.native.install(requested.controls) };
+            Ok(())
         }
 
         /// Confirm the installed controls of the original pending operation.

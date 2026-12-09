@@ -338,3 +338,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         Ok((index, peer))
     }
 }
+
+native_fixture! {
+    #[cfg(target_arch = "riscv64")]
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/issued_peer.rs"]
+    mod verification;
+}

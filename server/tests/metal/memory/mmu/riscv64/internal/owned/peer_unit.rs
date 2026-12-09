@@ -51,6 +51,8 @@ static mut HIGH_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::unini
 static mut HIGH_RUNTIME: MaybeUninit<High> = MaybeUninit::uninit();
 static HIGH_ENTRY: RuntimeEntry<()> = RuntimeEntry::new(run_high, ());
 static HIGH_DONE: AtomicU64 = AtomicU64::new(0);
+static TARGET_ISSUED: AtomicU64 = AtomicU64::new(0);
+static CLOSED_WHILE_ISSUED: AtomicU64 = AtomicU64::new(0);
 
 struct High {
     kernel: Usage<'static, 'static, CellPage>,
@@ -246,12 +248,37 @@ pub(super) fn check(
     OFFER
         .acquire(|slot| assert!(slot.replace(closed).is_none()))
         .unwrap();
+    if crate::HIGH_PEER_STACK {
+        smp::await_condition(
+            || TARGET_ISSUED.load(Acquire) == 1,
+            "original target write while readback is still pending",
+        );
+        assert!(!closed.returned());
+        assert_eq!(RAN.load(Acquire), 0);
+        assert_eq!(Context::current(), Some(target_satp));
+        assert_eq!(
+            tree.allowance.balance().unwrap().occupied().get(),
+            original.occupied().get() + kernel.count as u64 * PAGE
+        );
+        assert!(RETURNED.acquire(|slot| slot.is_none()).unwrap());
+        for table in tree.nodes.iter().chain(&kernel.nodes).flatten() {
+            assert_eq!(table.store.locate(table.allocation), Ok(Some(table.id)));
+        }
+        closed.close();
+        assert!(!closed.returned());
+        CLOSED_WHILE_ISSUED.store(1, Release);
+    }
     smp::await_condition(
         || WITHDRAWN.load(Acquire) == 1,
         "rejected branch withdrew its native use",
     );
     assert!(closed.returned());
     assert_eq!(RAN.load(Acquire), 0);
+    if crate::HIGH_PEER_STACK {
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS issued root retention: native write pending, both roots and shared stack retained, closed without entering, K restored before returning peer\n",
+        );
+    }
     let dispatch = offer(owner, unsafe { &mut *(&raw mut NEXT) });
     OFFER
         .acquire(|slot| assert!(slot.replace(dispatch).is_none()))
@@ -479,13 +506,36 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
         .unwrap()
         .unwrap();
     let unused = withdrawn.occupancy();
-    withdrawn.install().unwrap();
-    observe(target_satp, WITNESS.0[0]);
-    closing.close();
-    assert_eq!(
-        withdrawn.enter(execution.terminal),
-        Err(occupancy::Error::Nest(nest::Error::Shut))
-    );
+    if crate::HIGH_PEER_STACK {
+        // The real write has run, but the original LocalContext has not
+        // confirmed it. Observing hardware here is not a settlement receipt.
+        unsafe { withdrawn.issue_for_verification() }.unwrap();
+        observe(target_satp, WITNESS.0[0]);
+        inspect_dispatcher(execution);
+        assert_eq!(unsafe { shared_word.read_volatile() }, value);
+        assert_eq!(
+            withdrawn.enter(execution.terminal),
+            Err(occupancy::Error::Protection)
+        );
+        TARGET_ISSUED.store(1, Release);
+        smp::await_condition(
+            || CLOSED_WHILE_ISSUED.load(Acquire) == 1,
+            "owner closed the original peer before readback",
+        );
+        assert!(!closing.returned());
+        assert_eq!(
+            withdrawn.install(),
+            Err(limen_server::metal::memory::mmu::treaty::SwitchError::Current)
+        );
+    } else {
+        withdrawn.install().unwrap();
+        observe(target_satp, WITNESS.0[0]);
+        closing.close();
+        assert_eq!(
+            withdrawn.enter(execution.terminal),
+            Err(occupancy::Error::Nest(nest::Error::Shut))
+        );
+    }
     let mut withdrawn = match withdrawn.finish() {
         Err((occupancy::Error::Protection, original)) => original,
         _ => panic!("unentered target still owes restoration"),
@@ -497,6 +547,9 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
     );
     withdrawn.restore().unwrap();
     observe(kernel_satp, REPLACEMENT.0[0]);
+    assert!(closing.returned());
+    assert_eq!(set.resident_stack_range(), Ok(original_stack.clone()));
+    assert_eq!(unsafe { shared_word.read_volatile() }, value);
     assert_eq!(withdrawn.finish().map_err(|(e, _)| e), Ok(None));
     assert_eq!(set.pending_leave(), Ok(None));
     assert_eq!(

@@ -186,3 +186,8 @@ impl PeerDispatch<'_, '_> {
         Ok(self.local.release_peer(occupancy).then_some(occupancy))
     }
 }
+
+native_fixture! {
+    #[path = "../../../tests/metal/memory/mmu/internal/issued_dispatch.rs"]
+    mod verification;
+}
