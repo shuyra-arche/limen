@@ -86,6 +86,7 @@ mod shared_peers;
 mod shared_stop;
 mod smp;
 mod user;
+mod user_irq;
 mod view_withdrawal;
 
 #[path = "../../../internal/mapping.rs"]
@@ -107,11 +108,15 @@ const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
 const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
-const PAGES: usize = 128;
+// The four working slot ranges remain disjoint from the data at the end.
+const PAGES: usize = 144;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
 // actual sizes depend on the linked guest's Sv39 leaf-table boundaries.
-const CAPACITY: usize = 23;
+// The shared-root RTC/PLIC witness can add four low leaf tables: the
+// full 6 MiB PLIC aperture and the device's independent 4 KiB page.
+// The later cross-root-entry mapping still needs its original four nodes.
+const CAPACITY: usize = 23 + 4;
 const WORKING_SLOTS: usize = 4 * CAPACITY;
 
 // These roots have independent lifetimes, including one retained while the
@@ -1502,6 +1507,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             |tree, writable| {
                 tree.identity(writable, LeafAccess::ReadWrite);
                 user::map(tree);
+                user_irq::map_devices(tree, &boot.device_tree_description().unwrap());
             },
         )
     } else {

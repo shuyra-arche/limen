@@ -1308,47 +1308,17 @@ pub(super) fn check_submit(
     );
 }
 
-#[inline(never)]
-pub(super) fn check_timer(
-    current: &Current,
-    trap: &'static RuntimeTrap,
-    firmware: core::ops::Range<usize>,
-) {
-    use core::time::Duration;
-    use limen_server::metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::{
-            riscv64::internal::{
-                supervisor::Supervisor,
-                timer::{State, Timer},
-            },
-            treaty::AbsoluteTimer,
-        },
-        platform::description::treaty::devicetree::DeviceTree,
-        processor::{
-            description::riscv64::isa::RiscvIsa,
-            treaty::{RiscvCpus, UserTimedReturn, UserTimerError},
-        },
-    };
-
-    let occupied = current.occupancy().unwrap();
-    let root = Context::current().unwrap();
-    let memory =
-        unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
-    let tree = DeviceTree::new(memory).unwrap();
-    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
-    let hart = occupied.processor() as u64;
-    let cpu = cpus.cpu(hart).unwrap();
-    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
-    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
-    let mut line = Supervisor::take().unwrap().timer;
-    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, &mut line) }.unwrap();
-    unsafe { timer.clear() }.unwrap();
+pub(super) fn user_wait(ready: bool) {
     let flag = ROUTES.0.get().cast::<u64>();
-    unsafe { flag.write_volatile(0) };
+    unsafe { flag.write_volatile(u64::from(ready)) };
+}
 
-    let prepare = || unsafe {
+pub(super) fn wait_code() -> core::ops::Range<usize> {
+    user_address(&raw const limen_user_timer_wait)..user_address(&raw const limen_user_timer_done)
+}
+
+pub(super) fn prepare_wait(trap: &'static RuntimeTrap, root: Context) -> UserContinuation {
+    unsafe {
         trap.prepare_user(
             UserMemory {
                 root,
@@ -1362,7 +1332,42 @@ pub(super) fn check_timer(
             },
         )
         .unwrap()
+    }
+}
+
+#[inline(never)]
+pub(super) fn check_timer(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+    tree: &limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'_>,
+    mut line: limen_server::metal::interrupt::riscv64::internal::supervisor::Reception,
+) {
+    use core::time::Duration;
+    use limen_server::metal::{
+        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
+        interrupt::{
+            riscv64::internal::timer::{State, Timer},
+            treaty::AbsoluteTimer,
+        },
+        processor::{
+            description::riscv64::isa::RiscvIsa,
+            treaty::{RiscvCpus, UserTimedReturn, UserTimerError},
+        },
     };
+
+    let occupied = current.occupancy().unwrap();
+    let root = Context::current().unwrap();
+    let cpus = RiscvCpus::read(tree).unwrap().unwrap();
+    let hart = occupied.processor() as u64;
+    let cpu = cpus.cpu(hart).unwrap();
+    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(tree).unwrap().unwrap();
+    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, &mut line) }.unwrap();
+    unsafe { timer.clear() }.unwrap();
+    let waits = wait_code();
+    user_wait(false);
+    let prepare = || prepare_wait(trap, root);
     let clock = counter.clock();
     let rejected = current
         .enter_user_step(current.user_step().unwrap(), || unsafe {
@@ -1379,8 +1384,7 @@ pub(super) fn check_timer(
         .unwrap()
         .ok()
         .unwrap();
-    let start = user_address(&raw const limen_user_timer_wait);
-    let stop = user_address(&raw const limen_user_timer_done);
+    let start = waits.start;
     assert_eq!(
         (initial.report().cause, initial.report().pc),
         (8, start - 4)
@@ -1397,7 +1401,7 @@ pub(super) fn check_timer(
         .unwrap();
     let report = captured.report();
     assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
-    assert!((start..stop).contains(&report.pc));
+    assert!(waits.contains(&report.pc));
     assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
     assert_eq!(report.arguments, [ROUTE_CASES as usize, 0]);
     assert_eq!(current.occupancy(), Ok(occupied));
@@ -1411,7 +1415,7 @@ pub(super) fn check_timer(
     assert_eq!(timer.state(), State::Idle);
     assert!(!timer.pending().unwrap());
 
-    unsafe { flag.write_volatile(1) };
+    user_wait(true);
     let deadline = clock
         .sample()
         .unwrap()

@@ -54,3 +54,8 @@ impl Return {
         unsafe { frame.return_to(self.dispatcher.saved()) };
     }
 }
+
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{
+    UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
+};

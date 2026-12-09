@@ -20,3 +20,6 @@ pub use user::{
     UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart, UserTimedCapture,
     UserTimedReturn, UserTimerCapture, UserTimerError,
 };
+
+mod external;
+pub use external::{UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture};

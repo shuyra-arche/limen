@@ -306,6 +306,7 @@ pub(super) enum UserSource {
     Masked,
     Timer,
     Software,
+    External,
 }
 
 pub(super) struct Window {
@@ -479,6 +480,7 @@ impl RuntimeTrap {
             || !supervisor::enabled_covered(
                 matches!(source, UserSource::Software),
                 matches!(source, UserSource::Timer),
+                matches!(source, UserSource::External),
             )
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()

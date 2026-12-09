@@ -184,13 +184,16 @@ pub(in crate::metal) fn all_masked() -> bool {
 }
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-pub(in crate::metal) fn enabled_covered(software: bool, timer: bool) -> bool {
+pub(in crate::metal) fn enabled_covered(software: bool, timer: bool, external: bool) -> bool {
     let mut covered = 0;
     if software {
         covered |= Cause::Software.mask();
     }
     if timer {
         covered |= Cause::Timer.mask();
+    }
+    if external {
+        covered |= Cause::External.mask();
     }
     native::enabled() & !covered == 0
 }

@@ -118,3 +118,8 @@ pub use super::executor::local::{LocalStorage, stack::Stack};
 
 #[cfg(limen_handoff = "sbi")]
 pub use super::description::riscv64::cpu::RiscvCpus;
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::{
+    UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
+};

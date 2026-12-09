@@ -26,11 +26,12 @@ impl RuntimeTrap {
         supervisor::enabled_covered(
             self.material.sources.software(),
             self.material.sources.timer(),
+            self.material.sources.external(),
         )
     }
 
     pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
-        self.material.sources.timer() && supervisor::enabled_covered(false, true)
+        self.material.sources.timer() && supervisor::enabled_covered(false, true, false)
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {

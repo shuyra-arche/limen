@@ -17,15 +17,20 @@ pub enum Sources {
     Software,
     Timer,
     Both,
+    All,
 }
 
 impl Sources {
     pub(super) const fn software(self) -> bool {
-        matches!(self, Self::Software | Self::Both)
+        matches!(self, Self::Software | Self::Both | Self::All)
     }
 
     pub(super) const fn timer(self) -> bool {
-        matches!(self, Self::Timer | Self::Both)
+        matches!(self, Self::Timer | Self::Both | Self::All)
+    }
+
+    pub(super) const fn external(self) -> bool {
+        matches!(self, Self::All)
     }
 }
 

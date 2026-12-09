@@ -24,6 +24,7 @@ use super::super::{
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
+pub(super) const EXTERNAL_CAUSE: usize = INTERRUPT | 9;
 const ILLEGAL_INSTRUCTION: usize = 2;
 
 /// The original live supervisor frame, cause and local return position.
@@ -115,6 +116,7 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let cause = match cause {
         SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
         TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
+        EXTERNAL_CAUSE if runtime.material.sources.external() => Cause::External,
         _ => return false,
     };
     let native = Native {

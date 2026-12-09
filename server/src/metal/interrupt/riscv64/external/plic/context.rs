@@ -152,6 +152,20 @@ pub struct Receiver<'scope, 'access, 'storage, 'tree> {
     slot: usize,
 }
 
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+impl Receiver<'_, '_, '_, '_> {
+    /// The exact local context is open, with no retained claim or old
+    /// pending hint. Only the Receiver owns the next destructive read.
+    pub(in crate::metal) fn user_window_ready(&self) -> Result<(), Failure> {
+        let context = self.owner.controller.contexts[self.slot].0.unwrap();
+        self.owner.check(context, self.local)?;
+        if context.state != State::Open || !self.local.enabled() || self.local.pending() {
+            return Err(Failure::Busy);
+        }
+        Ok(())
+    }
+}
+
 impl Sealed for Receiver<'_, '_, '_, '_> {}
 
 impl<'access, 'storage, 'tree> Receive for Receiver<'_, 'access, 'storage, 'tree> {
