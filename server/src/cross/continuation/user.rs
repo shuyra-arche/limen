@@ -89,6 +89,16 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
             return fault(pc);
         };
         pc = Some(frame.pc());
+        if let Some(report) = frame.page_fault() {
+            // No User Pager has accepted this exact frame in this path.
+            // End the original Unit; do not retry the instruction or turn
+            // it into a supervisor page fault.
+            return End::Faulted(ExecutionFault {
+                instruction: Some(report.pc),
+                cause: ExecutionCause::Page,
+                reason: FaultReason::NoRecoveryPath,
+            });
+        }
         let Some((selector, words)) = frame.call() else {
             return fault(pc);
         };

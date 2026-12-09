@@ -63,6 +63,7 @@ unsafe extern "C" {
     static limen_user_witness_start: u8;
     static limen_user_witness_start_call: u8;
     static limen_user_unit_start: u8;
+    static limen_faulting_user_unit: u8;
 }
 
 global_asm!(
@@ -161,6 +162,11 @@ limen_user_unit_start:
     mv a5, zero
     ecall
     // Exit must not return to User.
+    unimp
+
+    .globl limen_faulting_user_unit
+limen_faulting_user_unit:
+    sd zero, 0(zero)
     unimp
     .option pop
     .balign 4096
@@ -412,7 +418,7 @@ pub(super) fn check_unit(
     use limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress},
-            unit::{End, Lifecycle},
+            unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
         },
         cross::{
             admission,
@@ -480,6 +486,42 @@ pub(super) fn check_unit(
         execution.units.reap(unit),
         Ok(End::Returned { value: 0x6d5 })
     );
+    let fault_pc = user_address(&raw const limen_faulting_user_unit);
+    let image = Image {
+        entry: fault_pc,
+        ..image
+    };
+    let bad =
+        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+            .unwrap();
+    admission::submit(&execution.units, &execution.room, bad).unwrap();
+    let receipt = entry::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(receipt.unit(), bad);
+    assert_eq!(execution.units.lifecycle(bad), Ok(Lifecycle::Ending));
+    leave::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        receipt,
+    )
+    .unwrap();
+    ending::finish_end(&execution.units, &execution.room, bad).unwrap();
+    assert_eq!(
+        execution.units.reap(bad),
+        Ok(End::Faulted(ExecutionFault {
+            instruction: Some(InternalAddress::new(fault_pc as u64)),
+            cause: ExecutionCause::Page,
+            reason: FaultReason::NoRecoveryPath,
+        }))
+    );
+    write("PASS User Unit page fault settled as End without retry or supervisor downgrade\n");
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     write(

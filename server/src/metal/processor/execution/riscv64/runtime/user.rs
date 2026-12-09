@@ -18,7 +18,7 @@ use crate::metal::{
             local,
             riscv64::{entry as machine, local as native},
         },
-        treaty::{self, ProcessorId},
+        treaty::{self, PageFaultReport, ProcessorId},
     },
 };
 
@@ -96,6 +96,20 @@ impl UserCapture {
             gp: frame.registers[3],
             arguments: [frame.registers[10], frame.registers[11]],
         }
+    }
+
+    /// Architectural facts from this exact User frame on its retained root.
+    /// This report alone grants no right to reserve a fault or reenter.
+    pub(crate) fn page_fault(&self) -> Option<PageFaultReport> {
+        use limen_treaty::model::InternalAddress;
+
+        Some(PageFaultReport {
+            processor: self.continuation.processor,
+            pc: InternalAddress::new(self.continuation.frame.pc as u64),
+            address: InternalAddress::new(self.address as u64),
+            cause: super::fault::from_scause(self.cause)?,
+            satp: self.continuation.memory.root.bits(),
+        })
     }
 
     pub(crate) fn call(&self) -> Option<(u64, [u64; 6])> {

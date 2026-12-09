@@ -153,6 +153,17 @@ mod live {
             match self.unavailable {}
         }
 
+        pub(crate) fn page_fault(
+            &self,
+        ) -> Option<crate::metal::processor::treaty::PageFaultReport> {
+            #[cfg(target_arch = "riscv64")]
+            {
+                self.native.page_fault()
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            match self.unavailable {}
+        }
+
         pub(crate) fn pc(&self) -> u64 {
             #[cfg(target_arch = "riscv64")]
             {
