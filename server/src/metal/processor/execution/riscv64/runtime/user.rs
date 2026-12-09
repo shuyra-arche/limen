@@ -131,6 +131,14 @@ impl UserCapture {
         Ok(next)
     }
 
+    /// Keep the exact faulting instruction. Only the original admitted
+    /// recovery path can use this continuation for another entry.
+    pub(crate) fn retry(self) -> Result<UserContinuation, UserError> {
+        self.page_fault().ok_or(UserError::Cause)?;
+        self.continuation.check_position()?;
+        Ok(self.continuation)
+    }
+
     /// Select the next instruction after the original ECALL. No call
     /// is interpreted here and no grant to enter is conferred by this result.
     pub fn after_call(mut self) -> Result<UserContinuation, UserError> {

@@ -7,7 +7,7 @@ use super::{
 use crate::basis::{
     flat::BoundSource,
     nest::view::PROJECTION_TURNS,
-    unit::{End, ExecutionFault, FaultReason},
+    unit::{End, FaultReason},
 };
 
 #[derive(Clone, Copy)]
@@ -324,7 +324,7 @@ impl<'a> Parked<'a> {
             // Only deadline settlement can make an Armed admission Ready. A
             // source wake installs Checking under the same Room protection.
             let end = if armed && ready {
-                End::Faulted(ExecutionFault::kernel_page(FaultReason::TimedOut))
+                super::ending::fault_end(self.wait.report, FaultReason::TimedOut)
             } else {
                 match decision {
                     Decision::Stop => End::Cancelled,
@@ -336,13 +336,13 @@ impl<'a> Parked<'a> {
                         )? {
                             return Err(Error::Busy);
                         }
-                        End::Faulted(ExecutionFault::kernel_page(FaultReason::SourceShut))
+                        super::ending::fault_end(self.wait.report, FaultReason::SourceShut)
                     }
                     Decision::Expire => {
                         if sign.clock.sample().ok_or(Error::Timing)?.count() < deadline {
                             return Err(Error::Timing);
                         }
-                        End::Faulted(ExecutionFault::kernel_page(FaultReason::TimedOut))
+                        super::ending::fault_end(self.wait.report, FaultReason::TimedOut)
                     }
                 }
             };

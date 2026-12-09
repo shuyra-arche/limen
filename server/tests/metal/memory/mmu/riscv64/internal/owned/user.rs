@@ -68,6 +68,8 @@ unsafe extern "C" {
     static limen_user_witness_start_call: u8;
     static limen_user_unit_start: u8;
     static limen_faulting_user_unit: u8;
+    static limen_user_pager_start: u8;
+    static limen_user_pager_load: u8;
 }
 
 global_asm!(
@@ -175,6 +177,21 @@ limen_user_unit_start:
     .globl limen_faulting_user_unit
 limen_faulting_user_unit:
     sd zero, 0(zero)
+    unimp
+
+    .globl limen_user_pager_start
+limen_user_pager_start:
+    li t0, 0x40007008
+    .globl limen_user_pager_load
+limen_user_pager_load:
+    ld a3, 0(t0)
+    li a7, {request}
+    mv a0, zero
+    mv a1, zero
+    li a2, 2
+    mv a4, zero
+    mv a5, zero
+    ecall
     unimp
     .option pop
     .balign 4096
@@ -494,6 +511,22 @@ pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {
             (13, load, address as usize)
         ),
     }
+}
+
+pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_pager_start),
+        stack: TOP,
+        arguments: ARGUMENTS as usize,
+        argument_count: 2,
+        executable: (TEXT as usize, (TEXT + PAGE) as usize),
+        writable_stack: (STACK as usize, TOP),
+        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
+    }
+}
+
+pub(super) fn pager_load() -> u64 {
+    user_address(&raw const limen_user_pager_load) as u64
 }
 
 pub(super) fn check_unit(

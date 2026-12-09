@@ -164,8 +164,8 @@ mod live {
             match self.unavailable {}
         }
 
-        /// Its genuine capture may leave through this local dispatcher.
-        /// This slice admits no return to the faulted User.
+        /// Leave through the exact dispatcher. A retained fault returns to
+        /// this stack only after the original recovery owners admit a retry.
         ///
         /// # Safety
         /// The caller owns this exact occupied supervisor continuation and
@@ -175,16 +175,24 @@ mod live {
             local: &crate::metal::processor::treaty::LocalExecution<'_, Occupancy>,
             occupancy: Occupancy,
             continuation: &crate::metal::processor::treaty::Continuation,
-        ) {
+            retained: bool,
+        ) -> Option<Ready> {
             #[cfg(target_arch = "riscv64")]
-            if let Some(report) = self.native.page_fault() {
-                if unsafe { local.depart_user_page_fault(occupancy, continuation, report) } {
-                    unreachable!("terminal User fault resumed without recovery authority");
+            {
+                let report = self.native.page_fault()?;
+                if !unsafe {
+                    local.depart_user_page_fault(occupancy, continuation, report, retained)
+                } {
+                    return None;
                 }
+                assert!(retained, "terminal User fault resumed");
+                Some(Ready {
+                    native: self.native.retry().ok()?,
+                })
             }
             #[cfg(not(target_arch = "riscv64"))]
             {
-                let _ = (local, occupancy, continuation);
+                let _ = (local, occupancy, continuation, retained);
                 match self.unavailable {}
             }
         }

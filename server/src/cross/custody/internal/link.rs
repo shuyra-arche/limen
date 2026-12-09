@@ -870,6 +870,27 @@ impl DeckSlot {
         })
     }
 
+    /// Appoint a User recovery source on the original installed Deck of
+    /// this local CPU owner.
+    ///
+    /// # Safety
+    /// The trusted owner authorizes User access to recoverable contents on
+    /// this exact Deck subject to the supplied authority and rights.
+    pub unsafe fn reserve_user_recoverable_span(
+        &self,
+        context: DeckId,
+        range: limen_treaty::model::NestRange,
+        grant: crate::basis::pend::HoldingAccess<crate::basis::nest::NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<crate::basis::nest::SpanId, Error> {
+        self.with_editor(context, |editor| {
+            super::ReserveIssuer::new(editor.binding, editor.root, editor.qualification)
+                .reserve_user_recovery(range, grant, window, ceiling, mode)
+        })
+    }
+
     /// Admit one revision selected by the address owner. A fresh full Cell
     /// preparation is required for widening. The Protect operation is checked
     /// at admission; the original Project and Span grants remain continuous.

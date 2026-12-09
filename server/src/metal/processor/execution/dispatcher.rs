@@ -17,7 +17,7 @@ use crate::metal::{
             stack::{Stack, StackExtent},
         },
         treaty::{
-            DispatchError, Interrupt, ProcessorId, Terminal, can_switch,
+            DispatchError, Interrupt, PageFaultOrigin, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
@@ -680,17 +680,21 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         occupancy: Occupancy,
         context: &Continuation,
         report: crate::metal::processor::treaty::PageFaultReport,
+        retained: bool,
     ) -> bool {
         let Some((current, Some(root))) = self.running_context() else {
             return false;
         };
         if current != occupancy
-            || report.origin != crate::metal::processor::treaty::PageFaultOrigin::User
+            || report.origin != PageFaultOrigin::User
             || !report.matches_context(root)
             || !matches!(self.record.stop.get(), Stop::Closed)
             || !can_switch()
         {
             return false;
+        }
+        if retained {
+            unsafe { context.retain_user_fault(report) };
         }
         self.record
             .stop
@@ -766,22 +770,29 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         report: crate::metal::processor::treaty::PageFaultReport,
         native: NativeContext,
     ) -> bool {
-        let pc = report.pc.get() as usize;
-        let Some(end) = pc.checked_add(1) else {
-            return false;
-        };
-        self.on_dispatcher_stack()
-            && report.origin == crate::metal::processor::treaty::PageFaultOrigin::Supervisor
-            && cooperative_ready_in(Some(native))
-            && report.matches_context(native)
-            && local::ordinary_local()
+        if !self.on_dispatcher_stack()
+            || !cooperative_ready_in(Some(native))
+            || !report.matches_context(native)
+            || !local::ordinary_local()
                 .is_some_and(|p| p.identity() == report.processor && p.runtime().is_some())
-            && matches!(self.record.state.get(), State::Idle)
-            && matches!(self.record.stop.get(), Stop::Closed)
-            && unsafe {
-                continuation.suspended()
-                    && continuation.permits_recovery(report.processor, &(pc..end))
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+        {
+            return false;
+        }
+        match report.origin {
+            PageFaultOrigin::Supervisor => {
+                let pc = report.pc.get() as usize;
+                pc.checked_add(1).is_some_and(|end| unsafe {
+                    continuation.suspended()
+                        && continuation.permits_recovery(report.processor, &(pc..end))
+                })
             }
+            #[cfg(target_arch = "riscv64")]
+            PageFaultOrigin::User => unsafe { continuation.holds_user_fault(report) },
+            #[cfg(not(target_arch = "riscv64"))]
+            PageFaultOrigin::User => false,
+        }
     }
 
     /// The Room and original recovery owners have admitted this saved frame
@@ -794,6 +805,14 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         native: NativeContext,
     ) {
         assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
+        #[cfg(target_arch = "riscv64")]
+        if report.origin == PageFaultOrigin::User {
+            unsafe { continuation.release_user_fault(report) };
+            self.transfer(occupancy, Some(native), |dispatcher| unsafe {
+                dispatcher.switch(continuation, core::ptr::null())
+            });
+            return;
+        }
         let frame = unsafe { continuation.take_suspension() }.expect("original fault");
         let pc = report.pc.get() as usize;
         self.record.stop.set(Stop::FaultWindow {

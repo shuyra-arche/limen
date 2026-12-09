@@ -33,7 +33,7 @@ pub struct ReserveIssuer<'borrow, 'control, 'scope> {
 }
 
 impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
-    fn new(
+    pub(super) fn new(
         binding: DeckLocator,
         usage: &'borrow Usage<'control, 'scope, CellPage>,
         qualification: &'static Qualification,
@@ -43,6 +43,44 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
             usage,
             qualification,
         }
+    }
+
+    pub(super) fn reserve_user_recovery(
+        &self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        let ranges = super::range(range);
+        let bytes = crate::metal::memory::mmu::internal::PAGE_BYTES;
+        if !range.start().get().is_multiple_of(bytes)
+            || !range.length().get().is_multiple_of(bytes)
+            || window.granule().get() != bytes
+            || !self.usage.supports_user_window(ranges)
+            || !self.usage.admits_span(ranges, mode).map_err(Error::Table)?
+        {
+            return Err(Error::Scope);
+        }
+        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
+        let mut space = TurnWorkspace::<{ 2 + BoundSource::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
+        self.plan_reserve_issuer(&mut plan)?;
+        grant.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        plan.acquire(mode, |held| {
+            self.check(held)?;
+            self.binding.reserve_recoverable_span_held(
+                held,
+                range,
+                grant,
+                source,
+                ceiling,
+                Audience::User(self.binding.context()),
+            )
+        })?
     }
 
     fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -225,17 +263,8 @@ impl super::Custody<'_, '_> {
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
-        if !self.payload.root.supports_user_window(super::range(range)) {
-            return Err(Error::Scope);
-        }
-        self.reserve_recovery(
-            range,
-            grant,
-            window,
-            ceiling,
-            Audience::User(self.context()),
-            mode,
-        )
+        self.reserve_issuer()
+            .reserve_user_recovery(range, grant, window, ceiling, mode)
     }
 
     fn reserve_recovery(

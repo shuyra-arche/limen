@@ -884,7 +884,12 @@ fn check_processor_context(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
+    let node = prepare_tree(&mut peer, boot, range, None, &WITNESS, |tree, writable| {
+        tree.identity(writable, LeafAccess::ReadWrite);
+        // The User recovery witness runs on this original independent
+        // root after all other native users of the image stack returned.
+        user::map(tree);
+    });
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner

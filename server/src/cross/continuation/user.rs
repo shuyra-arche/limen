@@ -9,7 +9,7 @@ use limen_treaty::{
 };
 
 use crate::{
-    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
+    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason, fault::FaultStep},
     metal::processor::treaty::user::{self, Image},
 };
 
@@ -92,26 +92,48 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
         if let Some(report) = frame.page_fault() {
             // The original occupancy owns even this terminal fault, until
             // the real dispatcher receives its native Leave.
-            if let Ok(running) = current.running()
-                && running.check_leave().is_ok()
-                && let Ok(context) = with_unit_room(current.units, current.room, |units, room| {
-                    room.check_unfunded(running.occupancy)?;
-                    let (_, context) = units.live(current.id())?;
-                    if !running.local.on_stack(units.stack_range(current.id())?) {
-                        return Err(Error::Protection);
-                    }
-                    Ok(context)
-                })
-            {
-                unsafe { frame.depart_page_fault(&running.local, running.occupancy, context) };
-            }
-            // A refused native departure is not a stopped fault. Use the
-            // normal terminal path, preserving a Stop already selected.
-            return End::Faulted(ExecutionFault {
+            let end = End::Faulted(ExecutionFault {
                 instruction: Some(report.pc),
                 cause: ExecutionCause::Page,
                 reason: FaultReason::NoRecoveryPath,
             });
+            if let Ok(running) = current.running()
+                && running.check_leave().is_ok()
+                && let Ok((context, source)) =
+                    with_unit_room(current.units, current.room, |units, room| {
+                        room.check_unfunded(running.occupancy)?;
+                        let (binding, context) = units.live(current.id())?;
+                        let source = binding.fault();
+                        if !running.local.on_stack(units.stack_range(current.id())?) {
+                            return Err(Error::Protection);
+                        }
+                        Ok((context, source))
+                    })
+            {
+                if let Some(source) = source
+                    && !source
+                        .snapshot(current.id())
+                        .is_ok_and(|state| matches!(state.step, FaultStep::Bound))
+                {
+                    // This one prepaid attempt already owns a receipt. The
+                    // regular End path settles it, not a second fault.
+                    return end;
+                }
+                if let Some(next) = unsafe {
+                    frame.depart_page_fault(
+                        &running.local,
+                        running.occupancy,
+                        context,
+                        source.is_some(),
+                    )
+                } {
+                    ready = next;
+                    continue;
+                }
+            }
+            // A refused native departure is not a stopped fault. Use the
+            // normal terminal path, preserving a Stop already selected.
+            return end;
         }
         let Some((selector, words)) = frame.call() else {
             return fault(pc);

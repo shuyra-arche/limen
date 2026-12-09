@@ -169,6 +169,108 @@ pub(super) fn check(
         select,
         bytes,
     );
+    #[cfg(target_arch = "riscv64")]
+    check_user_retry(
+        nest,
+        owner,
+        peer,
+        reserve_supply,
+        source,
+        flat,
+        held,
+        publication,
+        grants.peer,
+        select,
+        bytes,
+        delivery_supplies,
+    );
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline(never)]
+fn check_user_retry(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    reserve_supply: &'static PendPool<NestReserve>,
+    source: &flat::RecoveryWindow<'_>,
+    flat: &Flat,
+    held: HeldAt,
+    publication: Publication,
+    grant: HoldingAccess<CellPermit>,
+    select: RecoveryHolding,
+    bytes: ByteRange,
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
+) {
+    use super::super::super::{fault_delivery, projections as remote};
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &RESERVE),
+            domain.into(),
+            Fast,
+        )
+        .unwrap();
+    let span = fault_delivery::check_user(
+        nest,
+        peer,
+        domain.into(),
+        reserve,
+        source,
+        delivery_supplies,
+        INITIAL_WORD,
+        |_, attempt, resume| {
+            let input = RecoveryInput {
+                held,
+                publication,
+                access: flat
+                    .select_recoverable_shared(
+                        held,
+                        publication,
+                        &select,
+                        grant,
+                        bytes,
+                        cell::UseRequest::for_admitted(
+                            peer.0,
+                            owner.qualification().id(),
+                            Rights::READ,
+                        ),
+                        &INPUT,
+                        Fast,
+                    )
+                    .unwrap(),
+            };
+            let view = remote::publish(peer.0, attempt, input, &INPUT, peer.1).unwrap();
+            remote::advance(view, ViewProgress::Active);
+            resume();
+            nest.retract_recovery(attempt, view.mapping()).unwrap();
+            remote::advance(view, ViewProgress::Removed);
+            nest.acknowledge_recovery(
+                attempt,
+                Decision::Published {
+                    input,
+                    projection: view,
+                    revision: 1,
+                },
+            )
+            .unwrap();
+        },
+    );
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    reserve.release().unwrap();
+    reserve_authority::root(owner, reserve_supply, reserve.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    write(
+        "PASS original User load left through Pager, blocked ordinary entry and retried before Exit\n",
+    );
 }
 
 #[cfg(target_arch = "riscv64")]

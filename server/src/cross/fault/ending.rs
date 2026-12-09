@@ -1,6 +1,6 @@
 //! Select one Unit End from the original stopped fault or its accepted wait.
 use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
-use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers, with_unit_room};
+use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use crate::{
     basis::{
         nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
@@ -10,10 +10,21 @@ use crate::{
     },
     metal::{
         chrono::treaty::Clock,
-        processor::treaty::PageFaultOrigin,
+        processor::treaty::{PageFaultOrigin, PageFaultReport},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
+
+pub(super) fn fault_end(report: PageFaultReport, reason: FaultReason) -> End {
+    End::Faulted(match report.origin {
+        PageFaultOrigin::Supervisor => ExecutionFault::kernel_page(reason),
+        PageFaultOrigin::User => ExecutionFault {
+            instruction: Some(report.pc),
+            cause: ExecutionCause::Page,
+            reason,
+        },
+    })
+}
 
 pub(super) fn source_shut(
     held: &mut TurnAccess<'_>,
@@ -87,39 +98,8 @@ fn end_stopped(
         .filter(|r| r.occupancy() == occupancy)
         .ok_or(Error::Gone)?;
     let report = receipt.page_fault().ok_or(Error::State)?;
-    if report.origin == PageFaultOrigin::User {
-        if rejected.is_some() {
-            return Err(Error::Unsupported);
-        }
-        return with_unit_room(units, room, |units, room| {
-            let phase = units.lifecycle(occupancy.unit())?;
-            let binding = units.binding(occupancy.unit())?.ok_or(Error::Gone)?;
-            if !matches!(binding.entry, ExecutionEntry::User8004(_)) || binding.fault().is_some() {
-                return Err(Error::Unsupported);
-            }
-            room.check_unfunded(occupancy)?;
-            room.request_leave(occupancy, LeaveDestination::Release)?;
-            if phase == Lifecycle::Living {
-                units
-                    .begin_end(
-                        occupancy.unit(),
-                        End::Faulted(ExecutionFault {
-                            instruction: Some(report.pc),
-                            cause: ExecutionCause::Page,
-                            reason: FaultReason::NoRecoveryPath,
-                        }),
-                    )
-                    .expect("original live User Unit");
-            }
-            // If a concurrent Stop already selected End, this only settles
-            // its original machine departure. The decision is not replaced.
-            room.vacate(receipt).expect("original User departure");
-            local.settle(receipt);
-            Ok(())
-        });
-    }
     let origin = units.state.acquire(|u| {
-        let (binding, _) = u.live(occupancy.unit())?;
+        let binding = u.binding(occupancy.unit())?.ok_or(Error::Gone)?;
         Ok::<_, Error>(
             binding.fault().zip(
                 binding
@@ -138,11 +118,14 @@ fn end_stopped(
         plan.insert(binding.state()).expect("original Nest");
     }
     plan.acquire(TurnMode::Slow, |held| {
-        let binding = held
-            .access(&units.state)
-            .expect("Unit")
-            .live(occupancy.unit())?
-            .0;
+        let original = held.access(&units.state).expect("Unit");
+        let phase = original.lifecycle(occupancy.unit())?;
+        let binding = original.binding(occupancy.unit())?.ok_or(Error::Gone)?;
+        if (report.origin == PageFaultOrigin::User)
+            != matches!(binding.entry, ExecutionEntry::User8004(_))
+        {
+            return Err(Error::Protection);
+        }
         if binding.fault().map(core::ptr::from_ref)
             != origin.map(|(slot, _)| core::ptr::from_ref(slot))
         {
@@ -150,13 +133,12 @@ fn end_stopped(
         }
         let (end, notice) = match origin {
             None if rejected.is_some() => return Err(Error::Gone),
-            None => (
-                End::Faulted(ExecutionFault::kernel_page(FaultReason::NoRecoveryPath)),
-                None,
-            ),
+            None => (fault_end(report, FaultReason::NoRecoveryPath), None),
             Some((slot, binding)) => {
                 let state = slot.observe(held, occupancy.unit())?;
-                if let Some(last) = &rejected {
+                if let Some(last) = &rejected
+                    && phase == Lifecycle::Living
+                {
                     if !core::ptr::eq(last.stopped.slot, slot) || last.stopped.report != report {
                         return Err(Error::Gone);
                     }
@@ -169,8 +151,10 @@ fn end_stopped(
                         return Err(Error::Busy);
                     }
                 }
-                let end = if source_shut(held, binding, state.span)? {
-                    End::Faulted(ExecutionFault::kernel_page(FaultReason::SourceShut))
+                let end = if phase != Lifecycle::Living {
+                    End::Cancelled
+                } else if source_shut(held, binding, state.span)? {
+                    fault_end(report, FaultReason::SourceShut)
                 } else if let Some(last) = rejected {
                     // Delivery may have failed before the final Turn. A
                     // concurrent projection or replacement cannot be omitted
@@ -192,7 +176,7 @@ fn end_stopped(
                         } else {
                             FaultReason::DeliveryUnavailable
                         };
-                    End::Faulted(ExecutionFault::kernel_page(reason))
+                    fault_end(report, reason)
                 } else {
                     End::Cancelled
                 };
@@ -204,9 +188,11 @@ fn end_stopped(
             .expect("Room and Unit");
         room.check_unfunded(occupancy)?;
         room.request_leave(occupancy, LeaveDestination::Release)?;
-        units
-            .begin_end(occupancy.unit(), end)
-            .expect("original stopped Unit");
+        if phase == Lifecycle::Living {
+            units
+                .begin_end(occupancy.unit(), end)
+                .expect("original stopped Unit");
+        }
         room.vacate(receipt).expect("original fault departure");
         if let (Some((_, binding)), Some(notice)) = (origin, notice) {
             binding
