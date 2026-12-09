@@ -472,6 +472,30 @@ pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root:
     write("PASS live User translation admits only the actual readonly page until removal\n");
 }
 
+pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {
+    let root = Context::current().unwrap();
+    let load = user_address(&raw const limen_user_witness_load);
+    let read = enter(root, load, address as usize).report();
+    match value {
+        Some(value) => {
+            assert_eq!(
+                (read.cause, read.pc, read.arguments[0]),
+                (8, load + 4, value as usize)
+            );
+            let store = user_address(&raw const limen_user_witness_store);
+            let denied = enter(root, store, address as usize + 8).report();
+            assert_eq!(
+                (denied.cause, denied.pc, denied.address),
+                (15, store, address as usize)
+            );
+        }
+        None => assert_eq!(
+            (read.cause, read.pc, read.address),
+            (13, load, address as usize)
+        ),
+    }
+}
+
 pub(super) fn check_unit(
     execution: &'static guest::execution::Resident,
     deck: limen_server::basis::nest::DeckId,

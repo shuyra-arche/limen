@@ -5,7 +5,9 @@ pub(super) mod publication;
 pub(crate) mod request;
 mod view;
 use super::span::Source;
-use super::{DeckLocator, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase};
+use super::{
+    DeckId, DeckLocator, Error, Nest, NestId, NestLocator, NestReserve, Phase, SpanId, SpanPhase,
+};
 use crate::{
     basis::{
         cell::Rights,
@@ -45,6 +47,30 @@ pub(crate) struct Recovery<Grant = pend::Registration> {
     draining: bool,
     grants: [Grant; 2],
     pub(crate) ceiling: Rights,
+    audience: Audience,
+}
+
+/// The Span owner, not the Pager, fixes which kind of native visibility the
+/// recovered contents can acquire. A User source is local to one exact Deck.
+#[derive(Clone, Copy)]
+pub(crate) enum Audience {
+    Supervisor,
+    User(DeckId),
+}
+
+impl<Grant> Recovery<Grant> {
+    pub(crate) fn privilege(
+        &self,
+        context: DeckId,
+    ) -> Result<crate::metal::memory::mmu::treaty::Privilege, Error> {
+        use crate::metal::memory::mmu::treaty::Privilege;
+
+        match self.audience {
+            Audience::Supervisor => Ok(Privilege::Kernel),
+            Audience::User(original) if context == original => Ok(Privilege::User),
+            Audience::User(_) => Err(Error::Scope),
+        }
+    }
 }
 
 impl Recovery<pend::RegisteredUse> {
@@ -56,6 +82,7 @@ impl Recovery<pend::RegisteredUse> {
             draining: self.draining,
             grants: self.grants.each_ref().map(pend::RegisteredUse::locator),
             ceiling: self.ceiling,
+            audience: self.audience,
         }
     }
 }
@@ -191,6 +218,7 @@ impl DeckLocator {
         grant: HoldingAccess<NestReserve>,
         source: BoundSource,
         ceiling: Rights,
+        audience: Audience,
     ) -> Result<SpanId, Error> {
         if !matches!(
             ceiling,
@@ -236,6 +264,7 @@ impl DeckLocator {
             id,
             source,
             ceiling,
+            audience,
         });
         Ok(id)
     }
@@ -423,6 +452,7 @@ impl super::State {
             return Err(Error::Shut);
         }
         let source = self.recovery_for(terms.span)?;
+        source.privilege(terms.context)?;
         if source.draining {
             return Err(Error::Shut);
         }

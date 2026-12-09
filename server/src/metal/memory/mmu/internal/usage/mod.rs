@@ -223,6 +223,10 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.tree.root.table.format.is_canonical_range(range)
     }
 
+    pub(crate) fn supports_user_window(&self, range: InternalRange) -> bool {
+        self.tree.root.table.format.admits_user_range(range)
+    }
+
     /// Admit an original vacant layout range or an exactly checked vacant
     /// interval of one already owned leaf table. Borrowed firmware paths
     /// never qualify. The exclusive Usage owner preserves the layout

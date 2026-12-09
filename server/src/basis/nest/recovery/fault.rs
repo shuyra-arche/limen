@@ -5,7 +5,10 @@ use crate::{
         cell::Rights,
         nest::{DeckLocator, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    metal::{
+        memory::mmu::treaty::Privilege,
+        sync::treaty::{TurnAccess, TurnPlan},
+    },
 };
 use limen_treaty::model::{NestAddress, NestRange};
 
@@ -13,6 +16,7 @@ pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
     binding: DeckLocator,
     route: delivery::route::FaultRoute,
+    privilege: Privilege,
     qualification: &'static crate::basis::nest::Qualification,
 }
 pub(crate) struct FaultCandidate {
@@ -57,11 +61,15 @@ impl FaultCandidate {
     pub(crate) fn resolve_route(
         self,
         qualification: &'static Qualification,
+        privilege: Privilege,
     ) -> Result<FaultTarget, Error> {
         self.binding.state().acquire(|state| {
             let (source, current) = state.checked_recovery_extent(self.terms)?;
             if current != self.extent {
                 return Err(Error::Busy);
+            }
+            if source.privilege(self.terms.context)? != privilege {
+                return Err(Error::Scope);
             }
             let route = source.route.ok_or(Error::Shut)?;
             state.check_fault_position(self.terms, current.range)?;
@@ -69,6 +77,7 @@ impl FaultCandidate {
                 binding: self.binding,
                 terms: self.terms,
                 route,
+                privilege,
                 qualification,
             })
         })?
@@ -89,6 +98,9 @@ impl FaultTarget {
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let (source, extent) = state.checked_recovery_extent(self.terms)?;
+        if source.privilege(self.terms.context)? != self.privilege {
+            return Err(Error::Scope);
+        }
         let current = source.route.ok_or(Error::Shut)?;
         if self.route.grant != current.grant {
             return Err(Error::Shut);

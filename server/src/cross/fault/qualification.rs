@@ -7,8 +7,8 @@ use crate::{
     },
     cross::custody::internal::range,
     metal::{
-        memory::mmu::internal::Usage,
-        processor::treaty::{PageFaultCause, PageFaultReport},
+        memory::mmu::{internal::Usage, treaty::Privilege},
+        processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},
         sync::treaty::TurnMode,
     },
 };
@@ -31,7 +31,11 @@ pub(super) fn target(
     {
         return Err(Error::Scope);
     }
-    candidate.resolve_route(qualification)
+    let privilege = match report.origin {
+        PageFaultOrigin::Supervisor => Privilege::Kernel,
+        PageFaultOrigin::User => Privilege::User,
+    };
+    candidate.resolve_route(qualification, privilege)
 }
 
 pub(super) fn access(cause: PageFaultCause) -> Rights {

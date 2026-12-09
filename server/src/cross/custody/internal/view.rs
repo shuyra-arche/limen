@@ -24,13 +24,13 @@ use crate::{
     },
     metal::{
         memory::mmu::{
-            internal::{PAGE_BYTES, Translation, TranslationPhase},
-            treaty::LeafAccess,
+            internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
+            treaty::{LeafAccess, Privilege},
         },
         sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
-use limen_treaty::model::{InternalAddress, NestRange};
+use limen_treaty::model::{InternalAddress, NestRange, PhysicalRange};
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 struct Preparation {
@@ -337,6 +337,7 @@ pub(crate) struct MapInput {
     range: NestRange,
     access: cell::UseCandidate,
     leaf: crate::metal::memory::mmu::treaty::LeafAccess,
+    privilege: Privilege,
     authorization: Option<crate::basis::pend::Registration>,
     qualification: &'static Qualification,
     custody: CustodyPosition,
@@ -350,7 +351,7 @@ impl Editor<'_, '_, '_> {
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
-        recoverable: bool,
+        recovery: Option<Privilege>,
         mode: TurnMode,
     ) -> Result<MapInput, Error> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
@@ -361,7 +362,7 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
-            state.memo_position(binding.context(), placement, range, recoverable)?;
+            state.memo_position(binding.context(), placement, range, recovery.is_some())?;
             // Existing address ownership keeps its Conflict result. A distinct
             // address cannot enter this custody's unfinished native wave.
             if self.work.has_preparation() || self.work.is_editing() {
@@ -393,6 +394,7 @@ impl Editor<'_, '_, '_> {
             range,
             access: input,
             leaf,
+            privilege: recovery.unwrap_or(Privilege::Kernel),
             authorization,
             qualification,
             custody,
@@ -420,14 +422,7 @@ impl Editor<'_, '_, '_> {
         let address = super::range(input.range).start();
         let reservation = self.work.reserve(input.request)?;
         let translation = self
-            .root
-            .prepare_translation(
-                address,
-                physical.start(),
-                physical.length(),
-                input.leaf,
-                mode,
-            )
+            .prepare_native(address, physical, input.leaf, input.privilege, mode)
             .map_err(Error::Table);
         match translation {
             Ok(translation) => self.work.prepare(reservation, translation),
@@ -437,6 +432,28 @@ impl Editor<'_, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn prepare_native(
+        &mut self,
+        address: InternalAddress,
+        physical: PhysicalRange,
+        access: LeafAccess,
+        privilege: Privilege,
+        mode: TurnMode,
+    ) -> Result<Translation<CellPage>, TableError> {
+        let prepare = match privilege {
+            Privilege::Kernel => Usage::prepare_translation,
+            Privilege::User => Usage::prepare_user_translation,
+        };
+        prepare(
+            self.root,
+            address,
+            physical.start(),
+            physical.length(),
+            access,
+            mode,
+        )
     }
 
     pub(crate) fn publish_map(
@@ -486,6 +503,7 @@ impl Editor<'_, '_, '_> {
                     || translation.physical() != input.physical()
                     || NestRange::from(translation.range()) != candidate.range
                     || translation.access() != candidate.leaf
+                    || translation.privilege() != candidate.privilege
                 {
                     return Err(Error::Cell(cell::Error::Scope));
                 }
@@ -507,7 +525,7 @@ impl Editor<'_, '_, '_> {
         source: Option<&dyn MemoSource>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        let candidate = self.map_input(placement, address, receiver, access, false, mode)?;
+        let candidate = self.map_input(placement, address, receiver, access, None, mode)?;
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut pins = [const { None }; PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -812,6 +830,18 @@ impl Editor<'_, '_, '_> {
         let recovery = binding
             .state()
             .acquire(|s| s.placement_source(relation.placement))??;
+        let privilege = match (recovery, publish) {
+            (Some(source), Some(publish))
+                if source.privilege(request.context)? == publish.privilege =>
+            {
+                publish.privilege
+            }
+            (Some(source), None) if source.privilege(request.context)? == Privilege::Kernel => {
+                Privilege::Kernel
+            }
+            (None, None) => Privilege::Kernel,
+            _ => return Err(Error::Scope),
+        };
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space = TurnWorkspace::<
@@ -834,12 +864,11 @@ impl Editor<'_, '_, '_> {
         }
         let reservation = self.work.reserve(access.consumer::<Preparation>().0)?;
         let translation = self
-            .root
-            .prepare_translation(
+            .prepare_native(
                 super::range(relation.range).start(),
-                physical.start(),
-                physical.length(),
+                physical,
                 leaf,
+                privilege,
                 mode,
             )
             .map_err(Error::Table);
@@ -875,6 +904,7 @@ impl Editor<'_, '_, '_> {
                         if NestRange::from(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
+                            || translation.privilege() != privilege
                             || translation.phase() != TranslationPhase::Prepared
                         {
                             return Err(Error::Scope);
@@ -1101,8 +1131,11 @@ impl Editor<'_, '_, '_> {
             publish.validate(held, span, range, target)?;
             self.root.installed().ok_or(Error::Scope)?;
             let revision = admission.with_view(binding, held, qualification, |view, _| {
+                let native = self.work.effect(effect_ticket(view.projection(), id)?)?;
                 if view.projection().phase() != ViewPhase::Active
                     || !view.projection().rights().covers(publish.rights)
+                    || native.phase() != TranslationPhase::Active
+                    || native.privilege() != publish.privilege
                 {
                     return Err(Error::Shut);
                 }
@@ -1175,6 +1208,7 @@ impl Editor<'_, '_, '_> {
             grant: original.grant.ok_or(Error::Shut)?,
             input,
             rights: prepared.rights(),
+            privilege: source.privilege(binding.context())?,
             permit,
         };
         if let Some(existing) = existing {
@@ -1217,7 +1251,7 @@ impl Editor<'_, '_, '_> {
             address,
             receiver,
             work.input.access,
-            true,
+            Some(work.privilege),
             mode,
         )?;
         let mut workspace = TurnWorkspace::<

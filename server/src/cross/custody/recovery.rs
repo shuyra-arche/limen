@@ -10,7 +10,10 @@ use crate::{
         pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
     },
     cross::custody::internal::Custody,
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
+    metal::{
+        memory::mmu::treaty::Privilege,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan},
+    },
 };
 use limen_treaty::model::{InternalAddress, NestRange};
 pub(crate) struct Publish {
@@ -21,6 +24,7 @@ pub(crate) struct Publish {
     pub(crate) input: RecoveryInput,
     pub(crate) existing: Option<MemoId>,
     pub(crate) rights: Rights,
+    pub(crate) privilege: Privilege,
     pub(crate) permit: HoldingAccess<DeckPermit>,
 }
 
@@ -57,7 +61,8 @@ impl MemoSource for Publish {
             return Err(Error::Capacity);
         }
 
-        if !source.ceiling.covers(self.rights)
+        if source.privilege(ctx)? != self.privilege
+            || !source.ceiling.covers(self.rights)
             || !self.rights.covers(request.terms.access)
             || state.span_observation(request.terms.span)?.range != span
             || target != extent.range

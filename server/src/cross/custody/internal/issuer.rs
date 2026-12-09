@@ -168,7 +168,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 }
 
-use crate::basis::nest::SpanId;
+use crate::basis::nest::{SpanId, recovery::Audience};
 impl super::Custody<'_, '_> {
     pub fn reserve_span_authorized(
         &mut self,
@@ -208,6 +208,45 @@ impl super::Custody<'_, '_> {
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
+        self.reserve_recovery(range, grant, window, ceiling, Audience::Supervisor, mode)
+    }
+
+    /// Reserve an original User recovery range for this installed Deck.
+    /// Subsequent Pager publication cannot change its visibility.
+    ///
+    /// # Safety
+    /// The trusted owner authorizes User access in this exact Deck to the
+    /// contents recoverable through the supplied window and rights.
+    pub unsafe fn reserve_user_recoverable_span(
+        &mut self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        if !self.payload.root.supports_user_window(super::range(range)) {
+            return Err(Error::Scope);
+        }
+        self.reserve_recovery(
+            range,
+            grant,
+            window,
+            ceiling,
+            Audience::User(self.context()),
+            mode,
+        )
+    }
+
+    fn reserve_recovery(
+        &mut self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        audience: Audience,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         if window.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
@@ -226,7 +265,7 @@ impl super::Custody<'_, '_> {
                 .filter(|(_, native)| native.is_current())
                 .ok_or(Error::Scope)?;
             self.binding()
-                .reserve_recoverable_span_held(held, range, grant, source, ceiling)
+                .reserve_recoverable_span_held(held, range, grant, source, ceiling, audience)
         })?
     }
     pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
