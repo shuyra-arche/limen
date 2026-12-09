@@ -142,7 +142,7 @@ pub(super) fn prepare(
             } else if RUN_UNIT {
                 11
             } else if RUN_LOWER {
-                6
+                7
             } else if ROUND_TRIP {
                 7
             } else {

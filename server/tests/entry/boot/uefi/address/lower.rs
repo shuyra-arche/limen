@@ -12,9 +12,10 @@ use limen_server::{
     metal::{
         memory::mmu::{
             internal::{
-                Usage,
+                QualifiedRoot, Usage,
                 aarch64::{context::Controls, installation::admit_boot_lower},
             },
+            table::TableProgress,
             treaty::{LocalContext, SwitchError},
         },
         platform::boot::treaty,
@@ -140,6 +141,30 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         }
     );
     assert_ne!(paired.ttbr0, original.ttbr0);
+    if plan.runtime.is_none() {
+        // Boot owns precisely its initial adoption and restoration. Another
+        // owned Lower needs its own runtime admission even with the same Upper.
+        let before = plan.tree.allowance.balance().unwrap();
+        let next = unsafe {
+            plan.tree
+                .prepare_node(native::internal(format), 3, range(12, 13))
+        };
+        usage.verify_boot_refuses_owned_successor(next.store, next.id);
+        assert_eq!(unsafe { Controls::current() }, paired);
+        assert_eq!(root.store.locate(root.allocation), Ok(Some(root.id)));
+        assert_eq!(next.store.locate(next.allocation), Ok(Some(next.id)));
+        // Rejection must leave the target private. Its original owner can
+        // retire it without any native switch or change to the active roots.
+        let private = unsafe { QualifiedRoot::prepare(next.store, next.id, Fast) }.unwrap();
+        let mut retirement = private.begin_retirement(Fast).ok().unwrap();
+        while retirement.advance(Fast).unwrap() != TableProgress::Complete {}
+        assert_eq!(next.store.locate(next.allocation), Ok(None));
+        assert_eq!(plan.tree.allowance.balance(), Ok(before));
+        assert_eq!(unsafe { Controls::current() }, paired);
+        treaty::write(
+            "PASS Arm Lower boot scope: refused owned successor, native pair unchanged, target returned without installation\n",
+        );
+    }
     // Actual firmware bytes stay reachable through the formal Upper while
     // the new Lower becomes the execution context.
     assert_eq!(

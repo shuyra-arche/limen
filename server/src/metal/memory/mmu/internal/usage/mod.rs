@@ -362,3 +362,9 @@ native_fixture! {
     #[path = "../../../../../../tests/metal/memory/mmu/internal/shared_successor.rs"]
     mod verification;
 }
+
+native_fixture! {
+    #[cfg(target_arch = "aarch64")]
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/boot_lower_scope.rs"]
+    mod verification;
+}

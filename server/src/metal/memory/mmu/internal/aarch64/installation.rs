@@ -500,3 +500,9 @@ impl LocalContext<'_> {
         self.prepare_native(root)
     }
 }
+
+native_fixture! {
+    #[cfg(target_arch = "aarch64")]
+    #[path = "../../../../../../tests/metal/memory/mmu/aarch64/boot_lower_scope.rs"]
+    mod verification;
+}
