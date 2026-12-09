@@ -84,6 +84,12 @@ impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermi
 {
 }
 
+#[cfg(limen_target)]
+impl sealed::Founding<super::service::Route, super::service::Grant>
+    for super::service::FoundingSeal
+{
+}
+
 impl sealed::Receive for super::cage::consent::ReceiveSeal {}
 impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
 

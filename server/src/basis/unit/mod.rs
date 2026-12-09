@@ -20,6 +20,8 @@ pub(crate) use continuation::{
     FundedWaitOutcome, FundedWaitReply, UnitReservation, Units, WaitDestination,
 };
 pub use continuation::{KernelPool, Stacks, UnitRecord, fault};
+#[cfg(limen_target)]
+pub(crate) use identity::ExecutionBindingId;
 pub(crate) use identity::Scope;
 pub use identity::UnitId;
 pub use inspection::{InspectionStorage, ObserverStorage};

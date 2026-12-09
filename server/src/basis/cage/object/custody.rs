@@ -61,6 +61,24 @@ impl<T: Send> ReturnCustody for ObjectSlot<T> {
     }
 }
 
+impl<T: Send + 'static> ObjectSlot<T> {
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn plan_resident(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan(plan);
+    }
+
+    pub(in crate::basis) fn resident_at<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+        key: RootRef,
+    ) -> Result<&'a T, Error> {
+        match held.access(&self.custody).ok_or(Error::Protection)? {
+            Custody::Resident(origin, value) if *origin == key => Ok(value),
+            _ => Err(Error::Gone),
+        }
+    }
+}
+
 impl<T: Send + 'static> Published<T> {
     pub(in crate::basis) fn plan_custody(&self, plan: &mut TurnPlan<'_, '_>) {
         self.slot.plan(plan);
@@ -70,10 +88,7 @@ impl<T: Send + 'static> Published<T> {
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a T, Error> {
-        match held.access(&self.slot.custody).ok_or(Error::Protection)? {
-            Custody::Resident(origin, value) if *origin == self.origin => Ok(value),
-            _ => Err(Error::Gone),
-        }
+        self.slot.resident_at(held, self.origin)
     }
 
     /// Edit only the domain object in the exact protected resident custody.

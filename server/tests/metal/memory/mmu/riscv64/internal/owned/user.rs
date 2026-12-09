@@ -22,6 +22,7 @@ const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
 const ARGUMENTS: u64 = 0x4000_5000;
 const DYNAMIC: u64 = ARGUMENTS + PAGE;
+const ROUTE_CASES: u64 = 0x4000_8000;
 const DYNAMIC_WORD: u64 = 0x17b1_95aa_7941;
 const START_BYTES: u64 = 88;
 const APP_WORD: u64 = 0x4c69_6d65_6e;
@@ -33,6 +34,7 @@ struct Stack(UnsafeCell<[u8; PAGE as usize]>);
 // The guest reaches this stack only during the masked local witness.
 unsafe impl Sync for Stack {}
 
+static ROUTES: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 
 #[repr(C, align(4096))]
@@ -70,6 +72,7 @@ unsafe extern "C" {
     static limen_faulting_user_unit: u8;
     static limen_user_pager_start: u8;
     static limen_user_pager_load: u8;
+    static limen_user_identify_start: u8;
 }
 
 global_asm!(
@@ -193,6 +196,47 @@ limen_user_pager_load:
     mv a5, zero
     ecall
     unimp
+
+    .globl limen_user_identify_start
+limen_user_identify_start:
+    mv s2, a0
+.Lidentify_batch:
+    ld s0, 0(s2)
+    ld s1, 8(s2)
+.Lidentify_case:
+    ld a0, 0(s0)
+    mv a1, zero
+    li a2, 2
+    ld a3, 8(s0)
+    ld a4, 16(s0)
+    ld a5, 24(s0)
+    li a7, {recall}
+    ecall
+    ld t0, 32(s0)
+    bne a0, t0, .Lbad_unit
+    ld t0, 40(s0)
+    bne a1, t0, .Lbad_unit
+    ld t0, 48(s0)
+    bne a2, t0, .Lbad_unit
+    addi s0, s0, 56
+    addi s1, s1, -1
+    bnez s1, .Lidentify_case
+    ld t0, 16(s2)
+    beqz t0, .Lidentify_done
+    li a7, {request}
+    mv a0, zero
+    li a1, 1
+    li a2, 1
+    mv a3, zero
+    mv a4, zero
+    mv a5, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    j .Lidentify_batch
+.Lidentify_done:
+    li a3, 0x723
+    j .Lexit_unit
     .option pop
     .balign 4096
     .popsection
@@ -212,6 +256,11 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     for (address, physical, access) in [
         (TEXT, text, LeafAccess::ReadExecute),
         (STACK, stack, LeafAccess::ReadWrite),
+        (
+            ROUTE_CASES,
+            ROUTES.0.get().addr() as u64,
+            LeafAccess::ReadOnly,
+        ),
         (
             ARGUMENTS,
             (&raw const START).addr() as u64,
@@ -698,5 +747,208 @@ pub(super) fn check_unit(
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     write(
         "PASS published User8004 Unit with Seat/Cage, Start v2, Yield/Recall/Forget and terminal Exit\n",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check_route(
+    execution: &'static guest::execution::Resident,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    records: &'static super::PendPool<super::RouteGrant>,
+) {
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            pend::{RecordCursor, RecordDiscovery},
+            service::{ReceiptRights, Route},
+            unit::End,
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            holding::CageSource,
+            occupancy::{entry, leave},
+            service::{ExecutionProvider, RouteTarget},
+        },
+        metal::processor::treaty::user::Image,
+    };
+
+    static ISSUER: CageStorage = CageStorage::new();
+    static TARGET: CageStorage = CageStorage::new();
+    static FULL: ObjectSlot<Route> = ObjectSlot::new();
+    static STATUS: ObjectSlot<Route> = ObjectSlot::new();
+    let issuer = ISSUER.create().unwrap();
+    let target = TARGET.create().unwrap();
+    let provider = ExecutionProvider::new(&execution.units).unwrap();
+    let image = Image {
+        entry: user_address(&raw const limen_user_identify_start),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    };
+    let create = || unsafe {
+        create_user_local(&execution.units, image, binding, permit, target.reference()).unwrap()
+    };
+    let unit = create();
+    let receive = |slot, rights| {
+        let receive = target.reserve_initial(2).unwrap();
+        let publication = provider
+            .open(
+                &issuer,
+                slot,
+                records,
+                RouteTarget {
+                    unit,
+                    cage: &target,
+                    receive,
+                    rights,
+                },
+                Fast,
+            )
+            .unwrap();
+        let handles = target.receipts().initial_result(receive).unwrap().unwrap();
+        let words = [
+            target.expose_handle(handles.as_slice()[0]).unwrap().word(),
+            target.expose_handle(handles.as_slice()[1]).unwrap().word(),
+        ];
+        target.receipts().forget(receive).unwrap();
+        (publication, handles, words)
+    };
+    let (full, full_handles, [route, receipt]) = receive(&FULL, ReceiptRights::FULL);
+    let (status, status_handles, [limited_route, limited_receipt]) =
+        receive(&STATUS, ReceiptRights::STATUS);
+    let [low, high] = full.id().words();
+    let [limited_low, limited_high] = status.id().words();
+    assert_ne!(full.id(), status.id());
+    let cases = |rows: &[[u64; 7]], yielding: bool| {
+        // This fixed-local fixture updates its physical page only after
+        // the previous occupancy actually left. User has a read-only leaf.
+        let words = ROUTES.0.get().cast::<u64>();
+        unsafe {
+            words.write(ROUTE_CASES + 24);
+            words.add(1).write(rows.len() as u64);
+            words.add(2).write(u64::from(yielding));
+            words
+                .add(3)
+                .cast::<[u64; 7]>()
+                .copy_from_nonoverlapping(rows.as_ptr(), rows.len());
+        }
+    };
+    let dispatch = |unit| {
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+    };
+    let finish = |unit| {
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+        assert_eq!(
+            execution.units.reap(unit),
+            Ok(End::Returned { value: 0x723 })
+        );
+    };
+    let source = CageSource::from_owner(&target);
+    assert_eq!((limited_low != low, limited_high), (true, high));
+    cases(
+        &[
+            [receipt, route, 7, 0, 0, low, high],
+            [receipt, route, 7, 1, 12, 0, 0],
+            [receipt, route, 1, 1, 2, 0, 0],
+            [
+                limited_receipt,
+                limited_route,
+                1,
+                0,
+                0,
+                limited_low,
+                limited_high,
+            ],
+            [limited_receipt, limited_route, 7, 0, 3, 0, 0],
+            [receipt, limited_route, 1, 0, 3, 0, 0],
+            [route, receipt, 1, 0, 3, 0, 0],
+            [receipt, route, 7, 0, 0, low, high],
+        ],
+        true,
+    );
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    dispatch(unit);
+    full.shut(Fast).unwrap();
+    status.receipt_revoker.revoke().unwrap();
+    cases(
+        &[
+            [receipt, route, 7, 0, 0, low, high],
+            [receipt, route, 7, 1, 3, 0, 0],
+            [limited_receipt, limited_route, 1, 0, 3, 0, 0],
+        ],
+        false,
+    );
+    dispatch(unit);
+    finish(unit);
+
+    source.release(status_handles.as_slice()[1], Fast).unwrap();
+    let replacement = create();
+    assert_ne!(replacement, unit);
+    cases(
+        &[
+            [receipt, route, 1, 0, 3, 0, 0],
+            [limited_receipt, limited_route, 1, 0, 4, 0, 0],
+        ],
+        false,
+    );
+    admission::submit(&execution.units, &execution.room, replacement).unwrap();
+    dispatch(replacement);
+    finish(replacement);
+
+    for handle in full_handles.as_slice() {
+        source.release(*handle, Fast).unwrap();
+    }
+    source.release(status_handles.as_slice()[0], Fast).unwrap();
+    for (access, position) in [(full, &FULL), (status, &STATUS)] {
+        access.publication().revoke(Fast).unwrap();
+        assert!(
+            (0..16)
+                .any(|_| access.publication().advance(Fast).unwrap() == ObjectProgress::Detached)
+        );
+        let mut cursor = RecordCursor::default();
+        let mut reclaimed = 0;
+        for _ in 0..16 {
+            match access
+                .publication()
+                .discover_root(records, &mut cursor, 64)
+                .unwrap()
+            {
+                RecordDiscovery::Found(root) => {
+                    root.reclaim(Fast).unwrap();
+                    reclaimed += 1;
+                }
+                RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        assert_eq!(reclaimed, 2);
+        let returned = position.returned().unwrap().unwrap();
+        drop(returned.take().unwrap());
+        returned.retire(Fast).unwrap();
+    }
+    for cage in [&issuer, &target] {
+        cage.begin_close().unwrap();
+        assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
+    write(
+        "PASS exact Provider pair, status-only, Shut, revoked, stale, and reused Unit Identify\n",
     );
 }

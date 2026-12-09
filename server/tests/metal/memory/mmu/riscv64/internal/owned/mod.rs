@@ -25,6 +25,7 @@ use limen_server::{
             RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
+        service::Grant as RouteGrant,
     },
     entry::boot::Boot,
     metal::{
@@ -103,6 +104,7 @@ const CONTROL_BASE: u64 = PEND_BASE + 14 * PAGE;
 // The SMP fixture owns the intervening two pages at 0x8431_0000.
 const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
 const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
+const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
@@ -411,6 +413,7 @@ fn prepare_tree(
         CONTROL_BASE,
         PUSH_BASE,
         PULL_BASE,
+        ROUTE_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -840,6 +843,7 @@ fn check_processor_context(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<nest::DeckPermit>,
+    route_supply: &'static PendPool<RouteGrant>,
     delivery_supplies: (
         &'static PendPool<nest::delivery::Push>,
         &'static PendPool<nest::delivery::Pull>,
@@ -869,6 +873,7 @@ fn check_processor_context(
         supply,
         flat_supply,
         reserve_supply,
+        route_supply,
     );
     static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
@@ -1404,6 +1409,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let pull_funding =
         unsafe { (&mut *(&raw mut PULL_RECORDS)).install(boot, PULL_BASE, edge_pool) };
     let delivery_supplies = (push_funding.pend, pull_funding.pend);
+    static mut ROUTE_RECORDS: record_supply::Storage<RouteGrant> = record_supply::Storage::new();
+    let route_funding =
+        unsafe { (&mut *(&raw mut ROUTE_RECORDS)).install(boot, ROUTE_BASE, edge_pool) };
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1667,6 +1675,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             flat_pend,
             pend_supply,
             context_supply,
+            route_funding.pend,
             delivery_supplies,
         );
         assert_eq!(
@@ -1817,6 +1826,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     }
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    route_funding.refund();
     pull_funding.refund();
     push_funding.refund();
     control_funding.refund();

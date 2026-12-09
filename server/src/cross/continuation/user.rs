@@ -6,6 +6,7 @@ use core::num::NonZeroU64;
 use limen_treaty::{
     control::{Control, DecodeError, decode},
     model::InternalAddress,
+    routing::{Identify, Kind, Selector},
 };
 
 use crate::{
@@ -138,41 +139,61 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
         let Some((selector, words)) = frame.call() else {
             return fault(pc);
         };
-        let tag = match decode(selector, words) {
-            Ok(Control::Exit(value)) => match current.exit_user(value) {
-                Ok(never) => match never {},
-                Err(_) => return fault(pc),
-            },
-            Ok(Control::Yield(sequence)) => match yielding.next(sequence) {
-                Err(tag) => tag,
-                Ok(()) => {
-                    // Advance and retain only this original request. Normal
-                    // Room Yield supplies the next occupied continuation.
-                    yielding.watermark = sequence.get();
-                    yielding.retained = true;
-                    if current.yield_now().is_err() {
-                        return fault(pc);
+        let reply = match decode(selector, words) {
+            Err(DecodeError::Routed) => routed(current, selector, words),
+            decoded => [
+                match decoded {
+                    Ok(Control::Exit(value)) => match current.exit_user(value) {
+                        Ok(never) => match never {},
+                        Err(_) => return fault(pc),
+                    },
+                    Ok(Control::Yield(sequence)) => match yielding.next(sequence) {
+                        Err(tag) => tag,
+                        Ok(()) => {
+                            // Advance and retain only this original request. Normal
+                            // Room Yield supplies the next occupied continuation.
+                            yielding.watermark = sequence.get();
+                            yielding.retained = true;
+                            if current.yield_now().is_err() {
+                                return fault(pc);
+                            }
+                            DONE
+                        }
+                    },
+                    Ok(Control::Poll(sequence) | Control::Wait(sequence)) => {
+                        yielding.result(sequence)
                     }
-                    DONE
-                }
-            },
-            Ok(Control::Poll(sequence) | Control::Wait(sequence)) => yielding.result(sequence),
-            Ok(Control::Forget(sequence)) => {
-                let result = yielding.result(sequence);
-                if result == DONE {
-                    yielding.retained = false;
-                    FORGOTTEN
-                } else {
-                    result
-                }
-            }
-            Err(DecodeError::Unknown) => UNKNOWN,
-            Err(DecodeError::Invalid) => INVALID,
-            Err(DecodeError::Routed) => UNSUPPORTED,
+                    Ok(Control::Forget(sequence)) => {
+                        let result = yielding.result(sequence);
+                        if result == DONE {
+                            yielding.retained = false;
+                            FORGOTTEN
+                        } else {
+                            result
+                        }
+                    }
+                    Err(DecodeError::Unknown) => UNKNOWN,
+                    Err(DecodeError::Invalid) => INVALID,
+                    Err(DecodeError::Routed) => unreachable!("routed call"),
+                },
+                0,
+                0,
+            ],
         };
-        let Some(next) = frame.reply([tag, 0, 0]) else {
+        let Some(next) = frame.reply(reply) else {
             return fault(pc);
         };
         ready = next;
     }
+}
+
+fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
+    let selector = Selector::decode(word).expect("classified selector");
+    if selector.kind() == Kind::Recall && words[2] == 2 {
+        return match Identify::capture(selector, words) {
+            Ok(request) => crate::cross::service::identify::reply(current, request),
+            Err(_) => [INVALID, 0, 0],
+        };
+    }
+    [UNSUPPORTED, 0, 0]
 }
