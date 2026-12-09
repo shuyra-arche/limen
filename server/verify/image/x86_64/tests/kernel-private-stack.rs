@@ -6,6 +6,8 @@
 
 use guest::platform;
 
+const ROOT_ROUND_TRIP: bool = false;
+
 const PRIVATE_STACK_HANDOFF: bool = true;
 
 #[path = "../../../../tests/entry/boot/uefi/address/mod.rs"]

@@ -356,3 +356,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             })
     }
 }
+
+native_fixture! {
+    #[cfg(target_arch = "x86_64")]
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/shared_successor.rs"]
+    mod verification;
+}

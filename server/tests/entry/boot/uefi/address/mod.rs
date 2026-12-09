@@ -35,7 +35,16 @@ const DESCRIPTION: usize = native::HIGH + 8 * PAGE;
 const ROOT_ONLY: usize = native::HIGH + 9 * PAGE;
 const MARK: usize = 0x800;
 const VALUE: u64 = 0x4c696d656e;
-const PAGES: usize = 32;
+const BOOT_PAGES: usize = 32;
+#[cfg(target_arch = "x86_64")]
+const PAGES: usize = BOOT_PAGES
+    + if crate::ROOT_ROUND_TRIP {
+        nest::round_trip::PAGES
+    } else {
+        0
+    };
+#[cfg(target_arch = "aarch64")]
+const PAGES: usize = BOOT_PAGES;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 static SUPPLY: AtomicUsize = AtomicUsize::new(0);
 
@@ -61,7 +70,7 @@ impl Tables {
     }
 
     fn table(&mut self) -> usize {
-        assert!(self.used < PAGES, "bounded initial translation supply");
+        assert!(self.used < BOOT_PAGES, "bounded initial translation supply");
         let page = self.base + self.used * PAGE;
         self.used += 1;
         page
@@ -272,6 +281,10 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     }
     machine.prepare_read(base + PAGE);
     unsafe { ptr::with_exposed_provenance_mut::<u64>(base + PAGE + MARK).write(VALUE) };
+    #[cfg(target_arch = "x86_64")]
+    if crate::ROOT_ROUND_TRIP {
+        nest::round_trip::prepare_witness(base + BOOT_PAGES * PAGE);
+    }
     let description = DESCRIPTION + field % PAGE;
     let image = HandoffImage {
         base,

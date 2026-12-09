@@ -50,8 +50,15 @@ const RUN_LOWER: bool = false;
 
 #[path = "private_stack/mod.rs"]
 mod private_stack;
+#[cfg(target_arch = "x86_64")]
+#[path = "round_trip.rs"]
+pub(super) mod round_trip;
 
 const RUN_UNIT: bool = crate::PRIVATE_STACK_HANDOFF;
+#[cfg(target_arch = "x86_64")]
+const ROUND_TRIP: bool = crate::ROOT_ROUND_TRIP;
+#[cfg(target_arch = "aarch64")]
+const ROUND_TRIP: bool = false;
 
 static WINDOW: window::Window<{ tables::PAGES + if RUN_UNIT || RUN_LOWER { 8 } else { 0 } }> =
     window::Window::new();
@@ -136,6 +143,8 @@ pub(super) fn prepare(
                 11
             } else if RUN_LOWER {
                 6
+            } else if ROUND_TRIP {
+                7
             } else {
                 3
             },
@@ -173,6 +182,10 @@ pub(super) fn prepare(
         .unwrap();
         assert_eq!(read_private(leaf.store, leaf.id, index, Fast), Ok(entry));
     }
+    #[cfg(target_arch = "x86_64")]
+    if ROUND_TRIP {
+        round_trip::prepare_stack(leaf, format, image);
+    }
     tree.link([1, 2, 3].map(|level| {
         format
             .index(InternalAddress::new(native::HIGH as u64), level)
@@ -190,6 +203,11 @@ pub(super) fn prepare(
     while retire.advance(Fast).unwrap() != TableProgress::Complete {}
     assert_eq!(tree.allowance.balance(), Ok(fixed));
 
+    #[cfg(target_arch = "x86_64")]
+    if ROUND_TRIP {
+        round_trip::prepare(&mut tree, format, window, image);
+    }
+
     let funding = unsafe {
         (&mut *(&raw mut RECORDS)).fund(
             tree.allowance,
@@ -199,7 +217,7 @@ pub(super) fn prepare(
     };
     assert_eq!(
         tree.allowance.balance().unwrap().occupied().get(),
-        (6 * PAGE) as u64
+        ((6 + 4 * usize::from(ROUND_TRIP)) * PAGE) as u64
     );
 
     let seed = boot
@@ -352,6 +370,10 @@ fn publish(
     let mut active = bind(plan, control);
     unsafe { active.install() }.expect("confirmed formal root");
     native::check_owned(plan.lower, plan.formal);
+    #[cfg(target_arch = "x86_64")]
+    if ROUND_TRIP {
+        round_trip::check(&mut active, &plan.tree, plan.formal);
+    }
     let (active, _) = active
         .detach(Fast)
         .err()
