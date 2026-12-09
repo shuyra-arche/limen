@@ -392,7 +392,7 @@ pub unsafe fn create_migratable_in_context(
     memory: Binding,
     peer: &'static crate::metal::memory::mmu::internal::Peer,
 ) -> Result<UnitId, Error> {
-    if !cfg!(target_arch = "riscv64") {
+    if !treaty::paired_context_supported() {
         return Err(Error::Unsupported);
     }
     let original = treaty::try_current_processor().ok_or(Error::Protection)?;
