@@ -183,8 +183,14 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         // extensions. Save through native code before any Rust handler.
         "sd zero, {extension}(sp)",
         "sd zero, {reserved}(sp)",
+        // Use the resident bound to the admitted stack by installation.
+        // The interrupted TP must agree for this supervisor-only path, but
+        // is not a source from which to form a trusted local reference.
+        "ld tp, {size}(sp)",
         "beqz tp, 3f",
-        "ld a0, {resident}(tp)",
+        "ld t0, 4*8(sp)",
+        "bne tp, t0, 3f",
+        "ld a0, {window}(tp)",
         "csrr a1, scause",
         // Page faults save the same complete native state as interrupts.
         // Only illegal-instruction first-use may resume its own frame here.
@@ -253,7 +259,7 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         supervisor = const SUPERVISOR_PREVIOUS,
         extension = const offset_of!(Frame, extension),
         reserved = const offset_of!(Frame, reserved),
-        resident = const EXTENSION_WINDOW,
+        window = const EXTENSION_WINDOW,
         extensions = const EXTENSION_MASK,
         illegal = const ILLEGAL_INSTRUCTION,
         preserve = sym preserve_all,

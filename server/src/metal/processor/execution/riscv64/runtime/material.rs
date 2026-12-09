@@ -1,6 +1,6 @@
 //! Permanent native runtime stack and admitted source range.
 
-use core::ops::Range;
+use core::{cell::UnsafeCell, mem::offset_of, ops::Range};
 
 use crate::metal::processor::{
     execution::runtime::{Entry, RuntimeTrap},
@@ -28,9 +28,25 @@ impl Sources {
 }
 
 /// Permanent supervisor trap stack and its original configured sources.
+#[repr(C)]
 pub(in crate::metal::processor::execution) struct Material {
     pub(super) stack: Stack<STACK_BYTES>,
+    resident: UnsafeCell<usize>,
     pub(super) sources: Sources,
+}
+
+// The native capture reads this word from the installed stack top. The
+// word is outside all stack frames and is immutable once the vector is live.
+const _: () = assert!(offset_of!(Material, resident) == STACK_BYTES);
+
+// RuntimeInstallation claims the material once; only that owner writes the
+// entrance word, before it can be reached by a native capture.
+unsafe impl Sync for Material {}
+
+impl Material {
+    pub(super) unsafe fn bind_resident(&self, address: usize) {
+        unsafe { self.resident.get().write(address) };
+    }
 }
 
 impl RuntimeTrap {
@@ -38,6 +54,7 @@ impl RuntimeTrap {
         Self::from_material(
             Material {
                 stack: Stack::new(),
+                resident: UnsafeCell::new(0),
                 sources,
             },
             entry,
