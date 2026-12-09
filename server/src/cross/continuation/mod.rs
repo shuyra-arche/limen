@@ -3,7 +3,7 @@ pub(in crate::cross) mod current;
 pub mod ending;
 #[cfg(limen_target)]
 mod segment;
-pub use current::Current;
+pub use current::{Current, UserStep};
 
 use crate::{
     basis::{

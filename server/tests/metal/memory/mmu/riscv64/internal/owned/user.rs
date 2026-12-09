@@ -3,6 +3,7 @@
 use super::{FORMAT, Fast, LeafAccess, PAGE, Tree, extent, read_private};
 use core::{arch::global_asm, cell::UnsafeCell};
 use limen_server::{
+    cross::continuation::{Current, Error as ContinuationError, UserStep},
     entry::hook::Binding,
     metal::{
         memory::mmu::internal::riscv64::{context::Context, map_user_page},
@@ -53,6 +54,7 @@ limen_user_witness_first:
     ecall
     ld a0, -8(sp)
     addi a0, a0, 10
+    sd a0, -8(sp)
     .globl limen_user_witness_second
 limen_user_witness_second:
     ecall
@@ -109,11 +111,16 @@ fn user_address(symbol: *const u8) -> usize {
     TEXT as usize + symbol.addr() - (&raw const limen_user_witness).addr()
 }
 
-fn enter(root: Context, entry: usize, argument: usize) -> UserCapture {
+fn enter_on(
+    trap: &'static RuntimeTrap,
+    root: Context,
+    entry: usize,
+    argument: usize,
+) -> UserCapture {
     // The fixture owns the actual private pages mapped above and their fixed
     // image program; it does not stand in for the ordinary Room authority.
     let continuation = unsafe {
-        TRAP.prepare_user(
+        trap.prepare_user(
             UserMemory {
                 root,
                 executable: TEXT as usize..(TEXT + PAGE) as usize,
@@ -128,7 +135,57 @@ fn enter(root: Context, entry: usize, argument: usize) -> UserCapture {
     }
     .ok()
     .unwrap();
-    unsafe { TRAP.enter_user(continuation) }.ok().unwrap()
+    unsafe { trap.enter_user(continuation) }.ok().unwrap()
+}
+
+fn enter(root: Context, entry: usize, argument: usize) -> UserCapture {
+    enter_on(&TRAP, root, entry, argument)
+}
+
+pub(super) fn before_yield(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+) -> (UserStep, UserContinuation) {
+    let root = Context::current().unwrap();
+    let first = current.user_step().unwrap();
+    let return_to = current.user_step().unwrap();
+    let saved = current
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, 0))
+        .unwrap();
+    assert_eq!(saved.report().arguments[0], 11);
+    let next = saved.after_call().ok().unwrap();
+    let continued = current
+        .enter_user_step(return_to, || unsafe { trap.enter_user(next) })
+        .unwrap()
+        .ok()
+        .unwrap();
+    assert_eq!(continued.report().arguments[0], 21);
+    let stale = current.user_step().unwrap();
+    let first = current.user_step().unwrap();
+    let saved = current
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, 0))
+        .unwrap();
+    assert_eq!(saved.report().arguments[0], 11);
+    (stale, saved.after_call().ok().unwrap())
+}
+
+pub(super) fn after_yield(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+    (old, next): (UserStep, UserContinuation),
+) {
+    let stale = current.enter_user_step(old, || unsafe { trap.enter_user(next) });
+    assert!(matches!(stale, Err(ContinuationError::Gone)));
+    let marker = unsafe {
+        USER_STACK
+            .0
+            .get()
+            .cast::<u64>()
+            .add(PAGE as usize / 8 - 1)
+            .read_volatile()
+    };
+    assert_eq!(marker, 11);
+    write("PASS Sv39 User return refused after original Room occupancy was replaced\n");
 }
 
 pub(super) fn check(root: Context) -> UserContinuation {

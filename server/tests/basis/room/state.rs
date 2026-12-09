@@ -387,8 +387,10 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let original = dispatch(&mut state, processor, unit);
+    assert_eq!(state.check_continuing(original), Ok(()));
     state.begin_stop(unit, true).unwrap();
     assert_eq!(state.check_occupied(original), Ok(()));
+    assert_eq!(state.check_continuing(original), Err(Error::Busy));
     assert_eq!(state.candidate(peer), Ok(None));
     assert_eq!(
         state.submit(unit, Processors::Any, Class::Ordinary),
@@ -403,6 +405,7 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
         .unwrap();
     state.commit_leave(original).unwrap();
     assert_eq!(state.check_occupied(original), Err(Error::Gone));
+    assert_eq!(state.check_continuing(original), Err(Error::Gone));
     assert!(!state.admitted(unit));
     let replacement = state
         .submit(unit, Processors::Any, Class::Ordinary)
