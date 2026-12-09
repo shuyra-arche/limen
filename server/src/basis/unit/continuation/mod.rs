@@ -5,6 +5,7 @@ use crate::{
     metal::processor::treaty::Continuation,
 };
 
+mod exit;
 pub mod fault;
 mod stack;
 
@@ -27,6 +28,7 @@ pub(super) struct Execution<Binding, Material> {
 pub struct Resident {
     stack: StackLease,
     resume: Option<Resume>,
+    exit: Option<exit::Intent>,
 }
 
 enum Resume {
@@ -86,6 +88,7 @@ impl<Binding: 'static> Units<Binding> {
             Ok(Resident {
                 stack,
                 resume: None,
+                exit: None,
             })
         })
     }
@@ -207,6 +210,7 @@ impl<Binding: 'static> Units<Binding> {
     /// and Metal no longer holds any use of this exact continuation.
     pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
         self.finish_with(id, |supply, material| unsafe {
+            assert!(material.exit.is_none(), "ExitIntent has not handed off");
             supply.release(material.stack);
         })
     }

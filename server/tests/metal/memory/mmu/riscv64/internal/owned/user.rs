@@ -457,7 +457,7 @@ pub(super) fn check_unit(
     assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
     assert_eq!(execution.units.context(unit), Ok(Some(deck)));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let dispatch = |phase| {
+    let dispatch = |original| {
         let occupancy = entry::enter(
             &execution.units,
             &execution.room,
@@ -467,7 +467,24 @@ pub(super) fn check_unit(
         .unwrap()
         .unwrap();
         assert_eq!(occupancy.unit(), unit);
-        assert_eq!(execution.units.lifecycle(unit), Ok(phase));
+        assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+        if let Some(original) = original {
+            // Exit has given up the CPU but Room still owes settlement
+            // of this exact Park. An older Yield is not that evidence.
+            assert_eq!(
+                ending::finish_end(&execution.units, &execution.room, unit),
+                Err(ending::Error::Busy)
+            );
+            assert!(
+                leave::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    original,
+                )
+                .is_err()
+            );
+        }
         leave::vacate(
             &execution.units,
             &execution.room,
@@ -477,8 +494,9 @@ pub(super) fn check_unit(
         .unwrap();
         occupancy
     };
-    let yielded = dispatch(Lifecycle::Living);
-    let ended = dispatch(Lifecycle::Ending);
+    let yielded = dispatch(None);
+    let ended = dispatch(Some(yielded));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(yielded.admission(), ended.admission());
     assert_ne!(yielded, ended);
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -486,6 +504,7 @@ pub(super) fn check_unit(
         execution.units.reap(unit),
         Ok(End::Returned { value: 0x6d5 })
     );
+    write("PASS User Exit intent kept the original Room Park until its exact Leave\n");
     let fault_pc = user_address(&raw const limen_faulting_user_unit);
     let image = Image {
         entry: fault_pc,

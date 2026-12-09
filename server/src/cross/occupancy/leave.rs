@@ -21,6 +21,34 @@ impl Current {
         self.leave(None)
     }
 
+    /// A valid intrinsic Exit produces no User return. The running stack
+    /// publishes only its original intent, not the terminal decision or
+    /// the evidence that its own instructions stopped.
+    #[cfg(limen_target)]
+    pub(in crate::cross) fn exit_user(
+        &self,
+        value: u64,
+    ) -> Result<core::convert::Infallible, Error> {
+        let running = self.running()?;
+        running.check_leave()?;
+        let Running {
+            local, occupancy, ..
+        } = running;
+        let context = with_unit_room(self.units, self.room, |units, room| {
+            if !local.on_stack(units.stack_range(self.id())?) {
+                return Err(Error::Protection);
+            }
+            let (context, intent) = units.exit_recipient(occupancy)?;
+            room.park_end(occupancy)?;
+            intent.publish(occupancy, value);
+            Ok(context)
+        })?;
+        // No guard or borrowed authority crosses the real terminal switch.
+        // The old User capture is not a normal return continuation.
+        unsafe { local.leave(occupancy, context) };
+        unreachable!("terminal User Exit resumed");
+    }
+
     pub(in crate::cross) fn leave(&self, end: Option<u64>) -> Result<(), Error> {
         self.leave_end(end.map(|value| End::Returned { value }))
     }
@@ -85,12 +113,15 @@ pub fn vacate(
             Ok(())
         });
     }
-    room.state.acquire(|room| {
+    let end_parked = room.state.acquire(|room| {
         room.check_unfunded(occupancy)?;
         let receipt = local
             .stopped()
             .filter(|receipt| receipt.occupancy() == occupancy)
             .ok_or(Error::Busy)?;
+        if room.end_parked(occupancy)? {
+            return Ok(true);
+        }
         if receipt.page_fault().is_some() {
             return Err(Error::Busy);
         }
@@ -99,6 +130,22 @@ pub fn vacate(
         }
         room.vacate(receipt)?;
         local.settle(receipt);
+        Ok(false)
+    })??;
+    if !end_parked {
+        return Ok(());
+    }
+    with_unit_room(units, room, |units, room| {
+        let receipt = local
+            .stopped()
+            .filter(|receipt| receipt.occupancy() == occupancy && receipt.cooperative())
+            .ok_or(Error::Busy)?;
+        if !room.end_parked(occupancy)? {
+            return Err(Error::Gone);
+        }
+        units.handoff_exit(occupancy)?;
+        room.release_end_park(receipt);
+        local.settle(receipt);
         Ok(())
-    })?
+    })
 }

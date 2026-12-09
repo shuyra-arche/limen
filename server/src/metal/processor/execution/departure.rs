@@ -81,6 +81,10 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.departure == Departure::Discarded
     }
 
+    pub(crate) fn cooperative(self) -> bool {
+        self.departure == Departure::Cooperative
+    }
+
     pub(crate) fn page_fault(self) -> Option<crate::metal::processor::treaty::PageFaultReport> {
         match self.departure {
             Departure::PageFault(report) => Some(report),

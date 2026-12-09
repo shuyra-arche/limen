@@ -217,6 +217,54 @@ impl RoomState {
         Ok(())
     }
 
+    /// Pin the original occupied place to its ExitIntent. The Park uses
+    /// this occupancy's identity, needs no successor, and forbids return.
+    #[cfg_attr(
+        not(any(limen_target, test)),
+        expect(dead_code, reason = "the native Exit receiver publishes this Park")
+    )]
+    pub(crate) fn park_end(&mut self, occupancy: Occupancy) -> Result<(), Error> {
+        self.check_unfunded(occupancy)?;
+        self.check_continuing(occupancy)?;
+        let slot = self.active(occupancy)?;
+        let Placement::Occupied { leave, .. } = &mut self.admissions.get_mut(slot).placement else {
+            unreachable!("original occupancy");
+        };
+        *leave = Some(LeaveRequest::End);
+        Ok(())
+    }
+
+    pub(crate) fn end_parked(&self, occupancy: Occupancy) -> Result<bool, Error> {
+        let slot = self.active(occupancy)?;
+        Ok(matches!(
+            self.admissions.get(slot).placement,
+            Placement::Occupied {
+                leave: Some(LeaveRequest::End),
+                ..
+            }
+        ))
+    }
+
+    /// Called after the exact cooperative Leave and Unit intent handoff
+    /// have both been checked under the joint protection.
+    pub(crate) fn release_end_park(&mut self, receipt: LeaveReceipt<Occupancy>) {
+        let occupancy = receipt.occupancy();
+        assert!(receipt.cooperative());
+        let slot = self.active(occupancy).expect("original End Park");
+        let admission = self.admissions.get_mut(slot);
+        let Placement::Occupied {
+            leave: Some(request @ LeaveRequest::End),
+            ..
+        } = &mut admission.placement
+        else {
+            unreachable!("original End Park");
+        };
+        *request = LeaveRequest::Release;
+        admission.gate = Gate::Closed;
+        self.commit_leave(occupancy)
+            .expect("original End departure");
+    }
+
     /// Commit only after the original class's complete departure contract
     /// has been checked under the same Room protection.
     pub(super) fn commit_leave(&mut self, occupancy: Occupancy) -> Result<(), Error> {
@@ -233,6 +281,7 @@ impl RoomState {
                 self.enqueue(slot);
             }
             LeaveRequest::Release => self.release_admission(slot),
+            LeaveRequest::End => return Err(Error::Busy),
             LeaveRequest::Wait { park, next } => {
                 self.admissions.get_mut(slot).placement = Placement::Waiting {
                     occupancy,

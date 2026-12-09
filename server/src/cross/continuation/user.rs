@@ -103,7 +103,10 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
             return fault(pc);
         };
         let tag = match decode(selector, words) {
-            Ok(Control::Exit(value)) => return End::Returned { value },
+            Ok(Control::Exit(value)) => match current.exit_user(value) {
+                Ok(never) => match never {},
+                Err(_) => return fault(pc),
+            },
             Ok(Control::Yield(sequence)) => match yielding.next(sequence) {
                 Err(tag) => tag,
                 Ok(()) => {
