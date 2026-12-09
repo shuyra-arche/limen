@@ -13,10 +13,16 @@ use limen_server::{
         },
     },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use limen_treaty::{
+    model::{InternalAddress, PhysicalAddress},
+    start::{Description, PROFILE, Workspace},
+};
 
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
+const ARGUMENTS: u64 = 0x4000_5000;
+const START_BYTES: u64 = 88;
+const APP_WORD: u64 = 0x4c69_6d65_6e;
 const TOP: usize = (STACK + PAGE) as usize;
 
 #[repr(C, align(4096))]
@@ -26,6 +32,25 @@ struct Stack(UnsafeCell<[u8; PAGE as usize]>);
 unsafe impl Sync for Stack {}
 
 static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
+
+#[repr(C, align(4096))]
+struct ReadOnly([u64; PAGE as usize / 8]);
+
+// Two-word parameter table followed by canonical Start v2. This is
+// immutable linked data, not a claim about a live provider or first issue.
+static START: ReadOnly = {
+    let mut words = [0; PAGE as usize / 8];
+    words[0] = ARGUMENTS + 16;
+    words[1] = START_BYTES;
+    words[2] = u64::from_le_bytes(*b"SHYRSTRT");
+    words[3] = 2;
+    words[4] = START_BYTES;
+    words[5] = PROFILE;
+    words[6] = 1;
+    words[9] = 8;
+    words[12] = APP_WORD;
+    ReadOnly(words)
+};
 static HOOK: Binding<()> = Binding::new((), |_, _| panic!("unexpected User witness IRQ"));
 static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
 
@@ -35,6 +60,8 @@ unsafe extern "C" {
     static limen_user_witness_second: u8;
     static limen_user_witness_fetch: u8;
     static limen_user_witness_store: u8;
+    static limen_user_witness_start: u8;
+    static limen_user_witness_start_call: u8;
 }
 
 global_asm!(
@@ -64,10 +91,34 @@ limen_user_witness_fetch:
     .globl limen_user_witness_store
 limen_user_witness_store:
     sd zero, -8(a0)
+    .globl limen_user_witness_start
+limen_user_witness_start:
+    li t0, 2
+    bne a1, t0, .Lbad_start
+    ld t1, 0(a0)
+    ld t2, 8(a0)
+    li t0, {start_bytes}
+    bne t2, t0, .Lbad_start
+    ld t3, 0(t1)
+    li t0, {magic}
+    bne t3, t0, .Lbad_start
+    ld t3, 24(t1)
+    li t0, {profile}
+    bne t3, t0, .Lbad_start
+    ld a0, 80(t1)
+    .globl limen_user_witness_start_call
+limen_user_witness_start_call:
+    ecall
+.Lbad_start:
+    mv a0, zero
+    j limen_user_witness_start_call
     .option pop
     .balign 4096
     .popsection
-"#
+"#,
+    start_bytes = const START_BYTES,
+    magic = const u64::from_le_bytes(*b"SHYRSTRT"),
+    profile = const PROFILE,
 );
 
 pub(super) fn map(tree: &mut Tree<'_>) {
@@ -76,6 +127,11 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     for (address, physical, access) in [
         (TEXT, text, LeafAccess::ReadExecute),
         (STACK, stack, LeafAccess::ReadWrite),
+        (
+            ARGUMENTS,
+            (&raw const START).addr() as u64,
+            LeafAccess::ReadOnly,
+        ),
     ] {
         let leaf = tree.node(0, address);
         tree.node(1, address);
@@ -115,7 +171,7 @@ fn enter_on(
     trap: &'static RuntimeTrap,
     root: Context,
     entry: usize,
-    argument: usize,
+    arguments: [usize; 2],
 ) -> UserCapture {
     // The fixture owns the actual private pages mapped above and their fixed
     // image program; it does not stand in for the ordinary Room authority.
@@ -129,7 +185,7 @@ fn enter_on(
             UserStart {
                 entry,
                 stack: TOP,
-                arguments: [argument, 0],
+                arguments,
             },
         )
     }
@@ -139,7 +195,7 @@ fn enter_on(
 }
 
 fn enter(root: Context, entry: usize, argument: usize) -> UserCapture {
-    enter_on(&TRAP, root, entry, argument)
+    enter_on(&TRAP, root, entry, [argument, 0])
 }
 
 pub(super) fn before_yield(
@@ -150,7 +206,7 @@ pub(super) fn before_yield(
     let first = current.user_step().unwrap();
     let return_to = current.user_step().unwrap();
     let saved = current
-        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, 0))
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, [0, 0]))
         .unwrap();
     assert_eq!(saved.report().arguments[0], 11);
     let next = saved.after_call().ok().unwrap();
@@ -163,7 +219,7 @@ pub(super) fn before_yield(
     let stale = current.user_step().unwrap();
     let first = current.user_step().unwrap();
     let saved = current
-        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, 0))
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, [0, 0]))
         .unwrap();
     assert_eq!(saved.report().arguments[0], 11);
     (stale, saved.after_call().ok().unwrap())
@@ -188,9 +244,57 @@ pub(super) fn after_yield(
     write("PASS Sv39 User return refused after original Room occupancy was replaced\n");
 }
 
+fn check_start(root: Context) {
+    let mut encoded = [0; START_BYTES as usize];
+    let argument = APP_WORD.to_le_bytes();
+    let length = Description {
+        clock_domain: 1,
+        handles: &[],
+        routes: &[],
+        arguments: &argument,
+    }
+    .write(
+        &mut encoded,
+        Workspace {
+            handles: &mut [],
+            identities: &mut [],
+        },
+    )
+    .unwrap();
+    assert_eq!(length, START_BYTES as usize);
+    // START is initialized for the complete immutable image page.
+    let image =
+        unsafe { core::slice::from_raw_parts((&raw const START).cast::<u8>(), PAGE as usize) };
+    assert_eq!(&image[16..16 + length], &encoded);
+    assert!(image[16 + length..].iter().all(|byte| *byte == 0));
+
+    let entered = enter_on(
+        &TRAP,
+        root,
+        user_address(&raw const limen_user_witness_start),
+        [ARGUMENTS as usize, 2],
+    )
+    .report();
+    assert_eq!(entered.cause, 8);
+    assert_eq!(
+        entered.pc,
+        user_address(&raw const limen_user_witness_start_call)
+    );
+    assert_eq!(entered.arguments[0], APP_WORD as usize);
+
+    let store = user_address(&raw const limen_user_witness_store);
+    let write_denied = enter(root, store, ARGUMENTS as usize + 8).report();
+    assert_eq!(
+        (write_denied.cause, write_denied.pc, write_denied.address),
+        (15, store, ARGUMENTS as usize)
+    );
+    write("PASS Sv39 User reads the Start v2 pair and readonly block\n");
+}
+
 pub(super) fn check(root: Context) -> UserContinuation {
     assert_eq!(Context::current(), Some(root));
     unsafe { TRAP.install() }.unwrap();
+    check_start(root);
 
     let first = enter(root, TEXT as usize, 0);
     let report = first.report();
