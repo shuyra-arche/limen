@@ -11,7 +11,9 @@ use crate::{
         park::deadline::service_funded_deadlines,
     },
     metal::{
-        processor::treaty::{DispatchSet, Terminal, TimerRecovery},
+        chrono::treaty::Deadline,
+        memory::mmu::treaty::Context as NativeContext,
+        processor::treaty::{Continuation, DispatchSet, LocalExecution, Terminal, TimerRecovery},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
@@ -20,7 +22,7 @@ use crate::{
     cross::continuation::Current,
     metal::processor::treaty::{self, MeterExit},
 };
-use core::num::NonZeroUsize;
+use core::{num::NonZeroUsize, ops::Range};
 
 #[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
@@ -58,6 +60,46 @@ pub fn enter_funded<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<Occupancy>, FundError> {
+    let Some((local, prepared)) = prepare_funded(units, room, dispatchers, terminal, fund, sign)?
+    else {
+        return Ok(None);
+    };
+    match prepared.enter(&local) {
+        EntryOutcome::Measured(occupancy) => Ok(Some(occupancy)),
+        EntryOutcome::Unused(occupancy) => {
+            // An unsettled timer effect retains the original unused receipts
+            // for a later Vacate. No other occupation may consume them.
+            vacate_funded(units, room, dispatchers, fund, occupancy)?;
+            Err(Error::Timing.into())
+        }
+    }
+}
+
+/// Local material after the original Charge and Meter arm together. This
+/// never grants entry authority and never leaves the resident dispatcher.
+struct Prepared {
+    occupancy: Occupancy,
+    context: &'static Continuation,
+    start: Start,
+    span: Range<usize>,
+    native: Option<NativeContext>,
+    opens: Deadline<'static>,
+    planned: Deadline<'static>,
+}
+
+enum EntryOutcome {
+    Measured(Occupancy),
+    Unused(Occupancy),
+}
+
+fn prepare_funded<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+) -> Result<Option<(LocalExecution<'static, Occupancy>, Prepared)>, FundError> {
     room.check_scope(units.scope).map_err(Error::from)?;
     let (processor, local) = dispatcher(room, dispatchers, fund)?;
     if !local.accounting().idle() {
@@ -223,34 +265,66 @@ pub fn enter_funded<const N: usize>(
         stoppable: false,
         segment,
     };
-    // A queued Turn release can wait on a remote successor. Recheck after
-    // all ordinary protection has ended so that latency cannot silently
-    // consume the certified final entry margin.
-    // Once Charge and Armed Meter are published, every failed final check
-    // must take the unused-departure path rather than return early.
-    let opening = local.accounting().timer().and_then(|mut timer| {
-        let confirmed = timer.coverage().ok()?;
-        timing
-            .sample()
-            .filter(|sample| timing.can_start(*sample, opens, planned, confirmed, stop.start))
-    });
-    if !unsafe { local.start_meter(occupancy, context, native, opening) } {
-        // On an unsettled timer effect the exact unused receipts remain
-        // pending and the dispatcher can retry vacate_funded.
-        vacate_funded(units, room, dispatchers, fund, occupancy)?;
-        return Err(Error::Timing.into());
-    }
-    unsafe {
-        local.enter_recoverable(
+    drop(qualification);
+    Ok(Some((
+        local,
+        Prepared {
             occupancy,
-            native,
-            TimerRecovery::Targeted(context),
-            (&raw const start).cast(),
+            context,
+            start,
             span,
-        )
-    };
-    // This is the first ordinary read on the physically restored
-    // dispatcher. Receipt and original clock stay paired through retry.
-    local.close_meter(occupancy, timing.sample());
-    Ok(Some(occupancy))
+            native,
+            opens,
+            planned,
+        },
+    )))
+}
+
+impl Prepared {
+    fn enter(self, local: &LocalExecution<'static, Occupancy>) -> EntryOutcome {
+        let Self {
+            occupancy,
+            context,
+            start,
+            span,
+            native,
+            opens,
+            planned,
+        } = self;
+        let qualification = local
+            .accounting()
+            .qualification()
+            .expect("original Fund timing");
+        let timing = &qualification.timing;
+        // A queued Turn release can wait on a remote successor. Recheck
+        // after release. Once Charge and Armed Meter are published, a
+        // missing final sample must produce an unused departure.
+        let opening = local.accounting().timer().and_then(|mut timer| {
+            let confirmed = timer.coverage().ok()?;
+            timing.sample().filter(|sample| {
+                timing.can_start(*sample, opens, planned, confirmed, qualification.stop.start)
+            })
+        });
+        if !unsafe { local.start_meter(occupancy, context, native, opening) } {
+            return EntryOutcome::Unused(occupancy);
+        }
+        unsafe {
+            local.enter_recoverable(
+                occupancy,
+                native,
+                TimerRecovery::Targeted(context),
+                (&raw const start).cast(),
+                span,
+            )
+        };
+        // Receipt and original clock stay paired through retry. Sampling
+        // here is the first ordinary read on the restored dispatcher.
+        local.close_meter(occupancy, timing.sample());
+        EntryOutcome::Measured(occupancy)
+    }
+}
+
+native_fixture! {
+    #[path = "../../../../tests/basis/execution/fund_unused.rs"]
+    pub mod verification;
 }

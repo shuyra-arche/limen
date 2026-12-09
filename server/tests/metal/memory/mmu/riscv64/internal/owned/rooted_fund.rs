@@ -191,6 +191,32 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     .unwrap();
     admission::submit(units, room, unit).unwrap();
     let period = room.funded_period(set, fund).unwrap();
+    let unused = charge::entry::verification::expire_before_start(
+        units,
+        room,
+        set,
+        execution.terminal,
+        fund,
+        sign,
+    );
+    assert_eq!((unused.period, unused.occupancy.unit()), (period, unit));
+    assert_eq!(unused.spent, Duration::ZERO);
+    assert_eq!(unused.excess, Duration::ZERO);
+    assert_eq!(unused.free, Duration::from_millis(800));
+    assert_eq!(STARTED.load(Acquire), 0);
+
+    let until = clock.sample().unwrap().count() + hertz.get() / 2;
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::AwaitInterrupt
+    );
+    receive_idle(until);
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::Idle
+    );
+    let idle_interrupts = shared_stop::FUND_INTERRUPTS.load(Acquire);
+
     let enter = || {
         enter_funded(units, room, set, execution.terminal, fund, sign)
             .unwrap()
@@ -198,10 +224,19 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     };
     let first = enter();
     assert_eq!(first.unit(), unit);
+    assert_eq!(first.admission(), unused.occupancy.admission());
+    assert_ne!(first, unused.occupancy);
+    assert_eq!(
+        vacate_funded(units, room, set, fund, unused.occupancy),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
     assert_eq!(set.pending_leave().unwrap(), Some(first));
     assert_eq!(Context::current(), Some(root));
     assert_eq!(STARTED.load(Acquire), 1);
-    assert_eq!(shared_stop::FUND_INTERRUPTS.load(Acquire), 1);
+    assert_eq!(
+        shared_stop::FUND_INTERRUPTS.load(Acquire),
+        idle_interrupts + 1
+    );
     let first_meter = vacate_funded(units, room, set, fund, first).unwrap();
     assert_eq!((first_meter.period, first_meter.occupancy), (period, first));
     assert!(first_meter.evidence.maximum > Duration::ZERO);
@@ -334,6 +369,9 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     );
     write(
         "PASS rooted RV64 Tock: exact Sign, original comparator deadline, charged Leave and original continuation\n",
+    );
+    write(
+        "PASS rooted RV64 Unused: real Armed expiry, no Start, exact once-only refund and fresh occupancy\n",
     );
 }
 
