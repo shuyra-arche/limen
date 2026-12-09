@@ -231,7 +231,8 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
     let occupancy = running.occupancy;
     let local = running.local;
     let processor = ProcessorId::new(occupancy.processor());
-    if !treaty::cooperative_ready() || !treaty::can_switch() {
+    let funded = current.fund_entry();
+    if !treaty::can_switch() || (funded.is_none() && !treaty::cooperative_ready()) {
         return Err(Error::Protection);
     }
     if processor.get() != sign.clock.processor() {
@@ -241,11 +242,16 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
     if count == u64::MAX {
         return Err(Error::Timing);
     }
-    if let Some(fund) = current.fund_entry() {
-        if !treaty::stop_ready() || local.accounting().observed() != Ok(Some(occupancy)) {
+    if let Some(fund) = funded {
+        if !treaty::stop_ready_in(running.native)
+            || local.accounting().observed() != Ok(Some(occupancy))
+        {
             return Err(Error::Protection);
         }
         let qualification = local.accounting().qualification().ok_or(Error::Gone)?;
+        if qualification.native != running.native {
+            return Err(Error::Protection);
+        }
         if fund.sign != sign.identity()
             || count >= fund.closes
             || !core::ptr::eq(sign.clock, qualification.timing.clock())
@@ -253,7 +259,7 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
             return Err(Error::Timing);
         }
         drop(qualification);
-        if current.has_multiple_dispatchers() {
+        if running.native.is_some() || current.has_multiple_dispatchers() {
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
                 return Ok(());
             }
@@ -263,8 +269,9 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
             let context = local
                 .record_metered_exit(occupancy, MeterExit::Deadline(count))
                 .ok_or(Error::Gone)?;
-            // No shared Turn on the masked, metered Unit stack. Its original
-            // dispatcher arms the wait after it has actually stopped this Meter.
+            // Keep rooted and shared wait registration off the masked,
+            // metered Unit stack. The original dispatcher arms it after
+            // the actual departure, with the same Meter and Charge.
             unsafe { local.leave(occupancy, context) };
             let outcome = fund.wait_reply.take();
             current.admit_resumed()?;
@@ -336,8 +343,8 @@ impl Current {
     /// while this Unit is off the processor, and keep a valid native wake path.
     /// In the single-dispatcher funded profile the admitted stop bounds cover
     /// the masked Arm, including all Turn acquisition, release and failure
-    /// paths. Exclude competing access during that prefix. In a shared scope
-    /// the bounds cover the local Meter handoff and actual machine departure.
+    /// paths. Exclude competing access during that prefix. In a rooted or
+    /// shared scope the bounds cover the Meter handoff and actual departure.
     /// Use the original Sign with `vacate_funded_with_sign` after departure.
     pub unsafe fn wait_until<const N: usize>(
         &mut self,

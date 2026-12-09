@@ -38,7 +38,7 @@ pub(in crate::cross) struct Running<'current> {
     pub(in crate::cross) local: LocalExecution<'static, Occupancy>,
     current: PhantomData<&'current Current>,
     pub(in crate::cross) occupancy: Occupancy,
-    native: Option<crate::metal::memory::mmu::treaty::Context>,
+    pub(in crate::cross) native: Option<crate::metal::memory::mmu::treaty::Context>,
 }
 
 /// The exact occupancy to which one User step may return. Capturing this

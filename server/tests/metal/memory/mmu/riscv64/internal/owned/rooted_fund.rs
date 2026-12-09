@@ -3,7 +3,7 @@
 use core::{
     arch::{asm, naked_asm},
     cell::UnsafeCell,
-    hint::spin_loop,
+    hint::{black_box, spin_loop},
     mem::MaybeUninit,
     num::NonZeroUsize,
     sync::atomic::{
@@ -16,7 +16,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        room::{Occupancy, PeriodRecord},
+        room::{FundId, Occupancy, PeriodRecord},
         sign::Sign,
         unit::{End, Lifecycle},
     },
@@ -24,8 +24,12 @@ use limen_server::{
         admission,
         continuation::{Current, ending},
         founding::create_funded_in_context,
-        occupancy::charge::{self, entry::enter_funded, settlement::vacate_funded},
-        park::{DeadlineProgress, deadline::service_funded_deadlines},
+        occupancy::charge::{
+            self,
+            entry::enter_funded,
+            settlement::{vacate_funded, vacate_funded_with_sign},
+        },
+        park::{self, DeadlineProgress, deadline::service_funded_deadlines},
         participation::{self, funded},
     },
     metal::{
@@ -56,6 +60,10 @@ pub(super) fn retain_timer(current: &Current, timer: Timer<'static>, clock: &'st
 static RELEASE: AtomicUsize = AtomicUsize::new(0);
 static STARTED: AtomicUsize = AtomicUsize::new(0);
 static NATIVE_ROOT: AtomicUsize = AtomicUsize::new(0);
+static WAIT_COUNT: AtomicUsize = AtomicUsize::new(0);
+static WAIT_RETURNED: AtomicUsize = AtomicUsize::new(0);
+type OriginalSign = (&'static Clock, Sign<'static, 1, Occupancy>);
+static mut SIGN: MaybeUninit<OriginalSign> = MaybeUninit::uninit();
 
 unsafe extern "C" {
     static limen_rooted_fund_span_start: u8;
@@ -91,6 +99,29 @@ fn work(current: &mut Current) -> u64 {
         Context::current().unwrap().bits() as usize,
         NATIVE_ROOT.load(Acquire)
     );
+    // The original installed root and Unit stack remain live across this
+    // ordinary cooperative wait; unlike the earlier stop, this exits with
+    // a deferred deadline registration and no timer frame on the Unit.
+    let (clock, sign) = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
+    let count = clock.sample().unwrap().count() + clock.frequency().get() / 4;
+    let target = clock.deadline(count);
+    let wrong = Sign::<1, Occupancy>::new(clock);
+    assert_eq!(
+        unsafe { current.wait_until(&wrong, target) },
+        Err(park::Error::Timing)
+    );
+    let stack_mark = black_box([result; 4]);
+    let original = black_box(stack_mark.as_ptr().addr());
+    WAIT_COUNT.store(count as usize, Release);
+    unsafe { current.wait_until(sign, target) }.unwrap();
+    assert_eq!(black_box(stack_mark.as_ptr().addr()), original);
+    assert_eq!(black_box(stack_mark), [0x734; 4]);
+    assert!(clock.sample().unwrap().count() >= count);
+    assert_eq!(
+        Context::current().unwrap().bits() as usize,
+        NATIVE_ROOT.load(Acquire)
+    );
+    WAIT_RETURNED.fetch_add(1, Release);
     result
 }
 
@@ -107,12 +138,13 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
 
     let (timer, clock) = unsafe { (&mut *SOURCE.0.get()).take().unwrap() };
     static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
-    static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
     static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
-    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
+    let original: &'static OriginalSign =
+        unsafe { (&mut *(&raw mut SIGN)).write((clock, Sign::new(clock))) };
+    let sign = &original.1;
     let start = clock.sample().unwrap();
-    let width = Duration::from_millis(900);
+    let width = Duration::from_millis(1_200);
     let limit = start.after(width).unwrap();
     let hertz = clock.frequency();
     // Same virtual counter proof style as the existing native Fund fixture.
@@ -187,7 +219,20 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     assert_eq!(set.pending_leave().unwrap(), Some(second));
     assert_eq!(Context::current(), Some(root));
     assert_eq!(STARTED.load(Acquire), 1);
-    let second_meter = vacate_funded(units, room, set, fund, second).unwrap();
+    let count = WAIT_COUNT.load(Acquire) as u64;
+    assert!(clock.sample().unwrap().count() < count);
+    assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+    assert_eq!(
+        vacate_funded(units, room, set, fund, second),
+        Err(charge::FundError::Execution(charge::Reason::Unsupported))
+    );
+    let wrong = Sign::<1, Occupancy>::new(clock);
+    assert_eq!(
+        vacate_funded_with_sign(units, room, set, fund, second, &wrong),
+        Err(charge::FundError::Execution(charge::Reason::Timing))
+    );
+    assert_eq!(set.pending_leave().unwrap(), Some(second));
+    let second_meter = vacate_funded_with_sign(units, room, set, fund, second, sign).unwrap();
     assert_eq!(
         (second_meter.period, second_meter.occupancy),
         (period, second)
@@ -201,6 +246,60 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
         second_meter.free + second_meter.spent,
         Duration::from_millis(800)
     );
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(
+        vacate_funded_with_sign(units, room, set, fund, second, sign),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+    let until = count + hertz.get() / 4;
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::Armed
+    );
+    assert!(matches!(
+        enter_funded(units, room, set, execution.terminal, fund, sign),
+        Ok(None) | Err(charge::FundError::Execution(charge::Reason::Busy))
+    ));
+    assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+    loop {
+        let comparison = comparison();
+        assert!(comparison <= count);
+        receive_idle(until);
+        if comparison == count {
+            assert!(clock.sample().unwrap().count() >= count);
+            break;
+        }
+        // An earlier original budget comparison may also be pending.
+        // It does not substitute for the actual programmed Tock deadline.
+        assert!(clock.sample().unwrap().count() < count);
+        assert_eq!(
+            service(execution, fund, sign, clock, until),
+            DeadlineProgress::Armed
+        );
+    }
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::Idle
+    );
+    assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+    let third = enter();
+    assert_eq!(third.unit(), unit);
+    assert_eq!(third.admission(), second.admission());
+    assert_ne!(third, second);
+    assert_eq!(set.pending_leave().unwrap(), Some(third));
+    assert_eq!(STARTED.load(Acquire), 1);
+    assert_eq!(WAIT_RETURNED.load(Acquire), 1);
+    let third_meter = vacate_funded(units, room, set, fund, third).unwrap();
+    assert_eq!((third_meter.period, third_meter.occupancy), (period, third));
+    assert!(third_meter.evidence.maximum > Duration::ZERO);
+    assert_eq!(
+        third_meter.spent,
+        second_meter.spent + third_meter.evidence.maximum
+    );
+    assert_eq!(
+        third_meter.free + third_meter.spent,
+        Duration::from_millis(800)
+    );
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x734 }));
 
@@ -210,14 +309,12 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
         "formal-root Fund reaches the original finite period",
     );
     let closed = funded::advance_funded_period(room, set, fund, period).unwrap();
-    assert_eq!(closed.spent, second_meter.spent);
+    assert_eq!(closed.spent, third_meter.spent);
     let until = clock.sample().unwrap().count() + hertz.get();
     loop {
-        match service_funded_deadlines(room, set, fund, sign, NonZeroUsize::MIN) {
-            Ok(DeadlineProgress::Idle) => break,
-            Ok(DeadlineProgress::AwaitInterrupt) => receive_idle(until),
-            Ok(DeadlineProgress::Recheck)
-            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => spin_loop(),
+        match service(execution, fund, sign, clock, until) {
+            DeadlineProgress::Idle => break,
+            DeadlineProgress::AwaitInterrupt => receive_idle(until),
             other => panic!("unexpected original Sign service: {other:?}"),
         }
         assert!(
@@ -235,6 +332,40 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     write(
         "PASS rooted RV64 Fund: original Sstc stop, same resumed frame, exact native Meter and Charge\n",
     );
+    write(
+        "PASS rooted RV64 Tock: exact Sign, original comparator deadline, charged Leave and original continuation\n",
+    );
+}
+
+fn comparison() -> u64 {
+    let count: u64;
+    unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack, nomem)) };
+    count
+}
+
+fn service(
+    execution: &Resident,
+    fund: FundId,
+    sign: &Sign<'_, 1, Occupancy>,
+    clock: &Clock,
+    until: u64,
+) -> DeadlineProgress {
+    loop {
+        match service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            sign,
+            NonZeroUsize::MIN,
+        ) {
+            Ok(DeadlineProgress::Recheck)
+            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
+                assert!(clock.sample().unwrap().count() < until);
+                spin_loop();
+            }
+            other => return other.unwrap(),
+        }
+    }
 }
 
 fn receive_idle(until: u64) {
