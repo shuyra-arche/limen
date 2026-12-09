@@ -433,9 +433,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 }
 
 native_fixture! {
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     #[path = "../../../../../../tests/metal/memory/mmu/internal/issued_peer.rs"]
-    mod verification;
+    mod issued_verification;
 }
 
 native_fixture! {

@@ -56,6 +56,12 @@ static mut LINKS: LinkStorage<2> = LinkStorage::new();
 static mut MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut PAID: SharedPeers<1> = SharedPeers::new();
+#[cfg(target_arch = "x86_64")]
+static mut PENDING: MaybeUninit<Peer> = MaybeUninit::uninit();
+#[cfg(target_arch = "x86_64")]
+static ISSUED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(target_arch = "x86_64")]
+static WITHDRAWN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static mut FOUNDING: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
@@ -124,6 +130,7 @@ pub(super) fn exercise(
     major: Major,
     terminal: Terminal,
     report: fn(),
+    #[cfg(target_arch = "x86_64")] retained: impl Fn(),
 ) -> ! {
     let target = native_root();
     TARGET.store(target as usize, Release);
@@ -205,6 +212,21 @@ pub(super) fn exercise(
         .unwrap();
     wait(|| STEP.load(Acquire) == 1);
     assert!(founding.returned());
+    #[cfg(target_arch = "x86_64")]
+    {
+        let pending = offer(&mut owner, unsafe { &mut *(&raw mut PENDING) });
+        OFFER
+            .acquire(|slot| assert!(slot.replace(pending).is_none()))
+            .unwrap();
+        wait(|| ISSUED.load(Acquire));
+        assert!(!pending.returned());
+        assert_eq!(native_root(), target);
+        retained();
+        pending.close();
+        wait(|| WITHDRAWN.load(Acquire));
+        assert!(pending.returned());
+        retained();
+    }
     let first = offer(&mut owner, unsafe { &mut *(&raw mut FIRST) });
     OFFER
         .acquire(|slot| assert!(slot.replace(first).is_none()))
@@ -312,6 +334,9 @@ fn dispatch(_: &'static ()) -> ! {
     admission::submit(units, room, unit).unwrap();
     STEP.store(1, Release);
 
+    #[cfg(target_arch = "x86_64")]
+    let unused = withdraw_unconfirmed(kernel, k, target, saved, word);
+
     for turn in 1..=2 {
         let offered = take(&OFFER);
         let mut duty = unsafe { peer::prepare(units, room, set, &mut *kernel, offered) }
@@ -319,6 +344,11 @@ fn dispatch(_: &'static ()) -> ! {
             .unwrap();
         let occupancy = duty.occupancy();
         assert_eq!(occupancy.unit(), unit);
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert_eq!(occupancy.admission(), unused.admission());
+            assert_ne!(occupancy, unused);
+        }
         assert_eq!(native_root(), k);
         assert_eq!(duty.enter(*terminal), Err(occupancy::Error::Protection));
         duty.install().unwrap();
@@ -354,4 +384,72 @@ fn dispatch(_: &'static ()) -> ! {
     loop {
         core::hint::spin_loop();
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+fn withdraw_unconfirmed(
+    kernel: &mut Usage<'_, 'static, CellPage>,
+    k: u64,
+    target: u64,
+    saved: *const u64,
+    frame: u64,
+) -> Occupancy {
+    use limen_server::metal::{memory::mmu::treaty::SwitchError, platform::boot::treaty};
+    let Execution {
+        units,
+        room,
+        set,
+        terminal,
+    } = runtime();
+    let offered = take(&OFFER);
+    let mut duty = unsafe { peer::prepare(units, room, set, kernel, offered) }
+        .unwrap()
+        .unwrap();
+    let occupancy = duty.occupancy();
+    assert_eq!(native_root(), k);
+    assert_eq!(RUNS.load(Acquire), 0);
+    // The existing native fixture issues the real CR3 write and keeps the
+    // original LocalContext pending. Reading CR3 here is not settlement.
+    unsafe { duty.issue_for_verification() }.unwrap();
+    assert_eq!(native_root(), target);
+    assert_eq!(unsafe { saved.read_volatile() }, frame);
+    assert_eq!(
+        unsafe { ptr::with_exposed_provenance::<u64>(MARK).read_volatile() },
+        VALUE
+    );
+    assert_eq!(duty.enter(*terminal), Err(occupancy::Error::Protection));
+    ISSUED.store(true, Release);
+    wait(|| offered.closing());
+    assert!(!offered.returned());
+    assert_eq!(duty.install(), Err(SwitchError::Current));
+    assert_eq!(duty.enter(*terminal), Err(occupancy::Error::Protection));
+    assert_eq!(native_root(), target);
+    let mut duty = match duty.finish() {
+        Err((occupancy::Error::Protection, original)) => original,
+        _ => panic!("unconfirmed installation released its original occupancy"),
+    };
+    assert_eq!(duty.occupancy(), occupancy);
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(
+        leave::vacate(units, room, set, occupancy),
+        Err(occupancy::Error::Busy)
+    );
+    assert_eq!(RUNS.load(Acquire), 0);
+    duty.restore().unwrap();
+    assert_eq!(native_root(), k);
+    assert_eq!(unsafe { saved.read_volatile() }, frame);
+    assert!(offered.returned());
+    assert_eq!(duty.finish().map_err(|(error, _)| error), Ok(None));
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(
+        leave::vacate(units, room, set, occupancy),
+        Err(occupancy::Error::Gone)
+    );
+    assert_eq!(RUNS.load(Acquire), 0);
+    treaty::write(
+        "PASS x86 written but unconfirmed Peer: real CR3, remote close, no Enter or Leave, original K and admission restored\n",
+    );
+    WITHDRAWN.store(true, Release);
+    occupancy
 }

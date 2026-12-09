@@ -152,6 +152,11 @@ pub fn check(mut boot: Boot<'_>) -> ! {
         boot.take_major().unwrap(),
         terminal,
         report,
+        || {
+            for node in tree.nodes.iter().chain(&other) {
+                assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            }
+        },
     )
 }
 
