@@ -25,7 +25,10 @@ use limen_server::{
     },
     metal::{
         chrono::riscv64::description::RiscvTimebase,
-        memory::mmu::{internal::Peer, treaty::LocalContext},
+        memory::mmu::{
+            internal::{Peer, PeerSlots},
+            treaty::{LocalContext, SwitchError},
+        },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{
             Dispatchers, LocalStorage, Minor, RiscvCpus, RuntimeEntry, Stack, Startup,
@@ -52,7 +55,23 @@ static MINORS: [Minor; 2] = [
 ];
 
 static mut PEERS: SharedPeers<2> = SharedPeers::new();
-static mut OFFERS: [MaybeUninit<Peer>; 8] = [const { MaybeUninit::uninit() }; 8];
+static mut FOREIGN_SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut FOREIGN_SUPPLY: PeerSlots<1> = PeerSlots::new();
+#[repr(usize)]
+enum Offer {
+    FoundA,
+    FoundB,
+    First,
+    Closed,
+    Retry,
+    Last,
+    Fixed,
+    Refused,
+    Paid,
+}
+
+static mut OFFERS: [MaybeUninit<Peer>; Offer::Paid as usize + 1] =
+    [const { MaybeUninit::uninit() }; Offer::Paid as usize + 1];
 static mut STACKS: Stacks<1> = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 1] = [const { UnitRecord::EMPTY }; 1];
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
@@ -100,6 +119,9 @@ enum Step {
     FirstRestored,
     NoPrematureVacate,
     FirstVacated,
+    PeerIssued,
+    PeerClosed,
+    PeerWithdrawn,
     PeerYielded,
     PeerEnded,
     FixedSubmitted,
@@ -172,12 +194,16 @@ fn wait(timeout: u64, label: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn offer(owner: &mut Custody<'_, '_>, processor: usize, index: usize) -> &'static Peer {
+fn offer(owner: &mut Custody<'_, '_>, processor: usize, offer: Offer) -> &'static Peer {
     let mut scratch = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
     let original = owner
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut scratch)
         .unwrap();
-    let slot = unsafe { &mut *(&raw mut OFFERS).cast::<MaybeUninit<Peer>>().add(index) };
+    let slot = unsafe {
+        &mut *(&raw mut OFFERS)
+            .cast::<MaybeUninit<Peer>>()
+            .add(offer as usize)
+    };
     unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             original, processor, slot,
@@ -260,8 +286,8 @@ pub(super) fn check(
         .ok()
         .unwrap();
     let founding = [
-        offer(owner, processors[0], 0),
-        offer(owner, processors[1], 1),
+        offer(owner, processors[0], Offer::FoundA),
+        offer(owner, processors[1], Offer::FoundB),
     ];
     let mut previous = target;
     for index in 0..2 {
@@ -334,27 +360,44 @@ pub(super) fn check(
     wait(timeout, "founding target peers returned", || {
         founding.into_iter().all(Peer::returned)
     });
-    let first = offer(owner, processors[0], 2);
-    let second = offer(owner, processors[1], 3);
+    let first = offer(owner, processors[0], Offer::First);
+    let closed = offer(owner, processors[1], Offer::Closed);
     send(0, first);
-    send(1, second);
+    send(1, closed);
+    wait(timeout, "B issued its actual target write", || {
+        Step::PeerIssued.reached()
+    });
+    assert!(first.returned());
+    assert!(!closed.returned());
+    assert_eq!(TRACE.load(Acquire), 1);
+    assert_eq!(Context::current(), Some(target));
+    closed.close();
+    Step::PeerClosed.complete();
+    wait(
+        timeout,
+        "B restored K and returned the unentered occupancy",
+        || Step::PeerWithdrawn.reached(),
+    );
+    assert!(closed.returned());
+    let retry = offer(owner, processors[1], Offer::Retry);
+    send(1, retry);
     wait(timeout, "second hart yielded", || {
         Step::PeerYielded.reached()
     });
-    assert!(first.returned() && second.returned());
-    let last = offer(owner, processors[1], 4);
+    assert!(retry.returned());
+    let last = offer(owner, processors[1], Offer::Last);
     send(1, last);
     wait(timeout, "second hart ended", || Step::PeerEnded.reached());
     assert!(last.returned());
     // Old BindUnit is still fixed even after the two-hart profile ran.
-    let fixed = offer(owner, processors[0], 5);
+    let fixed = offer(owner, processors[0], Offer::Fixed);
     send(0, fixed);
     wait(timeout, "delegated Unit ready", || {
         Step::FixedSubmitted.reached()
     });
     assert!(fixed.returned());
-    let unrelated = offer(owner, processors[1], 6);
-    let paid = offer(owner, processors[0], 7);
+    let unrelated = offer(owner, processors[1], Offer::Refused);
+    let paid = offer(owner, processors[0], Offer::Paid);
     send(1, unrelated);
     send(0, paid);
     wait(timeout, "delegated BindUnit still local", || {
@@ -362,6 +405,9 @@ pub(super) fn check(
     });
     assert!(unrelated.returned() && paid.returned());
     assert_eq!(Context::current(), Some(target));
+    write(
+        "PASS paired refusal: foreign and stale peer rejected, real unconfirmed T closed, exact K restored before retry of original admission\n",
+    );
     write(
         "PASS paired Unit: distinct harts and K roots, same T and original admission, no early nomination, original SP and frame, second-hart Yield and End, delegated BindUnit still fixed\n",
     );
@@ -495,6 +541,20 @@ fn run(index: &'static usize) -> ! {
     let witness = &raw const dispatcher_word;
     assert!(stack(index).contains(&witness.addr()));
     observe(kernel, REPLACEMENT.0[0]);
+    let foreign = if index == 0 {
+        predecessor
+            .supply_peer_slots(unsafe { &mut *(&raw mut FOREIGN_SUPPLY) })
+            .ok()
+            .unwrap();
+        // This is a real offer for B from K_A, not a publication by T.
+        // Never install it; the founding check must reject it as authority.
+        Some(
+            unsafe { predecessor.share_processor(processors[1], &mut *(&raw mut FOREIGN_SLOT)) }
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     let mut installed = unsafe { founding.bind_over(&mut predecessor) }.unwrap();
     unsafe { installed.install() }.unwrap();
     observe(target, WITNESS.0[0]);
@@ -506,6 +566,14 @@ fn run(index: &'static usize) -> ! {
             unsafe { create_migratable_in_context(units, body, binding, founding) },
             Err(founding::Error::Nest(nest::Error::Scope))
         );
+        let foreign = foreign.unwrap();
+        assert!(!foreign.returned() && !foreign.closing());
+        assert_eq!(
+            unsafe { create_migratable_in_context(units, body, binding, foreign) },
+            Err(founding::Error::Nest(nest::Error::Scope))
+        );
+        foreign.close();
+        assert!(foreign.returned());
         let unit = unsafe { create_migratable_in_context(units, body, binding, other) }.unwrap();
         assert_eq!(units.context(unit), Ok(Some(deck)));
         admission::submit(units, room, unit).unwrap();
@@ -614,12 +682,62 @@ fn run(index: &'static usize) -> ! {
             Step::FirstVacated.reached()
         });
         let old = FIRST.acquire(|slot| slot.take().unwrap()).unwrap();
+        // Even an original same-hart Peer is not a permit to reenter after
+        // the founding installation was returned and its position recycled.
+        assert!(founding.returned());
+        assert!(matches!(
+            unsafe { peer::prepare(units, room, set, &mut predecessor, founding) },
+            Err(occupancy::Error::Nest(
+                nest::Error::Scope | nest::Error::Shut
+            ))
+        ));
+        observe(kernel, REPLACEMENT.0[0]);
+        let mut rejected = unsafe { peer::prepare(units, room, set, &mut predecessor, offered) }
+            .unwrap()
+            .unwrap();
+        let unused = rejected.occupancy();
+        assert_eq!(unused.unit(), old.unit());
+        assert_eq!(unused.admission(), old.admission());
+        assert_eq!(unused.processor(), processors[1]);
+        assert_eq!(
+            rejected.enter(execution.terminal),
+            Err(occupancy::Error::Protection)
+        );
+        unsafe { rejected.issue_for_verification() }.unwrap();
+        observe(target, WITNESS.0[0]);
+        assert_eq!(
+            rejected.enter(execution.terminal),
+            Err(occupancy::Error::Protection)
+        );
+        Step::PeerIssued.complete();
+        wait(timeout, "publisher closed exact pending B peer", || {
+            Step::PeerClosed.reached()
+        });
+        assert!(!offered.returned());
+        assert_eq!(rejected.install(), Err(SwitchError::Current));
+        let mut rejected = match rejected.finish() {
+            Err((occupancy::Error::Protection, original)) => original,
+            _ => panic!("unconfirmed target still owes original K restoration"),
+        };
+        assert_eq!(TRACE.load(Acquire), 1);
+        assert_eq!(set.pending_leave(), Ok(None));
+        assert_eq!(
+            leave::vacate(units, room, set, unused),
+            Err(occupancy::Error::Busy)
+        );
+        rejected.restore().unwrap();
+        observe(kernel, REPLACEMENT.0[0]);
+        assert!(offered.returned());
+        assert_eq!(rejected.finish().map_err(|(e, _)| e), Ok(None));
+        assert_eq!(set.pending_leave(), Ok(None));
+        assert_eq!(
+            leave::vacate(units, room, set, unused),
+            Err(occupancy::Error::Gone)
+        );
+        assert_eq!(units.context(old.unit()), Ok(Some(deck)));
+        Step::PeerWithdrawn.complete();
         for step in 0..2 {
-            let offered = if step == 0 {
-                offered
-            } else {
-                receive(index, timeout)
-            };
+            let offered = receive(index, timeout);
             let mut duty = unsafe { peer::prepare(units, room, set, &mut predecessor, offered) }
                 .unwrap()
                 .unwrap();
@@ -629,6 +747,7 @@ fn run(index: &'static usize) -> ! {
             assert_eq!(units.context(moved.unit()), Ok(Some(deck)));
             assert_eq!(moved.processor(), processors[1]);
             assert_ne!(moved, old);
+            assert_ne!(moved, unused);
             duty.install().unwrap();
             observe(target, WITNESS.0[0]);
             duty.enter(execution.terminal).unwrap();
