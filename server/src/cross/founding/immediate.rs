@@ -638,34 +638,7 @@ fn publish_context<'a, const N: usize>(
                 .expect("creating Room")
                 .check_occupied(occupancy)?;
         }
-        if let ContextAdmission::Permit(grant) | ContextAdmission::RecoverableUser(grant, _) =
-            admission
-        {
-            let authority = grant
-                .resolve(held)
-                .map_err(crate::basis::nest::Error::Pend)?;
-            if !authority.admits_unit(memory.context()) {
-                return Err(crate::basis::nest::Error::Scope.into());
-            }
-            if let ContextAdmission::RecoverableUser(_, recovery) = admission {
-                if !authority.admits_recovery(memory.context()) {
-                    return Err(crate::basis::nest::Error::Scope.into());
-                }
-                recovery.slot.check_vacant(held)?;
-                if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
-                    return Err(Error::State);
-                }
-                let state = held.access(memory.logical.state()).expect("original Nest");
-                let source = state
-                    .placement_source(Placement::Reserved(recovery.span))?
-                    .ok_or(crate::basis::nest::Error::Scope)?;
-                if state.span_observation(recovery.span)?.phase != SpanPhase::Open
-                    || source.privilege(memory.context())? != Privilege::User
-                {
-                    return Err(crate::basis::nest::Error::Scope.into());
-                }
-            }
-        }
+        qualify_context_grant(held, memory, &admission)?;
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
         #[cfg(limen_target)]
@@ -684,21 +657,71 @@ fn publish_context<'a, const N: usize>(
         }
         views.validate(memory.logical, held, unit)?;
         let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
-        if let ContextAdmission::RecoverableUser(permit, recovery) = admission {
-            units
-                .bind_fault(
-                    held,
-                    unit,
-                    recovery.slot,
-                    recovery.span,
-                    permit,
-                    recovery.deadline,
-                    recovery.sign,
-                )
-                .expect("preflighted original User fault supply");
-        }
+        bind_user_recovery(held, units, unit, &admission);
         Ok(created)
     })?
+}
+
+// Recovery-specific projections do not enlarge the ordinary construction
+// frame. The caller still holds the same original joint Turn throughout.
+#[inline(never)]
+fn qualify_context_grant(
+    held: &mut TurnAccess<'_>,
+    memory: Binding,
+    admission: &ContextAdmission<'_>,
+) -> Result<(), Error> {
+    let (grant, recovery) = match *admission {
+        ContextAdmission::Permit(grant) => (grant, None),
+        ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
+        _ => return Ok(()),
+    };
+    let authority = grant
+        .resolve(held)
+        .map_err(crate::basis::nest::Error::Pend)?;
+    if !authority.admits_unit(memory.context()) {
+        return Err(crate::basis::nest::Error::Scope.into());
+    }
+    if let Some(recovery) = recovery {
+        if !authority.admits_recovery(memory.context()) {
+            return Err(crate::basis::nest::Error::Scope.into());
+        }
+        recovery.slot.check_vacant(held)?;
+        if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
+            return Err(Error::State);
+        }
+        let state = held.access(memory.logical.state()).expect("original Nest");
+        let source = state
+            .placement_source(Placement::Reserved(recovery.span))?
+            .ok_or(crate::basis::nest::Error::Scope)?;
+        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
+            || source.privilege(memory.context())? != Privilege::User
+        {
+            return Err(crate::basis::nest::Error::Scope.into());
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn bind_user_recovery(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    unit: UnitId,
+    admission: &ContextAdmission<'_>,
+) {
+    if let ContextAdmission::RecoverableUser(permit, recovery) = *admission {
+        units
+            .bind_fault(
+                held,
+                unit,
+                recovery.slot,
+                recovery.span,
+                permit,
+                recovery.deadline,
+                recovery.sign,
+            )
+            .expect("preflighted original User fault supply");
+    }
 }
 
 fn commit_binding(
