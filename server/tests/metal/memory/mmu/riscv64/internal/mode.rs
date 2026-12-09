@@ -101,3 +101,32 @@ fn canonical_ranges_check_occupied_bytes_and_reject_the_hole() {
         assert!(!mode.is_canonical_range(range(high - 1, high + 1)));
     }
 }
+
+#[test]
+fn sv39_user_page_changes_only_the_user_permission_bit() {
+    let page = PhysicalAddress::new(0x8040_0000);
+    for (access, flags) in [
+        (LeafAccess::ReadOnly, 0x53),
+        (LeafAccess::ReadWrite, 0xd7),
+        (LeafAccess::ReadExecute, 0x5b),
+    ] {
+        assert_eq!(
+            Format::Sv39.user_page(page, access),
+            Some((page.get() >> 2) | flags)
+        );
+        assert_eq!(
+            Format::Sv39.user_page(page, access),
+            Format::Sv39.leaf(page, 0, access).map(|leaf| leaf | 16)
+        );
+        assert_eq!(
+            Format::Sv39.user_page(PhysicalAddress::new(page.get() + 1), access),
+            None
+        );
+        assert_eq!(
+            Format::Sv39.user_page(PhysicalAddress::new(1 << 56), access),
+            None
+        );
+        assert_eq!(Format::Sv48.user_page(page, access), None);
+        assert_eq!(Format::Sv57.user_page(page, access), None);
+    }
+}
