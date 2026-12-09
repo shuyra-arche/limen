@@ -123,3 +123,6 @@ pub use super::description::riscv64::cpu::RiscvCpus;
 pub use super::execution::runtime::{
     UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
 };
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};

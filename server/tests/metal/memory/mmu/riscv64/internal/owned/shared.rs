@@ -113,8 +113,6 @@ enum Step {
 }
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
-static INTERRUPT_DTB: limen_server::metal::sync::treaty::TurnLock<Option<core::ops::Range<usize>>> =
-    limen_server::metal::sync::treaty::TurnLock::new(None);
 fn wait(step: Step) {
     smp::await_condition(
         || STEP.load(Acquire) == step as usize,
@@ -136,6 +134,12 @@ pub(super) struct Peer {
     service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
 }
 
+impl Peer {
+    pub(super) fn firmware(&self) -> core::ops::Range<usize> {
+        self.firmware.clone()
+    }
+}
+
 pub(super) fn read_only() {
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
     unsafe { mapping::image::expect_store_fault(VA) };
@@ -146,14 +150,20 @@ fn run_unit(current: &mut Current) -> u64 {
     assert_eq!(current.processor(), smp::peer());
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
     unsafe { (VA as *mut u64).write_volatile(WORD) };
-    let firmware = INTERRUPT_DTB.acquire(|slot| slot.take().unwrap()).unwrap();
     super::user::check_ipi(current, &shared_stop::TRAP);
-    let lines =
-        limen_server::metal::interrupt::riscv64::internal::supervisor::Supervisor::take().unwrap();
-    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
-    let device_tree = DeviceTree::new(bytes).unwrap();
-    super::user_irq::check(current, &shared_stop::TRAP, &device_tree, lines.external);
-    super::user::check_timer(current, &shared_stop::TRAP, &device_tree, lines.timer);
+    let mut original = super::user_timer::take_lines(current);
+    super::user_irq::check(
+        current,
+        &shared_stop::TRAP,
+        &original.description,
+        original.external,
+    );
+    super::user::check_timer(
+        current,
+        &shared_stop::TRAP,
+        original.clock,
+        &mut original.timer,
+    );
 
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
     current.yield_now().unwrap();
@@ -190,9 +200,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         input.service_supplies,
     );
 
-    INTERRUPT_DTB
-        .acquire(|slot| *slot = Some(input.firmware.clone()))
-        .unwrap();
+    super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,

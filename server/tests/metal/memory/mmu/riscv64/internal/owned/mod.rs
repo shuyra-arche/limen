@@ -87,6 +87,7 @@ mod shared_stop;
 mod smp;
 mod user;
 mod user_irq;
+mod user_timer;
 mod view_withdrawal;
 
 #[path = "../../../internal/mapping.rs"]

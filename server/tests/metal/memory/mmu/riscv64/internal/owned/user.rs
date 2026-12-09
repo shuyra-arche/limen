@@ -81,6 +81,11 @@ unsafe extern "C" {
     static limen_user_ipi_post: u8;
     static limen_user_ipi_wait: u8;
     static limen_user_ipi_done: u8;
+    static limen_published_timed: u8;
+    static limen_published_wait_first: u8;
+    static limen_published_wait_first_end: u8;
+    static limen_published_wait_second: u8;
+    static limen_published_wait_second_end: u8;
 }
 
 global_asm!(
@@ -319,6 +324,47 @@ limen_user_ipi_done:
 .Lipi_bad:
     mv a0, zero
     ecall
+    .globl limen_published_timed
+limen_published_timed:
+    li tp, 0x4b
+    li gp, 0x5d
+    li s7, 0x512
+    rdtime t0
+    li t1, 1000000
+    add t1, t1, t0
+    .globl limen_published_wait_first
+limen_published_wait_first:
+    rdtime t0
+    bltu t0, t1, limen_published_wait_first
+    .globl limen_published_wait_first_end
+limen_published_wait_first_end:
+    li a7, {request}
+    li a0, 0
+    li a1, 1
+    li a2, 1
+    li a3, 0
+    li a4, 0
+    li a5, 0
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    rdtime t0
+    li t1, 1000000
+    add t1, t1, t0
+    .globl limen_published_wait_second
+limen_published_wait_second:
+    rdtime t0
+    bltu t0, t1, limen_published_wait_second
+    .globl limen_published_wait_second_end
+limen_published_wait_second_end:
+    li t0, 0x512
+    bne s7, t0, .Lbad_unit
+    li t0, 0x4b
+    bne tp, t0, .Lbad_unit
+    li t0, 0x5d
+    bne gp, t0, .Lbad_unit
+    li a3, 0x74a
+    j .Lexit_unit
     .option pop
     .balign 4096
     .popsection
@@ -1335,43 +1381,45 @@ pub(super) fn prepare_wait(trap: &'static RuntimeTrap, root: Context) -> UserCon
     }
 }
 
+pub(super) fn published_timer_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_published_timed),
+        ..pager_image()
+    }
+}
+
+pub(super) fn published_timer_waits() -> [core::ops::Range<usize>; 2] {
+    [
+        user_address(&raw const limen_published_wait_first)
+            ..user_address(&raw const limen_published_wait_first_end),
+        user_address(&raw const limen_published_wait_second)
+            ..user_address(&raw const limen_published_wait_second_end),
+    ]
+}
+
 #[inline(never)]
 pub(super) fn check_timer(
     current: &Current,
     trap: &'static RuntimeTrap,
-    tree: &limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'_>,
-    mut line: limen_server::metal::interrupt::riscv64::internal::supervisor::Reception,
+    clock: &limen_server::metal::chrono::treaty::Clock,
+    timer: &mut limen_server::metal::interrupt::riscv64::internal::timer::Timer<'_>,
 ) {
     use core::time::Duration;
     use limen_server::metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::{
-            riscv64::internal::timer::{State, Timer},
-            treaty::AbsoluteTimer,
-        },
-        processor::{
-            description::riscv64::isa::RiscvIsa,
-            treaty::{RiscvCpus, UserTimedReturn, UserTimerError},
-        },
+        interrupt::riscv64::internal::timer::State,
+        processor::treaty::{UserTimedReturn, UserTimerError},
     };
 
     let occupied = current.occupancy().unwrap();
     let root = Context::current().unwrap();
-    let cpus = RiscvCpus::read(tree).unwrap().unwrap();
-    let hart = occupied.processor() as u64;
-    let cpu = cpus.cpu(hart).unwrap();
-    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
-    let timebase = RiscvTimebase::describe(tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
-    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, &mut line) }.unwrap();
-    unsafe { timer.clear() }.unwrap();
+    assert_eq!(clock.processor(), occupied.processor());
+    assert_eq!(timer.state(), State::Idle);
     let waits = wait_code();
     user_wait(false);
     let prepare = || prepare_wait(trap, root);
-    let clock = counter.clock();
     let rejected = current
         .enter_user_step(current.user_step().unwrap(), || unsafe {
-            trap.enter_user_until(prepare(), &mut timer, clock.deadline(0))
+            trap.enter_user_until(prepare(), timer, clock.deadline(0))
         })
         .unwrap();
     assert!(matches!(rejected, Err(UserTimerError::Timer(_))));
@@ -1394,7 +1442,7 @@ pub(super) fn check_timer(
     let deadline = before.after(Duration::from_millis(20)).unwrap();
     let captured = current
         .enter_user_step(current.user_step().unwrap(), || unsafe {
-            trap.enter_user_until(original, &mut timer, deadline)
+            trap.enter_user_until(original, timer, deadline)
         })
         .unwrap()
         .ok()
@@ -1423,7 +1471,7 @@ pub(super) fn check_timer(
         .unwrap();
     let returned = current
         .enter_user_step(current.user_step().unwrap(), || unsafe {
-            trap.enter_user_until(accepted.resume().unwrap(), &mut timer, deadline)
+            trap.enter_user_until(accepted.resume().unwrap(), timer, deadline)
         })
         .unwrap()
         .ok()

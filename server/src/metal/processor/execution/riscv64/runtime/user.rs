@@ -115,7 +115,13 @@ impl From<TimerFailure> for UserTimerError {
 /// continuation can be extracted until this physical comparison settles.
 #[must_use]
 pub struct UserTimedCapture<'timer, 'source> {
-    timer: &'timer mut Timer<'source>,
+    pub(super) timer: &'timer mut Timer<'source>,
+    pub(super) frame: TimedFrame,
+}
+
+// The native capture can be retained by the appointed owner without a
+// self-reference to a comparator in the same resident record.
+pub(super) struct TimedFrame {
     capture: UserCapture,
     comparison: u64,
     due: bool,
@@ -152,25 +158,34 @@ impl UserTimerCapture {
 
 impl UserTimedCapture<'_, '_> {
     pub fn report(&self) -> UserReport {
-        self.capture.report()
+        self.frame.capture.report()
     }
 
     /// Mask and drain only the original accepted comparison. A failure to
     /// confirm hardware returns the capture and retained driver to its owner.
-    pub fn settle(mut self) -> Result<UserTimedReturn, (Self, UserTimerError)> {
+    pub fn settle(self) -> Result<UserTimedReturn, (Self, UserTimerError)> {
+        let Self { timer, frame } = self;
+        frame
+            .settle(timer)
+            .map_err(|(frame, error)| (Self { timer, frame }, error))
+    }
+}
+
+impl TimedFrame {
+    pub(super) fn settle(
+        mut self,
+        timer: &mut Timer<'_>,
+    ) -> Result<UserTimedReturn, (Self, UserTimerError)> {
         let interrupt = self.capture.cause == TIMER_CAUSE;
         let cleared = if interrupt {
             if !self.due {
                 let valid = (|| {
-                    let clock = self.timer.clock();
-                    let observed = self
-                        .timer
+                    let clock = timer.clock();
+                    let observed = timer
                         .confirmed_deadline()?
                         .and_then(|deadline| clock.count_for(deadline));
                     Ok::<_, TimerFailure>(
-                        observed == Some(self.comparison)
-                            && self.timer.pending()?
-                            && self.timer.due()?,
+                        observed == Some(self.comparison) && timer.pending()? && timer.due()?,
                     )
                 })();
                 match valid {
@@ -181,11 +196,11 @@ impl UserTimedCapture<'_, '_> {
             }
             // The private capture proves the original U trap and the typed
             // exclusively borrowed timer retained an actual due comparison.
-            unsafe { self.timer.stop_due() }
+            unsafe { timer.stop_due() }
         } else {
             // This arm serves only this one window. An earlier synchronous
             // trap closes that arm without manufacturing an expiry receipt.
-            unsafe { self.timer.clear() }
+            unsafe { timer.clear() }
         };
         if let Err(error) = cleared {
             return Err((self, error.into()));
@@ -384,37 +399,59 @@ impl RuntimeTrap {
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
     ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
-        let (processor, _) = self.user_context(continuation.memory.root, UserSource::Masked)?;
+        unsafe { self.enter_user_timer(continuation, timer, deadline) }.map_err(|(_, error)| error)
+    }
+
+    // Appointed callers keep an unentered continuation on any refusal. The
+    // original owner still holds a possibly uncertain comparator effect.
+    pub(super) unsafe fn enter_user_timer<'timer, 'source>(
+        &'static self,
+        continuation: UserContinuation,
+        timer: &'timer mut Timer<'source>,
+        deadline: Deadline<'_>,
+    ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {
+        let (processor, _) = match self.user_context(continuation.memory.root, UserSource::Masked) {
+            Ok(context) => context,
+            Err(error) => return Err((continuation, error.into())),
+        };
         if !self.material.sources.timer()
             || !ptr::eq(self, continuation.origin)
             || processor != continuation.processor
             || timer.clock().processor() != processor.get()
         {
-            return Err(UserTimerError::Source);
+            return Err((continuation, UserTimerError::Source));
         }
-        continuation.check_position()?;
-        let comparison = timer
-            .clock()
-            .count_for(deadline)
-            .ok_or(UserTimerError::Source)?;
-        timer.arm_at(deadline)?;
-        let armed = timer.coverage();
-        if armed.is_err() {
-            unsafe { timer.clear() }?;
-            return Err(UserTimerError::Source);
+        if let Err(error) = continuation.check_position() {
+            return Err((continuation, error.into()));
+        }
+        let Some(comparison) = timer.clock().count_for(deadline) else {
+            return Err((continuation, UserTimerError::Source));
+        };
+        if let Err(error) = timer.arm_at(deadline) {
+            return Err((continuation, error.into()));
+        }
+        if timer.coverage().is_err() {
+            let error = unsafe { timer.clear() }
+                .err()
+                .map_or(UserTimerError::Source, Into::into);
+            return Err((continuation, error));
         }
         let capture = match unsafe { self.capture_user(continuation, UserSource::Timer) } {
             Ok(capture) => capture,
-            Err((_, error)) => {
-                unsafe { timer.clear() }?;
-                return Err(error.into());
+            Err((continuation, error)) => {
+                let error = unsafe { timer.clear() }
+                    .err()
+                    .map_or(error.into(), Into::into);
+                return Err((continuation, error));
             }
         };
         Ok(UserTimedCapture {
             timer,
-            capture,
-            comparison,
-            due: false,
+            frame: TimedFrame {
+                capture,
+                comparison,
+                due: false,
+            },
         })
     }
 

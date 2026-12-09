@@ -59,3 +59,8 @@ impl Return {
 pub use super::backend::runtime::{
     UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
 };
+
+#[cfg(target_arch = "riscv64")]
+pub(in crate::metal::processor) use super::backend::runtime::NativeUserStep;
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};

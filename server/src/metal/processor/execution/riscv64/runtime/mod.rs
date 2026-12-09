@@ -23,3 +23,7 @@ pub use user::{
 
 mod external;
 pub use external::{UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture};
+
+mod appointment;
+pub(in crate::metal::processor) use appointment::NativeUserStep;
+pub use appointment::{UserTimerLease, UserTimerObservation, UserTimerStorage};

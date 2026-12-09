@@ -7,7 +7,7 @@ use crate::metal::processor::{
     treaty::Stack,
 };
 
-use super::user::Window;
+use super::{appointment::UserTimerStorage, user::Window};
 
 const STACK_BYTES: usize = 16 * 1024;
 
@@ -41,6 +41,7 @@ pub(in crate::metal::processor::execution) struct Material {
     resident: UnsafeCell<usize>,
     user: UnsafeCell<*mut Window>,
     pub(super) sources: Sources,
+    pub(super) user_timer: UnsafeCell<Option<&'static UserTimerStorage>>,
 }
 
 // The native capture reads this word from the installed stack top. The
@@ -49,7 +50,8 @@ const _: () = assert!(offset_of!(Material, resident) == STACK_BYTES);
 
 // RuntimeInstallation claims the material once; only that owner writes the
 // entrance word, before it can be reached by a native capture. The local
-// User slot is only accessed by that masked hart or its saved entry.
+// User window is only accessed by that masked hart or its saved entry;
+// the appointed timer pointer belongs only to the original ordinary hart.
 unsafe impl Sync for Material {}
 
 impl Material {
@@ -70,6 +72,7 @@ impl RuntimeTrap {
                 resident: UnsafeCell::new(0),
                 user: UnsafeCell::new(ptr::null_mut()),
                 sources,
+                user_timer: UnsafeCell::new(None),
             },
             entry,
         )

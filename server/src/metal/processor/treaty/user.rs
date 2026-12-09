@@ -59,7 +59,7 @@ mod live {
     use crate::metal::{
         memory::mmu::internal::riscv64::context::Context as NativeContext,
         processor::execution::runtime::{
-            RuntimeTrap, UserCapture, UserContinuation, UserMemory, UserStart,
+            NativeUserStep, RuntimeTrap, UserCapture, UserContinuation, UserMemory, UserStart,
         },
     };
 
@@ -76,6 +76,18 @@ mod live {
         native: UserCapture,
         #[cfg(not(target_arch = "riscv64"))]
         unavailable: core::convert::Infallible,
+    }
+
+    #[cfg_attr(
+        not(target_arch = "riscv64"),
+        expect(
+            dead_code,
+            reason = "the unsupported backend cannot produce a User step"
+        )
+    )]
+    pub(crate) enum Step {
+        Trap(Capture),
+        Interrupted { next: Option<Ready>, pc: u64 },
     }
 
     pub(crate) fn context_supported(context: Context) -> bool {
@@ -132,11 +144,17 @@ mod live {
         /// # Safety
         /// Caller revalidated the exact running execution and actual image
         /// authorization. Its trusted storage survives the native step.
-        pub(crate) unsafe fn enter(self) -> Option<Capture> {
+        pub(crate) unsafe fn enter(self) -> Option<Step> {
             #[cfg(target_arch = "riscv64")]
             {
-                let native = unsafe { RuntimeTrap::current()?.enter_user(self.native) }.ok()?;
-                Some(Capture { native })
+                let runtime = RuntimeTrap::current()?;
+                Some(match unsafe { runtime.step_published_user(self.native) }? {
+                    NativeUserStep::Trap(native) => Step::Trap(Capture { native }),
+                    NativeUserStep::Interrupted { next, pc } => Step::Interrupted {
+                        next: next.map(|native| Ready { native }),
+                        pc: pc as u64,
+                    },
+                })
             }
             #[cfg(not(target_arch = "riscv64"))]
             match self.unavailable {}
@@ -223,4 +241,4 @@ mod live {
 }
 
 #[cfg(limen_target)]
-pub(crate) use live::{context_supported, prepare};
+pub(crate) use live::{Step, context_supported, prepare};

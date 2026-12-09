@@ -85,8 +85,24 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
         let Ok(step) = current.user_step() else {
             return fault(pc);
         };
-        let Ok(Some(frame)) = current.enter_user_step(step, || unsafe { ready.enter() }) else {
+        let Ok(Some(observed)) = current.enter_user_step(step, || unsafe { ready.enter() }) else {
             return fault(pc);
+        };
+        let frame = match observed {
+            user::Step::Trap(frame) => frame,
+            user::Step::Interrupted {
+                next,
+                pc: interrupted,
+            } => {
+                // The original hardware source is settled; the next step
+                // still revalidates the current Unit/Room and native root.
+                pc = Some(interrupted);
+                let Some(next) = next else {
+                    return fault(pc);
+                };
+                ready = next;
+                continue;
+            }
         };
         pc = Some(frame.pc());
         if let Some(report) = frame.page_fault() {
