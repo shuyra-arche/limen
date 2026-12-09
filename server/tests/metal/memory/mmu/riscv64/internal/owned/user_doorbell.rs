@@ -1,0 +1,161 @@
+//! A published User receives two native software IRQs and one old mailbox hint.
+
+use core::{
+    arch::asm,
+    sync::atomic::Ordering::{Acquire, Release},
+};
+
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        cage::{CageStorage, CloseProgress},
+        unit::{End, Lifecycle},
+    },
+    cross::{
+        admission,
+        continuation::ending,
+        founding::create_user_local,
+        occupancy::{entry, leave},
+    },
+    metal::{
+        interrupt::riscv64::internal::ipi::Receiver,
+        platform::boot::treaty::write,
+        processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage},
+    },
+};
+
+use super::{shared::Peer, smp, user};
+
+fn recheck(received: UserDoorbell) {
+    let phase = user::published_doorbell_phase();
+    let next = match (received, phase.load(Acquire)) {
+        (UserDoorbell::Interrupted, 1) => 2,
+        (UserDoorbell::BeforeEntry, 4) => 5,
+        (UserDoorbell::Interrupted, 6) => 7,
+        (UserDoorbell::OutsideUser, 9) => 10,
+        other => panic!("unexpected published mailbox entry: {other:?}"),
+    };
+    phase.store(next, Release);
+}
+
+fn wait_for_older(delivered: u64) {
+    smp::await_condition(
+        || {
+            let pending: usize;
+            // Observe only: the other hart raises this through genuine SBI.
+            // Only the original receiver will acknowledge it.
+            unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
+            user::published_doorbell_phase().load(Acquire) == delivered && pending & 2 != 0
+        },
+        "original software hint pending on the receiving hart",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static RuntimeTrap) {
+    static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
+    static CAGE: CageStorage = CageStorage::new();
+    let cage = CAGE.create().unwrap();
+    let image = user::published_doorbell_image();
+    let phase = user::published_doorbell_phase();
+    assert_eq!(phase.load(Acquire), 0);
+    let unit = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            input.binding,
+            input.permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let receiver = unsafe { Receiver::admit(smp::peer()) }.unwrap();
+    let lease = unsafe { trap.appoint_user_ipi(&SOURCE, receiver, recheck) }
+        .ok()
+        .unwrap();
+    assert_eq!(lease.observe().unwrap().interruptions, 0);
+
+    let enter = || {
+        entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let [first_wait, second_wait] = user::published_doorbell_waits();
+    let yielded = enter();
+    assert_eq!(yielded.unit(), unit);
+    assert_eq!(yielded.processor(), smp::peer());
+    let first = lease.observe().unwrap();
+    assert_eq!((first.before_entry, first.interruptions), (0, 1));
+    assert_eq!(phase.load(Acquire), 2);
+    assert!(first_wait.contains(&first.last.unwrap().pc));
+    leave::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        yielded,
+    )
+    .unwrap();
+    phase.store(3, Release);
+    wait_for_older(4);
+    assert_eq!(lease.observe(), Some(first));
+
+    let exited = enter();
+    assert_eq!(exited.unit(), unit);
+    assert_eq!(exited.processor(), smp::peer());
+    assert_ne!(exited, yielded);
+    assert!(
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            yielded
+        )
+        .is_err()
+    );
+    let end = lease.observe().unwrap();
+    assert_eq!((end.before_entry, end.interruptions), (1, 2));
+    assert_eq!(phase.load(Acquire), 7);
+    let report = end.last.unwrap();
+    assert!(second_wait.contains(&report.pc));
+    assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 1);
+    assert_eq!(
+        (report.stack, report.tp, report.gp),
+        (image.stack, 0x64, 0x71)
+    );
+    phase.store(8, Release);
+    wait_for_older(9);
+    let Err(lease) = lease.retire() else {
+        panic!("retirement cannot discard the late original hint");
+    };
+    assert_eq!(lease.service_pending(), Ok(true));
+    assert_eq!(lease.service_pending(), Ok(false));
+    assert_eq!(lease.observe(), Some(end));
+    assert_eq!(phase.load(Acquire), 10);
+    let mut receiver = lease.retire().ok().unwrap();
+    assert_eq!(receiver.pending(), Ok(false));
+    unsafe { receiver.shut() }.unwrap();
+    leave::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        exited,
+    )
+    .unwrap();
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: 0x751 })
+    );
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
+    write(
+        "PASS published User8004 receives two real SBI IRQs, old hint stays an ordinary recheck\n",
+    );
+}

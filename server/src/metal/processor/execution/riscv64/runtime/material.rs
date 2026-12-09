@@ -7,7 +7,7 @@ use crate::metal::processor::{
     treaty::Stack,
 };
 
-use super::{appointment::UserTimerStorage, user::Window};
+use super::{appointment::UserAppointment, user::Window};
 
 const STACK_BYTES: usize = 16 * 1024;
 
@@ -41,7 +41,7 @@ pub(in crate::metal::processor::execution) struct Material {
     resident: UnsafeCell<usize>,
     user: UnsafeCell<*mut Window>,
     pub(super) sources: Sources,
-    pub(super) user_timer: UnsafeCell<Option<&'static UserTimerStorage>>,
+    pub(super) user_appointment: UnsafeCell<Option<UserAppointment>>,
 }
 
 // The native capture reads this word from the installed stack top. The
@@ -72,7 +72,7 @@ impl RuntimeTrap {
                 resident: UnsafeCell::new(0),
                 user: UnsafeCell::new(ptr::null_mut()),
                 sources,
-                user_timer: UnsafeCell::new(None),
+                user_appointment: UnsafeCell::new(None),
             },
             entry,
         )

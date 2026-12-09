@@ -40,6 +40,13 @@ impl UserTimerStorage {
     };
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum UserAppointment {
+    Timer(&'static UserTimerStorage),
+    #[cfg(limen_firmware = "sbi")]
+    Software(&'static super::doorbell::UserIpiStorage),
+}
+
 struct Appointment {
     timer: Timer<'static>,
     period: Duration,
@@ -71,9 +78,11 @@ pub struct UserTimerLease {
 
 impl UserTimerLease {
     fn current(&self) -> bool {
-        self.runtime.timer_owner() == Some(self.processor)
-            && unsafe { *self.runtime.material.user_timer.get() }
-                .is_some_and(|storage| ptr::eq(storage, self.storage))
+        self.runtime.appointment_owner() == Some(self.processor)
+            && matches!(
+                unsafe { *self.runtime.material.user_appointment.get() },
+                Some(UserAppointment::Timer(storage)) if ptr::eq(storage, self.storage)
+            )
     }
 
     /// Diagnostics from completed comparisons only, never entry authority.
@@ -94,7 +103,7 @@ impl UserTimerLease {
             return Err(self);
         }
         let owner = position.take().expect("qualified original User timer");
-        unsafe { *self.runtime.material.user_timer.get() = None };
+        unsafe { *self.runtime.material.user_appointment.get() = None };
         self.storage.used.store(false, Ordering::Release);
         Ok(owner.timer)
     }
@@ -110,6 +119,8 @@ impl Appointment {
 
 pub(in crate::metal::processor) enum NativeUserStep {
     Trap(UserCapture),
+    #[cfg(limen_firmware = "sbi")]
+    Recheck(UserContinuation),
     Interrupted {
         next: Option<UserContinuation>,
         pc: usize,
@@ -117,7 +128,7 @@ pub(in crate::metal::processor) enum NativeUserStep {
 }
 
 impl RuntimeTrap {
-    fn timer_owner(&self) -> Option<ProcessorId> {
+    pub(super) fn appointment_owner(&self) -> Option<ProcessorId> {
         RuntimeTrap::current().filter(|runtime| ptr::eq(self, *runtime))?;
         try_current_processor()
     }
@@ -133,7 +144,7 @@ impl RuntimeTrap {
         timer: Timer<'static>,
         period: Duration,
     ) -> Result<UserTimerLease, Timer<'static>> {
-        let Some(processor) = self.timer_owner() else {
+        let Some(processor) = self.appointment_owner() else {
             return Err(timer);
         };
         if !self.material.sources.timer()
@@ -147,7 +158,7 @@ impl RuntimeTrap {
                 .and_then(|now| now.after(period))
                 .is_none()
             || period.is_zero()
-            || unsafe { (*self.material.user_timer.get()).is_some() }
+            || unsafe { (*self.material.user_appointment.get()).is_some() }
         {
             return Err(timer);
         }
@@ -165,7 +176,7 @@ impl RuntimeTrap {
                 observed: UserTimerObservation::default(),
                 debt: None,
             });
-            *self.material.user_timer.get() = Some(storage);
+            *self.material.user_appointment.get() = Some(UserAppointment::Timer(storage));
         }
         Ok(UserTimerLease {
             runtime: self,
@@ -181,11 +192,25 @@ impl RuntimeTrap {
         continuation: UserContinuation,
     ) -> Option<NativeUserStep> {
         self.check_user(&continuation, UserSource::Masked).ok()?;
-        let Some(storage) = (unsafe { *self.material.user_timer.get() }) else {
-            return unsafe { self.enter_user(continuation) }
+        match unsafe { *self.material.user_appointment.get() } {
+            Some(UserAppointment::Timer(storage)) => unsafe {
+                self.step_timer(continuation, storage)
+            },
+            #[cfg(limen_firmware = "sbi")]
+            Some(UserAppointment::Software(storage)) => unsafe {
+                self.step_doorbell(continuation, storage)
+            },
+            None => unsafe { self.enter_user(continuation) }
                 .ok()
-                .map(NativeUserStep::Trap);
-        };
+                .map(NativeUserStep::Trap),
+        }
+    }
+
+    unsafe fn step_timer(
+        &'static self,
+        continuation: UserContinuation,
+        storage: &'static UserTimerStorage,
+    ) -> Option<NativeUserStep> {
         // The real User trap only fills the separate Window and returns to
         // this caller. Neither its vector nor User instructions can reborrow
         // the appointment. No ordinary Turn or other Unit runs within it.

@@ -86,6 +86,7 @@ mod shared_peers;
 mod shared_stop;
 mod smp;
 mod user;
+mod user_doorbell;
 mod user_irq;
 mod user_timer;
 mod view_withdrawal;

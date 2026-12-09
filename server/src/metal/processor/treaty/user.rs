@@ -87,7 +87,18 @@ mod live {
     )]
     pub(crate) enum Step {
         Trap(Capture),
-        Interrupted { next: Option<Ready>, pc: u64 },
+        #[cfg_attr(
+            all(target_arch = "riscv64", not(limen_firmware = "sbi")),
+            expect(
+                dead_code,
+                reason = "only a current SBI receiver returns this unentered frame"
+            )
+        )]
+        Recheck(Ready),
+        Interrupted {
+            next: Option<Ready>,
+            pc: u64,
+        },
     }
 
     pub(crate) fn context_supported(context: Context) -> bool {
@@ -150,6 +161,8 @@ mod live {
                 let runtime = RuntimeTrap::current()?;
                 Some(match unsafe { runtime.step_published_user(self.native) }? {
                     NativeUserStep::Trap(native) => Step::Trap(Capture { native }),
+                    #[cfg(limen_firmware = "sbi")]
+                    NativeUserStep::Recheck(native) => Step::Recheck(Ready { native }),
                     NativeUserStep::Interrupted { next, pc } => Step::Interrupted {
                         next: next.map(|native| Ready { native }),
                         pc: pc as u64,

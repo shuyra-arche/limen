@@ -126,3 +126,8 @@ pub use super::execution::runtime::{
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use super::execution::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
+
+#[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::execution::runtime::{
+    UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage,
+};

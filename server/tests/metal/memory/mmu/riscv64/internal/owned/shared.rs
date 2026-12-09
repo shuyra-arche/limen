@@ -201,6 +201,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     );
 
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
+    super::user_doorbell::check(execution, &input, &shared_stop::TRAP);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -441,6 +442,7 @@ pub(super) fn check(
     });
     let mut notifications =
         limen_server::metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    shared_stop::notify_published_user(boot, &mut notifications);
     shared_stop::notify_user(boot, &mut notifications);
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);

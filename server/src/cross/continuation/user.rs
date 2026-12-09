@@ -90,6 +90,12 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
         };
         let frame = match observed {
             user::Step::Trap(frame) => frame,
+            user::Step::Recheck(next) => {
+                // A preexisting doorbell was serviced without entering
+                // User. Preserve the unchanged frame and recheck Room.
+                ready = next;
+                continue;
+            }
             user::Step::Interrupted {
                 next,
                 pc: interrupted,

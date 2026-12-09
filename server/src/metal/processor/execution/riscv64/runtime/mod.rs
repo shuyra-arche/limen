@@ -27,3 +27,8 @@ pub use external::{UserExternalCapture, UserExternalError, UserExternalReturn, U
 mod appointment;
 pub(in crate::metal::processor) use appointment::NativeUserStep;
 pub use appointment::{UserTimerLease, UserTimerObservation, UserTimerStorage};
+
+#[cfg(limen_firmware = "sbi")]
+mod doorbell;
+#[cfg(limen_firmware = "sbi")]
+pub use doorbell::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};

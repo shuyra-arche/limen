@@ -131,6 +131,35 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 
+pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    let phase = super::user::published_doorbell_phase();
+    smp::await_condition(
+        || phase.load(Acquire) == 1,
+        "first published User receive window",
+    );
+    let first = send(boot, state);
+    smp::await_condition(
+        || phase.load(Acquire) == 3,
+        "original published User yielded",
+    );
+    let earlier = send(boot, state);
+    assert_ne!(first, earlier);
+    phase.store(4, Release);
+    smp::await_condition(
+        || phase.load(Acquire) == 6,
+        "second published User receive window",
+    );
+    let second = send(boot, state);
+    assert_ne!(earlier, second);
+    smp::await_condition(
+        || phase.load(Acquire) == 8,
+        "published User left before late doorbell",
+    );
+    let outside = send(boot, state);
+    assert_ne!(second, outside);
+    phase.store(9, Release);
+}
+
 pub(super) fn notify_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
     let phase = super::user::ipi_phase();
     smp::await_condition(

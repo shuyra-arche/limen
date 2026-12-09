@@ -64,3 +64,6 @@ pub use super::backend::runtime::{
 pub(in crate::metal::processor) use super::backend::runtime::NativeUserStep;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
+
+#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::backend::runtime::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};

@@ -28,12 +28,31 @@ impl From<ReceptionError> for UserIpiError {
     }
 }
 
+/// A preexisting doorbell is ordinary mailbox work, never a native
+/// User-origin capture. Appointed callers need this distinction.
+pub(super) enum SoftwareEntryError {
+    Pending,
+    Rejected(UserIpiError),
+}
+
+impl From<UserError> for SoftwareEntryError {
+    fn from(error: UserError) -> Self {
+        Self::Rejected(error.into())
+    }
+}
+
+impl From<ReceptionError> for SoftwareEntryError {
+    fn from(error: ReceptionError) -> Self {
+        Self::Rejected(error.into())
+    }
+}
+
 /// Until closure is confirmed, the original receiver and User frame stay
 /// together. Observing a trap alone does not grant a new User continuation.
 #[must_use]
 pub struct UserIpiCapture<'receiver> {
     receiver: &'receiver mut Receiver,
-    capture: UserCapture,
+    pub(super) capture: UserCapture,
 }
 
 pub enum UserIpiReturn {
@@ -97,15 +116,34 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         receiver: &'receiver mut Receiver,
     ) -> Result<UserIpiCapture<'receiver>, (UserContinuation, UserIpiError)> {
+        unsafe { self.enter_user_software(continuation, receiver) }.map_err(|(frame, error)| {
+            (
+                frame,
+                match error {
+                    SoftwareEntryError::Pending => UserIpiError::Source,
+                    SoftwareEntryError::Rejected(error) => error,
+                },
+            )
+        })
+    }
+
+    pub(super) unsafe fn enter_user_software<'receiver>(
+        &'static self,
+        continuation: UserContinuation,
+        receiver: &'receiver mut Receiver,
+    ) -> Result<UserIpiCapture<'receiver>, (UserContinuation, SoftwareEntryError)> {
         if let Err(error) = self.check_user(&continuation, UserSource::Masked) {
             return Err((continuation, error.into()));
         }
         if !self.material.sources.software() {
-            return Err((continuation, UserIpiError::Source));
+            return Err((
+                continuation,
+                SoftwareEntryError::Rejected(UserIpiError::Source),
+            ));
         }
         match receiver.pending() {
             Ok(false) => {}
-            Ok(true) => return Err((continuation, UserIpiError::Source)),
+            Ok(true) => return Err((continuation, SoftwareEntryError::Pending)),
             Err(error) => return Err((continuation, error.into())),
         }
         if let Err(error) = receiver.open() {
