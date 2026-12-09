@@ -1,6 +1,6 @@
 //! Real User mapping and capture on the installed Runtime vector.
 
-use super::{FORMAT, Fast, LeafAccess, PAGE, Tree, extent, read_private};
+use super::{CellPage, FORMAT, Fast, LeafAccess, PAGE, Tree, Usage, extent, read_private};
 use core::{arch::global_asm, cell::UnsafeCell};
 use limen_server::{
     cross::continuation::{Current, Error as ContinuationError, UserStep},
@@ -14,13 +14,15 @@ use limen_server::{
     },
 };
 use limen_treaty::{
-    model::{InternalAddress, PhysicalAddress},
+    model::{ByteLength, InternalAddress, PhysicalAddress},
     start::{Description, PROFILE, Workspace},
 };
 
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
 const ARGUMENTS: u64 = 0x4000_5000;
+const DYNAMIC: u64 = ARGUMENTS + PAGE;
+const DYNAMIC_WORD: u64 = 0x17b1_95aa_7941;
 const START_BYTES: u64 = 88;
 const APP_WORD: u64 = 0x4c69_6d65_6e;
 const TOP: usize = (STACK + PAGE) as usize;
@@ -35,6 +37,7 @@ static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 
 #[repr(C, align(4096))]
 struct ReadOnly([u64; PAGE as usize / 8]);
+static DYNAMIC_PAGE: ReadOnly = ReadOnly([DYNAMIC_WORD; PAGE as usize / 8]);
 
 // Two-word parameter table followed by canonical Start v2. This is
 // immutable linked data, not a claim about a live provider or first issue.
@@ -59,6 +62,7 @@ unsafe extern "C" {
     static limen_user_witness_first: u8;
     static limen_user_witness_second: u8;
     static limen_user_witness_fetch: u8;
+    static limen_user_witness_load: u8;
     static limen_user_witness_store: u8;
     static limen_user_witness_start: u8;
     static limen_user_witness_start_call: u8;
@@ -90,6 +94,10 @@ limen_user_witness_second:
     .globl limen_user_witness_fetch
 limen_user_witness_fetch:
     jr a0
+    .globl limen_user_witness_load
+limen_user_witness_load:
+    ld a0, 0(a0)
+    ecall
     .globl limen_user_witness_store
 limen_user_witness_store:
     sd zero, -8(a0)
@@ -407,6 +415,61 @@ pub(super) fn reject_wrong_root(saved: UserContinuation) {
         Err(UserError::Root)
     ));
     write("PASS Sv39 captured User return refused after native root withdrawal\n");
+}
+
+pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root: Context) {
+    use limen_server::{
+        basis::cell::table::TableError,
+        metal::memory::mmu::{internal::TranslationPhase, treaty::Privilege},
+    };
+    let address = InternalAddress::new(DYNAMIC);
+    let physical = PhysicalAddress::new((&raw const DYNAMIC_PAGE).addr() as u64);
+    let bytes = ByteLength::new(PAGE);
+    let load = user_address(&raw const limen_user_witness_load);
+    let missing = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (missing.cause, missing.pc, missing.address),
+        (13, load, DYNAMIC as usize)
+    );
+    for outside in [0, super::ALIAS + PAGE] {
+        assert!(matches!(
+            active.prepare_user_translation(
+                InternalAddress::new(outside),
+                physical,
+                bytes,
+                LeafAccess::ReadOnly,
+                Fast,
+            ),
+            Err(TableError::Scope)
+        ));
+    }
+    let mut translation = active
+        .prepare_user_translation(address, physical, bytes, LeafAccess::ReadOnly, Fast)
+        .unwrap();
+    assert_eq!(translation.privilege(), Privilege::User);
+    assert_eq!(translation.phase(), TranslationPhase::Prepared);
+    // The dedicated immutable page stays live until this local use retires.
+    unsafe { active.install_translation(&mut translation, Fast) }.unwrap();
+    assert_eq!(translation.phase(), TranslationPhase::Active);
+    let read = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (read.cause, read.pc, read.arguments[0]),
+        (8, load + 4, DYNAMIC_WORD as usize)
+    );
+    let store = user_address(&raw const limen_user_witness_store);
+    let denied = enter(root, store, DYNAMIC as usize + 8).report();
+    assert_eq!(
+        (denied.cause, denied.pc, denied.address),
+        (15, store, DYNAMIC as usize)
+    );
+    unsafe { active.remove_translation(&mut translation, Fast) }.unwrap();
+    assert_eq!(translation.phase(), TranslationPhase::Removed);
+    let gone = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (gone.cause, gone.pc, gone.address),
+        (13, load, DYNAMIC as usize)
+    );
+    write("PASS live User translation admits only the actual readonly page until removal\n");
 }
 
 pub(super) fn check_unit(

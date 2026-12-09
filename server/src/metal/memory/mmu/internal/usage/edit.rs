@@ -13,7 +13,7 @@ use crate::metal::memory::mmu::internal::{
     table::live_entry,
 };
 use crate::metal::{
-    memory::mmu::treaty::{LeafAccess, Memory},
+    memory::mmu::treaty::{LeafAccess, Privilege},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
 
@@ -61,6 +61,7 @@ pub struct Translation<M: TableMaterial> {
     range: InternalRange,
     physical: PhysicalRange,
     access: LeafAccess,
+    privilege: Privilege,
     leaves: [Option<Leaf<M>>; LEAVES],
     phase: TranslationPhase,
     protection: Option<Protection>,
@@ -81,6 +82,10 @@ impl<M: TableMaterial> Translation<M> {
 
     pub(crate) fn access(&self) -> LeafAccess {
         self.access
+    }
+
+    pub fn privilege(&self) -> Privilege {
+        self.privilege
     }
 
     /// Compute the complete target descriptor set before any joint
@@ -114,7 +119,7 @@ impl<M: TableMaterial> Translation<M> {
                 .position
                 .store
                 .format
-                .leaf(physical, 0, target, Memory::Normal)
+                .normal_leaf(physical, self.privilege, target)
                 .ok_or(TableError::Layout)?;
         }
         Ok(Protection {
@@ -166,6 +171,32 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         access: LeafAccess,
         mode: TurnMode,
     ) -> Result<Translation<M>, TableError<M::Error>> {
+        self.prepare_leaf_range(address, physical, length, access, Privilege::Kernel, mode)
+    }
+
+    /// Reserve an explicit low User range on the installed Sv39 profile.
+    /// This only claims native positions; it does not give
+    /// access to a Cell or authorize installation of its actual pages.
+    pub fn prepare_user_translation(
+        &mut self,
+        address: InternalAddress,
+        physical: PhysicalAddress,
+        length: ByteLength,
+        access: LeafAccess,
+        mode: TurnMode,
+    ) -> Result<Translation<M>, TableError<M::Error>> {
+        self.prepare_leaf_range(address, physical, length, access, Privilege::User, mode)
+    }
+
+    fn prepare_leaf_range(
+        &mut self,
+        address: InternalAddress,
+        physical: PhysicalAddress,
+        length: ByteLength,
+        access: LeafAccess,
+        privilege: Privilege,
+        mode: TurnMode,
+    ) -> Result<Translation<M>, TableError<M::Error>> {
         if !address.get().is_multiple_of(PAGE_BYTES)
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
@@ -178,6 +209,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             return Err(TableError::Exhausted);
         }
         let range = address.range(length).ok_or(TableError::Layout)?;
+        if privilege == Privilege::User && !self.tree.root.table.format.admits_user_range(range) {
+            return Err(TableError::Scope);
+        }
         let physical = physical.range(length).ok_or(TableError::Layout)?;
         let count = self
             .translations
@@ -203,7 +237,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             let descriptor = position
                 .store
                 .format
-                .leaf(physical, 0, access, Memory::Normal)
+                .normal_leaf(physical, privilege, access)
                 .ok_or(TableError::Layout)?;
             *target = Some(Leaf {
                 position,
@@ -249,6 +283,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             range,
             physical,
             access,
+            privilege,
             leaves,
             phase: TranslationPhase::Prepared,
             protection: None,
@@ -272,6 +307,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// The actual owner has accepted the complete backing use, compatible
     /// Normal RAM attributes and rights. Keep the original material live
     /// until removal completes; no leaf is needed for execution continuity.
+    /// A User translation exposes the actual backing to User instructions;
+    /// the caller separately holds that exact range and User audience grant.
     pub unsafe fn install_translation(
         &mut self,
         translation: &mut Translation<M>,

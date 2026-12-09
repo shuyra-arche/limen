@@ -1508,7 +1508,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     assert_eq!(value, WITNESS.0[0]);
 
     if !VIEW_ONLY {
-        let saved = user::check(Context::paged(FORMAT, physical).unwrap());
+        let context = Context::paged(FORMAT, physical).unwrap();
+        let saved = user::check(context);
+        user::check_live_translation(&mut active, context);
         unsafe { active.restore() }.unwrap();
         let retained = active.detach(Fast).ok().unwrap();
         user::reject_wrong_root(saved);

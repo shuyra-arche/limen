@@ -79,6 +79,28 @@ impl InternalFormat {
         }
     }
 
+    pub(super) fn normal_leaf(
+        self,
+        address: PhysicalAddress,
+        privilege: Privilege,
+        access: LeafAccess,
+    ) -> Option<u64> {
+        match (self, privilege) {
+            (_, Privilege::Kernel) => self.leaf(address, 0, access, Memory::Normal),
+            (Self::Riscv64(format), Privilege::User) => format.user_page(address, access),
+            _ => None,
+        }
+    }
+
+    pub(super) fn admits_user_range(self, range: InternalRange) -> bool {
+        match self {
+            Self::Riscv64(format @ riscv64::format::Format::Sv39) => {
+                range.start().get() != 0 && range.end().get() <= 1 << (format.virtual_bits() - 1)
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_canonical_range(self, range: InternalRange) -> bool {
         match self {
             Self::Riscv64(format) => format.is_canonical_range(range),
