@@ -1,0 +1,186 @@
+//! The 0x8004 transport prefix. A routed Request is classified by its
+//! original authorized destination and sequence before the body is decoded.
+
+use core::num::NonZeroU64;
+
+use crate::{model::Handle, start::PROFILE};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Request,
+    Recall,
+    Forget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Form {
+    Register,
+    Buffer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Unknown,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Selector {
+    kind: Kind,
+    form: Form,
+}
+
+impl Selector {
+    pub fn decode(word: u64) -> Result<Self, Error> {
+        if word >> 48 != PROFILE {
+            return Err(Error::Unknown);
+        }
+        let kind = match (word >> 40) & 0xff {
+            1 => Kind::Request,
+            2 => Kind::Recall,
+            3 => Kind::Forget,
+            _ => return Err(Error::Unknown),
+        };
+        if word as u32 != 0 {
+            return Err(Error::Invalid);
+        }
+        let form = match (word >> 32) & 0xff {
+            0 => Form::Register,
+            1 if kind != Kind::Forget => Form::Buffer,
+            _ => return Err(Error::Invalid),
+        };
+        Ok(Self { kind, form })
+    }
+
+    pub const fn kind(self) -> Kind {
+        self.kind
+    }
+    pub const fn form(self) -> Form {
+        self.form
+    }
+}
+
+/// The fixed routing words, available before the caller has accepted any
+/// operation, interpreted any user address, or accessed Provider capacity.
+pub struct Request {
+    destination: Handle,
+    sequence: NonZeroU64,
+    form: Form,
+    body: [u64; 4],
+}
+
+impl Request {
+    pub fn capture(selector: Selector, words: [u64; 6]) -> Result<Self, Error> {
+        if selector.kind != Kind::Request {
+            return Err(Error::Invalid);
+        }
+        let [destination, sequence, first, second, third, fourth] = words;
+        Ok(Self {
+            destination: Handle::from_word(destination).ok_or(Error::Invalid)?,
+            sequence: NonZeroU64::new(sequence).ok_or(Error::Invalid)?,
+            form: selector.form,
+            body: [first, second, third, fourth],
+        })
+    }
+
+    pub const fn identity(&self) -> (Handle, NonZeroU64) {
+        (self.destination, self.sequence)
+    }
+
+    /// Interpret the fixed register body after the original Route
+    /// authorizes a new sequence. This is not service-level validation.
+    pub fn register(&self) -> Result<(NonZeroU64, [u64; 3]), Error> {
+        if self.form != Form::Register {
+            return Err(Error::Invalid);
+        }
+        let [operation, first, second, third] = self.body;
+        Ok((
+            NonZeroU64::new(operation).ok_or(Error::Invalid)?,
+            [first, second, third],
+        ))
+    }
+
+    /// Check only the wire geometry. Valid numeric spans do not prove User
+    /// access rights or a live backing mapping.
+    pub fn buffers(&self) -> Result<Buffers, Error> {
+        if self.form != Form::Buffer {
+            return Err(Error::Invalid);
+        }
+        let [input, count, output, capacity] = self.body;
+        if count < 16 {
+            return Err(Error::Invalid);
+        }
+        let input = Buffer::decode(input, count)?.ok_or(Error::Invalid)?;
+        let output = Buffer::decode(output, capacity)?;
+        if output.is_some_and(|output| input.start < output.end && output.start < input.end) {
+            return Err(Error::Invalid);
+        }
+        Ok(Buffers { input, output })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Buffer {
+    start: u64,
+    end: u64,
+}
+
+impl Buffer {
+    fn decode(address: u64, bytes: u64) -> Result<Option<Self>, Error> {
+        if address == 0 || bytes == 0 {
+            return if address == 0 && bytes == 0 {
+                Ok(None)
+            } else {
+                Err(Error::Invalid)
+            };
+        }
+        if !address.is_multiple_of(8) || !bytes.is_multiple_of(8) {
+            return Err(Error::Invalid);
+        }
+        Ok(Some(Self {
+            start: address,
+            end: address.checked_add(bytes).ok_or(Error::Invalid)?,
+        }))
+    }
+
+    pub const fn range(self) -> core::ops::Range<u64> {
+        self.start..self.end
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Buffers {
+    pub input: Buffer,
+    pub output: Option<Buffer>,
+}
+
+/// A candidate pair only. The caller must still resolve both words through
+/// the same actual current binding and check the original typed rights.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Identify {
+    pub receipt: Handle,
+    pub route: Handle,
+    pub required_mask: u8,
+    pub inspect: bool,
+}
+
+impl Identify {
+    pub fn capture(selector: Selector, words: [u64; 6]) -> Result<Self, Error> {
+        let [receipt, sequence, mode, route, required, inspect] = words;
+        if selector.kind != Kind::Recall
+            || selector.form != Form::Register
+            || sequence != 0
+            || mode != 2
+            || !matches!(required, 1 | 3 | 5 | 7)
+            || !(inspect == 0 || inspect == 1 && required == 7)
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            receipt: Handle::from_word(receipt).ok_or(Error::Invalid)?,
+            route: Handle::from_word(route).ok_or(Error::Invalid)?,
+            required_mask: required as u8,
+            inspect: inspect != 0,
+        })
+    }
+}

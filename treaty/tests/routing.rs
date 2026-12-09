@@ -1,0 +1,96 @@
+use limen_treaty::{
+    control::{DecodeError, FORGET, RECALL, REQUEST, decode},
+    routing::{Error, Form, Identify, Kind, Request, Selector},
+};
+
+#[test]
+fn selector_preserves_disjoint_abi_and_transport_forms() {
+    assert_eq!(Selector::decode(0x8003_0100_0000_0000), Err(Error::Unknown));
+    assert_eq!(Selector::decode(0x8004_0000_0000_0000), Err(Error::Unknown));
+    assert_eq!(Selector::decode(REQUEST | 1), Err(Error::Invalid));
+    assert_eq!(Selector::decode(FORGET | (1 << 32)), Err(Error::Invalid));
+    let selector = Selector::decode(REQUEST | (1 << 32)).unwrap();
+    assert_eq!(
+        (selector.kind(), selector.form()),
+        (Kind::Request, Form::Buffer)
+    );
+    assert_eq!(
+        decode(REQUEST | (1 << 32), [1, 4, 0, 0, 0, 0]),
+        Err(DecodeError::Routed)
+    );
+    assert_eq!(
+        decode(REQUEST | (1 << 32), [0, 4, 0, 0, 0, 0]),
+        Err(DecodeError::Invalid)
+    );
+}
+
+#[test]
+fn malformed_replay_body_does_not_prevent_prefix_classification() {
+    let register = Selector::decode(REQUEST).unwrap();
+    let old = Request::capture(register, [4, 5, 0, 0, 0, 0]).unwrap();
+    let (destination, seq) = old.identity();
+    assert_eq!((destination.word(), seq.get()), (4, 5));
+    assert_eq!(old.register(), Err(Error::Invalid));
+    assert!(Request::capture(register, [4, 0, 1, 0, 0, 0]).is_err());
+    let request = Request::capture(register, [4, 5, 9, 1, 2, 3]).unwrap();
+    let (op, args) = request.register().unwrap();
+    assert_eq!((op.get(), args), (9, [1, 2, 3]));
+}
+
+#[test]
+fn buffer_checks_alignment_overflow_overlap_and_optional_output() {
+    let buffer = Selector::decode(REQUEST | (1 << 32)).unwrap();
+    let request = Request::capture(buffer, [1, 1, 0x1000, 16, 0x1010, 8]).unwrap();
+    let spans = request.buffers().unwrap();
+    assert_eq!(spans.input.range(), 0x1000..0x1010);
+    assert_eq!(spans.output.unwrap().range(), 0x1010..0x1018);
+    assert_eq!(
+        Request::capture(buffer, [1, 1, 0x1000, 16, 0, 0])
+            .unwrap()
+            .buffers()
+            .unwrap()
+            .output,
+        None
+    );
+    for words in [
+        [1, 1, 0x1001, 16, 0, 0],
+        [1, 1, 0x1000, 8, 0, 0],
+        [1, 1, 0x1000, 16, 0, 8],
+        [1, 1, 0x1000, 16, 0x1008, 8],
+        [1, 1, u64::MAX - 7, 16, 0, 0],
+    ] {
+        let prefix = Request::capture(buffer, words).unwrap();
+        assert_eq!(prefix.identity().1.get(), 1);
+        assert_eq!(prefix.buffers(), Err(Error::Invalid));
+    }
+}
+
+#[test]
+fn identify_is_a_candidate_for_exact_pair_check_not_a_request() {
+    let recall = Selector::decode(RECALL).unwrap();
+    let identify = Identify::capture(recall, [4, 0, 2, 5, 7, 1]).unwrap();
+    assert_eq!(
+        (
+            identify.receipt.word(),
+            identify.route.word(),
+            identify.inspect
+        ),
+        (4, 5, true)
+    );
+    assert_eq!(
+        Identify::capture(recall, [4, 0, 2, 5, 1, 1]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        Identify::capture(recall, [4, 0, 2, 5, 6, 0]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        Identify::capture(recall, [4, 1, 2, 5, 7, 0]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        Identify::capture(recall, [0, 0, 2, 5, 7, 0]),
+        Err(Error::Invalid)
+    );
+}
