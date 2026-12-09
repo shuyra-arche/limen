@@ -62,6 +62,7 @@ unsafe extern "C" {
     static limen_user_witness_store: u8;
     static limen_user_witness_start: u8;
     static limen_user_witness_start_call: u8;
+    static limen_user_unit_start: u8;
 }
 
 global_asm!(
@@ -112,6 +113,55 @@ limen_user_witness_start_call:
 .Lbad_start:
     mv a0, zero
     j limen_user_witness_start_call
+
+    .globl limen_user_unit_start
+limen_user_unit_start:
+    // Read the actual initial readonly Start pair and application word.
+    li t0, 2
+    bne a1, t0, .Lbad_unit
+    ld t1, 0(a0)
+    ld t2, 80(t1)
+    li t0, {app_word}
+    bne t2, t0, .Lbad_unit
+    // Request(destination=0, sequence=1, Yield, zero arguments).
+    li a7, {request}
+    mv a0, zero
+    li a1, 1
+    li a2, 1
+    mv a3, zero
+    mv a4, zero
+    mv a5, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    // Recall the original completed result, then Forget it.
+    li a7, {recall}
+    mv a0, zero
+    li a1, 1
+    mv a2, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    li a7, {forget}
+    li a1, 1
+    mv a0, zero
+    ecall
+    li t0, 0x60000
+    bne a0, t0, .Lbad_unit
+    li a3, 0x6d5
+    j .Lexit_unit
+.Lbad_unit:
+    mv a3, zero
+.Lexit_unit:
+    li a7, {request}
+    mv a0, zero
+    mv a1, zero
+    li a2, 2
+    mv a4, zero
+    mv a5, zero
+    ecall
+    // Exit must not return to User.
+    unimp
     .option pop
     .balign 4096
     .popsection
@@ -119,6 +169,10 @@ limen_user_witness_start_call:
     start_bytes = const START_BYTES,
     magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     profile = const PROFILE,
+    app_word = const APP_WORD,
+    request = const limen_treaty::control::REQUEST,
+    recall = const limen_treaty::control::RECALL,
+    forget = const limen_treaty::control::FORGET,
 );
 
 pub(super) fn map(tree: &mut Tree<'_>) {
@@ -347,4 +401,88 @@ pub(super) fn reject_wrong_root(saved: UserContinuation) {
         Err(UserError::Root)
     ));
     write("PASS Sv39 captured User return refused after native root withdrawal\n");
+}
+
+pub(super) fn check_unit(
+    execution: &'static guest::execution::Resident,
+    deck: limen_server::basis::nest::DeckId,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+) {
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::{Error, create_user_local},
+            occupancy::{entry, leave},
+        },
+        metal::processor::treaty::user::Image,
+    };
+
+    static CAGE: CageStorage = CageStorage::new();
+    let cage = CAGE.create().unwrap();
+    let image = Image {
+        entry: user_address(&raw const limen_user_unit_start),
+        stack: TOP,
+        arguments: ARGUMENTS as usize,
+        argument_count: 2,
+        executable: (TEXT as usize, (TEXT + PAGE) as usize),
+        writable_stack: (STACK as usize, TOP),
+        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
+    };
+    // An invalid pointer is refused before taking a Seat or binding a Cage.
+    let bad = Image {
+        arguments: TOP - 8,
+        ..image
+    };
+    assert_eq!(
+        unsafe { create_user_local(&execution.units, bad, binding, permit, cage.reference()) },
+        Err(Error::State)
+    );
+    // The guest holds the original three User pages and the exact deck and
+    // Cage used by this first published User Unit.
+    let unit =
+        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+            .unwrap();
+    assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
+    assert_eq!(execution.units.context(unit), Ok(Some(deck)));
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let dispatch = |phase| {
+        let occupancy = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupancy.unit(), unit);
+        assert_eq!(execution.units.lifecycle(unit), Ok(phase));
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupancy,
+        )
+        .unwrap();
+        occupancy
+    };
+    let yielded = dispatch(Lifecycle::Living);
+    let ended = dispatch(Lifecycle::Ending);
+    assert_eq!(yielded.admission(), ended.admission());
+    assert_ne!(yielded, ended);
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: 0x6d5 })
+    );
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    write(
+        "PASS published User8004 Unit with Seat/Cage, Start v2, Yield/Recall/Forget and terminal Exit\n",
+    );
 }

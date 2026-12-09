@@ -140,6 +140,13 @@ impl Current {
         })
     }
 
+    #[cfg(limen_target)]
+    pub(in crate::cross) fn user_context(
+        &self,
+    ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
+        Ok(self.user_step()?.native)
+    }
+
     /// Revalidate the original local dispatch before returning to User. The
     /// original occupancy still owns any native work accepted before a Stop;
     /// the authorization Turn ends before the instruction boundary.

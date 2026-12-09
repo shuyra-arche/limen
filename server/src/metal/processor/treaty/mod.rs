@@ -18,6 +18,7 @@ pub mod extension;
 pub(in crate::metal::processor) mod local;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod protection;
+pub mod user;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod execution;

@@ -35,7 +35,10 @@ pub unsafe fn create_funded(
     if span.is_empty() {
         return Err(Error::State);
     }
-    let mut binding = KernelBinding::new(entry, Some(affinity));
+    let mut binding = KernelBinding::new(
+        crate::cross::continuation::ExecutionEntry::Kernel(entry),
+        Some(affinity),
+    );
     binding.class = Class::Funded(fund);
     binding.span = Some((span.start, span.end));
     publish_unit(units, binding)
@@ -62,7 +65,10 @@ pub unsafe fn create_funded_segment(
         ClaimError::Busy => Error::Busy,
         ClaimError::Processor => Error::Unsupported,
     })?;
-    let mut binding = KernelBinding::new(entry, Some(processor));
+    let mut binding = KernelBinding::new(
+        crate::cross::continuation::ExecutionEntry::Kernel(entry),
+        Some(processor),
+    );
     binding.class = Class::Funded(fund);
     binding.span = Some(span);
     binding.extension = Some(lease);

@@ -22,6 +22,10 @@ impl Current {
     }
 
     pub(in crate::cross) fn leave(&self, end: Option<u64>) -> Result<(), Error> {
+        self.leave_end(end.map(|value| End::Returned { value }))
+    }
+
+    pub(in crate::cross) fn leave_end(&self, end: Option<End>) -> Result<(), Error> {
         let running = self.running()?;
         running.check_leave()?;
         let Running {
@@ -39,9 +43,9 @@ impl Current {
                 LeaveDestination::Ready
             };
             room.request_leave(occupancy, destination)?;
-            if let Some(value) = end {
+            if let Some(end) = end {
                 units
-                    .begin_end(self.id(), End::Returned { value })
+                    .begin_end(self.id(), end)
                     .expect("validated live Unit");
             }
             Ok(context)

@@ -98,6 +98,24 @@ impl UserCapture {
         }
     }
 
+    pub(crate) fn call(&self) -> Option<(u64, [u64; 6])> {
+        (self.cause == USER_ECALL).then(|| {
+            let registers = &self.continuation.frame.registers;
+            (
+                registers[17] as u64,
+                core::array::from_fn(|index| registers[10 + index] as u64),
+            )
+        })
+    }
+
+    pub(crate) fn reply(self, words: [u64; 3]) -> Result<UserContinuation, UserError> {
+        let mut next = self.after_call()?;
+        for (register, value) in next.frame.registers[10..13].iter_mut().zip(words) {
+            *register = value as usize;
+        }
+        Ok(next)
+    }
+
     /// Select the next instruction after the original ECALL. No call
     /// is interpreted here and no grant to enter is conferred by this result.
     pub fn after_call(mut self) -> Result<UserContinuation, UserError> {

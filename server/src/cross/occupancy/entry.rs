@@ -1,8 +1,6 @@
 //! Joint entry and actual native occupation of a Room opportunity.
 
-use crate::cross::continuation::{
-    Entry, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
-};
+use crate::cross::continuation::{UnitPool, check_dispatchers, current::FundEntry, with_unit_room};
 use crate::cross::custody::internal::Binding;
 use crate::{
     basis::{
@@ -294,7 +292,7 @@ pub(in crate::cross) struct Start {
     pub(in crate::cross) units: &'static UnitPool,
     pub(in crate::cross) room: &'static Room,
     pub(in crate::cross) dispatchers: &'static [Dispatcher<Occupancy>],
-    pub(in crate::cross) entry: Entry,
+    pub(in crate::cross) entry: crate::cross::continuation::ExecutionEntry,
     pub(in crate::cross) funded: Option<FundEntry>,
     pub(in crate::cross) segment: bool,
     pub(in crate::cross) stoppable: bool,
@@ -320,11 +318,19 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             "FAIL Limen execution: initial entry {error:?}\n"
         ));
     }
-    let value = (start.entry)(&mut current);
-    if start.funded.is_some() {
-        end(&current, start.terminal, value);
-    }
-    if let Err(error) = current.leave(Some(value)) {
+    let result = match start.entry {
+        crate::cross::continuation::ExecutionEntry::Kernel(entry) => {
+            let value = entry(&mut current);
+            if start.funded.is_some() {
+                end(&current, start.terminal, value);
+            }
+            crate::basis::unit::End::Returned { value }
+        }
+        crate::cross::continuation::ExecutionEntry::User8004(image) => {
+            crate::cross::continuation::user::run(&mut current, image)
+        }
+    };
+    if let Err(error) = current.leave_end(Some(result)) {
         start.terminal.reject(format_args!(
             "FAIL Limen execution: terminal leave {error:?}\n"
         ));

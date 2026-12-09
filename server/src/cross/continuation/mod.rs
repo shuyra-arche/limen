@@ -3,6 +3,8 @@ pub(in crate::cross) mod current;
 pub mod ending;
 #[cfg(limen_target)]
 mod segment;
+#[cfg(limen_target)]
+pub(in crate::cross) mod user;
 pub use current::{Current, UserStep};
 
 use crate::{
@@ -73,8 +75,16 @@ where
     })?
 }
 
-/// The Unit's native cooperative entry and placement.
-pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::custody::internal::Binding>;
+/// Immutable source of a Unit's first instruction.
+#[derive(Clone, Copy)]
+pub enum ExecutionEntry {
+    Kernel(Entry),
+    User8004(treaty::user::Image),
+}
+
+/// The Unit's admitted entry and placement.
+pub type KernelBinding =
+    unit::KernelBinding<ExecutionEntry, crate::cross::custody::internal::Binding>;
 
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;

@@ -1,0 +1,129 @@
+//! First fixed-local User execution. The original Unit owns its control
+//! sequence and uses the same Room and native destruction boundary.
+
+use core::num::NonZeroU64;
+
+use limen_treaty::{
+    control::{Control, DecodeError, decode},
+    model::InternalAddress,
+};
+
+use crate::{
+    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
+    metal::processor::treaty::user::{self, Image},
+};
+
+use super::Current;
+
+const UNKNOWN: u64 = 1;
+const INVALID: u64 = 2;
+const BUSY: u64 = 5;
+const EXPIRED: u64 = 7;
+const ALREADY_PUBLISHED: u64 = 8;
+const INVALID_SEQUENCE: u64 = 9;
+const UNSUPPORTED: u64 = 12;
+const DONE: u64 = 4 << 16;
+const FORGOTTEN: u64 = 6 << 16;
+
+struct Yield {
+    watermark: u64,
+    retained: bool,
+}
+
+impl Yield {
+    fn next(&self, sequence: NonZeroU64) -> Result<(), u64> {
+        if sequence.get() <= self.watermark {
+            return Err(if sequence.get() == self.watermark && self.retained {
+                ALREADY_PUBLISHED
+            } else {
+                EXPIRED
+            });
+        }
+        if self.watermark.checked_add(1) != Some(sequence.get()) {
+            return Err(INVALID_SEQUENCE);
+        }
+        if self.retained {
+            return Err(BUSY);
+        }
+        Ok(())
+    }
+
+    fn result(&self, sequence: NonZeroU64) -> u64 {
+        if sequence.get() > self.watermark {
+            INVALID_SEQUENCE
+        } else if sequence.get() != self.watermark || !self.retained {
+            EXPIRED
+        } else {
+            DONE
+        }
+    }
+}
+
+fn fault(pc: Option<u64>) -> End {
+    End::Faulted(ExecutionFault {
+        instruction: pc.map(InternalAddress::new),
+        cause: ExecutionCause::Other,
+        reason: FaultReason::NoRecoveryPath,
+    })
+}
+
+pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
+    let Ok(context) = current.user_context() else {
+        return fault(None);
+    };
+    // Only a trusted founder could have published the image variant. The
+    // original Seat and Cage retain the exact authorized native addresses.
+    let Some(mut ready) = (unsafe { user::prepare(image, context) }) else {
+        return fault(None);
+    };
+    let mut yielding = Yield {
+        watermark: 0,
+        retained: false,
+    };
+    let mut pc = Some(image.entry as u64);
+    loop {
+        let Ok(step) = current.user_step() else {
+            return fault(pc);
+        };
+        let Ok(Some(frame)) = current.enter_user_step(step, || unsafe { ready.enter() }) else {
+            return fault(pc);
+        };
+        pc = Some(frame.pc());
+        let Some((selector, words)) = frame.call() else {
+            return fault(pc);
+        };
+        let tag = match decode(selector, words) {
+            Ok(Control::Exit(value)) => return End::Returned { value },
+            Ok(Control::Yield(sequence)) => match yielding.next(sequence) {
+                Err(tag) => tag,
+                Ok(()) => {
+                    // Advance and retain only this original request. Normal
+                    // Room Yield supplies the next occupied continuation.
+                    yielding.watermark = sequence.get();
+                    yielding.retained = true;
+                    if current.yield_now().is_err() {
+                        return fault(pc);
+                    }
+                    DONE
+                }
+            },
+            Ok(Control::Poll(sequence) | Control::Wait(sequence)) => yielding.result(sequence),
+            Ok(Control::Forget(sequence)) => {
+                let result = yielding.result(sequence);
+                if result == DONE {
+                    yielding.retained = false;
+                    FORGOTTEN
+                } else {
+                    result
+                }
+            }
+            Err(DecodeError::Unknown) => UNKNOWN,
+            Err(DecodeError::Invalid) => INVALID,
+            Err(DecodeError::Routed) => UNSUPPORTED,
+        };
+        let Some(next) = frame.reply([tag, 0, 0]) else {
+            return fault(pc);
+        };
+        ready = next;
+    }
+}
