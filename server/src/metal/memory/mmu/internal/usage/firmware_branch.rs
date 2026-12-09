@@ -42,6 +42,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 page.exposure = Exposure::Root(Some(branch));
                 Ok(())
             })?;
+        local.inherited = Some(branch);
         Ok(())
     }
 
@@ -51,7 +52,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
-        let local = self.scope.local().map_err(|_| TableError::State)?;
+        let local = self.scope.local_mut().map_err(|_| TableError::State)?;
         if !local.is_transferable() || !local.previous.is_current() {
             return Err(TableError::State);
         }
@@ -78,6 +79,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 self.tree.layout.available[branch.index / 64] |= 1 << (branch.index % 64);
                 page.exposure = Exposure::Root(None);
                 Ok(())
-            })
+            })?;
+        local.inherited = None;
+        Ok(())
     }
 }

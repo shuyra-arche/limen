@@ -167,7 +167,14 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         let (tree, next) = QualifiedRoot::freeze(table, id, mode, borrowed, |physical| unsafe {
             control.prepare_table(table.format, physical)
         })?;
-        Ok(Self::from_tree(tree, control, previous, next))
+        let result = Self::from_tree(tree, control, previous, next);
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        let result = {
+            let mut result = result;
+            result.scope.local_mut().expect("new local use").inherited = borrowed;
+            result
+        };
+        Ok(result)
     }
 
     fn from_tree(

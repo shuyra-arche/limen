@@ -67,7 +67,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().end().get() <= COVERAGE);
     assert!(range.end().get() <= COVERAGE && (original.cr3 as u64) < COVERAGE);
 
-    let tree = unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 0) };
+    let mut tree =
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 1) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
@@ -84,7 +85,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, slot]);
-    let charged = tree.allowance.balance().unwrap();
+    let start = range.start().get() + 6 * PAGE;
+    let kernel = unsafe {
+        tree.prepare_node(
+            InternalFormat::X86_64(format),
+            3,
+            extent(start, start + PAGE),
+        )
+    };
+    let with_kernel = tree.allowance.balance().unwrap();
     let physical = root.store.material(root.id).unwrap().1.start();
 
     // Wrong source and empty original slot cannot publish a shared
@@ -126,9 +135,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{
-        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
-    };
+    use limen_server::metal::memory::mmu::internal::TranslationPhase;
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -160,7 +167,19 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     };
     assert_eq!(value, WITNESS.0[0]);
     use super::super::shared_root;
-    let peer = shared_root::start(&mut active, address.get(), WITNESS.0[0], REPLACEMENT.0[0]);
+    let peer = shared_root::start_owned(
+        &mut active,
+        address.get(),
+        WITNESS.0[0],
+        REPLACEMENT.0[0],
+        (kernel.store, kernel.id),
+    );
+    assert_eq!(kernel.store.locate(kernel.allocation), Ok(None));
+    let charged = tree.allowance.balance().unwrap();
+    assert_eq!(
+        charged.occupied().get() + PAGE,
+        with_kernel.occupied().get()
+    );
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     assert_ne!(edit.phase(), TranslationPhase::Removed);
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
