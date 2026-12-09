@@ -1,5 +1,9 @@
 //! The single Arm Major adopts an owned Lower root beneath its retained Upper.
-use core::{fmt::Write, mem::MaybeUninit, ptr::NonNull};
+use core::{
+    fmt::Write,
+    mem::MaybeUninit,
+    ptr::{self, NonNull},
+};
 use limen_server::{
     basis::{
         nest::{
@@ -26,7 +30,7 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 use super::super::{PAGE, TOP};
 use super::{
-    Plan,
+    PeerStartup, Plan,
     memory::{extent, mapped},
     native, pend, private_stack,
 };
@@ -35,6 +39,8 @@ use super::{
 mod peer;
 #[path = "lower_round_trip.rs"]
 pub(in super::super) mod round_trip;
+#[path = "lower_unit.rs"]
+mod unit;
 
 const PRIVATE: u64 = private_stack::GUARD;
 static CLOSE: NestClose = NestClose::new();
@@ -121,7 +127,14 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         unsafe { Usage::prepare_boot_lower(root.store, root.id, &mut *control, wrong_page, Fast) }
             .is_err()
     );
-    if let Some(startup) = plan.startup.take() {
+    let startup = match plan.startup.take() {
+        Some(PeerStartup::Unit(startup)) => {
+            unit::check(plan, format, root, startup, control, original, &funding)
+        }
+        Some(PeerStartup::Native(startup)) => Some(startup),
+        None => None,
+    };
+    if let Some(startup) = startup {
         peer::check(plan, format, root, startup);
         assert_eq!(unsafe { Controls::current() }, original);
     } else if plan.runtime.is_none() {
@@ -275,4 +288,25 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
     }
     core::hint::black_box((upper, &lower, &funding));
     unsafe { native::resume(paired.ttbr0 as usize, plan.formal, plan.image) }
+}
+
+pub(super) fn branch(boot: Controls) -> NonNull<u64> {
+    NonNull::new(ptr::with_exposed_provenance_mut(boot.ttbr0 as usize)).unwrap()
+}
+
+pub(super) fn admit(
+    processor: usize,
+    boot: Controls,
+) -> limen_server::metal::memory::mmu::treaty::LocalContext<'static> {
+    unsafe {
+        admit_boot_lower(
+            processor,
+            boot,
+            native::HIGH + native::LOWER_SWITCH,
+            TOP - 32,
+            native::VECTOR,
+        )
+    }
+    .unwrap()
+    .0
 }

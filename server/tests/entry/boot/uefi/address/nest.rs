@@ -95,10 +95,23 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
     WINDOW.inspect(boot)
 }
 
+#[cfg(target_arch = "aarch64")]
+pub(super) struct UnitStartup {
+    pub(super) startup: limen_server::metal::processor::treaty::Startup,
+    pub(super) major: limen_server::metal::processor::treaty::Major,
+    pub(super) terminal: limen_server::metal::processor::treaty::Terminal,
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(super) enum PeerStartup {
+    Native(limen_server::metal::processor::treaty::Startup),
+    Unit(UnitStartup),
+}
+
 pub(super) struct Plan {
     processor: usize,
     #[cfg(target_arch = "aarch64")]
-    pub(super) startup: Option<limen_server::metal::processor::treaty::Startup>,
+    pub(super) startup: Option<PeerStartup>,
     runtime: Option<(
         limen_server::metal::processor::treaty::Major,
         limen_server::metal::processor::treaty::Terminal,

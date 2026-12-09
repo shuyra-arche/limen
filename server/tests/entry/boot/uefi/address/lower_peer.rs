@@ -3,7 +3,7 @@ use core::{
     arch::asm,
     hint::black_box,
     mem::MaybeUninit,
-    ptr::{self, NonNull},
+    ptr,
     sync::atomic::{
         AtomicBool, AtomicPtr,
         Ordering::{Acquire, Release},
@@ -11,10 +11,7 @@ use core::{
 };
 use limen_server::metal::{
     memory::mmu::{
-        internal::{
-            Peer, PeerSlots, Usage,
-            aarch64::{context::Controls, installation::admit_boot_lower},
-        },
+        internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
         table::TableProgress,
     },
     platform::boot::treaty,
@@ -24,10 +21,10 @@ use limen_server::metal::{
 
 use super::{
     super::{
-        super::{BOOT_PAGES, TOP as SWITCH_TOP, VALUE},
+        super::{BOOT_PAGES, VALUE},
         PAGE, native, tables,
     },
-    Plan,
+    Plan, admit, branch,
     round_trip::{STACK, TARGET, TOP, WORD, limen_lower_witness_stack, marker, page},
 };
 
@@ -120,27 +117,6 @@ pub(super) fn check(
     treaty::write(
         "PASS Arm owned Lower peer: real minor K/T/K, Boot claim refused, fixed Upper, original frame and Boot restored, target pages returned\n",
     );
-}
-
-fn branch(boot: Controls) -> NonNull<u64> {
-    NonNull::new(ptr::with_exposed_provenance_mut(boot.ttbr0 as usize)).unwrap()
-}
-
-fn admit(
-    processor: usize,
-    boot: Controls,
-) -> limen_server::metal::memory::mmu::treaty::LocalContext<'static> {
-    unsafe {
-        admit_boot_lower(
-            processor,
-            boot,
-            native::HIGH + native::LOWER_SWITCH,
-            SWITCH_TOP - 32,
-            native::VECTOR,
-        )
-    }
-    .unwrap()
-    .0
 }
 
 fn wait(mut ready: impl FnMut() -> bool) {

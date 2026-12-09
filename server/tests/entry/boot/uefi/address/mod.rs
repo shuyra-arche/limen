@@ -227,23 +227,38 @@ impl HandoffImage {
 
 #[allow(dead_code)] // The two-PE guest uses the distinct startup path.
 pub fn check(boot: Boot<'_>) -> ! {
-    check_image(boot, false)
+    check_image(boot, Scenario::Local)
 }
 
 #[cfg(target_arch = "aarch64")]
 #[allow(dead_code)] // Only the two-PE guest selects this entry.
 pub fn check_peer(boot: Boot<'_>) -> ! {
-    check_image(boot, true)
+    check_image(boot, Scenario::Peer)
 }
 
-fn check_image(mut boot: Boot<'_>, peer: bool) -> ! {
+#[cfg(target_arch = "aarch64")]
+#[allow(dead_code)] // Only the cross-root Unit guest selects this entry.
+pub fn check_peer_unit(boot: Boot<'_>) -> ! {
+    check_image(boot, Scenario::Unit)
+}
+
+#[derive(Clone, Copy)]
+enum Scenario {
+    Local,
     #[cfg(target_arch = "aarch64")]
-    let startup = peer.then(|| {
+    Peer,
+    #[cfg(target_arch = "aarch64")]
+    Unit,
+}
+
+fn check_image(mut boot: Boot<'_>, scenario: Scenario) -> ! {
+    #[cfg(target_arch = "aarch64")]
+    let startup = (!matches!(scenario, Scenario::Local)).then(|| {
         let map = uefi_fixture::check_handoff(&boot, None);
         uefi_fixture::inspect(&boot, &map)
     });
     #[cfg(target_arch = "x86_64")]
-    assert!(!peer);
+    let Scenario::Local = scenario;
     let map = boot.firmware_map().expect("final UEFI map");
     let base = SUPPLY.load(Ordering::Relaxed);
     assert!(base != 0 && base.is_multiple_of(PAGE));
@@ -325,7 +340,15 @@ fn check_image(mut boot: Boot<'_>, peer: bool) -> ! {
     let mut plan = nest::prepare(&mut boot, window, high, image, lower, upper);
     #[cfg(target_arch = "aarch64")]
     {
-        plan.startup = startup;
+        plan.startup = startup.map(|startup| match scenario {
+            Scenario::Local => unreachable!(),
+            Scenario::Peer => nest::PeerStartup::Native(startup),
+            Scenario::Unit => nest::PeerStartup::Unit(nest::UnitStartup {
+                startup,
+                major: boot.take_major().expect("original UEFI Major"),
+                terminal: boot.terminal(),
+            }),
+        });
     }
     // Only integers representing the new mapping and original physical
     // extents cross the transition; no borrow of the low Boot is live.
