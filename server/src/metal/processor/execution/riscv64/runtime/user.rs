@@ -9,7 +9,14 @@ use core::{
 };
 
 use crate::metal::{
-    interrupt::riscv64::internal::supervisor,
+    chrono::treaty::Deadline,
+    interrupt::{
+        riscv64::internal::{
+            supervisor,
+            timer::{Failure as TimerFailure, Timer},
+        },
+        treaty::{AbsoluteTimer, StopTimer},
+    },
     memory::mmu::internal::riscv64::{context::Context, format::Format},
     processor::{
         description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
@@ -28,6 +35,7 @@ use super::super::{
 };
 
 const USER_ECALL: usize = 8;
+const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;
 const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
 const USER_END: usize = 1 << 38;
@@ -82,6 +90,116 @@ pub struct UserCapture {
     continuation: UserContinuation,
     cause: usize,
     address: usize,
+}
+
+/// Preparation or cleanup of an exclusive native Timer window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UserTimerError {
+    Source,
+    Native(UserError),
+    Timer(TimerFailure),
+}
+
+impl From<UserError> for UserTimerError {
+    fn from(error: UserError) -> Self {
+        Self::Native(error)
+    }
+}
+impl From<TimerFailure> for UserTimerError {
+    fn from(error: TimerFailure) -> Self {
+        Self::Timer(error)
+    }
+}
+
+/// The original User frame and the exact still-owned comparator. No
+/// continuation can be extracted until this physical comparison settles.
+#[must_use]
+pub struct UserTimedCapture<'timer, 'source> {
+    timer: &'timer mut Timer<'source>,
+    capture: UserCapture,
+    comparison: u64,
+    due: bool,
+}
+
+/// Only a genuine expired original comparison produces Timer.
+pub enum UserTimedReturn {
+    Timer(UserTimerCapture),
+    Trap(UserCapture),
+}
+
+/// Actual User-origin timer capture after the original source is idle.
+/// This can return to User but cannot request a Kernel dispatcher stop.
+#[must_use]
+pub struct UserTimerCapture {
+    capture: UserCapture,
+    comparison: u64,
+}
+
+impl UserTimerCapture {
+    pub fn report(&self) -> UserReport {
+        self.capture.report()
+    }
+    pub fn comparison(&self) -> u64 {
+        self.comparison
+    }
+
+    /// Argument registers, stack and original interrupted PC are unchanged.
+    /// The caller still needs the actual current Unit and Room entry gate.
+    pub fn resume(self) -> Result<UserContinuation, UserError> {
+        self.capture.continuation.check_position()?;
+        Ok(self.capture.continuation)
+    }
+}
+
+impl UserTimedCapture<'_, '_> {
+    pub fn report(&self) -> UserReport {
+        self.capture.report()
+    }
+
+    /// Mask and drain only the original accepted comparison. A failure to
+    /// confirm hardware returns the capture and retained driver to its owner.
+    pub fn settle(mut self) -> Result<UserTimedReturn, (Self, UserTimerError)> {
+        let interrupt = self.capture.cause == TIMER_CAUSE;
+        let cleared = if interrupt {
+            if !self.due {
+                let valid = (|| {
+                    let clock = self.timer.clock();
+                    let observed = self
+                        .timer
+                        .confirmed_deadline()?
+                        .and_then(|deadline| clock.count_for(deadline));
+                    Ok::<_, TimerFailure>(
+                        observed == Some(self.comparison)
+                            && self.timer.pending()?
+                            && self.timer.due()?,
+                    )
+                })();
+                match valid {
+                    Ok(true) => self.due = true,
+                    Ok(false) => return Err((self, UserTimerError::Source)),
+                    Err(error) => return Err((self, error.into())),
+                }
+            }
+            // The private capture proves the original U trap and the typed
+            // exclusively borrowed timer retained an actual due comparison.
+            unsafe { self.timer.stop_due() }
+        } else {
+            // This arm serves only this one window. An earlier synchronous
+            // trap closes that arm without manufacturing an expiry receipt.
+            unsafe { self.timer.clear() }
+        };
+        if let Err(error) = cleared {
+            return Err((self, error.into()));
+        }
+        if interrupt {
+            Ok(UserTimedReturn::Timer(UserTimerCapture {
+                capture: self.capture,
+                comparison: self.comparison,
+            }))
+        } else {
+            Ok(UserTimedReturn::Trap(self.capture))
+        }
+    }
 }
 
 impl UserCapture {
@@ -199,7 +317,7 @@ impl RuntimeTrap {
         memory: UserMemory,
         start: UserStart,
     ) -> Result<UserContinuation, UserError> {
-        let (processor, status) = self.user_context(memory.root)?;
+        let (processor, status) = self.user_context(memory.root, false)?;
         let low = |range: &Range<usize>| {
             0 < range.start && range.start < range.end && range.end <= USER_END
         };
@@ -237,9 +355,64 @@ impl RuntimeTrap {
     /// Capturing does not leave the occupancy.
     pub unsafe fn enter_user(
         &'static self,
-        mut continuation: UserContinuation,
+        continuation: UserContinuation,
     ) -> Result<UserCapture, UserError> {
-        let (processor, status) = self.user_context(continuation.memory.root)?;
+        unsafe { self.capture_user(continuation, false) }
+    }
+
+    /// Run one User window with an exclusively appointed local timer.
+    ///
+    /// # Safety
+    /// The caller meets enter_user's exact authorization and mapping
+    /// contract. This timer is available solely for the appointed window;
+    /// no independent wake or stop obligation may rely on it.
+    pub unsafe fn enter_user_until<'timer, 'source>(
+        &'static self,
+        continuation: UserContinuation,
+        timer: &'timer mut Timer<'source>,
+        deadline: Deadline<'_>,
+    ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
+        let (processor, _) = self.user_context(continuation.memory.root, false)?;
+        if !self.material.sources.timer()
+            || !ptr::eq(self, continuation.origin)
+            || processor != continuation.processor
+            || timer.clock().processor() != processor.get()
+        {
+            return Err(UserTimerError::Source);
+        }
+        continuation.check_position()?;
+        let comparison = timer
+            .clock()
+            .count_for(deadline)
+            .ok_or(UserTimerError::Source)?;
+        timer.arm_at(deadline)?;
+        let armed = timer.coverage();
+        if armed.is_err() {
+            unsafe { timer.clear() }?;
+            return Err(UserTimerError::Source);
+        }
+        let capture = match unsafe { self.capture_user(continuation, true) } {
+            Ok(capture) => capture,
+            Err(error) => {
+                unsafe { timer.clear() }?;
+                return Err(error.into());
+            }
+        };
+        Ok(UserTimedCapture {
+            timer,
+            capture,
+            comparison,
+            due: false,
+        })
+    }
+
+    // No branch may permit unsupported sources into a User capture.
+    unsafe fn capture_user(
+        &'static self,
+        mut continuation: UserContinuation,
+        timer: bool,
+    ) -> Result<UserCapture, UserError> {
+        let (processor, status) = self.user_context(continuation.memory.root, timer)?;
         if !ptr::eq(self, continuation.origin) || processor != continuation.processor {
             return Err(UserError::Context);
         }
@@ -271,12 +444,12 @@ impl RuntimeTrap {
         })
     }
 
-    fn user_context(&self, root: Context) -> Result<(ProcessorId, Status), UserError> {
+    fn user_context(&self, root: Context, timer: bool) -> Result<(ProcessorId, Status), UserError> {
         let owner = local::ordinary_local().ok_or(UserError::Context)?;
         let status = machine::status();
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
             || !profile::integer(status)
-            || !supervisor::all_masked()
+            || !supervisor::enabled_covered(false, timer)
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()
             || !treaty::can_switch()

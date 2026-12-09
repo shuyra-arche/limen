@@ -74,6 +74,9 @@ unsafe extern "C" {
     static limen_user_pager_load: u8;
     static limen_user_identify_start: u8;
     static limen_user_submit_start: u8;
+    static limen_user_timer_start: u8;
+    static limen_user_timer_wait: u8;
+    static limen_user_timer_done: u8;
 }
 
 global_asm!(
@@ -263,6 +266,28 @@ limen_user_submit_start:
     bnez s1, .Lsubmit_case
     li a3, 0x759
     j .Lexit_unit
+    .globl limen_user_timer_start
+limen_user_timer_start:
+    li s7, 0x5b93
+    li tp, 0x25
+    li gp, 0x37
+    li a3, 0x725
+    ecall
+    .globl limen_user_timer_wait
+limen_user_timer_wait:
+    ld t2, 0(a0)
+    beqz t2, limen_user_timer_wait
+    .globl limen_user_timer_done
+limen_user_timer_done:
+    li t0, 0x5b93
+    bne s7, t0, .Ltimer_bad
+    li t0, 0x725
+    bne a3, t0, .Ltimer_bad
+    mv a0, a3
+    ecall
+.Ltimer_bad:
+    mv a0, zero
+    ecall
     .option pop
     .balign 4096
     .popsection
@@ -1249,5 +1274,140 @@ pub(super) fn check_submit(
     }
     write(
         "PASS routed User Submit: real Call leave, one admitted Unit, replay, Recall, Forget and detached return\n",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check_timer(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+    firmware: core::ops::Range<usize>,
+) {
+    use core::time::Duration;
+    use limen_server::metal::{
+        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
+        interrupt::{
+            riscv64::internal::{
+                supervisor::Supervisor,
+                timer::{State, Timer},
+            },
+            treaty::AbsoluteTimer,
+        },
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::{
+            description::riscv64::isa::RiscvIsa,
+            treaty::{RiscvCpus, UserTimedReturn, UserTimerError},
+        },
+    };
+
+    let occupied = current.occupancy().unwrap();
+    let root = Context::current().unwrap();
+    let memory =
+        unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let tree = DeviceTree::new(memory).unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let hart = occupied.processor() as u64;
+    let cpu = cpus.cpu(hart).unwrap();
+    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
+    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let mut line = Supervisor::take().unwrap().timer;
+    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, &mut line) }.unwrap();
+    unsafe { timer.clear() }.unwrap();
+    let flag = ROUTES.0.get().cast::<u64>();
+    unsafe { flag.write_volatile(0) };
+
+    let prepare = || unsafe {
+        trap.prepare_user(
+            UserMemory {
+                root,
+                executable: TEXT as usize..(TEXT + PAGE) as usize,
+                stack: STACK as usize..TOP,
+            },
+            UserStart {
+                entry: user_address(&raw const limen_user_timer_start),
+                stack: TOP,
+                arguments: [ROUTE_CASES as usize, 0],
+            },
+        )
+        .unwrap()
+    };
+    let clock = counter.clock();
+    let rejected = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(prepare(), &mut timer, clock.deadline(0))
+        })
+        .unwrap();
+    assert!(matches!(rejected, Err(UserTimerError::Timer(_))));
+    assert_eq!(timer.state(), State::Idle);
+
+    let initial = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(prepare())
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let start = user_address(&raw const limen_user_timer_wait);
+    let stop = user_address(&raw const limen_user_timer_done);
+    assert_eq!(
+        (initial.report().cause, initial.report().pc),
+        (8, start - 4)
+    );
+    let original = initial.after_call().ok().unwrap();
+    let before = clock.sample().unwrap();
+    let deadline = before.after(Duration::from_millis(20)).unwrap();
+    let captured = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(original, &mut timer, deadline)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let report = captured.report();
+    assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
+    assert!((start..stop).contains(&report.pc));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+    assert_eq!(report.arguments, [ROUTE_CASES as usize, 0]);
+    assert_eq!(current.occupancy(), Ok(occupied));
+    let accepted = match captured.settle().ok().unwrap() {
+        UserTimedReturn::Timer(accepted) => accepted,
+        UserTimedReturn::Trap(_) => panic!("actual timer was not accepted"),
+    };
+    assert_eq!(accepted.report(), report);
+    assert!(accepted.comparison() > before.count());
+    assert!(clock.sample().unwrap().count() >= accepted.comparison());
+    assert_eq!(timer.state(), State::Idle);
+    assert!(!timer.pending().unwrap());
+
+    unsafe { flag.write_volatile(1) };
+    let deadline = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_secs(1))
+        .unwrap();
+    let returned = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(accepted.resume().unwrap(), &mut timer, deadline)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let captured = match returned.settle().ok().unwrap() {
+        UserTimedReturn::Trap(capture) => capture,
+        UserTimedReturn::Timer(_) => panic!("earlier real ECALL is not a timer"),
+    };
+    let final_report = captured.report();
+    assert_eq!((final_report.cause, final_report.arguments[0]), (8, 0x725));
+    assert_eq!(
+        (final_report.stack, final_report.tp, final_report.gp),
+        (TOP, 0x25, 0x37)
+    );
+    assert_eq!(timer.state(), State::Idle);
+    assert!(!timer.pending().unwrap());
+    assert_eq!(current.occupancy(), Ok(occupied));
+    assert_eq!(Context::current(), Some(root));
+    write(
+        "PASS actual User Sstc capture, original comparator drained and exact occupied frame resumed\n",
     );
 }

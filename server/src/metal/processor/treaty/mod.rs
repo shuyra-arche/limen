@@ -99,6 +99,7 @@ pub use super::execution::runtime::{Entry, InstallError, Interrupt, PageFault, R
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use super::execution::runtime::{
     Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
+    UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
 
 #[cfg(limen_target)]

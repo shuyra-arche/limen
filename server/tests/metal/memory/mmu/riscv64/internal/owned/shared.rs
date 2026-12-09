@@ -113,6 +113,8 @@ enum Step {
 }
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
+static TIMER_DTB: limen_server::metal::sync::treaty::TurnLock<Option<core::ops::Range<usize>>> =
+    limen_server::metal::sync::treaty::TurnLock::new(None);
 fn wait(step: Step) {
     smp::await_condition(
         || STEP.load(Acquire) == step as usize,
@@ -144,6 +146,8 @@ fn run_unit(current: &mut Current) -> u64 {
     assert_eq!(current.processor(), smp::peer());
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
     unsafe { (VA as *mut u64).write_volatile(WORD) };
+    let firmware = TIMER_DTB.acquire(|slot| slot.take().unwrap()).unwrap();
+    super::user::check_timer(current, &shared_stop::TRAP, firmware);
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
     current.yield_now().unwrap();
     assert_eq!(current.processor(), smp::peer());
@@ -179,6 +183,9 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         input.service_supplies,
     );
 
+    TIMER_DTB
+        .acquire(|slot| *slot = Some(input.firmware.clone()))
+        .unwrap();
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,

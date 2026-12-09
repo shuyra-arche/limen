@@ -10,6 +10,7 @@ pub(in crate::metal::processor) use super::backend::runtime::request_return;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{
     Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
+    UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};

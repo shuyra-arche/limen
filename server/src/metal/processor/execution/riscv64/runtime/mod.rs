@@ -11,4 +11,7 @@ pub(in crate::metal::processor::execution) use material::Material;
 pub use material::Sources;
 
 mod user;
-pub use user::{UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart};
+pub use user::{
+    UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart, UserTimedCapture,
+    UserTimedReturn, UserTimerCapture, UserTimerError,
+};
