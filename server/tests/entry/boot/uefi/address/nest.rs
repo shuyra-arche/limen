@@ -97,6 +97,8 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 
 pub(super) struct Plan {
     processor: usize,
+    #[cfg(target_arch = "aarch64")]
+    pub(super) startup: Option<limen_server::metal::processor::treaty::Startup>,
     runtime: Option<(
         limen_server::metal::processor::treaty::Major,
         limen_server::metal::processor::treaty::Terminal,
@@ -232,6 +234,8 @@ pub(super) fn prepare(
     CLOSED.close().unwrap();
     Plan {
         processor: boot.processor(),
+        #[cfg(target_arch = "aarch64")]
+        startup: None,
         runtime: RUN_UNIT.then(|| {
             (
                 boot.take_major().expect("original UEFI Major"),

@@ -31,6 +31,8 @@ use super::{
     native, pend, private_stack,
 };
 
+#[path = "lower_peer.rs"]
+mod peer;
 #[path = "lower_round_trip.rs"]
 pub(in super::super) mod round_trip;
 
@@ -119,7 +121,10 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         unsafe { Usage::prepare_boot_lower(root.store, root.id, &mut *control, wrong_page, Fast) }
             .is_err()
     );
-    if plan.runtime.is_none() {
+    if let Some(startup) = plan.startup.take() {
+        peer::check(plan, format, root, startup);
+        assert_eq!(unsafe { Controls::current() }, original);
+    } else if plan.runtime.is_none() {
         // The Lower-only fixture also returns to the exact old pair before
         // publishing. The same actual CellPage remains owned and reusable.
         let mut trial = unsafe {

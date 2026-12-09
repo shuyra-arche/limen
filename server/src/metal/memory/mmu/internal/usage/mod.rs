@@ -168,7 +168,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             control.prepare_table(table.format, physical)
         })?;
         let result = Self::from_tree(tree, control, previous, next);
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
         let result = {
             let mut result = result;
             result.scope.local_mut().expect("new local use").inherited = borrowed;

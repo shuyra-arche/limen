@@ -225,7 +225,25 @@ impl HandoffImage {
     }
 }
 
-pub fn check(mut boot: Boot<'_>) -> ! {
+#[allow(dead_code)] // The two-PE guest uses the distinct startup path.
+pub fn check(boot: Boot<'_>) -> ! {
+    check_image(boot, false)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(dead_code)] // Only the two-PE guest selects this entry.
+pub fn check_peer(boot: Boot<'_>) -> ! {
+    check_image(boot, true)
+}
+
+fn check_image(mut boot: Boot<'_>, peer: bool) -> ! {
+    #[cfg(target_arch = "aarch64")]
+    let startup = peer.then(|| {
+        let map = uefi_fixture::check_handoff(&boot, None);
+        uefi_fixture::inspect(&boot, &map)
+    });
+    #[cfg(target_arch = "x86_64")]
+    assert!(!peer);
     let map = boot.firmware_map().expect("final UEFI map");
     let base = SUPPLY.load(Ordering::Relaxed);
     assert!(base != 0 && base.is_multiple_of(PAGE));
@@ -305,6 +323,10 @@ pub fn check(mut boot: Boot<'_>) -> ! {
         tables.map(high, upper, 4, va, pa, access);
     }
     let mut plan = nest::prepare(&mut boot, window, high, image, lower, upper);
+    #[cfg(target_arch = "aarch64")]
+    {
+        plan.startup = startup;
+    }
     // Only integers representing the new mapping and original physical
     // extents cross the transition; no borrow of the low Boot is live.
     if let Some(mut console) = treaty::console() {

@@ -31,11 +31,11 @@ use super::{
 
 const STACK_PAGES: usize = 16;
 pub(in crate::address) const PAGES: usize = STACK_PAGES + 1;
-const STACK: usize = native::HIGH + 17 * PAGE;
-const TOP: usize = STACK + STACK_PAGES * PAGE;
+pub(super) const STACK: usize = native::HIGH + 17 * PAGE;
+pub(super) const TOP: usize = STACK + STACK_PAGES * PAGE;
 // Slot zero is the exact inherited boot branch; slot one is tested for vacancy.
-const WORD: usize = (2 << 39) + MARK;
-const TARGET: u64 = !VALUE;
+pub(super) const WORD: usize = (2 << 39) + MARK;
+pub(super) const TARGET: u64 = !VALUE;
 
 /// # Safety
 /// The fixture exclusively owns this previously zeroed reserved RAM.
@@ -76,7 +76,12 @@ fn map(leaf: tables::Node, format: native::Format, va: usize, pa: usize, access:
     .unwrap();
 }
 
-fn page(plan: &mut Plan, format: native::Format, level: usize, ordinal: usize) -> tables::Node {
+pub(super) fn page(
+    plan: &mut Plan,
+    format: native::Format,
+    level: usize,
+    ordinal: usize,
+) -> tables::Node {
     let start = plan.window.start().get() + (ordinal * PAGE) as u64;
     unsafe {
         plan.tree.prepare_node(
@@ -87,7 +92,7 @@ fn page(plan: &mut Plan, format: native::Format, level: usize, ordinal: usize) -
     }
 }
 
-fn marker(
+pub(super) fn marker(
     plan: &mut Plan,
     format: native::Format,
     root: tables::Node,
@@ -217,7 +222,7 @@ extern "C" fn run(raw: *mut ()) {
 }
 
 unsafe extern "C" {
-    fn limen_lower_witness_stack(trip: *mut (), run: extern "C" fn(*mut ()), top: usize);
+    pub(super) fn limen_lower_witness_stack(trip: *mut (), run: extern "C" fn(*mut ()), top: usize);
 }
 
 global_asm!(
