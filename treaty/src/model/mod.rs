@@ -2,12 +2,14 @@
 
 mod address;
 mod geometry;
+mod identity;
 
 pub use address::{
     ByteCoordinate, ByteOffset, External, ExternalAddress, Internal, InternalAddress, NestAddress,
     NestSpace, PageOffset, Physical, PhysicalAddress, Relative,
 };
 pub use geometry::{Alignment, ByteLength, PageCount, PageSize, Range};
+pub use identity::Handle;
 
 pub type NestRange = Range<NestAddress>;
 pub type PhysicalRange = Range<PhysicalAddress>;

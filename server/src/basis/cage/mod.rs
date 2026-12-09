@@ -44,6 +44,7 @@ mod permit;
 mod receive;
 mod retirement;
 mod supply;
+mod wire;
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cage/receive.rs"]
@@ -93,6 +94,7 @@ const SUPPLIED_RECEIVES: usize = 2;
 const SUPPLIED_BINDINGS: usize = 4;
 
 struct State {
+    wire_last: u64,
     lifecycle: Lifecycle,
     positions: Positions,
     objects: object::Objects,
@@ -100,6 +102,7 @@ struct State {
 
 impl State {
     const EMPTY: Self = Self {
+        wire_last: 0,
         lifecycle: Lifecycle::Vacant(None),
         positions: Positions::EMPTY,
         objects: object::Objects::EMPTY,
@@ -138,7 +141,10 @@ impl CageStorage {
 
     fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {
         let generation = state.lifecycle.next()?;
-        *state = State::EMPTY;
+        *state = State {
+            wire_last: state.wire_last,
+            ..State::EMPTY
+        };
         state.lifecycle = Lifecycle::Preparing(generation);
         Ok(CageLocator {
             storage: self,

@@ -78,6 +78,21 @@ impl CageSource<'_> {
         }
     }
 
+    /// Resolve only through this trusted current Cage binding. The returned
+    /// position still needs normal typed holding and Pend authorization.
+    pub fn resolve_wire(
+        self,
+        word: limen_treaty::model::Handle,
+    ) -> Result<LocalHandle, SourceError> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        self.plan(&mut plan);
+        plan.acquire(TurnMode::Slow, |held| {
+            let binding = self.origin(held)?;
+            Ok::<_, SourceError>(self.reference().wire_handle(held, word, binding)?)
+        })?
+    }
+
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference().plan(plan);
         if let Origin::Bound { current, .. } = self.0 {

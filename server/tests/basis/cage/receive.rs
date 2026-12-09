@@ -513,3 +513,126 @@ fn the_original_segment_changes_capacity_but_not_retired_generations() {
         panic!("exhausted positions must not block original Segment return");
     });
 }
+
+#[test]
+fn wire_words_name_exact_holdings_only_in_their_original_cage() {
+    use crate::basis::pend::{DeliveryMode, HoldingSlot, RootSupply};
+    use crate::cross::holding::{CageSource, SourceError};
+    use crate::metal::sync::treaty::TurnWorkspace;
+
+    crate::metal::processor::executor::local::supply::<8>();
+    let funding = crate::metal::memory::allocator::fund_pend_pool::<super::CageBind>();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let published = home
+        .directory()
+        .publish_cage(
+            Box::leak(Box::new(CageStorage::new())),
+            Box::leak(Box::new(super::ObjectSlot::new())),
+            Slow,
+        )
+        .unwrap();
+    let root = Box::leak(Box::new(HoldingSlot::new()));
+    let (grant, _) = published
+        .issue_bind(RootSupply::new(funding.supply, root), Slow)
+        .unwrap();
+    let original_storage = Box::leak(Box::new(CageStorage::new()));
+    let owner = original_storage.create().unwrap();
+    let other = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+
+    let install = |owner: &super::CageOwner| {
+        let receive = owner.reserve().unwrap();
+        let target = owner.delivery(receive).unwrap();
+        let mut work = TurnWorkspace::<5>::new();
+        let mut pins = [const { None }; 4];
+        let mut plan = work.plan_with_pins(&mut pins);
+        grant.plan(&mut plan).unwrap();
+        target.plan(&mut plan);
+        let handle = plan
+            .acquire(Slow, |held| {
+                target.deliver(held, grant, DeliveryMode::Share).unwrap()
+            })
+            .unwrap();
+        (receive, handle)
+    };
+
+    let (original_receipt, original) = install(&owner);
+    let first = owner.expose_handle(original).unwrap();
+    assert_eq!(owner.expose_handle(original), Ok(first));
+    assert_eq!(
+        CageSource::from_owner(&owner).resolve_wire(first),
+        Ok(original)
+    );
+    assert_eq!(
+        CageSource::from_owner(&other).resolve_wire(first),
+        Err(SourceError::Cage(Error::StaleHandle))
+    );
+    let (other_receipt, other_handle) = install(&other);
+    assert_eq!(other.expose_handle(other_handle), Ok(first));
+    assert_eq!(
+        CageSource::from_owner(&other).resolve_wire(first),
+        Ok(other_handle)
+    );
+
+    CageSource::from_owner(&owner)
+        .release(original, Slow)
+        .unwrap();
+    owner.receipts().forget(original_receipt).unwrap();
+    assert_eq!(
+        CageSource::from_owner(&owner).resolve_wire(first),
+        Err(SourceError::Cage(Error::StaleHandle))
+    );
+    let (next_receipt, next) = install(&owner);
+    assert_eq!(next.slot, original.slot);
+    assert_ne!(next.generation, original.generation);
+    let second = owner.expose_handle(next).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(
+        CageSource::from_owner(&owner).resolve_wire(first),
+        Err(SourceError::Cage(Error::StaleHandle))
+    );
+    assert_eq!(
+        CageSource::from_owner(&owner).resolve_wire(second),
+        Ok(next)
+    );
+    CageSource::from_owner(&owner).release(next, Slow).unwrap();
+    owner.receipts().forget(next_receipt).unwrap();
+    owner.begin_close().unwrap();
+    assert!((0..16).any(|_| owner.advance_close(Slow).unwrap() == CloseProgress::Retired));
+
+    let replacement = original_storage.create().unwrap();
+    let (receipt, newest) = install(&replacement);
+    let third = replacement.expose_handle(newest).unwrap();
+    assert_ne!(third, second);
+    assert_eq!(
+        CageSource::from_owner(&replacement).resolve_wire(second),
+        Err(SourceError::Cage(Error::StaleHandle))
+    );
+    assert_eq!(
+        CageSource::from_owner(&replacement).resolve_wire(third),
+        Ok(newest)
+    );
+    // The last representable counter is a fixture, not an issuable caller
+    // input. Exhaustion cannot steal an old word or block its release.
+    original_storage
+        .state
+        .acquire(|state| state.wire_last = u64::MAX)
+        .unwrap();
+    let (exhausted_receipt, exhausted) = install(&replacement);
+    assert_eq!(
+        replacement.expose_handle(exhausted),
+        Err(Error::IdentityExhausted)
+    );
+    assert_eq!(replacement.expose_handle(newest), Ok(third));
+    CageSource::from_owner(&replacement)
+        .release(exhausted, Slow)
+        .unwrap();
+    replacement.receipts().forget(exhausted_receipt).unwrap();
+    CageSource::from_owner(&replacement)
+        .release(newest, Slow)
+        .unwrap();
+    replacement.receipts().forget(receipt).unwrap();
+    CageSource::from_owner(&other)
+        .release(other_handle, Slow)
+        .unwrap();
+    other.receipts().forget(other_receipt).unwrap();
+}
