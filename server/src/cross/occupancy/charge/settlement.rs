@@ -61,7 +61,7 @@ fn settle_funded<const N: usize>(
     let closed = local.accounting().closed(occupancy).ok_or(Error::Gone)?;
     if let Some(MeterExit::Deadline(count)) = closed.result {
         let sign = sign.ok_or(Error::Unsupported)?;
-        if leave.suspended() || leave.unused() || leave.discarded() {
+        if leave.suspended() || leave.unused() || leave.preparation_denied() || leave.discarded() {
             return Err(Error::State.into());
         }
         // A retry may supply different identifiers. Do not change its timer
@@ -144,14 +144,16 @@ fn settle_funded<const N: usize>(
         closed.result,
         leave.suspended(),
         leave.unused(),
+        leave.preparation_denied(),
         leave.discarded(),
     ) {
-        (None, true, false, false) => FundedDeparture::Interrupted,
-        (None, false, true, false) => FundedDeparture::Unused,
-        (Some(MeterExit::Returned(_)), false, false, false) => FundedDeparture::Returned,
+        (None, true, false, false, false) => FundedDeparture::Interrupted,
+        (None, false, true, false, false) => FundedDeparture::Unused,
+        (None, false, false, true, false) => FundedDeparture::PreparationDenied,
+        (Some(MeterExit::Returned(_)), false, false, false, false) => FundedDeparture::Returned,
         // Cooperative Wait already published its exact destination with
         // Sign before physically leaving the Unit.
-        (None, false, false, false) => FundedDeparture::PublishedWait,
+        (None, false, false, false, false) => FundedDeparture::PublishedWait,
         _ => return Err(Error::State.into()),
     };
     room.state

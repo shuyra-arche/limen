@@ -112,8 +112,8 @@ const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
 const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
-// The four working slot ranges remain disjoint from the data at the end.
-const PAGES: usize = 144;
+// Five one-shot working slot ranges stay disjoint from final data.
+const PAGES: usize = 176;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
 // actual sizes depend on the linked guest's Sv39 leaf-table boundaries.
@@ -121,7 +121,7 @@ const BACKING: usize = 16;
 // full 6 MiB PLIC aperture and the device's independent 4 KiB page.
 // The later cross-root-entry mapping still needs its original four nodes.
 const CAPACITY: usize = 23 + 4;
-const WORKING_SLOTS: usize = 4 * CAPACITY;
+const WORKING_SLOTS: usize = 5 * CAPACITY;
 
 // These roots have independent lifetimes, including one retained while the
 // primary tree expands. Give each a distinct one-shot slot after all paths.
@@ -881,6 +881,7 @@ fn check_processor_context(
         owner,
         primary,
         boot,
+        range,
         bootstrap,
         supply,
         flat_supply,

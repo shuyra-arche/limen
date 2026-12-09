@@ -13,15 +13,14 @@ use crate::{
     metal::{
         chrono::treaty::Deadline,
         memory::mmu::treaty::Context as NativeContext,
-        processor::treaty::{Continuation, DispatchSet, LocalExecution, Terminal, TimerRecovery},
+        processor::treaty::{
+            self, Continuation, DispatchSet, LocalExecution, Terminal, TimerRecovery,
+        },
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 #[cfg(limen_target)]
-use crate::{
-    cross::continuation::Current,
-    metal::processor::treaty::{self, MeterExit},
-};
+use crate::{cross::continuation::Current, metal::processor::treaty::MeterExit};
 use core::{num::NonZeroUsize, ops::Range};
 
 #[cfg(limen_target)]
@@ -64,10 +63,11 @@ pub fn enter_funded<const N: usize>(
     else {
         return Ok(None);
     };
-    match prepared.enter(&local) {
-        EntryOutcome::Measured(occupancy) => Ok(Some(occupancy)),
-        EntryOutcome::Unused(occupancy) => {
-            // An unsettled timer effect retains the original unused receipts
+    let outcome = prepared.enter(&local)?;
+    match outcome {
+        EntryOutcome::Entered(occupancy) => Ok(Some(occupancy)),
+        EntryOutcome::Unused(occupancy) | EntryOutcome::PreparationDenied(occupancy) => {
+            // An unsettled timer effect retains the original receipts
             // for a later Vacate. No other occupation may consume them.
             vacate_funded(units, room, dispatchers, fund, occupancy)?;
             Err(Error::Timing.into())
@@ -88,9 +88,13 @@ struct Prepared {
 }
 
 enum EntryOutcome {
-    Measured(Occupancy),
+    Entered(Occupancy),
     Unused(Occupancy),
+    PreparationDenied(Occupancy),
 }
+
+/// One live Meter after Start and before the Unit's entry decision.
+struct Measuring(Prepared);
 
 fn prepare_funded<const N: usize>(
     units: &'static UnitPool,
@@ -281,33 +285,88 @@ fn prepare_funded<const N: usize>(
 }
 
 impl Prepared {
-    fn enter(self, local: &LocalExecution<'static, Occupancy>) -> EntryOutcome {
-        let Self {
+    fn enter(self, local: &LocalExecution<'static, Occupancy>) -> Result<EntryOutcome, FundError> {
+        match self.start_meter(local) {
+            Ok(open) => match open.enter(local) {
+                Ok(outcome) => Ok(outcome),
+                Err((error, _original)) => {
+                    // No other owner can recover an unexpected native
+                    // change in this immediate, fixed-local path.
+                    #[cfg(limen_target)]
+                    _original
+                        .0
+                        .start
+                        .terminal
+                        .reject(format_args!("FAIL Fund original preparation {error:?}"));
+                    #[cfg(not(limen_target))]
+                    Err(error.into())
+                }
+            },
+            Err(occupancy) => Ok(EntryOutcome::Unused(occupancy)),
+        }
+    }
+
+    fn opening(
+        &self,
+        local: &LocalExecution<'static, Occupancy>,
+    ) -> Option<crate::metal::chrono::treaty::Sample<'static>> {
+        let qualification = local.accounting().qualification()?;
+        let timing = &qualification.timing;
+        let mut timer = local.accounting().timer()?;
+        let confirmed = timer.coverage().ok()?;
+        timing.sample().filter(|sample| {
+            timing.can_start(
+                *sample,
+                self.opens,
+                self.planned,
+                confirmed,
+                qualification.stop.start,
+            )
+        })
+    }
+
+    fn start_meter(
+        self,
+        local: &LocalExecution<'static, Occupancy>,
+    ) -> Result<Measuring, Occupancy> {
+        // A queued Turn release may consume the remaining Start margin.
+        // Once Armed, a denial here owes a paired Unused departure.
+        let opening = self.opening(local);
+        if unsafe { local.start_meter(self.occupancy, self.context, self.native, opening) } {
+            Ok(Measuring(self))
+        } else {
+            Err(self.occupancy)
+        }
+    }
+}
+
+impl Measuring {
+    fn enter(
+        self,
+        local: &LocalExecution<'static, Occupancy>,
+    ) -> Result<EntryOutcome, (Error, Self)> {
+        // Start and final entry are not the same authorization. In
+        // particular no return to a Unit or publication of a Leave may
+        // escape an unconfirmed native preparation or predecessor restore.
+        if !treaty::stop_ready_in(self.0.native) || !treaty::can_switch() {
+            return Err((Error::Protection, self));
+        }
+        if self.0.opening(local).is_none() {
+            let occupancy = self.0.occupancy;
+            if !local.deny_metered_entry(occupancy) {
+                return Err((Error::Protection, self));
+            }
+            Self::close(local, occupancy);
+            return Ok(EntryOutcome::PreparationDenied(occupancy));
+        }
+        let Prepared {
             occupancy,
             context,
             start,
             span,
             native,
-            opens,
-            planned,
-        } = self;
-        let qualification = local
-            .accounting()
-            .qualification()
-            .expect("original Fund timing");
-        let timing = &qualification.timing;
-        // A queued Turn release can wait on a remote successor. Recheck
-        // after release. Once Charge and Armed Meter are published, a
-        // missing final sample must produce an unused departure.
-        let opening = local.accounting().timer().and_then(|mut timer| {
-            let confirmed = timer.coverage().ok()?;
-            timing.sample().filter(|sample| {
-                timing.can_start(*sample, opens, planned, confirmed, qualification.stop.start)
-            })
-        });
-        if !unsafe { local.start_meter(occupancy, context, native, opening) } {
-            return EntryOutcome::Unused(occupancy);
-        }
+            ..
+        } = self.0;
         unsafe {
             local.enter_recoverable(
                 occupancy,
@@ -317,14 +376,21 @@ impl Prepared {
                 span,
             )
         };
-        // Receipt and original clock stay paired through retry. Sampling
-        // here is the first ordinary read on the restored dispatcher.
-        local.close_meter(occupancy, timing.sample());
-        EntryOutcome::Measured(occupancy)
+        Self::close(local, occupancy);
+        Ok(EntryOutcome::Entered(occupancy))
+    }
+
+    fn close(local: &LocalExecution<'static, Occupancy>, occupancy: Occupancy) {
+        // Use the first ordinary sample on the restored dispatcher.
+        let sample = local
+            .accounting()
+            .qualification()
+            .and_then(|proof| proof.timing.sample());
+        local.close_meter(occupancy, sample);
     }
 }
 
 native_fixture! {
-    #[path = "../../../../tests/basis/execution/fund_unused.rs"]
+    #[path = "../../../../tests/basis/execution/fund_entry.rs"]
     pub mod verification;
 }

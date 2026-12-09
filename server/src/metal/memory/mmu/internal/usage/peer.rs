@@ -448,3 +448,8 @@ native_fixture! {
     #[path = "../../../../../../tests/metal/memory/mmu/internal/owned_peer_scope.rs"]
     mod verification;
 }
+
+native_fixture! {
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/funded_peer_switch.rs"]
+    mod funded_verification;
+}

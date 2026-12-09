@@ -771,6 +771,28 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             departure: Departure::Unused,
         }));
     }
+
+    /// Confirm the original dispatcher after metered preparation that did
+    /// not enter a Unit. A different or unconfirmed root cannot open Leave.
+    pub(crate) fn deny_metered_entry(&self, occupancy: Occupancy) -> bool {
+        let Some(native) = self.accounting().qualification().map(|proof| proof.native) else {
+            return false;
+        };
+        if !self.on_dispatcher_stack()
+            || !stop_execution_profile_in(native)
+            || !can_switch()
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || self.accounting().observed() != Ok(Some(occupancy))
+        {
+            return false;
+        }
+        self.record.state.set(State::Stopped(LeaveReceipt {
+            occupancy,
+            departure: Departure::PreparationDenied,
+        }));
+        true
+    }
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {

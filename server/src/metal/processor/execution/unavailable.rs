@@ -117,6 +117,10 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
+    pub(crate) fn deny_metered_entry(&self, _: Occupancy) -> bool {
+        match self.record.0 {}
+    }
+
     pub(crate) unsafe fn cancel_unstarted(&self, _: Occupancy, _: Option<Context>) {
         match self.record.0 {}
     }

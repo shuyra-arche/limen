@@ -16,6 +16,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::{
     basis::{
+        cell::table::CellPage,
         room::{FundId, Occupancy, PeriodRecord},
         sign::Sign,
         unit::{End, Lifecycle},
@@ -38,7 +39,7 @@ use limen_server::{
             riscv64::internal::timer::{Failure, Timer},
             treaty::{StopFailure, StopSource},
         },
-        memory::mmu::internal::riscv64::context::Context,
+        memory::mmu::internal::{QualifiedRoot, SharedInstallation, riscv64::context::Context},
         platform::boot::treaty::write,
     },
 };
@@ -126,7 +127,12 @@ fn work(current: &mut Current) -> u64 {
 }
 
 #[inline(never)]
-pub(super) fn check(execution: &'static Resident, input: &Peer) {
+pub(super) fn check(
+    execution: &'static Resident,
+    input: &Peer,
+    origin: &mut SharedInstallation<'_, '_, '_>,
+    target: charge::entry::verification::Target,
+) -> QualifiedRoot<CellPage> {
     let root = Context::current().unwrap();
     assert_ne!(root, Context::BARE);
     NATIVE_ROOT.store(root.bits() as usize, Release);
@@ -215,6 +221,35 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Idle
     );
+    let (paid, returned) = unsafe {
+        charge::entry::verification::deny_after_root_switch(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            origin,
+            target,
+        )
+    };
+    assert_eq!((paid.period, paid.occupancy.unit()), (period, unit));
+    assert_ne!(paid.occupancy, unused.occupancy);
+    assert_eq!(paid.occupancy.admission(), unused.occupancy.admission());
+    assert_eq!(paid.spent, paid.evidence.maximum);
+    assert!(paid.spent > Duration::ZERO);
+    assert_eq!(paid.free + paid.spent, Duration::from_millis(800));
+    assert_eq!(STARTED.load(Acquire), 0);
+    assert_eq!(Context::current(), Some(root));
+
+    let until = clock.sample().unwrap().count() + hertz.get() / 2;
+    loop {
+        match service(execution, fund, sign, clock, until) {
+            DeadlineProgress::Idle => break,
+            DeadlineProgress::AwaitInterrupt => receive_idle(until),
+            other => panic!("unexpected comparison following paid preparation: {other:?}"),
+        }
+    }
     let idle_interrupts = shared_stop::FUND_INTERRUPTS.load(Acquire);
 
     let enter = || {
@@ -226,6 +261,7 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), unused.occupancy.admission());
     assert_ne!(first, unused.occupancy);
+    assert_ne!(first, paid.occupancy);
     assert_eq!(
         vacate_funded(units, room, set, fund, unused.occupancy),
         Err(charge::FundError::Execution(charge::Reason::Gone))
@@ -240,7 +276,7 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     let first_meter = vacate_funded(units, room, set, fund, first).unwrap();
     assert_eq!((first_meter.period, first_meter.occupancy), (period, first));
     assert!(first_meter.evidence.maximum > Duration::ZERO);
-    assert_eq!(first_meter.spent, first_meter.evidence.maximum);
+    assert_eq!(first_meter.spent, paid.spent + first_meter.evidence.maximum);
     assert_eq!(
         vacate_funded(units, room, set, fund, first),
         Err(charge::FundError::Execution(charge::Reason::Gone))
@@ -373,6 +409,10 @@ pub(super) fn check(execution: &'static Resident, input: &Peer) {
     write(
         "PASS rooted RV64 Unused: real Armed expiry, no Start, exact once-only refund and fresh occupancy\n",
     );
+    write(
+        "PASS RV64 cross-root Fund preparation: original Meter spans K-T-K, denied Entry is paid, K restored before Leave\n",
+    );
+    returned
 }
 
 fn comparison() -> u64 {

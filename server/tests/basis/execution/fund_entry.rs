@@ -1,0 +1,204 @@
+//! Real rooted Fund coverage is lost after Arm, before the original Meter Start.
+
+#![cfg(target_arch = "riscv64")]
+
+use core::hint::spin_loop;
+
+use super::*;
+
+use crate::{
+    basis::room::ChargeSettlement,
+    metal::memory::mmu::internal::riscv64::context::Context,
+};
+
+/// Exercise the owner-local boundary without making staged entry public in
+/// the production image or substituting either native timing source.
+pub fn expire_before_start<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+) -> ChargeSettlement {
+    let root = Context::current().unwrap();
+    assert_ne!(root, Context::BARE);
+    let (local, prepared) = prepare_funded(units, room, dispatchers, terminal, fund, sign)
+        .unwrap()
+        .unwrap();
+    let original = prepared.occupancy;
+    assert!(prepared.native.is_some());
+    assert!(local.accounting().observed().is_err(), "original Meter armed");
+    room.state
+        .acquire(|room| room.check_funded(fund, original))
+        .unwrap()
+        .unwrap();
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    assert!(matches!(
+        enter_funded(units, room, dispatchers, terminal, fund, sign),
+        Err(FundError::Execution(Error::Busy))
+    ));
+
+    let (clock, count) = {
+        let mut timer = local.accounting().timer().unwrap();
+        let deadline = timer.coverage().unwrap();
+        let clock = sign.clock;
+        (clock, clock.count_for(deadline).unwrap())
+    };
+    let until = clock.sample().unwrap().count() + clock.frequency().get() / 2;
+    assert!(count < until);
+    // Wait outside the Turn with SIE still masked. Native TIME crosses the
+    // actual programmed Sstc deadline; no Meter or guest mutation intervenes.
+    loop {
+        let now = clock.sample().unwrap().count();
+        assert!(now < until);
+        if now >= count {
+            break;
+        }
+        spin_loop();
+    }
+    assert_eq!(Context::current(), Some(root));
+    assert!(matches!(
+        prepared.enter(&local),
+        Ok(EntryOutcome::Unused(occupancy)) if occupancy == original
+    ));
+    assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
+    assert!(local.stopped().unwrap().unused());
+    assert_eq!(Context::current(), Some(root));
+
+    let result = vacate_funded(units, room, dispatchers, fund, original).unwrap();
+    assert_eq!(result.occupancy, original);
+    assert_eq!(result.evidence.maximum, core::time::Duration::ZERO);
+    assert_eq!(result.evidence.minimum, core::time::Duration::ZERO);
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+    assert_eq!(
+        vacate_funded(units, room, dispatchers, fund, original),
+        Err(FundError::Execution(Error::Gone))
+    );
+    result
+}
+
+use crate::{
+    basis::cell::table::CellPage,
+    metal::{
+        memory::mmu::internal::{QualifiedRoot, SharedInstallation},
+    },
+};
+
+// Witness one exact native target for the charged preparation. No Unit is
+// admitted to execute on that target, and SIE stays masked while it is held.
+pub struct Target {
+    pub root: QualifiedRoot<CellPage>,
+    pub native: Context,
+    pub witness: u64,
+    pub kernel_word: u64,
+    pub address: usize,
+}
+
+/// Start the original Meter before any target-root preparation, verify the
+/// actual physical transition, and settle after the original root is restored.
+///
+/// # Safety
+/// The two exact trees give continuous, permission-compatible mappings for
+/// this dispatcher, its tables, data and receiver. The K publisher holds its
+/// original peer unchanged until this operation returns. The fixture keeps
+/// the native source valid and the masked preparation within its test bounds.
+pub unsafe fn deny_after_root_switch<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+    origin: &mut SharedInstallation<'_, '_, '_>,
+    target: Target,
+) -> (ChargeSettlement, QualifiedRoot<CellPage>) {
+    let kernel = Context::current().unwrap();
+    let Target { root, native, witness, kernel_word, address } = target;
+    assert_ne!(kernel, Context::BARE);
+    assert_ne!(kernel, native);
+    assert_eq!(unsafe { (address as *const u64).read_volatile() }, kernel_word);
+    let (local, prepared) = prepare_funded(units, room, dispatchers, terminal, fund, sign)
+        .unwrap()
+        .unwrap();
+    let original = prepared.occupancy;
+    let clock = sign.clock;
+    let armed_count = {
+        let mut timer = local.accounting().timer().unwrap();
+        clock.count_for(timer.coverage().unwrap()).unwrap()
+    };
+    let measuring = prepared.start_meter(&local).unwrap();
+    assert_eq!(local.accounting().observed(), Ok(Some(original)));
+    assert_eq!(sstc_comparison(), armed_count);
+
+    let mut alternate = unsafe {
+        origin.bind_funded_successor_for_verification(root, TurnMode::Fast)
+    }
+    .map_err(|(_, error)| error)
+    .unwrap();
+    unsafe { alternate.install() }.unwrap();
+    assert_eq!(Context::current(), Some(native));
+    assert_eq!(unsafe { (address as *const u64).read_volatile() }, witness);
+    let appeared = clock.sample().unwrap().count();
+    assert!(appeared < armed_count);
+    assert_eq!(sstc_comparison(), armed_count);
+    assert_eq!(local.accounting().observed(), Ok(Some(original)));
+    // Neither attempt can publish a Leave on the actual T hardware root.
+    let measuring = match measuring.enter(&local) {
+        Err((Error::Protection, original)) => original,
+        _ => panic!("an un-restored target cannot admit a Unit or publish Leave"),
+    };
+    assert_eq!(local.stopped().map(|leave| leave.occupancy()), None);
+    assert!(matches!(
+        vacate_funded(units, room, dispatchers, fund, original),
+        Err(FundError::Execution(Error::Protection | Error::Unsupported))
+    ));
+    // Keep a positive native interval attributable to real target
+    // preparation. It stays well inside the same measured coverage.
+    let minimum = clock.frequency().get() / 1_000;
+    while clock.sample().unwrap().count() < appeared + minimum {
+        spin_loop();
+    }
+    let before_restore = clock.sample().unwrap();
+    assert!(before_restore.count() < armed_count);
+    unsafe { alternate.restore() }.unwrap();
+    assert_eq!(Context::current(), Some(kernel));
+    assert_eq!(sstc_comparison(), armed_count);
+    assert_eq!(unsafe { (address as *const u64).read_volatile() }, kernel_word);
+    let root = alternate.detach(TurnMode::Fast).map_err(|(_, error)| error).unwrap();
+    assert!(origin.synchronize().unwrap());
+    assert_eq!(local.accounting().observed(), Ok(Some(original)));
+    assert_eq!(dispatchers.pending_leave(), Ok(None));
+
+    // Leave enough time for a bounded rejection, not enough for the
+    // appointed Start tail. The original comparison has not been renewed.
+    let late = armed_count - clock.frequency().get() / 200;
+    assert!(clock.sample().unwrap().count() < late);
+    while clock.sample().unwrap().count() < late {
+        spin_loop();
+    }
+    assert!(matches!(
+        measuring.enter(&local),
+        Ok(EntryOutcome::PreparationDenied(occupancy)) if occupancy == original
+    ));
+    let closed_by = clock.sample().unwrap();
+    assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
+    assert!(local.stopped().unwrap().preparation_denied());
+    let settlement = vacate_funded(units, room, dispatchers, fund, original).unwrap();
+    assert_eq!(settlement.occupancy, original);
+    // The evidence must include more than the entire interval since before
+    // K was restored. A restarted Meter on K cannot explain this receipt.
+    let restore_tail = closed_by.elapsed_since(before_restore).unwrap();
+    assert!(settlement.evidence.minimum > restore_tail);
+    assert_eq!(
+        vacate_funded(units, room, dispatchers, fund, original),
+        Err(FundError::Execution(Error::Gone))
+    );
+    (settlement, root)
+}
+
+fn sstc_comparison() -> u64 {
+    let count: u64;
+    unsafe { core::arch::asm!("csrr {}, 0x14d", out(reg) count, options(nostack, nomem)) };
+    count
+}

@@ -159,7 +159,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
         })
     }
 
-    fn bind_selected<'control, 'scope>(
+    pub(super) fn bind_selected<'control, 'scope>(
         self,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,

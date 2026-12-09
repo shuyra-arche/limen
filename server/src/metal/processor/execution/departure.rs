@@ -67,6 +67,7 @@ pub(crate) struct LeaveReceipt<Occupancy> {
 pub(super) enum Departure {
     PageFault(crate::metal::processor::treaty::PageFaultReport),
     Cooperative,
+    PreparationDenied,
     Discarded,
     Suspended,
     Unused,
@@ -94,6 +95,10 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
 
     pub(crate) fn suspended(self) -> bool {
         self.departure == Departure::Suspended
+    }
+
+    pub(crate) fn preparation_denied(self) -> bool {
+        self.departure == Departure::PreparationDenied
     }
 
     pub(crate) fn unused(self) -> bool {

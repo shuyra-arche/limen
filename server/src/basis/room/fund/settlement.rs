@@ -18,6 +18,7 @@ use super::{ChargeSettlement, FundId, FundedStack, RoomState};
 pub(crate) enum FundedDeparture {
     Interrupted,
     Unused,
+    PreparationDenied,
     DeferredReady,
     DeferredWait(DeadlineId),
     PublishedWait,
@@ -46,6 +47,7 @@ impl RoomState {
             .settlement(occupancy, evidence)?;
         if leave.suspended() != matches!(departure, FundedDeparture::Interrupted)
             || leave.unused() != matches!(departure, FundedDeparture::Unused)
+            || leave.preparation_denied() != matches!(departure, FundedDeparture::PreparationDenied)
         {
             return Err(Error::State);
         }
@@ -66,7 +68,9 @@ impl RoomState {
                 Some(LeaveDestination::Ready),
                 Some(FundedStack::Interrupted),
             ),
-            FundedDeparture::Unused => (Some(LeaveDestination::Ready), None),
+            FundedDeparture::Unused | FundedDeparture::PreparationDenied => {
+                (Some(LeaveDestination::Ready), None)
+            }
             FundedDeparture::DeferredReady => {
                 (Some(LeaveDestination::Ready), Some(FundedStack::Deadline))
             }
