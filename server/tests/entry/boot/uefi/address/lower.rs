@@ -31,6 +31,9 @@ use super::{
     native, pend, private_stack,
 };
 
+#[path = "lower_round_trip.rs"]
+pub(in super::super) mod round_trip;
+
 const PRIVATE: u64 = private_stack::GUARD;
 static CLOSE: NestClose = NestClose::new();
 static DECK_CLOSE: DeckClose = DeckClose::new();
@@ -61,10 +64,9 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         Some(plan.tree.nodes[3].id)
     );
 
-    let range = |first: u64, end: u64| {
-        let start = plan.window.start().get();
-        extent(start + first * PAGE as u64, start + end * PAGE as u64)
-    };
+    let start = plan.window.start().get();
+    let range =
+        |first: u64, end: u64| extent(start + first * PAGE as u64, start + end * PAGE as u64);
     let wrong = Controls {
         ttbr1: 0,
         ..original
@@ -103,6 +105,9 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         plan.tree
             .prepare_node(native::internal(format), 3, range(9, 10))
     };
+    if plan.runtime.is_none() {
+        round_trip::map_anchor(plan, format, root);
+    }
     let expected = root.store.material(root.id).unwrap().1.start();
     let funding =
         unsafe { (&mut *(&raw mut RECORDS)).fund(plan.tree.allowance, range(10, 12), mapped) };
@@ -123,6 +128,38 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         .unwrap();
         unsafe { trial.install() }.unwrap();
         assert_eq!(unsafe { Controls::current() }.ttbr0, expected.get());
+        let paired = unsafe { Controls::current() };
+        assert_eq!(
+            paired,
+            Controls {
+                ttbr0: expected.get(),
+                tcr: (original.tcr & !0x3f) | 16,
+                ..original
+            }
+        );
+        // Boot owns precisely its initial adoption and restoration. Another
+        // owned Lower needs its own runtime admission even with the same Upper.
+        let before = plan.tree.allowance.balance().unwrap();
+        let next = unsafe {
+            plan.tree
+                .prepare_node(native::internal(format), 3, range(15, 16))
+        };
+        trial.verify_boot_refuses_owned_successor(next.store, next.id);
+        assert_eq!(unsafe { Controls::current() }, paired);
+        assert_eq!(root.store.locate(root.allocation), Ok(Some(root.id)));
+        assert_eq!(next.store.locate(next.allocation), Ok(Some(next.id)));
+        // Rejection must leave the target private. Its original owner can
+        // retire it without any native switch or change to the active roots.
+        let private = unsafe { QualifiedRoot::prepare(next.store, next.id, Fast) }.unwrap();
+        let mut retirement = private.begin_retirement(Fast).ok().unwrap();
+        while retirement.advance(Fast).unwrap() != TableProgress::Complete {}
+        assert_eq!(next.store.locate(next.allocation), Ok(None));
+        assert_eq!(plan.tree.allowance.balance(), Ok(before));
+        assert_eq!(unsafe { Controls::current() }, paired);
+        treaty::write(
+            "PASS Arm Lower boot scope: refused owned successor, native pair unchanged, target returned without installation\n",
+        );
+        round_trip::check(plan, &mut trial, format, paired);
         unsafe { trial.restore() }.unwrap();
         assert_eq!(unsafe { Controls::current() }, original);
         trial.finish(Fast).unwrap();
@@ -141,30 +178,6 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         }
     );
     assert_ne!(paired.ttbr0, original.ttbr0);
-    if plan.runtime.is_none() {
-        // Boot owns precisely its initial adoption and restoration. Another
-        // owned Lower needs its own runtime admission even with the same Upper.
-        let before = plan.tree.allowance.balance().unwrap();
-        let next = unsafe {
-            plan.tree
-                .prepare_node(native::internal(format), 3, range(12, 13))
-        };
-        usage.verify_boot_refuses_owned_successor(next.store, next.id);
-        assert_eq!(unsafe { Controls::current() }, paired);
-        assert_eq!(root.store.locate(root.allocation), Ok(Some(root.id)));
-        assert_eq!(next.store.locate(next.allocation), Ok(Some(next.id)));
-        // Rejection must leave the target private. Its original owner can
-        // retire it without any native switch or change to the active roots.
-        let private = unsafe { QualifiedRoot::prepare(next.store, next.id, Fast) }.unwrap();
-        let mut retirement = private.begin_retirement(Fast).ok().unwrap();
-        while retirement.advance(Fast).unwrap() != TableProgress::Complete {}
-        assert_eq!(next.store.locate(next.allocation), Ok(None));
-        assert_eq!(plan.tree.allowance.balance(), Ok(before));
-        assert_eq!(unsafe { Controls::current() }, paired);
-        treaty::write(
-            "PASS Arm Lower boot scope: refused owned successor, native pair unchanged, target returned without installation\n",
-        );
-    }
     // Actual firmware bytes stay reachable through the formal Upper while
     // the new Lower becomes the execution context.
     assert_eq!(
@@ -215,7 +228,7 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
     assert!(lower.reserve_span(page(high as u64)).is_err());
     assert_eq!(
         plan.tree.allowance.balance().unwrap().occupied().get(),
-        (9 * PAGE) as u64
+        ((if plan.runtime.is_none() { 12 } else { 9 }) * PAGE) as u64
     );
     if let Some((major, terminal)) = plan.runtime.take() {
         let mapping = private_stack::map(

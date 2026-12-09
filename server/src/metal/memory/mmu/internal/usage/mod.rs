@@ -22,6 +22,10 @@ mod edit;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 mod firmware_branch;
 mod installation;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+mod owned_lower;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+pub use owned_lower::LowerSwitch;
 mod path;
 mod peer;
 mod prune;

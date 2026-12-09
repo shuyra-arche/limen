@@ -302,6 +302,39 @@ impl NativeRoot {
             },
         })
     }
+
+    // This is distinct from the two directions admitted by Boot::Lower.
+    // It uses its retained high path but never selects its predecessor.
+    pub(in crate::metal::memory::mmu::internal) fn supports_owned_lower(
+        &self,
+        from: Controls,
+        to: Controls,
+    ) -> bool {
+        let Some(Boot::Lower { original, .. }) = &self.boot else {
+            return false;
+        };
+        let boot = self.root(*original);
+        let from_root = self.root(from);
+        let to_root = self.root(to);
+        from_root != boot
+            && to_root != boot
+            && from_root != to_root
+            && self.with_root(*original, from_root) == Some(from)
+            && self.with_root(*original, to_root) == Some(to)
+    }
+
+    pub(in crate::metal::memory::mmu::internal) fn prepare_owned_lower(
+        &self,
+        current: Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Controls> {
+        if table != InternalFormat::Aarch64(self.format) {
+            return None;
+        }
+        let next = self.with_root(current, root)?;
+        self.supports_owned_lower(current, next).then_some(next)
+    }
 }
 
 unsafe impl NativeInstallation for NativeRoot {

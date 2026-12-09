@@ -44,7 +44,12 @@ const PAGES: usize = BOOT_PAGES
         0
     };
 #[cfg(target_arch = "aarch64")]
-const PAGES: usize = BOOT_PAGES;
+const PAGES: usize = BOOT_PAGES
+    + if crate::LOWER_HANDOFF && !crate::PRIVATE_STACK_HANDOFF {
+        nest::lower::round_trip::PAGES
+    } else {
+        0
+    };
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 static SUPPLY: AtomicUsize = AtomicUsize::new(0);
 
@@ -278,6 +283,10 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     #[cfg(target_arch = "aarch64")]
     if crate::LOWER_HANDOFF {
         native::place_lower_switch(base);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if crate::LOWER_HANDOFF && !crate::PRIVATE_STACK_HANDOFF {
+        unsafe { nest::lower::round_trip::initialize_marker(base + BOOT_PAGES * PAGE) };
     }
     machine.prepare_read(base + PAGE);
     unsafe { ptr::with_exposed_provenance_mut::<u64>(base + PAGE + MARK).write(VALUE) };

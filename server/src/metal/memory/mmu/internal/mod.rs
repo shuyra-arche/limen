@@ -49,3 +49,6 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
         Self::Switch(error)
     }
 }
+
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+pub use usage::LowerSwitch;

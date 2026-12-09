@@ -42,7 +42,7 @@ mod window;
 
 #[cfg(target_arch = "aarch64")]
 #[path = "lower.rs"]
-mod lower;
+pub(super) mod lower;
 #[cfg(target_arch = "aarch64")]
 const RUN_LOWER: bool = crate::LOWER_HANDOFF;
 #[cfg(target_arch = "x86_64")]
@@ -142,7 +142,7 @@ pub(super) fn prepare(
             } else if RUN_UNIT {
                 11
             } else if RUN_LOWER {
-                7
+                14
             } else if ROUND_TRIP {
                 7
             } else {
@@ -185,6 +185,10 @@ pub(super) fn prepare(
     #[cfg(target_arch = "x86_64")]
     if ROUND_TRIP {
         round_trip::prepare_stack(leaf, format, image);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if RUN_LOWER && !RUN_UNIT {
+        lower::round_trip::map_upper_stack(leaf, format, image);
     }
     tree.link([1, 2, 3].map(|level| {
         format

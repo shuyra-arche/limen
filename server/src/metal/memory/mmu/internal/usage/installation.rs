@@ -20,6 +20,8 @@ pub(super) struct Installation<'control, 'scope> {
     pub(super) previous: Context,
     pub(super) next: Context,
     pub(super) phase: Phase,
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    pub(super) owned_lower: bool,
 }
 
 impl<'control, 'scope> Installation<'control, 'scope> {
@@ -33,6 +35,8 @@ impl<'control, 'scope> Installation<'control, 'scope> {
             previous,
             next,
             phase: Phase::Prepared,
+            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            owned_lower: false,
         }
     }
 
@@ -86,6 +90,8 @@ impl<'control, 'scope> Installation<'control, 'scope> {
         let installed = match self.control.pending() {
             Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
             Some(_) => return Err(SwitchError::Unconfirmed),
+            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            None if self.owned_lower => unsafe { self.control.install_owned_lower(from, to) }?,
             None => unsafe { self.control.install(from, to) }?,
         };
         if installed.previous() != from || installed.installed() != to {
