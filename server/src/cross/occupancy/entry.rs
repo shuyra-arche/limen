@@ -123,7 +123,6 @@ pub fn enter(
         }
     };
     let start = Start {
-        native,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -140,11 +139,12 @@ pub fn enter(
         match span {
             Some(span) => local.enter_recoverable(
                 occupancy,
+                native,
                 TimerRecovery::SchedulingTick(context),
                 argument,
                 span,
             ),
-            None => local.enter(occupancy, context, argument),
+            None => local.enter(occupancy, native, context, argument),
         }
     };
     Ok(Some(occupancy))
@@ -253,7 +253,6 @@ unsafe fn enter_with_stop(
         return Ok(None);
     };
     let start = Start {
-        native: None,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -269,6 +268,7 @@ unsafe fn enter_with_stop(
         } else {
             local.enter_recoverable(
                 occupancy,
+                None,
                 TimerRecovery::Targeted(context),
                 (&raw const start).cast(),
                 span,
@@ -286,7 +286,6 @@ unsafe fn enter_with_stop(
     )
 )]
 pub(in crate::cross) struct Start {
-    pub(in crate::cross) native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(in crate::cross) terminal: Terminal,
     pub(in crate::cross) units: &'static UnitPool,
     pub(in crate::cross) room: &'static Room,
@@ -304,7 +303,6 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     let (_, local) = local(start.dispatchers).expect("attached processor");
     let unit = local.running().expect("authorized Kernel Unit").unit();
     let mut current = Current::entered(
-        start.native,
         start.units,
         start.room,
         start.dispatchers,

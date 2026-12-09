@@ -1,5 +1,6 @@
 //! Resident dispatcher admission, occupancy and local departure state.
 
+use crate::metal::memory::mmu::treaty::Context as NativeContext;
 use core::{
     cell::Cell,
     marker::PhantomData,
@@ -125,7 +126,7 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// obligations before this nonreturning switch, as for run.
     pub unsafe fn run_in_context<T>(
         &self,
-        context: crate::metal::memory::mmu::treaty::Context,
+        context: NativeContext,
         entry: &'static RuntimeEntry<T>,
     ) -> Result<!, DispatchError> {
         unsafe { self.run_in(Some(context), entry) }
@@ -140,7 +141,7 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// already mapped there.
     unsafe fn run_in<T>(
         &self,
-        context: Option<crate::metal::memory::mmu::treaty::Context>,
+        context: Option<NativeContext>,
         entry: &'static RuntimeEntry<T>,
     ) -> Result<!, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
@@ -362,9 +363,7 @@ pub(crate) fn cooperative_ready() -> bool {
 
 /// Qualify a fixed-local ordinary dispatch against the exact installed
 /// native controls. Unbound callers retain the established direct profile.
-pub(crate) fn cooperative_ready_in(
-    context: Option<crate::metal::memory::mmu::treaty::Context>,
-) -> bool {
+pub(crate) fn cooperative_ready_in(context: Option<NativeContext>) -> bool {
     let Some(context) = context else {
         return cooperative_ready();
     };
@@ -383,7 +382,10 @@ enum State<Occupancy> {
     Idle,
     Prepared(Occupancy),
     PreparedPeer(Occupancy),
-    Running(Occupancy),
+    Running {
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+    },
     Restoring(LeaveReceipt<Occupancy>),
     Stopped(LeaveReceipt<Occupancy>),
 }
@@ -506,8 +508,14 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 
     pub(crate) fn running(&self) -> Option<Occupancy> {
+        self.running_context().map(|(occupancy, _)| occupancy)
+    }
+
+    /// Observe the original local execution and its exact admitted context
+    /// together. A saved continuation does not carry this local authority.
+    pub(crate) fn running_context(&self) -> Option<(Occupancy, Option<NativeContext>)> {
         match self.record.state.get() {
-            State::Running(occupancy) => Some(occupancy),
+            State::Running { occupancy, native } => Some((occupancy, native)),
             _ => None,
         }
     }
@@ -536,9 +544,12 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 
     // Commit the entry window, not evidence that a Unit instruction ran.
-    pub(crate) fn arm_prepared(&self, occupancy: Occupancy) {
+    pub(crate) fn arm_prepared(&self, occupancy: Occupancy, native: NativeContext) {
         assert!(self.prepared() == Some(occupancy));
-        self.record.state.set(State::Running(occupancy));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
     }
 
     /// Switch the armed cooperative window. The caller owns the checked
@@ -565,9 +576,12 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         matches!(self.record.state.get(), State::PreparedPeer(exact) if exact == occupancy)
     }
 
-    pub(crate) fn arm_peer(&self, occupancy: Occupancy) {
+    pub(crate) fn arm_peer(&self, occupancy: Occupancy, native: NativeContext) {
         assert!(self.prepared_peer(occupancy));
-        self.record.state.set(State::Running(occupancy));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
     }
 
     /// The original caller retains the predecessor and the actual installed
@@ -607,21 +621,27 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter(
         &self,
         occupancy: Occupancy,
+        native: Option<NativeContext>,
         context: &Continuation,
         argument: *const (),
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
         // cooperative dispatch may only consume its own ABI continuation.
         assert!(!unsafe { context.suspended() });
-        self.transfer(occupancy, |dispatcher| unsafe {
+        self.transfer(occupancy, native, |dispatcher| unsafe {
             dispatcher.switch(context, argument)
         });
     }
 
-    fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
+    fn transfer(
+        &self,
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+        enter: impl FnOnce(&Continuation),
+    ) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
-        self.record.state.set(State::Running(occupancy));
+        self.record.state.set(State::Running { occupancy, native });
         self.switch(occupancy, enter);
     }
 
@@ -716,7 +736,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         &self,
         continuation: &Continuation,
         report: crate::metal::processor::treaty::PageFaultReport,
-        native: crate::metal::memory::mmu::treaty::Context,
+        native: NativeContext,
     ) -> bool {
         let pc = report.pc.get() as usize;
         let Some(end) = pc.checked_add(1) else {
@@ -742,7 +762,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         occupancy: Occupancy,
         continuation: &'static Continuation,
         report: crate::metal::processor::treaty::PageFaultReport,
-        native: crate::metal::memory::mmu::treaty::Context,
+        native: NativeContext,
     ) {
         assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
         let frame = unsafe { continuation.take_suspension() }.expect("original fault");
@@ -752,7 +772,9 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: pc + 1,
             continuation,
         });
-        self.transfer(occupancy, |dispatcher| unsafe { frame.resume(dispatcher) });
+        self.transfer(occupancy, Some(native), |dispatcher| unsafe {
+            frame.resume(dispatcher)
+        });
     }
 
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
@@ -765,6 +787,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter_recoverable(
         &self,
         occupancy: Occupancy,
+        native: Option<NativeContext>,
         recovery: TimerRecovery,
         argument: *const (),
         span: Range<usize>,
@@ -777,7 +800,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: span.end,
             retain: Some(recovery),
         });
-        self.transfer(occupancy, |dispatcher| unsafe {
+        self.transfer(occupancy, native, |dispatcher| unsafe {
             match suspended {
                 Some(saved) => saved.resume(dispatcher),
                 None => dispatcher.switch(context, argument),
@@ -801,7 +824,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: span.end,
             retain: None,
         });
-        unsafe { self.enter(occupancy, context, argument) };
+        unsafe { self.enter(occupancy, None, context, argument) };
     }
 }
 

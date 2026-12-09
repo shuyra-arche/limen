@@ -149,7 +149,6 @@ pub fn enter_funded<const N: usize>(
         }
     };
     let start = Start {
-        native: None,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -184,6 +183,7 @@ pub fn enter_funded<const N: usize>(
     unsafe {
         local.enter_recoverable(
             occupancy,
+            None,
             TimerRecovery::Targeted(context),
             (&raw const start).cast(),
             span,

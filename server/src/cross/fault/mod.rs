@@ -449,15 +449,14 @@ impl Current {
     /// fault is denied. No live lock, outstanding cleanup or borrowed machine
     /// control may cross that boundary. Keep the native Hook resident.
     pub unsafe fn allow_page_fault_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        if !treaty::page_fault_supported()
-            || self.is_funded()
-            || self.has_segment()
-            || !self.has_native_root()
-        {
+        if !treaty::page_fault_supported() || self.is_funded() || self.has_segment() {
             return Err(Error::Unsupported);
         }
-        self.check_wait_context()?;
         let running = self.running()?;
+        if !running.has_native_root() {
+            return Err(Error::Unsupported);
+        }
+        running.check_wait()?;
         let continuation = with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(running.occupancy)?;
             let (binding, continuation) = units.live(self.id())?;

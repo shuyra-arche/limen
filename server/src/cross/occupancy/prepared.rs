@@ -92,7 +92,6 @@ pub fn enter(
             .expect("original Unit and Room");
         let (binding, context) = original(unit_records, unit, target)?;
         let start = Start {
-            native: Some(native),
             units,
             room,
             dispatchers: dispatchers.records,
@@ -103,7 +102,7 @@ pub fn enter(
             stoppable: binding.stoppable,
         };
         room_state.arm_prepared(occupancy)?;
-        local.arm_prepared(occupancy);
+        local.arm_prepared(occupancy, native);
         Ok((context, start))
     })?;
     // The original occupancy and published local window survive the Turn.

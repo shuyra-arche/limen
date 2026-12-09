@@ -85,6 +85,10 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
+    pub(crate) fn running_context(&self) -> Option<(Occupancy, Option<Context>)> {
+        match self.record.0 {}
+    }
+
     pub(crate) fn prepared(&self) -> Option<Occupancy> {
         match self.record.0 {}
     }
@@ -101,7 +105,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
-    pub(crate) fn arm_prepared(&self, _: Occupancy) {
+    pub(crate) fn arm_prepared(&self, _: Occupancy, _: Context) {
         match self.record.0 {}
     }
 
@@ -117,13 +121,20 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         match self.record.0 {}
     }
 
-    pub(crate) unsafe fn enter(&self, _: Occupancy, _: &Continuation, _: *const ()) {
+    pub(crate) unsafe fn enter(
+        &self,
+        _: Occupancy,
+        _: Option<Context>,
+        _: &Continuation,
+        _: *const (),
+    ) {
         match self.record.0 {}
     }
 
     pub(crate) unsafe fn enter_recoverable(
         &self,
         _: Occupancy,
+        _: Option<Context>,
         _: TimerRecovery,
         _: *const (),
         _: Range<usize>,

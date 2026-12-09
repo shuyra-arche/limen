@@ -324,12 +324,12 @@ impl crate::cross::continuation::Current {
         if self.is_funded() {
             return Err(super::Error::Unsupported);
         }
-        self.check_wait_context()?;
+        let running = self.running()?;
+        running.check_wait()?;
         // The integer-only stop contract cannot abandon a native segment.
         if self.has_segment() {
             return Err(super::Error::Unsupported);
         }
-        let running = self.running()?;
         with_unit_room(self.units, self.room, |units, room| {
             if units.live(self.id())?.0.stoppable {
                 return Err(super::Error::Unsupported);

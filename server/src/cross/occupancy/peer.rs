@@ -141,7 +141,6 @@ impl PeerDispatch<'_, '_> {
                 .expect("original Unit and Room");
             let (binding, context) = prepared::original(unit_records, unit, target)?;
             let start = Start {
-                native: Some(native),
                 units,
                 room,
                 dispatchers: dispatchers.records,
@@ -152,7 +151,7 @@ impl PeerDispatch<'_, '_> {
                 stoppable: binding.stoppable,
             };
             room_state.arm_prepared(occupancy)?;
-            local.arm_peer(occupancy);
+            local.arm_peer(occupancy, native);
             Ok((context, start))
         })?;
         unsafe { local.enter_peer(occupancy, context, (&raw const start).cast()) };

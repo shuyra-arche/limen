@@ -22,7 +22,6 @@ pub(in crate::cross) struct FundEntry {
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
-    native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(in crate::cross) units: &'static UnitPool,
     pub(in crate::cross) room: &'static Room,
     dispatchers: &'static [Dispatcher<Occupancy>],
@@ -39,12 +38,35 @@ pub(in crate::cross) struct Running<'current> {
     pub(in crate::cross) local: LocalExecution<'static, Occupancy>,
     current: PhantomData<&'current Current>,
     pub(in crate::cross) occupancy: Occupancy,
+    native: Option<crate::metal::memory::mmu::treaty::Context>,
+}
+
+impl Running<'_> {
+    pub(in crate::cross) fn check_leave(&self) -> Result<(), Error> {
+        if !treaty::cooperative_ready_in(self.native) {
+            return Err(Error::Unsupported);
+        }
+        if !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
+    pub(in crate::cross) fn check_wait(&self) -> Result<(), Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
+    pub(in crate::cross) fn has_native_root(&self) -> bool {
+        self.native.is_some_and(|native| native.root().is_some())
+    }
 }
 
 impl Current {
     #[cfg(limen_target)]
     pub(in crate::cross) fn entered(
-        native: Option<crate::metal::memory::mmu::treaty::Context>,
         units: &'static UnitPool,
         room: &'static Room,
         dispatchers: &'static [Dispatcher<Occupancy>],
@@ -54,7 +76,6 @@ impl Current {
         segment_terminal: Option<Terminal>,
     ) -> Self {
         Self {
-            native,
             units,
             room,
             dispatchers,
@@ -64,16 +85,6 @@ impl Current {
             funded,
             segment_terminal,
         }
-    }
-
-    pub(in crate::cross) fn check_leave_context(&self) -> Result<(), Error> {
-        if !treaty::cooperative_ready_in(self.native) {
-            return Err(Error::Unsupported);
-        }
-        if !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        Ok(())
     }
 
     pub(in crate::cross) fn is_funded(&self) -> bool {
@@ -89,30 +100,22 @@ impl Current {
         if local.on_dispatcher_stack() {
             return Err(Error::Protection);
         }
-        let occupancy = local
-            .running()
-            .filter(|active| active.unit() == self.unit && active.processor() == processor.get())
+        let (occupancy, native) = local
+            .running_context()
+            .filter(|(active, _)| {
+                active.unit() == self.unit && active.processor() == processor.get()
+            })
             .ok_or(Error::Gone)?;
         Ok(Running {
             local,
             occupancy,
+            native,
             current: PhantomData,
         })
     }
 
-    pub(in crate::cross) fn check_wait_context(&self) -> Result<(), Error> {
-        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        Ok(())
-    }
-
     pub(in crate::cross) fn has_segment(&self) -> bool {
         self.segment_terminal.is_some()
-    }
-
-    pub(in crate::cross) fn has_native_root(&self) -> bool {
-        self.native.is_some_and(|native| native.root().is_some())
     }
 
     pub(in crate::cross) fn has_multiple_dispatchers(&self) -> bool {
