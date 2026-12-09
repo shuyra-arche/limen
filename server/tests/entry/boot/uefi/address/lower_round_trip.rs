@@ -122,8 +122,12 @@ pub(super) fn marker(
     nodes
 }
 
-pub(super) fn map_anchor(plan: &mut Plan, format: native::Format, root: tables::Node) {
-    marker(plan, format, root, 12, plan.image.base + PAGE);
+pub(super) fn map_anchor(
+    plan: &mut Plan,
+    format: native::Format,
+    root: tables::Node,
+) -> [tables::Node; 4] {
+    marker(plan, format, root, 12, plan.image.base + PAGE)
 }
 
 struct RoundTrip<'a, 'control> {

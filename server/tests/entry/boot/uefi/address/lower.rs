@@ -113,9 +113,10 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         plan.tree
             .prepare_node(native::internal(format), 3, range(9, 10))
     };
-    if plan.runtime.is_none() {
-        round_trip::map_anchor(plan, format, root);
-    }
+    let anchor = plan
+        .runtime
+        .is_none()
+        .then(|| round_trip::map_anchor(plan, format, root));
     let expected = root.store.material(root.id).unwrap().1.start();
     let funding =
         unsafe { (&mut *(&raw mut RECORDS)).fund(plan.tree.allowance, range(10, 12), mapped) };
@@ -128,9 +129,15 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
             .is_err()
     );
     let startup = match plan.startup.take() {
-        Some(PeerStartup::Unit(startup)) => {
-            unit::check(plan, format, root, startup, control, original, &funding)
-        }
+        Some(PeerStartup::Unit(startup)) => unit::check(
+            plan,
+            format,
+            anchor.expect("original K witness tree"),
+            startup,
+            control,
+            original,
+            &funding,
+        ),
         Some(PeerStartup::Native(startup)) => Some(startup),
         None => None,
     };

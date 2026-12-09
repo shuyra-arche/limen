@@ -1,5 +1,5 @@
 //! Expose only to the native verification crate its unconfirmed dispatch.
-#![cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+#![cfg(any(target_arch = "riscv64", target_arch = "x86_64", target_arch = "aarch64"))]
 
 use super::{PeerDispatch, SwitchError};
 

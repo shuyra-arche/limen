@@ -43,7 +43,7 @@ static BOOT_LOWER: AtomicU64 = AtomicU64::new(0);
 pub(super) fn check(
     plan: &mut Plan,
     format: native::Format,
-    kernel: tables::Node,
+    kernel: [tables::Node; 4],
     launch: UnitStartup,
     control: &'static mut LocalContext<'static>,
     original: Controls,
@@ -61,7 +61,7 @@ pub(super) fn check(
     // on either processor at this point.
     unsafe { MINOR.start(cpu, minor, 0, &mut startup) }.unwrap();
     let target = round_trip::page(plan, format, 3, 19);
-    round_trip::marker(
+    let target_nodes = round_trip::marker(
         plan,
         format,
         target,
@@ -77,10 +77,15 @@ pub(super) fn check(
         active,
         &plan.cage,
         funding,
-        (kernel.store, kernel.id),
+        (kernel[3].store, kernel[3].id),
         major,
         terminal,
         report,
+        || {
+            for node in kernel.iter().chain(&target_nodes) {
+                assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            }
+        },
     )
 }
 

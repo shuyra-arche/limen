@@ -9,6 +9,13 @@ impl SharedInstallation<'_, '_, '_> {
             return Err(SwitchError::Current);
         }
         let target = self.peer.target();
+        #[cfg(target_arch = "aarch64")]
+        if self.owned_lower {
+            unsafe { self.control.issue_owned_lower(self.previous, target) }?;
+        } else {
+            unsafe { self.control.issue_installation(self.previous, target) }?;
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         unsafe { self.control.issue_installation(self.previous, target) }?;
         assert_eq!(self.control.pending(), Some((self.previous, target)));
         assert_eq!(self.control.current(), None);

@@ -203,14 +203,23 @@ mod bound {
                 .ok_or(SwitchError::Scope)
         }
 
-        // Use the original pending receipt, not a second register writer.
+        // Both owned Lower directions use the original local pending receipt.
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        pub(in crate::metal::memory::mmu::internal) unsafe fn issue_owned_lower(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
+            unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
+        }
+
         #[cfg(all(limen_target, target_arch = "aarch64"))]
         pub(in crate::metal::memory::mmu::internal) unsafe fn install_owned_lower(
             &mut self,
             expected: Context,
             requested: Context,
         ) -> Result<LocalInstall, SwitchError> {
-            unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }?;
+            unsafe { self.issue_owned_lower(expected, requested) }?;
             self.settle(unsafe { Native::observe() }?)
         }
 
