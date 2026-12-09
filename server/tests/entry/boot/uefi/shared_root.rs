@@ -24,7 +24,15 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
+#[cfg(target_arch = "aarch64")]
+static mut PEERS: PeerSlots<2> = PeerSlots::new();
+#[cfg(target_arch = "x86_64")]
 static mut PEERS: PeerSlots<1> = PeerSlots::new();
+#[cfg(target_arch = "aarch64")]
+#[path = "shared_claim.rs"]
+pub(crate) mod claim;
+#[cfg(target_arch = "aarch64")]
+pub(super) use claim::start_claimant;
 static mut SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);

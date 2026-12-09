@@ -138,6 +138,8 @@ pub fn check(boot: boot::Boot<'_>, complete: fn() -> !) -> ! {
     check_retention(&boot);
     let mut startup = fixture::inspect(&boot, &view);
     start_minor(boot.processor(), fixture::target(), &mut startup);
+    #[cfg(target_arch = "aarch64")]
+    shared_root::start_claimant(&boot, &mut startup);
     ram::check(&boot);
     complete()
 }
