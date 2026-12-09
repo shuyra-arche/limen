@@ -221,8 +221,16 @@ pub(super) fn check(
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Idle
     );
+    use charge::entry::verification::{Exhaustion, Target, deny_after_root_switch};
+    let Target {
+        root: pool,
+        native,
+        witness,
+        kernel_word,
+        address,
+    } = target;
     let (paid, returned) = unsafe {
-        charge::entry::verification::deny_after_root_switch(
+        deny_after_root_switch(
             units,
             room,
             set,
@@ -230,7 +238,14 @@ pub(super) fn check(
             fund,
             sign,
             origin,
-            target,
+            Target {
+                root: pool,
+                native,
+                witness,
+                kernel_word,
+                address,
+            },
+            Exhaustion::NearDeadline,
         )
     };
     assert_eq!((paid.period, paid.occupancy.unit()), (period, unit));
@@ -250,7 +265,48 @@ pub(super) fn check(
             other => panic!("unexpected comparison following paid preparation: {other:?}"),
         }
     }
+    let before_expiry = shared_stop::FUND_INTERRUPTS.load(Acquire);
+    let (expired, returned) = unsafe {
+        deny_after_root_switch(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            origin,
+            Target {
+                root: returned,
+                native,
+                witness,
+                kernel_word,
+                address,
+            },
+            Exhaustion::PendingOnTarget,
+        )
+    };
+    assert_eq!((expired.period, expired.occupancy.unit()), (period, unit));
+    assert_eq!(expired.occupancy.admission(), paid.occupancy.admission());
+    assert_ne!(expired.occupancy, paid.occupancy);
+    assert_eq!(expired.spent, paid.spent + expired.evidence.maximum);
+    assert_eq!(expired.free + expired.spent, Duration::from_millis(800));
+    assert_eq!(STARTED.load(Acquire), 0);
+    assert_eq!(Context::current(), Some(root));
+    let until = clock.sample().unwrap().count() + hertz.get() / 2;
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::AwaitInterrupt
+    );
+    receive_idle(until);
+    assert_eq!(
+        service(execution, fund, sign, clock, until),
+        DeadlineProgress::Idle
+    );
     let idle_interrupts = shared_stop::FUND_INTERRUPTS.load(Acquire);
+    assert_eq!(idle_interrupts, before_expiry + 1);
+    write(
+        "PASS rooted-fund-target-expiry original-stip-on-t=1 restore-before-leave=1 irq-on-k=1 no-unit-entry=1\n",
+    );
 
     let enter = || {
         enter_funded(units, room, set, execution.terminal, fund, sign)
@@ -262,6 +318,7 @@ pub(super) fn check(
     assert_eq!(first.admission(), unused.occupancy.admission());
     assert_ne!(first, unused.occupancy);
     assert_ne!(first, paid.occupancy);
+    assert_ne!(first, expired.occupancy);
     assert_eq!(
         vacate_funded(units, room, set, fund, unused.occupancy),
         Err(charge::FundError::Execution(charge::Reason::Gone))
@@ -276,7 +333,10 @@ pub(super) fn check(
     let first_meter = vacate_funded(units, room, set, fund, first).unwrap();
     assert_eq!((first_meter.period, first_meter.occupancy), (period, first));
     assert!(first_meter.evidence.maximum > Duration::ZERO);
-    assert_eq!(first_meter.spent, paid.spent + first_meter.evidence.maximum);
+    assert_eq!(
+        first_meter.spent,
+        expired.spent + first_meter.evidence.maximum
+    );
     assert_eq!(
         vacate_funded(units, room, set, fund, first),
         Err(charge::FundError::Execution(charge::Reason::Gone))

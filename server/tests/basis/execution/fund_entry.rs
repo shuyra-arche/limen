@@ -95,6 +95,13 @@ pub struct Target {
     pub address: usize,
 }
 
+/// The preparation can lose its entry margin on K, or the original native
+/// comparator can become pending on T before the dispatcher restores K.
+pub enum Exhaustion {
+    NearDeadline,
+    PendingOnTarget,
+}
+
 /// Start the original Meter before any target-root preparation, verify the
 /// actual physical transition, and settle after the original root is restored.
 ///
@@ -112,6 +119,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     origin: &mut SharedInstallation<'_, '_, '_>,
     target: Target,
+    exhaustion: Exhaustion,
 ) -> (ChargeSettlement, QualifiedRoot<CellPage>) {
     let kernel = Context::current().unwrap();
     let Target { root, native, witness, kernel_word, address } = target;
@@ -123,6 +131,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
         .unwrap();
     let original = prepared.occupancy;
     let clock = sign.clock;
+    assert!(!supervisor_timer_pending());
     let armed_count = {
         let mut timer = local.accounting().timer().unwrap();
         clock.count_for(timer.coverage().unwrap()).unwrap()
@@ -159,8 +168,25 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     while clock.sample().unwrap().count() < appeared + minimum {
         spin_loop();
     }
+    match exhaustion {
+        Exhaustion::NearDeadline => {
+            assert!(clock.sample().unwrap().count() < armed_count);
+            assert!(!supervisor_timer_pending());
+        }
+        Exhaustion::PendingOnTarget => {
+            let until = armed_count + clock.frequency().get() / 4;
+            while !supervisor_timer_pending() {
+                assert!(clock.sample().unwrap().count() < until);
+                spin_loop();
+            }
+            assert_eq!(Context::current(), Some(native));
+            assert!(clock.sample().unwrap().count() >= armed_count);
+            assert_eq!(sstc_comparison(), armed_count);
+            assert_eq!(local.accounting().observed(), Ok(Some(original)));
+            assert_eq!(dispatchers.pending_leave(), Ok(None));
+        }
+    }
     let before_restore = clock.sample().unwrap();
-    assert!(before_restore.count() < armed_count);
     unsafe { alternate.restore() }.unwrap();
     assert_eq!(Context::current(), Some(kernel));
     assert_eq!(sstc_comparison(), armed_count);
@@ -170,12 +196,17 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     assert_eq!(dispatchers.pending_leave(), Ok(None));
 
-    // Leave enough time for a bounded rejection, not enough for the
-    // appointed Start tail. The original comparison has not been renewed.
-    let late = armed_count - clock.frequency().get() / 200;
-    assert!(clock.sample().unwrap().count() < late);
-    while clock.sample().unwrap().count() < late {
-        spin_loop();
+    match exhaustion {
+        Exhaustion::NearDeadline => {
+            // Leave enough time for a bounded rejection, not enough for
+            // the appointed Start tail. Do not renew the comparison.
+            let late = armed_count - clock.frequency().get() / 200;
+            assert!(clock.sample().unwrap().count() < late);
+            while clock.sample().unwrap().count() < late {
+                spin_loop();
+            }
+        }
+        Exhaustion::PendingOnTarget => assert!(supervisor_timer_pending()),
     }
     assert!(matches!(
         measuring.enter(&local),
@@ -201,4 +232,10 @@ fn sstc_comparison() -> u64 {
     let count: u64;
     unsafe { core::arch::asm!("csrr {}, 0x14d", out(reg) count, options(nostack, nomem)) };
     count
+}
+
+fn supervisor_timer_pending() -> bool {
+    let pending: usize;
+    unsafe { core::arch::asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
+    pending & (1 << 5) != 0
 }
