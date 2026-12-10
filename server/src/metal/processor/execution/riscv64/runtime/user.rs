@@ -317,12 +317,26 @@ impl UserContinuation {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum UserSource {
-    Masked,
-    Timer,
-    TimerSoftware,
-    Software,
-    External,
+pub(super) struct UserSource {
+    software: bool,
+    timer: bool,
+    external: bool,
+}
+
+impl UserSource {
+    pub(super) const MASKED: Self = Self {
+        software: false,
+        timer: false,
+        external: false,
+    };
+    pub(super) const SOFTWARE: Self = Self {
+        software: true,
+        ..Self::MASKED
+    };
+    pub(super) const EXTERNAL: Self = Self {
+        external: true,
+        ..Self::MASKED
+    };
 }
 
 pub(super) struct Window {
@@ -345,7 +359,7 @@ impl RuntimeTrap {
         memory: UserMemory,
         start: UserStart,
     ) -> Result<UserContinuation, UserError> {
-        let (processor, status) = self.user_context(memory.root, UserSource::Masked)?;
+        let (processor, status) = self.user_context(memory.root, UserSource::MASKED)?;
         let low = |range: &Range<usize>| {
             0 < range.start && range.start < range.end && range.end <= USER_END
         };
@@ -385,7 +399,7 @@ impl RuntimeTrap {
         &'static self,
         continuation: UserContinuation,
     ) -> Result<UserCapture, UserError> {
-        unsafe { self.capture_user(continuation, UserSource::Masked) }.map_err(|(_, error)| error)
+        unsafe { self.capture_user(continuation, UserSource::MASKED) }.map_err(|(_, error)| error)
     }
 
     /// Run one User window with an exclusively appointed local timer.
@@ -400,7 +414,7 @@ impl RuntimeTrap {
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
     ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
-        unsafe { self.enter_user_timer(continuation, timer, deadline, false) }
+        unsafe { self.enter_user_timer(continuation, timer, deadline, UserSource::MASKED) }
             .map_err(|(_, error)| error)
     }
 
@@ -411,14 +425,9 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
-        software: bool,
+        admitted: UserSource,
     ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {
-        let admission = if software {
-            UserSource::Software
-        } else {
-            UserSource::Masked
-        };
-        let (processor, _) = match self.user_context(continuation.memory.root, admission) {
+        let (processor, _) = match self.user_context(continuation.memory.root, admitted) {
             Ok(context) => context,
             Err(error) => return Err((continuation, error.into())),
         };
@@ -444,12 +453,11 @@ impl RuntimeTrap {
                 .map_or(UserTimerError::Source, Into::into);
             return Err((continuation, error));
         }
-        let source = if software {
-            UserSource::TimerSoftware
-        } else {
-            UserSource::Timer
+        let sources = UserSource {
+            timer: true,
+            ..admitted
         };
-        let capture = match unsafe { self.capture_user(continuation, source) } {
+        let capture = match unsafe { self.capture_user(continuation, sources) } {
             Ok(capture) => capture,
             Err((continuation, error)) => {
                 let error = unsafe { timer.clear() }
@@ -527,11 +535,7 @@ impl RuntimeTrap {
         let status = machine::status();
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
             || !profile::integer(status)
-            || !supervisor::enabled_covered(
-                matches!(source, UserSource::Software | UserSource::TimerSoftware),
-                matches!(source, UserSource::Timer | UserSource::TimerSoftware),
-                matches!(source, UserSource::External),
-            )
+            || !supervisor::enabled_covered(source.software, source.timer, source.external)
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()
             || !treaty::can_switch()

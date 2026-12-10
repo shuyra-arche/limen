@@ -132,7 +132,7 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         receiver: &'receiver mut Receiver,
     ) -> Result<UserIpiCapture<'receiver>, (UserContinuation, SoftwareEntryError)> {
-        if let Err(error) = self.check_user(&continuation, UserSource::Masked) {
+        if let Err(error) = self.check_user(&continuation, UserSource::MASKED) {
             return Err((continuation, error.into()));
         }
         if !self.material.sources.software() {
@@ -144,7 +144,7 @@ impl RuntimeTrap {
         if let Err(error) = open(receiver) {
             return Err((continuation, error));
         }
-        match unsafe { self.capture_user(continuation, UserSource::Software) } {
+        match unsafe { self.capture_user(continuation, UserSource::SOFTWARE) } {
             Ok(capture) => Ok(UserIpiCapture { receiver, capture }),
             Err((continuation, error)) => Err((
                 continuation,

@@ -24,9 +24,11 @@ use crate::metal::{
 };
 
 use super::{
-    appointment::NativeUserStep,
-    external::{ExternalEntryError, UserExternalReturn, UserPlicCapture},
-    user::{UserCapture, UserContinuation, UserReport},
+    appointment::{Appointment as TimerAppointment, NativeUserStep, UserTimerStorage},
+    external::{ExternalEntryError, UserExternalReturn, UserPlicCapture, before_window, captured},
+    user::{
+        UserCapture, UserContinuation, UserReport, UserSource, UserTimedReturn, UserTimerCapture,
+    },
 };
 
 /// Borrow the original retained PLIC mapping without exporting its ownership.
@@ -224,13 +226,17 @@ impl RuntimeTrap {
         &'static self,
         continuation: UserContinuation,
         storage: &'static UserPlicStorage,
+        timer: Option<&'static UserTimerStorage>,
     ) -> Option<NativeUserStep> {
         let owner = unsafe { (*storage.position.get()).as_mut() }.expect("original PLIC owner");
         assert!(
             owner.debt.is_none(),
             "unsettled external IRQ cannot reenter"
         );
-        Some(unsafe { owner.step(self, continuation) })
+        let timer = timer.map(|storage| {
+            unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
+        });
+        unsafe { owner.step(self, continuation, timer) }
     }
 }
 
@@ -239,7 +245,8 @@ impl Appointment {
         &mut self,
         trap: &'static RuntimeTrap,
         continuation: UserContinuation,
-    ) -> NativeUserStep {
+        mut timer: Option<&mut TimerAppointment>,
+    ) -> Option<NativeUserStep> {
         let resources = &mut self.resources;
         let index = resources.destination.number();
         let mut mapping = resources.mapping.window();
@@ -264,7 +271,25 @@ impl Appointment {
                     _unentered: continuation,
                 });
             };
-            match unsafe { trap.enter_user_external(continuation, &mut receiver) } {
+            let issued = if let Some(timer) = timer.as_deref_mut() {
+                // A preexisting PLIC hint belongs to the device even if
+                // the timer could independently prepare a valid window.
+                match before_window(&receiver) {
+                    Ok(()) => {
+                        match unsafe { timer.enter(trap, continuation, UserSource::EXTERNAL) } {
+                            Ok(UserTimedReturn::Timer(capture)) => return Step::Timed(capture),
+                            Ok(UserTimedReturn::Trap(capture)) => {
+                                Ok(captured(&mut receiver, capture))
+                            }
+                            Err(original) => return Step::Refused(original),
+                        }
+                    }
+                    Err(error) => Err((continuation, error)),
+                }
+            } else {
+                unsafe { trap.enter_user_external(continuation, &mut receiver) }
+            };
+            match issued {
                 Ok(UserExternalReturn::Trap(capture)) => Step::Trap(capture),
                 Ok(UserExternalReturn::External(capture)) => native(capture, &resources.device),
                 Err((original, ExternalEntryError::Pending)) => {
@@ -290,7 +315,7 @@ impl Appointment {
             self.debt = Some(result.retain());
             unconfirmed()
         }
-        match result {
+        Some(match result {
             Step::Trap(capture) => NativeUserStep::Trap(capture),
             Step::Older(original) => {
                 self.observed.before_entry = self.observed.before_entry.saturating_add(1);
@@ -305,8 +330,10 @@ impl Appointment {
                     pc: report.pc,
                 }
             }
+            Step::Timed(capture) => timer.expect("original timer owner").interrupted(capture),
+            Step::Refused(_) => return None,
             Step::Retained(_) => unreachable!("unconfirmed source cannot resume"),
-        }
+        })
     }
 }
 
@@ -314,6 +341,8 @@ enum Step {
     Trap(UserCapture),
     Older(UserContinuation),
     Captured(super::external::UserExternalCapture),
+    Timed(UserTimerCapture),
+    Refused(UserContinuation),
     Retained(Debt),
 }
 
@@ -324,7 +353,7 @@ impl Step {
                 _frame: frame,
                 _claim: None,
             },
-            Self::Older(original) => Debt::Entry {
+            Self::Older(original) | Self::Refused(original) => Debt::Entry {
                 _unentered: original,
             },
             Self::Captured(capture) => {
@@ -334,6 +363,10 @@ impl Step {
                     _claim: Some(claim),
                 }
             }
+            Self::Timed(capture) => Debt::Trap {
+                _frame: capture.capture,
+                _claim: None,
+            },
             Self::Retained(debt) => debt,
         }
     }

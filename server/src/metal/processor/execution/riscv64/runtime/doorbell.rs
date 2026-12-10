@@ -19,7 +19,7 @@ use crate::metal::{
 use super::{
     appointment::{NativeUserStep, UserTimerStorage},
     software::{SoftwareEntryError, UserIpiCapture, UserIpiReturn, open},
-    user::{UserCapture, UserContinuation, UserReport, UserTimedReturn},
+    user::{UserCapture, UserContinuation, UserReport, UserSource, UserTimedReturn},
 };
 
 /// The observation says where reception occurred, not which sender or
@@ -218,7 +218,7 @@ impl RuntimeTrap {
                 "unsettled software IRQ cannot reenter"
             );
             let result = match open(&mut software.receiver) {
-                Ok(()) => match unsafe { timer.enter(self, continuation, true) } {
+                Ok(()) => match unsafe { timer.enter(self, continuation, UserSource::SOFTWARE) } {
                     Ok(UserTimedReturn::Timer(capture)) => {
                         // Only the timer interrupted User. A concurrent SSIP
                         // remains the software owner's ordinary pending hint.

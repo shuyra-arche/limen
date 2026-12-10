@@ -209,8 +209,8 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     );
 
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
-    super::user_timer::with_external(|line, tree| {
-        super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line)
+    super::user_timer::with_timer_and_external(|timer, line, tree| {
+        super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line, timer)
     });
     super::user_timer::with_timer(|timer| {
         super::user_doorbell::check(execution, &input, &shared_stop::TRAP, timer)

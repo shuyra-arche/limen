@@ -7,6 +7,7 @@ use core::{
         AtomicU32,
         Ordering::{Acquire, Release},
     },
+    time::Duration,
 };
 use guest::execution::Resident;
 use limen_server::{
@@ -30,7 +31,10 @@ use limen_server::{
                         Source, SourceSlot, State,
                     },
                 },
-                internal::supervisor::Reception,
+                internal::{
+                    supervisor::Reception,
+                    timer::{State as TimerState, Timer},
+                },
             },
             treaty::{ClaimConfirmation, ClaimId, RouteControl},
         },
@@ -41,6 +45,7 @@ use limen_server::{
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{
             PlicService, RiscvCpus, RuntimeTrap, UserPlicResources, UserPlicStorage,
+            UserTimerStorage,
         },
     },
 };
@@ -89,8 +94,10 @@ pub(super) fn check(
     trap: &'static RuntimeTrap,
     tree: &DeviceTree<'static>,
     mut line: Reception,
-) -> Reception {
+    timer: Timer<'static>,
+) -> (Timer<'static>, Reception) {
     static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
+    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
     static mut CONTEXTS: [ContextSlot; 1] = [ContextSlot::EMPTY];
@@ -158,6 +165,9 @@ pub(super) fn check(
     let lease = unsafe { trap.appoint_user_plic(&STORAGE, resources) }
         .ok()
         .unwrap();
+    let timed = unsafe { trap.appoint_user_timer(&TIMER, timer, Duration::from_millis(17)) }
+        .ok()
+        .unwrap();
     let phase = user::published_plic_phase();
     assert_eq!(phase.load(Acquire), 0);
     let cage = CAGE.create().unwrap();
@@ -175,6 +185,7 @@ pub(super) fn check(
     admission::submit(&execution.units, &execution.room, unit).unwrap();
 
     let mut past = None;
+    let mut timer_count = 0;
     for (ordinal, wait) in user::published_plic_waits().into_iter().enumerate() {
         arm();
         let occupied = entry::enter(
@@ -202,6 +213,15 @@ pub(super) fn check(
         assert_eq!(claim.controller(), controller.registers().start());
         assert_eq!(claim.context(), index as u64);
         assert_eq!(claim.source(), source.number());
+        let timer_observation = timed.observe().unwrap();
+        assert!(timer_observation.completed > timer_count);
+        let (_, timer_report) = timer_observation.last.unwrap();
+        assert_eq!(timer_report.cause, (1 << (usize::BITS - 1)) | 5);
+        assert_eq!(
+            (timer_report.stack, timer_report.tp, timer_report.gp),
+            (image.stack, 0x54, 0x72)
+        );
+        timer_count = timer_observation.completed;
         if let Some((prior, old_round)) = past {
             assert_ne!(prior, occupied);
             assert!(claim.round() > old_round);
@@ -246,6 +266,10 @@ pub(super) fn check(
     assert_eq!(phase.load(Acquire), 3);
 
     let mut returned = lease.retire().ok().unwrap();
+    assert_eq!(timed.observe().unwrap().completed, timer_count);
+    let timer = timed.retire().ok().unwrap();
+    assert_eq!(timer.state(), TimerState::Idle);
+    assert_eq!(timer.pending(), Ok(false));
     let mut mapping = returned.mapping.window();
     let mut access =
         unsafe { returned.controller.access(&mut mapping, Barrier::native()) }.unwrap();
@@ -265,6 +289,8 @@ pub(super) fn check(
     );
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
-    write("PASS published User8004 receives real RTC PLIC twice and drains the late exact route\n");
-    returned.local
+    write(
+        "PASS published User8004 receives Sstc and RTC PLIC twice and drains the late exact route\n",
+    );
+    (timer, returned.local)
 }

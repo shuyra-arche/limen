@@ -61,7 +61,7 @@ impl UserAppointment {
         if self.software.is_some() {
             return false;
         }
-        self.timer.is_none() && self.external.is_none()
+        self.external.is_none()
     }
 }
 
@@ -139,7 +139,7 @@ impl Appointment {
         &mut self,
         runtime: &'static RuntimeTrap,
         continuation: UserContinuation,
-        software: bool,
+        admitted: UserSource,
     ) -> Result<UserTimedReturn, UserContinuation> {
         assert!(self.debt.is_none(), "unresolved User timer cannot reenter");
         let clock = self.timer.source_clock();
@@ -147,7 +147,7 @@ impl Appointment {
             return Err(continuation);
         };
         let frame = match unsafe {
-            runtime.enter_user_timer(continuation, &mut self.timer, deadline, software)
+            runtime.enter_user_timer(continuation, &mut self.timer, deadline, admitted)
         } {
             Ok(capture) => capture,
             Err((unentered, error)) => {
@@ -225,7 +225,6 @@ impl RuntimeTrap {
                 .is_none()
             || period.is_zero()
             || self.user_appointment().timer.is_some()
-            || self.user_appointment().external.is_some()
         {
             return Err(timer);
         }
@@ -258,7 +257,7 @@ impl RuntimeTrap {
         &'static self,
         continuation: UserContinuation,
     ) -> Option<NativeUserStep> {
-        self.check_user(&continuation, UserSource::Masked).ok()?;
+        self.check_user(&continuation, UserSource::MASKED).ok()?;
         let sources = self.user_appointment();
         #[cfg(limen_firmware = "sbi")]
         if let Some(software) = sources.software {
@@ -268,7 +267,7 @@ impl RuntimeTrap {
             };
         }
         if let Some(storage) = sources.external {
-            return unsafe { self.step_external(continuation, storage) };
+            return unsafe { self.step_external(continuation, storage, sources.timer) };
         }
         if let Some(storage) = sources.timer {
             return unsafe { self.step_timer(continuation, storage) };
@@ -286,7 +285,7 @@ impl RuntimeTrap {
         let owner = unsafe { (*storage.position.get()).as_mut() }
             .expect("registered source on the current runtime");
         Some(
-            match unsafe { owner.enter(self, continuation, false) }.ok()? {
+            match unsafe { owner.enter(self, continuation, UserSource::MASKED) }.ok()? {
                 UserTimedReturn::Trap(capture) => NativeUserStep::Trap(capture),
                 UserTimedReturn::Timer(capture) => owner.interrupted(capture),
             },
