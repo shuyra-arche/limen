@@ -1,0 +1,20 @@
+#![no_std]
+#![no_main]
+#![feature(custom_test_frameworks)]
+#![test_runner(harness)]
+#![reexport_test_harness_main = "collected"]
+
+use guest::platform;
+
+const HIGH_PEER_STACK: bool = false;
+const PEER_UNIT_SWITCH: bool = false;
+const ROOT_ROUND_TRIP: bool = false;
+
+#[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]
+mod native;
+
+guest::entry! {
+    platform: platform::Platform::native(4),
+    major: (192 * 1024, 21),
+    test: |mut boot| native::check::<true, true>(&mut boot),
+}

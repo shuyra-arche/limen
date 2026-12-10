@@ -236,7 +236,7 @@ impl<'a> Parked<'a> {
                     if !b.fault().is_some_and(|f| core::ptr::eq(f, self.slot))
                         || b.memory.native().map(|origin| origin.original.id)
                             != Some(binding.original.id)
-                        || b.affinity != Some(id)
+                        || !b.affinity.fixed(id)
                         || b.memory
                             .reference()
                             .is_none_or(|m| m.context() != binding.context())

@@ -57,8 +57,8 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
     sources: &[WaitSource<'a>],
     deadline: Option<(&'static Sign<'static, D, Occupancy>, Deadline<'_>)>,
 ) -> Result<WaitResult, Error> {
-    current.check_wait_context()?;
     let running = current.running()?;
+    running.check_wait()?;
     let original = running.occupancy;
     current.room.check_scope(current.units.scope)?;
     let finite = deadline

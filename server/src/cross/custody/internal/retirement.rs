@@ -236,6 +236,40 @@ impl RootCustody {
             _ => Ok(None),
         }
     }
+
+    /// Receive the same root after its original local use has returned.
+    /// The Deck and its grants remain unchanged. A subsequent offer creates
+    /// a new source association instead of reopening the returned one.
+    pub fn collect_returned(&mut self) -> Result<(), Error> {
+        let RootPhase::Offered(original) = self.payload.phase else {
+            return Err(Error::State);
+        };
+        let locator = self.locator();
+        let id = self.context();
+        let mut space = TurnWorkspace::<3>::new();
+        let mut plan = space.plan();
+        plan.insert(locator.state()).expect("Nest");
+        original.source.plan(&mut plan)?;
+        let root = plan.acquire(TurnMode::Fast, |held| {
+            let state = held.access(locator.state()).expect("Nest");
+            self.check(state)?;
+            if state.deck_links(id)?.next().is_some() {
+                return Err(Error::Busy);
+            }
+            let source = original.state(held)?;
+            if !matches!(source.residence, Some(Residence::Returned(_))) {
+                return Err(Error::Busy);
+            }
+            let Some(Residence::Returned(root)) = source.residence.take() else {
+                unreachable!("original returned tree");
+            };
+            original.release(held);
+            Ok(root)
+        })??;
+        self.payload.phase = RootPhase::Frozen(root);
+        Ok(())
+    }
+
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         if id != self.context() {
             return Err(Error::Scope);

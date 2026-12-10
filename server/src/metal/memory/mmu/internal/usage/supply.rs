@@ -279,6 +279,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 .expect("bounded child");
             M::plan(candidate.child_cell, &mut plan);
         }
+        let local = self.scope.local_mut().map_err(|_| TableError::State)?;
         plan.acquire(mode, |held| {
             let mut changes = [None; ROOTS];
             for (index, candidate) in candidates.iter().flatten().enumerate() {
@@ -292,7 +293,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             self.supply = Some(Pending {
                 publications: changes.map(|change| change.map(|change| change.publication)),
             });
-            unsafe { self.control.order_table() };
+            unsafe { local.control.order_table() };
             for change in changes.iter().flatten() {
                 unsafe { change.word.write(change.descriptor) };
             }
@@ -316,7 +317,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if self.installed().is_none() {
             return Err(TableError::State.into());
         }
-        unsafe { self.control.synchronize_tree(self.next) }?;
+        let local = self.scope.local_mut()?;
+        unsafe { local.control.synchronize_tree(local.next) }?;
         for publication in pending.publications.iter().flatten() {
             let Publication {
                 parent,

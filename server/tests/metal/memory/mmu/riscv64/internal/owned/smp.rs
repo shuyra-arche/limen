@@ -14,7 +14,7 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
+use limen_server::cross::custody::internal::{Binding, DeckSlot, Progress as CpuProgress};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -65,11 +65,13 @@ static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // to the original receiver and Origin locks. Retain the existing stack.
 static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
+static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<false>, ());
+static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut CLIENT_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static CLIENT_STACK_BASE: AtomicUsize = AtomicUsize::new(0);
 static mut PAGER_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
@@ -107,8 +109,12 @@ static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
 
 /// The major keeps the checked firmware bytes mapped until this handshake
 /// returns. The root covers the peer's resident stack, text and data.
-pub(super) fn use_retained_root(root: FrozenRoot, firmware: core::ops::Range<usize>) -> FrozenRoot {
-    issue(Work::UseRoot(root, firmware));
+pub(super) fn use_retained_root(
+    root: FrozenRoot,
+    physical: PhysicalAddress,
+    firmware: core::ops::Range<usize>,
+) -> FrozenRoot {
+    issue(Work::UseRoot(root, physical, firmware));
     await_flag(&DONE, "peer withdrew the original frozen tree");
     RETURNED_ROOT.acquire(|slot| slot.take().unwrap()).unwrap()
 }
@@ -134,7 +140,28 @@ pub(super) fn distinct_nest(
     await_flag(&DONE, "peer Nest returned its Mapping and original root");
 }
 
-fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
+pub(super) fn run_root_round_trip() {
+    issue(Work::RootRoundTrip);
+    await_flag(&DONE, "minor returned both exact roots");
+}
+
+pub(super) fn start_peer_unit_switch() {
+    issue(Work::PeerUnitSwitch);
+}
+
+pub(super) fn wait_peer_unit_switch() {
+    await_flag(
+        &DONE,
+        "peer ran the original Unit and returned both local duties",
+    );
+}
+
+pub(super) fn client_stack() -> core::ops::Range<usize> {
+    let base = CLIENT_STACK_BASE.load(Relaxed);
+    base..base + 32 * 1024
+}
+
+fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
     use limen_server::metal::{
         memory::mmu::internal::riscv64::{
             context::Context, description::RiscvMmu, installation::admit_context,
@@ -151,6 +178,7 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
     assert_eq!(Context::current(), Some(Context::BARE));
     let mut installed = unsafe { root.bind(&mut control, Fast) }.ok().unwrap();
     unsafe { installed.install() }.unwrap();
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
     let value: u64;
     unsafe {
         asm!("ld {}, 0({})", out(reg) value, in(reg) super::ALIAS, options(nostack, readonly))
@@ -241,6 +269,129 @@ pub(super) fn run_projection() {
 pub(super) fn claim_context(nest: &'static Nest, id: DeckId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
+}
+
+static INSTALLATION: TurnLock<Option<Binding>> = TurnLock::new(None);
+
+pub(super) fn install_claimed(id: DeckId, physical: PhysicalAddress) -> Binding {
+    issue(Work::InstallClaimed(id, physical));
+    await_flag(&DONE, "original hart confirmed installed root");
+    INSTALLATION
+        .acquire(|original| original.take().unwrap())
+        .unwrap()
+}
+
+pub(super) fn release_claimed(id: DeckId, physical: PhysicalAddress) {
+    issue(Work::ReleaseClaimed(id, physical));
+    await_flag(&DONE, "original hart began local withdrawal");
+}
+
+pub(super) fn probe_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAddress) {
+    issue(Work::ProbeViewWithdrawal(id, permit, physical));
+    await_flag(&DONE, "live View rejection and Room reuse");
+}
+
+fn read_withdrawal_view(_: &mut Current) -> u64 {
+    unsafe { (super::view_withdrawal::ADDRESS as *const u64).read_volatile() }
+}
+
+#[inline(never)]
+fn check_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let expected = Context::paged(super::FORMAT, physical);
+    let slot = resident_context();
+    let original = slot.execution_binding(id).unwrap();
+    assert_eq!(Context::current(), expected);
+    assert_eq!(
+        slot.begin_withdrawal(id, Fast),
+        Err(limen_server::basis::nest::Error::Busy)
+    );
+    assert_eq!(Context::current(), expected);
+    limen_server::verification::check_unchanged_binding(
+        original,
+        slot.execution_binding(id).unwrap(),
+    );
+
+    // Both prepaid Room positions are still usable, and one can be reused
+    // after the two original Occupancies have settled.
+    let execution = execution();
+    for count in [2, 1] {
+        let mut pending = [None; 2];
+        for position in pending.iter_mut().take(count) {
+            let unit = unsafe {
+                limen_server::cross::founding::create_with_context_permit(
+                    &execution.units,
+                    read_withdrawal_view,
+                    original,
+                    permit,
+                    None,
+                )
+            }
+            .unwrap();
+            admission::submit(&execution.units, &execution.room, unit).unwrap();
+            *position = Some(unit);
+        }
+        for _ in 0..count {
+            let occupancy = occupancy_entry::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap();
+            let unit = occupancy.unit();
+            pending
+                .iter_mut()
+                .find(|position| **position == Some(unit))
+                .unwrap()
+                .take();
+            occupancy_leave::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                occupancy,
+            )
+            .unwrap();
+            ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+            assert_eq!(
+                execution.units.reap(unit),
+                Ok(End::Returned {
+                    value: super::view_withdrawal::VALUE
+                })
+            );
+        }
+        assert!(pending.iter().all(Option::is_none));
+    }
+    assert_eq!(Context::current(), expected);
+}
+
+#[inline(never)]
+fn confirm_claimed(id: DeckId, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let slot = resident_context();
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
+    assert_eq!(
+        unsafe { (super::ALIAS as *const u64).read_volatile() },
+        super::WITNESS.0[0]
+    );
+    let binding = slot.execution_binding(id).unwrap();
+    INSTALLATION
+        .acquire(|original| assert!(original.replace(binding).is_none()))
+        .unwrap();
+}
+
+#[inline(never)]
+fn start_claimed_withdrawal(id: DeckId, physical: PhysicalAddress) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let slot = resident_context();
+    slot.begin_withdrawal(id, Fast).unwrap();
+    assert!(matches!(
+        slot.execution_binding(id),
+        Err(limen_server::basis::nest::Error::State)
+    ));
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
 }
 
 pub(super) fn close_installation(
@@ -389,6 +540,7 @@ fn end_context_unit(grants: UnitGrants) {
     );
     let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
+    assert_eq!(slot.begin_withdrawal(id, Fast), Err(NestError::Busy));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = occupancy_entry::enter(
         &execution.units,
@@ -491,9 +643,14 @@ enum Work {
     ),
     WithdrawContext(DeckId),
     ClaimContext(&'static Nest, DeckId),
+    InstallClaimed(DeckId, PhysicalAddress),
+    ReleaseClaimed(DeckId, PhysicalAddress),
+    ProbeViewWithdrawal(DeckId, ContextGrant, PhysicalAddress),
     CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
     ClosedQualification(&'static Nest, DeckId),
-    UseRoot(FrozenRoot, core::ops::Range<usize>),
+    UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
+    RootRoundTrip,
+    PeerUnitSwitch,
     HoldPool(&'static CagePool),
     HoldPendPool(&'static RecordPool),
     HoldProjectionRetirement(&'static ViewRetirement, ViewId),
@@ -532,11 +689,11 @@ pub(super) fn await_condition(mut complete: impl FnMut() -> bool, label: &str) {
     }
 }
 
-fn execution() -> &'static Resident {
+pub(super) fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
-pub(super) fn start(boot: &mut Boot<'_>) {
+fn select_peer(boot: &Boot<'_>) -> usize {
     let peer = (0..2)
         .find(|processor| {
             *processor != boot.processor()
@@ -550,23 +707,30 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let tree = boot.device_tree_description().unwrap();
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
+    peer
+}
 
+fn configure_stacks() -> &'static mut Stacks {
     // The first slot also joins the translated Projection admission in Debug.
     // The second pays for the Pager's nested Flat/Cell maintenance operations.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
-    stacks
-        .supply(0, unsafe { &mut *(&raw mut CLIENT_STACK) })
-        .ok()
-        .unwrap();
+    let client = unsafe { &mut *(&raw mut CLIENT_STACK) };
+    CLIENT_STACK_BASE.store(client.range().start, Relaxed);
+    stacks.supply(0, client).ok().unwrap();
     stacks
         .supply(1, unsafe { &mut *(&raw mut PAGER_STACK) })
         .ok()
         .unwrap();
+    stacks
+}
+
+pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
+    let peer = select_peer(boot);
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
         KernelProfile::Context,
-        stacks,
+        configure_stacks(),
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -574,6 +738,43 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     )
     .map_err(|failure| failure.reason)
     .unwrap();
+    launch(boot, peer, minor::<VIEW_ONLY>, instance);
+}
+
+pub(super) fn start_high<const BYTES: usize>(
+    boot: &mut Boot<'_>,
+    target: Binding,
+    stack: &'static mut Stack<BYTES>,
+) {
+    let peer = select_peer(boot);
+    let records = unsafe { &mut *(&raw mut DISPATCHERS) };
+    records.supply(0, stack).ok().unwrap();
+    let terminal = boot.terminal();
+    let (units, room, dispatchers) = participation::establishment::establish_in(
+        boot.take_major().unwrap(),
+        target,
+        configure_stacks(),
+        unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        records,
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    launch(
+        boot,
+        peer,
+        super::peer_unit::start_high,
+        Resident {
+            units,
+            room,
+            dispatchers,
+            terminal,
+        },
+    );
+}
+
+fn launch(boot: &Boot<'_>, peer: usize, entry: fn(usize, usize) -> !, instance: Resident) {
     unsafe { (&mut *(&raw mut EXECUTION)).write(instance) };
     let mut startup = Startup::Sbi(
         boot.sbi_services()
@@ -581,12 +782,13 @@ pub(super) fn start(boot: &mut Boot<'_>) {
             .unwrap()
             .unwrap(),
     );
-    unsafe { MINOR.start(peer, minor, 0, &mut startup) }.unwrap();
+    unsafe { MINOR.start(peer, entry, 0, &mut startup) }.unwrap();
 }
 
-fn minor(processor: usize, _: usize) -> ! {
+fn minor<const VIEW_ONLY: bool>(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("original peer dispatcher")
+    let entry = if VIEW_ONLY { &VIEW_RUNTIME } else { &RUNTIME };
+    unsafe { execution().dispatchers.run(entry) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -600,7 +802,7 @@ fn issue(work: Work) {
     REQUEST.store(true, Release);
 }
 
-fn dispatch(_: &'static ()) -> ! {
+fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
     let execution = execution();
     participation::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
@@ -646,6 +848,12 @@ fn dispatch(_: &'static ()) -> ! {
                 // Bind the original control, then let the parent close before install.
                 assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
             }
+            Work::InstallClaimed(id, physical) => confirm_claimed(id, physical),
+            Work::ReleaseClaimed(id, physical) => start_claimed_withdrawal(id, physical),
+            Work::ProbeViewWithdrawal(id, permit, physical) if VIEW_ONLY => {
+                check_view_withdrawal(id, permit, physical);
+            }
+            Work::ProbeViewWithdrawal(..) => unreachable!("isolated View withdrawal fixture"),
             Work::CloseInstallation(nest, id, close, claim_first) => {
                 use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();
@@ -674,7 +882,13 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
-            Work::UseRoot(root, firmware) => use_root(root, firmware),
+            Work::UseRoot(root, physical, firmware) => use_root(root, physical, firmware),
+            Work::PeerUnitSwitch if crate::PEER_UNIT_SWITCH => super::peer_unit::run(execution),
+            Work::PeerUnitSwitch => unreachable!("peer Unit switch is an isolated guest"),
+            Work::RootRoundTrip => {
+                let stack = execution.dispatchers.resident_stack_range().unwrap();
+                super::round_trip::on_resident_stack(stack);
+            }
             Work::DistinctStart(root, firmware, domain) => {
                 super::distinct::start(root, firmware, domain)
             }

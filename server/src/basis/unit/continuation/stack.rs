@@ -1,4 +1,4 @@
-//! Resident continuation storage supplied by the trusted platform.
+//! Resident continuation records and their original stack supplies.
 
 use core::{
     cell::UnsafeCell,
@@ -7,7 +7,14 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-use crate::metal::processor::treaty::Continuation;
+use crate::{
+    basis::{
+        nest::{DeckId, ViewId},
+        unit::Error,
+    },
+    metal::processor::treaty::Continuation,
+};
+use core::ops::Range;
 
 const STACK_BYTES: usize = 16 * 1024;
 
@@ -18,7 +25,16 @@ pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
     funded_wait_reply: FundedWaitReply,
-    supplied_range: Option<core::ops::Range<usize>>,
+    supplied: Option<Supply>,
+}
+
+#[cfg_attr(
+    not(limen_target),
+    expect(dead_code, reason = "the native platform supplies external stacks")
+)]
+enum Supply {
+    Resident(Range<usize>),
+    Mapped { range: Range<usize>, view: ViewId },
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -32,15 +48,25 @@ impl Storage {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
             funded_wait_reply: FundedWaitReply(AtomicU8::new(0)),
-            supplied_range: None,
+            supplied: None,
         }
     }
 
-    fn stack_range(&self) -> core::ops::Range<usize> {
-        self.supplied_range.clone().unwrap_or_else(|| {
-            let start = self.stack.0.get().cast::<u8>().addr();
-            start..start + STACK_BYTES
-        })
+    fn stack_range(&self) -> Range<usize> {
+        match &self.supplied {
+            Some(Supply::Resident(range) | Supply::Mapped { range, .. }) => range.clone(),
+            None => {
+                let start = self.stack.0.get().cast::<u8>().addr();
+                start..start + STACK_BYTES
+            }
+        }
+    }
+
+    fn allows(&self, context: Option<DeckId>) -> bool {
+        match self.supplied {
+            Some(Supply::Mapped { view, .. }) => context == Some(view.context()),
+            _ => true,
+        }
     }
 
     pub(in crate::basis) fn context(&self) -> &Continuation {
@@ -68,11 +94,15 @@ impl<const N: usize> Stacks<N> {
         let Some(slot) = self.storage.get_mut(index) else {
             return Err(storage);
         };
-        if BYTES < STACK_BYTES || slot.supplied_range.is_some() {
+        if BYTES < STACK_BYTES || slot.supplied.is_some() {
             return Err(storage);
         }
-        slot.supplied_range = Some(storage.range());
+        slot.supplied = Some(Supply::Resident(storage.range()));
         Ok(())
+    }
+
+    pub(crate) fn allows(&self, context: Option<DeckId>) -> bool {
+        self.storage.iter().all(|slot| slot.allows(context))
     }
 
     pub const fn new() -> Self {
@@ -80,6 +110,25 @@ impl<const N: usize> Stacks<N> {
             storage: [const { Storage::new() }; N],
             next: [None; N],
         }
+    }
+}
+
+#[cfg(limen_target)]
+impl Stacks<1> {
+    /// The actual non-retiring native owner must have retained the checked
+    /// View before passing it here. This is not a constructor from a VA.
+    ///
+    /// # Safety
+    /// The exact original native owner is permanently retained and cannot
+    /// edit or withdraw the writable view. Its entire extent is exclusive
+    /// for stack use and reserved for the original Deck.
+    pub(crate) unsafe fn supply_mapping(&mut self, view: ViewId, range: Range<usize>) -> bool {
+        let slot = &mut self.storage[0];
+        if slot.supplied.is_some() || range.len() < STACK_BYTES || !range.end.is_multiple_of(16) {
+            return false;
+        }
+        slot.supplied = Some(Supply::Mapped { range, view });
+        true
     }
 }
 
@@ -164,9 +213,12 @@ impl StackPool {
         }
     }
 
-    pub(super) fn claim(&mut self) -> Option<StackLease> {
-        let index = self.free?;
+    pub(super) fn claim(&mut self, context: Option<DeckId>) -> Result<StackLease, Error> {
+        let index = self.free.ok_or(Error::Capacity)?;
         let storage = &self.supply[index];
+        if !storage.allows(context) {
+            return Err(Error::Custody);
+        }
         storage.funded_wait_reply.0.store(0, Ordering::Relaxed);
         // An available slot has no other continuation owner or machine user.
         unsafe {
@@ -175,7 +227,7 @@ impl StackPool {
                 .prepare(storage.stack_range().end, self.start)
         };
         self.free = self.next[index].take();
-        Some(StackLease { index, storage })
+        Ok(StackLease { index, storage })
     }
 
     /// The former Unit must have settled every use and forbidden future entry.

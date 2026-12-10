@@ -22,10 +22,11 @@ impl Current {
     }
 
     pub(in crate::cross) fn leave(&self, end: Option<u64>) -> Result<(), Error> {
-        self.check_leave_context()?;
+        let running = self.running()?;
+        running.check_leave()?;
         let Running {
             local, occupancy, ..
-        } = self.running()?;
+        } = running;
         let context = with_unit_room(self.units, self.room, |units, room| {
             if let Some(context) = units.stopping_stack(self.id())? {
                 room.request_leave(occupancy, LeaveDestination::Release)?;

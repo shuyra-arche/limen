@@ -11,7 +11,7 @@ use limen_server::basis::{
     nest::{Placement, ViewId, ViewProgress},
     pend::HoldingAccess,
 };
-use limen_server::cross::custody::internal::Custody;
+use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
 use limen_server::metal::sync::treaty::TurnLock;
 use limen_treaty::model::{ByteOffset, ByteRange};
 
@@ -254,7 +254,7 @@ pub(super) fn check_empty_domain(
     static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
     static CONTROLS: [HoldingSlot<nest::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
     static CONTEXT_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<2> =
+    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
@@ -589,14 +589,40 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     static mut OFFER: MaybeUninit<limen_server::metal::memory::mmu::internal::Peer> =
         MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
+    static mut PEERS: SharedPeers<1> = SharedPeers::new();
+    owner
+        .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let mut associations = SharedAssociations::<2>::new();
     let offered = unsafe {
         owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-            owner.prepare_shared_offer::<3, 2>().unwrap(),
+            owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
             processor,
             &mut *(&raw mut OFFER),
         )
     }
     .unwrap();
+    // There is a vacant logical Link and another real fixture Hart, but
+    // the installed root only paid for one additional native position.
+    static mut EXCESS: MaybeUninit<limen_server::metal::memory::mmu::internal::Peer> =
+        MaybeUninit::uninit();
+    let next = (0..(SHARE_PEERS + 1))
+        .find(|id| *id != processor && *id != smp::peer())
+        .unwrap();
+    assert!(matches!(
+        unsafe {
+            owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
+                owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
+                next,
+                &mut *(&raw mut EXCESS),
+            )
+        },
+        Err(nest::Error::Switch(
+            limen_server::metal::memory::mmu::treaty::SwitchError::Scope
+        ))
+    ));
+    assert!(!offered.returned());
     let active = nest.deck_view(original).unwrap().unwrap();
     assert_eq!(mapping.target.cell, data.cell);
     let cold = PEER.stage_map(owner, authority, ADDRESS + 2 * PAGE);
@@ -669,13 +695,14 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
 pub(super) fn protect_during_close(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    last_context: nest::DeckId,
     supply: &'static PendPool<CellPermit>,
 ) {
-    use limen_server::metal::memory::mmu::internal::Peer;
+    use shared_peers::Step as PeerStep;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut ACCESSES: UseStorage<1> = UseStorage::new();
-    static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
     static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
 
     let balance = tree.allowance.balance().unwrap();
@@ -690,14 +717,22 @@ pub(super) fn protect_during_close(
     };
     let authority = DATA.grant(owner, &data);
     let view = DATA.map(owner, data.cell, authority, ADDRESS);
-    let offered = unsafe {
-        owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-            owner.prepare_shared_offer::<3, 2>().unwrap(),
-            smp::peer(),
-            &mut *(&raw mut PEER),
-        )
-    }
-    .unwrap();
+    // The original capacity is still paid for on this same installed
+    // owner. Reject replacement without losing the caller's second supply.
+    static mut DUPLICATE: SharedPeers<1> = SharedPeers::new();
+    let duplicate = &raw mut DUPLICATE;
+    let (reason, supply) = owner
+        .supply_shared_peers(unsafe { &mut *duplicate })
+        .err()
+        .unwrap();
+    assert_eq!(reason, nest::Error::Capacity);
+    assert!(core::ptr::eq(supply, duplicate));
+    // A different peer record in the original capacity. The actual fourth
+    // hart has claimed it, without writing SATP, when this returns.
+    let claimed = shared_peers::claim_replacement(owner, boot);
+    assert!(!claimed.closing() && !claimed.returned());
+    let installed = Context::current().unwrap();
+    let charged = tree.allowance.balance().unwrap();
     let request = owner
         .begin_protect_observed(view, 1, Rights::READ, None, &RESULT, Fast)
         .unwrap();
@@ -716,7 +751,36 @@ pub(super) fn protect_during_close(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
-    offered.close();
+    // Preserve the independent Qualification check before closing the Nest.
+    smp::check_closed_qualification(owner.nest(), last_context);
+    assert!(!claimed.closing() && !claimed.returned());
+    // Some earlier paths were explicitly pruned. Record which exact
+    // allocations still belong to the live root before requesting close.
+    let retained = tree.nodes.map(|node| {
+        node.is_some_and(|node| node.store.locate(node.allocation).unwrap() == Some(node.id))
+    });
+    assert!(retained.iter().filter(|present| **present).count() >= FORMAT.levels());
+    owner.begin_delete().unwrap();
+    assert!(claimed.closing() && !claimed.returned());
+    owner.begin_drain().unwrap();
+    let check_retained = |owner: &mut Custody<'_, '_>| {
+        assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+        assert_eq!(Context::current(), Some(installed));
+        assert_eq!(RESULT.observe(request), Ok(None));
+        assert!(!claimed.returned());
+        assert_eq!(tree.allowance.balance(), Ok(charged));
+        for (node, present) in tree.nodes.iter().zip(retained) {
+            if present {
+                let node = node.unwrap();
+                assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            }
+        }
+    };
+    check_retained(owner);
+    shared_peers::advance(1, PeerStep::RejectClosed);
+    check_retained(owner);
+    shared_peers::advance(1, PeerStep::ReturnClosed);
+    assert!(claimed.returned());
     assert_eq!(
         unsafe { owner.advance_projection(view, Fast) },
         Ok(ViewProgress::Removed)
@@ -754,7 +818,7 @@ pub(super) fn check(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range, None);
+    let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let first = unsafe {

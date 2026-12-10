@@ -77,9 +77,12 @@ impl<Binding: 'static> Units<Binding> {
         Self::initialize(StackPool::new(stacks, start), records)
     }
 
-    pub(crate) fn reserve(&mut self) -> Result<UnitReservation, Error> {
+    pub(crate) fn reserve_in(
+        &mut self,
+        deck: Option<crate::basis::nest::DeckId>,
+    ) -> Result<UnitReservation, Error> {
         self.reserve_with(|supply| {
-            let stack = supply.claim().ok_or(Error::Capacity)?;
+            let stack = supply.claim(deck)?;
             Ok(Resident {
                 stack,
                 resume: None,
@@ -103,7 +106,7 @@ impl<Binding: 'static> Units<Binding> {
         if let Err(error) = self.check_origin(origin) {
             return Err((binding, error));
         }
-        let reservation = match self.reserve() {
+        let reservation = match self.reserve_in(None) {
             Ok(reservation) => reservation,
             Err(error) => return Err((binding, error)),
         };

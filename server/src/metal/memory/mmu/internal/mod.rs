@@ -13,7 +13,7 @@ mod native_installation;
 mod table;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 pub mod usage;
-pub use usage::{Peer, SharedInstallation};
+pub use usage::{Peer, PeerSlots, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
@@ -49,3 +49,6 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
         Self::Switch(error)
     }
 }
+
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+pub use usage::LowerSwitch;

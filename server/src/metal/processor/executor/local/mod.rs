@@ -18,6 +18,10 @@ use crate::metal::sync::local::LocalSync;
 #[cfg(any(limen_target, test))]
 use crate::metal::sync::local::{self as synchronization, Supply};
 
+#[cfg(limen_handoff = "sbi")]
+mod boot;
+#[cfg(limen_handoff = "sbi")]
+pub use boot::BootEntry;
 mod protection;
 #[cfg(limen_target)]
 pub(in crate::metal) mod stack;

@@ -6,6 +6,12 @@
 
 use guest::platform;
 
+const HIGH_PEER_STACK: bool = false;
+
+const PEER_UNIT_SWITCH: bool = false;
+
+const ROOT_ROUND_TRIP: bool = false;
+
 #[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]
 mod native;
 
@@ -15,7 +21,7 @@ mod stack;
 guest::entry! {
     platform: platform::Platform {
         iommu: platform::Iommu::Riscv,
-        ..platform::Platform::native(3)
+        ..platform::Platform::native(4)
     }.device(platform::Device::Edu { slot: 6, function: 0, dma_mask: platform::DmaMask::Full32 })
     .device(platform::Device::Edu { slot: 7, function: 0, dma_mask: platform::DmaMask::Full32 }),
     // The nested Debug recovery and maintenance fixtures used all but 464
@@ -35,7 +41,7 @@ guest::entry! {
     test: |mut boot| {
         let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
             .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });
-        native::check(&mut boot);
+        native::check::<false, false>(&mut boot);
         if let Some(watermark) = watermark {
             watermark.report("owned-root");
         }

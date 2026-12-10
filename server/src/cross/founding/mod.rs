@@ -32,6 +32,8 @@ use crate::{
 };
 pub use error::Error;
 pub use funded::{create_funded, create_funded_segment};
+#[cfg(limen_target)]
+pub use immediate::create_migratable_in_context;
 use immediate::ordinary_binding;
 pub use immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
@@ -384,7 +386,7 @@ fn reserve_unit(
     let reservation = held
         .access(&request.units.state)
         .expect("Unit owner")
-        .reserve()?;
+        .reserve_in(request.memory.map(Binding::context))?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
     Ok(reservation)

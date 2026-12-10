@@ -26,16 +26,18 @@ impl RoomState {
         if self.nominate_for(candidate.processor(), class)? != Some(candidate) {
             return Err(Error::Busy);
         }
-        self.commit_occupancy(candidate.slot, candidate.occupancy, will_resume)
+        let occupancy = self.commit_occupancy(candidate, will_resume)?;
+        self.admissions.get_mut(candidate.slot).started = true;
+        Ok(occupancy)
     }
 
     fn commit_occupancy(
         &mut self,
-        slot: Slot,
-        occupancy: Occupancy,
-        will_resume: bool,
+        candidate: DispatchCandidate,
+        needs_successor: bool,
     ) -> Result<Occupancy, Error> {
-        if will_resume && occupancy.id.0.checked_add(1).is_none() {
+        let DispatchCandidate { slot, occupancy } = candidate;
+        if needs_successor && occupancy.id.0.checked_add(1).is_none() {
             return Err(Error::IdentityExhausted);
         }
         // The exact nomination and successor capacity have been checked
@@ -50,6 +52,71 @@ impl RoomState {
             .expect("participant validated by exact nomination")
             .occupied = Some(slot);
         Ok(occupancy)
+    }
+
+    /// Reserve the exact Ready without committing a native entry. Its
+    /// dispatcher must still own the unique future entry or withdrawal.
+    pub(crate) fn prepare_occupancy(
+        &mut self,
+        candidate: DispatchCandidate,
+    ) -> Result<Occupancy, Error> {
+        self.check_preparation(candidate)?;
+        self.commit_occupancy(candidate, false)
+    }
+
+    pub(crate) fn check_preparation(&self, candidate: DispatchCandidate) -> Result<(), Error> {
+        if self.nominate(candidate.processor())? != Some(candidate) {
+            return Err(Error::Busy);
+        }
+        // Even a never-entered withdrawal may expose this identity.
+        candidate
+            .occupancy
+            .id
+            .0
+            .checked_add(1)
+            .ok_or(Error::IdentityExhausted)?;
+        Ok(())
+    }
+
+    /// The dispatcher still owns the exact unentered start opportunity.
+    /// Recheck both live Room gates and commit entry under its original Turn.
+    pub(crate) fn arm_prepared(&mut self, occupancy: Occupancy) -> Result<(), Error> {
+        self.check_unfunded(occupancy)?;
+        let slot = self.active(occupancy)?;
+        let participant = self.participants.original(occupancy.participation)?;
+        let admission = self.admissions.get_mut(slot);
+        if participant.gate != Gate::Opened
+            || admission.gate != Gate::Opened
+            || !matches!(admission.placement, Placement::Occupied { leave: None, .. })
+        {
+            return Err(Error::Busy);
+        }
+        admission.started = true;
+        Ok(())
+    }
+
+    /// Only the dispatcher which excludes all future entry may withdraw.
+    /// No native Leave exists. A still-open admission receives a fresh round
+    /// without changing whether it ever committed entry.
+    pub(crate) fn withdraw_prepared(&mut self, occupancy: Occupancy) -> Result<(), Error> {
+        self.check_unfunded(occupancy)?;
+        let slot = self.active(occupancy)?;
+        let admission = self.admissions.get_mut(slot);
+        if !matches!(admission.placement, Placement::Occupied { leave: None, .. }) {
+            return Err(Error::Busy);
+        }
+        if admission.gate == Gate::Closed {
+            self.release_admission(slot);
+        } else {
+            let next = occupancy.id.0.checked_add(1).expect("reserved successor");
+            admission.placement = Placement::Ready(Ready::new(OccupancyId(next)));
+            self.enqueue(slot);
+        }
+        self.participants
+            .original_mut(occupancy.participation)
+            .expect("original prepared participant")
+            .occupied = None;
+        Ok(())
     }
 
     pub(crate) fn check_occupied(&self, occupancy: Occupancy) -> Result<(), Error> {

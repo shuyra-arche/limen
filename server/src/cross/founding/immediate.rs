@@ -288,7 +288,7 @@ fn publish_bound_context(
         ordinary_binding(entry, Some(processor)),
         Some(cage),
         memory,
-        None,
+        ContextAdmission::Trusted,
         origin,
         creator,
         &mut TurnWorkspace::<{ 5 + UNIT_PROJECTION_TURNS }>::new(),
@@ -365,10 +365,55 @@ pub unsafe fn create_with_context_permit(
         binding,
         cage.map(CageTarget::Existing),
         native,
-        Some(permit),
+        ContextAdmission::Permit(permit),
         Origin::default(),
         None,
         &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
+/// Publish a cooperative Kernel Unit for the current processor and one
+/// explicitly designated, original peer of the same installed Deck.
+///
+/// This trusted profile cannot be produced by a delegated BindUnit permit.
+/// The first supported profile is RV64 ordinary integer Yield and End.
+///
+/// # Safety
+/// Satisfy the requirements of `create_migratable` and keep the same
+/// authorized code, stack storage, mappings and cooperative save layout live
+/// on both designated processors. No processor-local borrow, protection or
+/// outstanding native operation may cross a Yield. A later execution uses
+/// that processor's own newly admitted peer, not the first peer as authority.
+#[cfg(limen_target)]
+pub unsafe fn create_migratable_in_context(
+    units: &UnitPool,
+    entry: Entry,
+    memory: Binding,
+    peer: &'static crate::metal::memory::mmu::internal::Peer,
+) -> Result<UnitId, Error> {
+    if !treaty::paired_context_supported() {
+        return Err(Error::Unsupported);
+    }
+    let original = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let target = ProcessorId::new(peer.processor());
+    if target == original {
+        return Err(crate::basis::nest::Error::Scope.into());
+    }
+    let mut binding = ordinary_binding(entry, Some(original));
+    binding.affinity = crate::basis::unit::Affinity::Paired {
+        original,
+        peer: target,
+    };
+    publish_context(
+        units,
+        binding,
+        None,
+        memory,
+        ContextAdmission::Paired(peer),
+        Origin::default(),
+        None,
+        &mut TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new(),
     )
     .map(|(unit, _)| unit)
 }
@@ -423,7 +468,7 @@ fn publish_unit_in_context(
         binding,
         space.map(CageTarget::Existing),
         memory,
-        None,
+        ContextAdmission::Trusted,
         Origin::default(),
         None,
         &mut workspace,
@@ -431,12 +476,19 @@ fn publish_unit_in_context(
     .map(|(unit, _)| unit)
 }
 
+enum ContextAdmission {
+    Trusted,
+    Permit(HoldingAccess<DeckPermit>),
+    #[cfg(limen_target)]
+    Paired(&'static crate::metal::memory::mmu::internal::Peer),
+}
+
 fn publish_context<'a, const N: usize>(
     units: &'a UnitPool,
     binding: KernelBinding,
     space: Option<CageTarget>,
     memory: Binding,
-    grant: Option<HoldingAccess<DeckPermit>>,
+    admission: ContextAdmission,
     origin: Origin,
     creator: Option<(&'a Room, Occupancy)>,
     workspace: &mut TurnWorkspace<'a, N>,
@@ -456,7 +508,7 @@ fn publish_context<'a, const N: usize>(
     if let Some(space) = space {
         space.plan(&mut plan);
     }
-    if let Some(grant) = grant {
+    if let ContextAdmission::Permit(grant) = admission {
         grant
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
@@ -467,7 +519,7 @@ fn publish_context<'a, const N: usize>(
                 .expect("creating Room")
                 .check_occupied(occupancy)?;
         }
-        if let Some(grant) = grant {
+        if let ContextAdmission::Permit(grant) = admission {
             let authority = grant
                 .resolve(held)
                 .map_err(crate::basis::nest::Error::Pend)?;
@@ -477,7 +529,11 @@ fn publish_context<'a, const N: usize>(
         }
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
-        let affinity = binding.affinity.ok_or(Error::Unsupported)?;
+        #[cfg(limen_target)]
+        if let ContextAdmission::Paired(peer) = admission {
+            memory.check_peer(held, peer)?;
+        }
+        let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
@@ -499,7 +555,10 @@ fn commit_binding(
     // target still rejects construction when that independent supply is full.
     let cage = space.map(|target| target.prepare_now(held)).transpose()?;
     let pool = held.access(&units.state).expect("Unit owner");
-    let reservation = match pool.check_origin(origin).and_then(|()| pool.reserve()) {
+    let reservation = match pool
+        .check_origin(origin)
+        .and_then(|()| pool.reserve_in(memory.map(Binding::context)))
+    {
         Ok(reservation) => reservation,
         Err(error) => {
             if let Some(cage) = cage {

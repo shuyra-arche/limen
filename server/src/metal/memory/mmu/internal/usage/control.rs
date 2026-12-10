@@ -1,6 +1,6 @@
 //! The exclusive native control retained by one processor across tree handoffs.
 use super::{
-    LocalContext, LocalTableError, QualifiedRoot, Stage, TableError, TableMaterial, TurnMode, Usage,
+    LocalContext, LocalTableError, Phase, QualifiedRoot, TableError, TableMaterial, TurnMode, Usage,
 };
 use crate::metal::memory::mmu::treaty::Context;
 
@@ -62,14 +62,14 @@ impl<M: TableMaterial> Control<M> {
 
     pub(crate) fn installed(&self) -> Option<&Usage<'static, 'static, M>> {
         match self.position.as_ref()? {
-            Position::Bound(root) if root.stage == Stage::Installed => Some(root),
+            Position::Bound(root) if root.local_phase() == Some(Phase::Installed) => Some(root),
             _ => None,
         }
     }
 
     pub(crate) fn installed_mut(&mut self) -> Option<&mut Usage<'static, 'static, M>> {
         match self.position.as_mut()? {
-            Position::Bound(root) if root.stage == Stage::Installed => Some(root),
+            Position::Bound(root) if root.local_phase() == Some(Phase::Installed) => Some(root),
             _ => None,
         }
     }
@@ -93,19 +93,11 @@ impl<M: TableMaterial> Control<M> {
                 };
                 self.position = Some(Position::Binding(control, tree));
             }
-            Position::Bound(root) => match root.stage {
-                #[cfg(all(limen_target, target_arch = "x86_64"))]
-                Stage::AwaitingPredecessor => {
-                    root.stage = if open {
-                        Stage::BorrowingPredecessor
-                    } else {
-                        Stage::Prepared
-                    };
+            Position::Bound(root) => {
+                if let Ok(local) = root.scope.local_mut() {
+                    local.claim_step(open);
                 }
-                Stage::Prepared if open => root.stage = Stage::Installing,
-                Stage::Installed if !open => root.stage = Stage::Restoring,
-                _ => (),
-            },
+            }
             _ => (),
         }
     }
@@ -139,7 +131,8 @@ impl<M: TableMaterial> Control<M> {
                 self.position = Some(match unsafe { tree.bind_control(control, mode) } {
                     #[cfg(all(limen_target, target_arch = "x86_64"))]
                     Ok(mut root) if self.firmware.is_some() => {
-                        root.stage = Stage::AwaitingPredecessor;
+                        root.scope.local_mut().expect("bound control").phase =
+                            Phase::AwaitingPredecessor;
                         Position::Bound(root)
                     }
                     Ok(root) => Position::Bound(root),
@@ -149,18 +142,18 @@ impl<M: TableMaterial> Control<M> {
                     }
                 });
             }
-            Position::Bound(root) => match root.stage {
+            Position::Bound(root) => match root.local_phase() {
                 #[cfg(all(limen_target, target_arch = "x86_64"))]
-                Stage::BorrowingPredecessor => {
+                Some(Phase::BorrowingPredecessor) => {
                     let (page, index) = self.firmware.expect("original firmware branch");
                     unsafe { root.borrow_predecessor(page, index, mode) }?;
                     // Installing this privately prepared tree needs a new claim.
-                    root.stage = Stage::Prepared;
+                    root.scope.local_mut()?.phase = Phase::Prepared;
                 }
-                Stage::Installing => unsafe { root.install() }?,
-                Stage::Installed => (),
-                Stage::Restoring => unsafe { root.restore() }?,
-                Stage::Prepared | Stage::Restored => {
+                Some(Phase::Installing) => unsafe { root.install() }?,
+                Some(Phase::Installed) => (),
+                Some(Phase::Restoring) => unsafe { root.restore() }?,
+                Some(Phase::Prepared | Phase::Restored) => {
                     #[cfg(all(limen_target, target_arch = "x86_64"))]
                     if self.firmware.is_some() {
                         root.release_predecessor(mode)?;

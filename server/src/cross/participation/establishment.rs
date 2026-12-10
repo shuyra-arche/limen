@@ -3,6 +3,7 @@
 use crate::cross::{
     continuation::settlement_nodes,
     continuation::{KernelBinding, UnitPool},
+    custody::internal::Binding,
 };
 use crate::metal::{processor::treaty::DispatchSet, sync::treaty::turn_capacity};
 use crate::{
@@ -88,16 +89,84 @@ pub fn establish_with_stacks<
     (UnitPool, Room, DispatchSet<Occupancy>),
     EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
 > {
+    establish_qualified(
+        major,
+        Start::Early(profile),
+        stacks,
+        records,
+        admissions,
+        participants,
+        dispatchers,
+    )
+}
+
+/// Establish the Context profile on the same Major that owns the actual
+/// installed root. A rejection returns every original, still-unused supply.
+pub fn establish_in<const ADMISSIONS: usize, const PARTICIPANTS: usize, const STACKS: usize>(
+    major: Major,
+    binding: Binding,
+    stacks: &'static mut Stacks<STACKS>,
+    records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<ADMISSIONS>,
+    participants: &'static mut Participants<PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+) -> Result<
+    (UnitPool, Room, DispatchSet<Occupancy>),
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+> {
+    establish_qualified(
+        major,
+        Start::Installed(binding),
+        stacks,
+        records,
+        admissions,
+        participants,
+        dispatchers,
+    )
+}
+
+enum Start {
+    Early(KernelProfile),
+    Installed(Binding),
+}
+
+fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const STACKS: usize>(
+    major: Major,
+    admission: Start,
+    stacks: &'static mut Stacks<STACKS>,
+    records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<ADMISSIONS>,
+    participants: &'static mut Participants<PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+) -> Result<
+    (UnitPool, Room, DispatchSet<Occupancy>),
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+> {
+    let profile = match &admission {
+        Start::Early(profile) => *profile,
+        Start::Installed(_) => KernelProfile::Context,
+    };
+    let deck = match admission {
+        Start::Early(_) => None,
+        Start::Installed(binding) => Some(binding.context()),
+    };
+    let ready = || match admission {
+        Start::Early(_) => treaty::cooperative_ready(),
+        Start::Installed(binding) => {
+            super::current(binding).is_ok_and(|context| treaty::cooperative_ready_in(Some(context)))
+        }
+    };
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
     let settlement_nodes = settlement_nodes(profile == KernelProfile::Context, true);
     let reason = if !major.is_current() {
         Some(EstablishError::WrongProcessor)
-    } else if !treaty::cooperative_ready() {
+    } else if !ready() {
         Some(EstablishError::Unsupported)
     } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
         Some(EstablishError::SettlementSupply)
     } else if STACKS == 0
+        || !stacks.allows(deck)
         || !Units::accepts(records)
         || !admissions.accepts()
         || !participants.accepts()

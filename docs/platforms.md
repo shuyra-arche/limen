@@ -251,7 +251,7 @@ boards require separate integration and verification.
 
 ### Translated requester group on RV64 virt
 
-The three-hart `owned-root` guest inventories the GPEX host and two EDU
+The four-hart `owned-root` guest inventories the GPEX host and two EDU
 functions, 00:06.0 and 00:07.0. The Nest retains two original PCI stop
 controls, two independently observable one-command DMA engines and two
 RISC-V directory entries for one Sv39 root and PSCID. The group can issue

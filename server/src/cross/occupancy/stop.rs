@@ -179,7 +179,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
             let (binding, context) = units.live(unit)?;
             if binding.class != Class::Ordinary
                 || binding.span.is_none()
-                || binding.affinity != Some(processor)
+                || !binding.affinity.fixed(processor)
             {
                 return Err(Error::Unsupported);
             }
@@ -281,7 +281,7 @@ pub fn stop_funded_ready_with_permit<'a>(
                 .access_pair(&units.state, &room.state)
                 .expect("Unit and Room");
             let (binding, context) = units.live(unit)?;
-            if binding.class != Class::Funded(fund) || binding.affinity != Some(processor) {
+            if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }
             let stack = room.retiring_stack(processor, fund, original)?;
@@ -324,14 +324,15 @@ impl crate::cross::continuation::Current {
         if self.is_funded() {
             return Err(super::Error::Unsupported);
         }
-        self.check_wait_context()?;
+        let running = self.running()?;
+        running.check_wait()?;
         // The integer-only stop contract cannot abandon a native segment.
         if self.has_segment() {
             return Err(super::Error::Unsupported);
         }
-        let running = self.running()?;
         with_unit_room(self.units, self.room, |units, room| {
-            if units.live(self.id())?.0.stoppable {
+            let (binding, _) = units.live(self.id())?;
+            if binding.stoppable || binding.affinity.paired() {
                 return Err(super::Error::Unsupported);
             }
             Ok(room.check_occupied(running.occupancy)?)

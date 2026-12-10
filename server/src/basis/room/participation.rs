@@ -326,8 +326,9 @@ impl RoomState {
 }
 
 impl Room {
-    /// Close this ordinary attachment to new dispatches. An existing dispatch
-    /// still owes its original Leave and is returned for qualified Stop handling.
+    /// Close this ordinary attachment to new entry. Return any original
+    /// occupancy: an entered dispatch still owes Leave; an unentered
+    /// preparation may instead be withdrawn by its original dispatcher.
     pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
         self.check_scope(participation.room)?;
         self.state
@@ -340,7 +341,14 @@ impl Room {
         &self,
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<Participation, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(DispatchError::Context));
+        }
+        // Observing an existing attachment needs its resident identity,
+        // not the Direct/Bare profile required by ordinary early attachment.
+        let processor = dispatchers
+            .resident_processor()
+            .map_err(Error::Dispatcher)?;
         self.state
             .acquire(|state| {
                 Ok(Participation {

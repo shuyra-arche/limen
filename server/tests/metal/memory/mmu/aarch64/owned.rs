@@ -196,12 +196,25 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
     use super::super::shared_root;
     let peer = shared_root::start(&mut active, address.get(), WITNESS.0[0], REPLACEMENT.0[0]);
+    let claimant = shared_root::claim::hold(&mut active);
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     assert_ne!(edit.phase(), TranslationPhase::Removed);
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     shared_root::advance(2);
+    // The installed peer already acknowledged Break, but the separately
+    // claimed position has not proved either installation or withdrawal.
+    unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
+    assert_ne!(edit.phase(), TranslationPhase::Removed);
+    assert!(!claimant.returned());
+    for node in tree.nodes {
+        assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+    }
+    shared_root::claim::close(claimant);
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     assert_eq!(edit.phase(), TranslationPhase::Removed);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS Arm Break: installed peer confirmed, last claim retained until native withdrawal, then original edit completed\n",
+    );
     assert_ne!(translation(address.get()) & 1, 0);
     let lower_replacement = ptr::from_ref(&REPLACEMENT).addr() as u64;
     let replacement_translation = translation(lower_replacement);

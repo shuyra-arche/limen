@@ -112,6 +112,32 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
 }
 
 #[test]
+fn ordinary_paired_admission_never_nominates_a_third_participant() {
+    let (_units, [unit]) = room_units::<1>();
+    let mut room = RoomState::new(
+        unit.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<3>::new())),
+    );
+    let [a, b, other] = [1, 2, 3].map(ProcessorId::new);
+    for processor in [a, b, other] {
+        room.attach(processor).unwrap();
+    }
+    let admission = room
+        .submit(unit, Processors::Qualified(a, Some(b)), Class::Ordinary)
+        .unwrap();
+    assert_eq!(room.candidate(other), Ok(None));
+    let first = dispatch(&mut room, a, unit);
+    room.request_leave(first, LeaveDestination::Ready).unwrap();
+    assert_eq!(room.candidate(b), Ok(None));
+    room.commit_leave(first).unwrap();
+    assert_eq!(room.candidate(other), Ok(None));
+    let second = dispatch(&mut room, b, unit);
+    assert_eq!(second.admission(), admission);
+    assert_eq!(room.check_occupied(first), Err(Error::Gone));
+}
+
+#[test]
 fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
     let (_units, [unit]) = room_units::<1>();
     let processor = ProcessorId::new(1);
@@ -384,4 +410,61 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
     assert_ne!(replacement, original.admission());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
     assert_eq!(state.candidate(peer), Ok(Some(unit)));
+}
+
+#[test]
+fn withdrawn_preparation_spends_identity_but_not_first_entry() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut state = state(unit);
+    state.attach(processor).unwrap();
+    let admission = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
+    let first = state.nominate(processor).unwrap().unwrap();
+    let prepared = state.prepare_occupancy(first).unwrap();
+    assert_eq!(state.check_occupied(prepared), Ok(()));
+    assert_eq!(state.ready_started(unit, admission), Err(Error::Busy));
+    state.withdraw_prepared(prepared).unwrap();
+    assert_eq!(state.check_occupied(prepared), Err(Error::Gone));
+    assert_eq!(state.ready_started(unit, admission), Ok(false));
+    assert_eq!(state.prepare_occupancy(first), Err(Error::Busy));
+
+    let next = state.nominate(processor).unwrap().unwrap();
+    let next = state.prepare_occupancy(next).unwrap();
+    assert_eq!(next.admission(), prepared.admission());
+    assert_eq!(next.processor(), prepared.processor());
+    assert_ne!(next.id, prepared.id);
+    state.withdraw_prepared(next).unwrap();
+    state.withdraw_unstarted(unit, admission).unwrap();
+}
+
+#[test]
+fn withdrawal_preserves_a_saved_continuation_and_releases_a_closed_admission() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut state = state(unit);
+    state.attach(processor).unwrap();
+    let admission = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    let first = state.prepare_occupancy(candidate).unwrap();
+    state.arm_prepared(first).unwrap();
+    state.request_leave(first, LeaveDestination::Ready).unwrap();
+    state.commit_leave(first).unwrap();
+
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    let again = state.prepare_occupancy(candidate).unwrap();
+    state.withdraw_prepared(again).unwrap();
+    assert_eq!(state.withdraw_unstarted(unit, admission), Err(Error::Busy));
+    assert_eq!(state.ready_started(unit, admission), Ok(true));
+
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    let closing = state.prepare_occupancy(candidate).unwrap();
+    state.begin_stop(unit, true).unwrap();
+    assert_eq!(state.arm_prepared(closing), Err(Error::Busy));
+    state.withdraw_prepared(closing).unwrap();
+    assert!(!state.admitted(unit));
+    assert_eq!(state.nominate(processor), Ok(None));
 }

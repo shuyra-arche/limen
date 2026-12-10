@@ -1,5 +1,7 @@
 //! A secondary processor using the original owned tree.
 //! The root remains the only editor and keeps the entire tree through withdrawal.
+#[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+use super::BorrowedBranch;
 use super::{TableMaterial, Usage};
 use crate::metal::memory::mmu::{
     internal::InternalFormat,
@@ -22,6 +24,12 @@ const CLEAN: u8 = 0;
 const DIRTY: u8 = 1;
 const FENCING: u8 = 2;
 
+enum Predecessor {
+    Direct,
+    #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    Inherited(BorrowedBranch),
+}
+
 /// Original, single-use installation and completion position for one remote hart.
 pub struct Peer {
     native: Context,
@@ -30,6 +38,8 @@ pub struct Peer {
     predecessor: Option<limen_treaty::model::PhysicalAddress>,
     #[cfg(all(limen_target, target_arch = "x86_64"))]
     local_cr4: AtomicU8,
+    #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    inherited: Option<BorrowedBranch>,
     stage: AtomicU8,
     fence: AtomicU8,
     closing: AtomicBool,
@@ -64,6 +74,11 @@ impl Peer {
             .compare_exchange(OFFERED, RETURNED, AcqRel, Acquire);
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn processor(&self) -> usize {
+        self.native.processor()
+    }
+
     pub fn closing(&self) -> bool {
         self.closing.load(Acquire)
     }
@@ -87,15 +102,128 @@ impl Peer {
         &self,
         control: &'a mut LocalContext<'scope>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
-        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
-        // The x86 successor can borrow the original firmware branch.
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
-        if previous.root() != self.predecessor {
-            return Err(SwitchError::Scope);
+        self.bind_selected(
+            control,
+            Predecessor::Direct,
+            |control, format, root| unsafe { control.prepare_table(format, root) },
+        )
+    }
+
+    /// Claim the exact published peer using the currently installed owned
+    /// predecessor. No register write is issued by this claim.
+    ///
+    /// # Safety
+    /// Keep both working environments continuous and retain the returned
+    /// installation through confirmation, withdrawal or recovery.
+    #[cfg(limen_target)]
+    pub unsafe fn bind_over<'a, 'scope, M: TableMaterial>(
+        &self,
+        predecessor: &'a mut Usage<'_, 'scope, M>,
+    ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        #[cfg(target_arch = "riscv64")]
+        {
+            let local = predecessor.scope.local_mut()?;
+            local.confirmed().ok_or(SwitchError::Current)?;
+            self.bind_selected(
+                &mut *local.control,
+                Predecessor::Direct,
+                LocalContext::prepare_owned_successor,
+            )
         }
-        let candidate = unsafe {
-            control.prepare_table(self.format, self.native.root().ok_or(SwitchError::Scope)?)
-        }?;
+        #[cfg(target_arch = "x86_64")]
+        {
+            let local = predecessor.scope.local_mut()?;
+            local.confirmed().ok_or(SwitchError::Current)?;
+            let branch = local.inherited.ok_or(SwitchError::Scope)?;
+            if local.previous.root() != Some(branch.original) {
+                return Err(SwitchError::Scope);
+            }
+            self.bind_selected(
+                &mut *local.control,
+                Predecessor::Inherited(branch),
+                |control, format, root| unsafe { control.prepare_table(format, root) },
+            )
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            let local = predecessor.scope.local_mut()?;
+            local.confirmed().ok_or(SwitchError::Current)?;
+            let branch = local.inherited.ok_or(SwitchError::Scope)?;
+            if local.previous.root() != Some(branch.original) {
+                return Err(SwitchError::Scope);
+            }
+            self.bind_selected(
+                &mut *local.control,
+                Predecessor::Inherited(branch),
+                LocalContext::prepare_owned_lower,
+            )
+        }
+        #[cfg(not(any(
+            target_arch = "riscv64",
+            target_arch = "x86_64",
+            target_arch = "aarch64"
+        )))]
+        {
+            let _ = predecessor;
+            Err(SwitchError::Scope)
+        }
+    }
+
+    fn bind_selected<'a, 'scope>(
+        &self,
+        control: &'a mut LocalContext<'scope>,
+        source: Predecessor,
+        prepare: impl FnOnce(
+            &LocalContext<'scope>,
+            InternalFormat,
+            limen_treaty::model::PhysicalAddress,
+        ) -> Result<Context, SwitchError>,
+    ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
+        #[cfg(not(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+        let _ = source;
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        {
+            // Native Boot attachment still requires its exact predecessor.
+            // The owned path accepts only the same live inherited slot and
+            // descriptor. Accessed is the only mutable non-leaf hardware bit.
+            let allowed = match source {
+                Predecessor::Direct => previous.root() == self.predecessor,
+                Predecessor::Inherited(branch) => {
+                    self.predecessor == Some(branch.original)
+                        && self.inherited.is_some_and(|target| {
+                            target.original == branch.original
+                                && target.index == branch.index
+                                && target.descriptor & !(1 << 5) == branch.descriptor & !(1 << 5)
+                        })
+                }
+            };
+            if !allowed {
+                return Err(SwitchError::Scope);
+            }
+        }
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        let owned_lower = match source {
+            Predecessor::Direct => false,
+            Predecessor::Inherited(branch) => {
+                // An owned Lower can cross only under the same retained
+                // branch. Native preparation also compares the fixed Upper
+                // and all remaining controls against the published target.
+                if self.inherited.is_none_or(|target| {
+                    target.original != branch.original
+                        || target.index != branch.index
+                        || target.descriptor != branch.descriptor
+                }) {
+                    return Err(SwitchError::Scope);
+                }
+                true
+            }
+        };
+        let candidate = prepare(
+            control,
+            self.format,
+            self.native.root().ok_or(SwitchError::Scope)?,
+        )?;
         let expected = self.native;
         #[cfg(all(limen_target, target_arch = "x86_64"))]
         let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
@@ -112,6 +240,8 @@ impl Peer {
             control,
             previous,
             installed: false,
+            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            owned_lower,
         })
     }
 }
@@ -124,9 +254,24 @@ pub struct SharedInstallation<'peer, 'a, 'scope> {
     control: &'a mut LocalContext<'scope>,
     previous: Context,
     installed: bool,
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    owned_lower: bool,
 }
 
 impl SharedInstallation<'_, '_, '_> {
+    #[cfg(limen_target)]
+    pub(crate) fn installed_target(&self) -> Option<Context> {
+        self.installed.then(|| self.peer.native_here()).flatten()
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn restored_predecessor(&self) -> bool {
+        self.peer.returned()
+            && !self.installed
+            && self.control.current() == Some(self.previous)
+            && self.previous.is_current()
+    }
+
     /// # Safety
     /// Maintain the continuity and stop guarantees from bind across retries.
     pub unsafe fn install(&mut self) -> Result<(), SwitchError> {
@@ -192,6 +337,10 @@ impl SharedInstallation<'_, '_, '_> {
                 self.control.retry()?;
             },
             Some(_) => return Err(SwitchError::Unconfirmed),
+            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            None if self.owned_lower => unsafe {
+                self.control.install_owned_lower(from, to)?;
+            },
             None => unsafe {
                 self.control.install(from, to)?;
             },
@@ -200,8 +349,42 @@ impl SharedInstallation<'_, '_, '_> {
     }
 }
 
+/// Resident registry positions for the exact native Users of one root.
+pub struct PeerSlots<const N: usize> {
+    entries: [Option<&'static Peer>; N],
+}
+
+impl<const N: usize> PeerSlots<N> {
+    pub const fn new() -> Self {
+        Self { entries: [None; N] }
+    }
+}
+
+impl<const N: usize> Default for PeerSlots<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<M: TableMaterial> Usage<'_, '_, M> {
-    /// Retain a secondary installation of this unpublished owned root.
+    pub(crate) fn needs_peer_slots(&self) -> bool {
+        self.peers.is_empty() && self.installed().is_some()
+    }
+
+    /// Pay for secondary positions on the confirmed root before offering
+    /// any native Peer. The original Usage retains the entire supplied span.
+    pub fn supply_peer_slots<const N: usize>(
+        &mut self,
+        supply: &'static mut PeerSlots<N>,
+    ) -> Result<(), &'static mut PeerSlots<N>> {
+        if N == 0 || !self.needs_peer_slots() {
+            return Err(supply);
+        }
+        self.peers = &mut supply.entries;
+        Ok(())
+    }
+
+    /// Offer this installed root in a previously supplied native position.
     ///
     /// # Safety
     /// The platform qualifies every mapping, memory attribute, stack and
@@ -240,9 +423,11 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
             #[cfg(all(limen_target, target_arch = "x86_64"))]
-            predecessor: self.previous.root(),
+            predecessor: self.scope.local()?.previous.root(),
             #[cfg(all(limen_target, target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),
+            #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+            inherited: self.scope.local()?.inherited,
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),
             closing: AtomicBool::new(false),
@@ -250,4 +435,16 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.peers[index] = Some(peer);
         Ok((index, peer))
     }
+}
+
+native_fixture! {
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64", target_arch = "aarch64"))]
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/issued_peer.rs"]
+    mod issued_verification;
+}
+
+native_fixture! {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/owned_peer_scope.rs"]
+    mod verification;
 }

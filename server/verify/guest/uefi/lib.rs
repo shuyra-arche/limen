@@ -124,6 +124,8 @@ use q35 as board;
 #[cfg(target_arch = "aarch64")]
 use virt as board;
 
+#[cfg(target_arch = "aarch64")]
+pub use board::terminal_registers;
 pub use board::{inspect, inspect_started, processor};
 
 pub fn target() -> usize {

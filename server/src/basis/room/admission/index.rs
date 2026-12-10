@@ -153,6 +153,7 @@ impl RoomState {
             class: AdmissionClass::new(class),
             placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
             gate: Gate::Opened,
+            started: false,
         });
         self.admissions.tree.insert(slot, position);
         if let Class::Funded(id) = class {

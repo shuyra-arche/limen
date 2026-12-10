@@ -13,6 +13,12 @@ pub use crate::metal::processor::execution::dispatcher::{Dispatchers, Preemption
 
 use super::{Interrupt, ProcessorId};
 
+/// Whether the native provider admits an ordinary integer continuation
+/// through separate processor-local installations of one Context.
+pub(crate) const fn paired_context_supported() -> bool {
+    cfg!(target_arch = "riscv64")
+}
+
 pub(crate) fn stop_ready() -> bool {
     cooperative_ready()
         && local::ordinary_local()

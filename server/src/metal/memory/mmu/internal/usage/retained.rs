@@ -1,13 +1,13 @@
 //! A frozen CPU translation tree between exclusive native uses.
 
 use super::{
-    BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
+    BorrowedBranch, Exposure, LocalTableError, Node, Scope, TableError, TableId, TableMaterial,
     TableStore, TurnMode, Usage, descriptor, private_entry,
 };
 use crate::metal::memory::mmu::internal::{InternalFormat, format::CLAIM_WORDS};
 use crate::metal::memory::mmu::{
     table::Root,
-    treaty::{LocalContext, SwitchError},
+    treaty::{Context, LocalContext, SwitchError},
 };
 use limen_treaty::model::PhysicalAddress;
 
@@ -114,12 +114,60 @@ impl<M: TableMaterial> QualifiedRoot<M> {
         unsafe { self.bind_control(control, mode) }.map_err(|(tree, _, error)| (tree, error))
     }
 
+    /// Prepare an owned target using the control of a confirmed predecessor
+    /// without returning its original tree or releasing its local use.
+    ///
+    /// # Safety
+    /// Uphold the continuity and exclusive processor requirements of bind.
+    /// While the target can have native effects, keep its original Usage and
+    /// both trees live. Restore the predecessor before resuming ordinary work
+    /// in it. An unconfirmed switch is neither withdrawal nor tree retirement.
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub unsafe fn bind_over<'local, 'scope>(
+        self,
+        predecessor: &'local mut Usage<'_, 'scope, M>,
+        mode: TurnMode,
+    ) -> Result<Usage<'local, 'scope, M>, (Self, LocalTableError<M::Error>)> {
+        let local = match predecessor.scope.local_mut() {
+            Ok(local) if local.confirmed().is_some() => local,
+            _ => return Err((self, SwitchError::Current.into())),
+        };
+        self.bind_selected(
+            &mut *local.control,
+            mode,
+            LocalContext::prepare_owned_successor,
+        )
+        .map_err(|(tree, _, error)| (tree, error))
+    }
+
     /// Bind while retaining the original control position on rejection.
     /// The caller upholds the same continuity requirements as bind.
     pub(crate) unsafe fn bind_control<'control, 'scope>(
         self,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
+    ) -> Result<
+        Usage<'control, 'scope, M>,
+        (
+            Self,
+            &'control mut LocalContext<'scope>,
+            LocalTableError<M::Error>,
+        ),
+    > {
+        self.bind_selected(control, mode, |control, format, physical| unsafe {
+            control.prepare_table(format, physical)
+        })
+    }
+
+    fn bind_selected<'control, 'scope>(
+        self,
+        control: &'control mut LocalContext<'scope>,
+        mode: TurnMode,
+        prepare: impl FnOnce(
+            &LocalContext<'scope>,
+            InternalFormat,
+            PhysicalAddress,
+        ) -> Result<Context, SwitchError>,
     ) -> Result<
         Usage<'control, 'scope, M>,
         (
@@ -138,7 +186,11 @@ impl<M: TableMaterial> QualifiedRoot<M> {
             if page.exposure != Exposure::Root(None) {
                 return Err(TableError::State);
             }
-            Ok(unsafe { control.prepare_table(self.root.table.format, page.physical().start()) })
+            Ok(prepare(
+                control,
+                self.root.table.format,
+                page.physical().start(),
+            ))
         });
         match next {
             Ok(Ok(next)) => Ok(Usage::from_tree(self, control, previous, next)),
@@ -175,7 +227,11 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         mode: TurnMode,
     ) -> Result<(QualifiedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
     {
-        if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
+        if !self
+            .scope
+            .local()
+            .is_ok_and(|local| local.is_transferable())
+        {
             return Err((self, TableError::State));
         }
         let transferable = self
@@ -192,6 +248,9 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         if let Err(error) = transferable {
             return Err((self, error));
         }
-        Ok((self.tree, self.control))
+        let Scope::Local(local) = self.scope else {
+            unreachable!("transferable local use")
+        };
+        Ok((self.tree, local.control))
     }
 }

@@ -1,6 +1,6 @@
 //! An x86 CPU borrows its own preceding firmware branch for one local use.
 use super::{
-    BorrowedBranch, Exposure, LocalTableError, Node, Stage, SwitchError, TableError, TableMaterial,
+    BorrowedBranch, Exposure, LocalTableError, Node, Phase, SwitchError, TableError, TableMaterial,
     TurnMode, Usage,
 };
 use crate::metal::memory::mmu::internal::table::live_entry;
@@ -12,12 +12,13 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         index: usize,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
-        if self.stage != Stage::BorrowingPredecessor || !self.previous.is_current() {
+        let local = self.scope.local_mut()?;
+        if local.phase != Phase::BorrowingPredecessor || !local.previous.is_current() {
             return Err(SwitchError::Current.into());
         }
         let branch = BorrowedBranch {
-            descriptor: unsafe { self.control.original_branch(original, index) }?,
-            original: self.previous.root().ok_or(SwitchError::Scope)?,
+            descriptor: unsafe { local.control.original_branch(original, index) }?,
+            original: local.previous.root().ok_or(SwitchError::Scope)?,
             index,
         };
         self.tree
@@ -41,6 +42,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 page.exposure = Exposure::Root(Some(branch));
                 Ok(())
             })?;
+        local.inherited = Some(branch);
         Ok(())
     }
 
@@ -50,7 +52,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
-        if !matches!(self.stage, Stage::Prepared | Stage::Restored) || !self.previous.is_current() {
+        let local = self.scope.local_mut().map_err(|_| TableError::State)?;
+        if !local.is_transferable() || !local.previous.is_current() {
             return Err(TableError::State);
         }
         self.tree
@@ -64,7 +67,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                     return Err(TableError::State);
                 };
                 let Some(branch) = loan else { return Ok(()) };
-                if self.previous.root() != Some(branch.original) {
+                if local.previous.root() != Some(branch.original) {
                     return Err(TableError::Scope);
                 }
                 let entry = live_entry(page, held, branch.index)?;
@@ -76,6 +79,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 self.tree.layout.available[branch.index / 64] |= 1 << (branch.index % 64);
                 page.exposure = Exposure::Root(None);
                 Ok(())
-            })
+            })?;
+        local.inherited = None;
+        Ok(())
     }
 }

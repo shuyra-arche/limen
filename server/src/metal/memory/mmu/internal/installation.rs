@@ -150,6 +150,26 @@ mod bound {
             expected: Context,
             requested: Context,
         ) -> Result<LocalInstall, SwitchError> {
+            unsafe { self.issue_installation(expected, requested) }?;
+            self.settle(unsafe { Native::observe() }?)
+        }
+
+        // Register the exact pair before the native write. The same original
+        // operation remains pending until a separate readback settles it.
+        pub(in crate::metal::memory::mmu::internal) unsafe fn issue_installation(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
+            unsafe { self.issue_selected(expected, requested, Native::supports) }
+        }
+
+        unsafe fn issue_selected(
+            &mut self,
+            expected: Context,
+            requested: Context,
+            supports: impl FnOnce(&Native<'scope>, Controls, Controls) -> bool,
+        ) -> Result<(), SwitchError> {
             Native::check(self.installation.processor())?;
             let previous = self
                 .installation
@@ -159,14 +179,48 @@ mod bound {
                 return Err(SwitchError::Current);
             }
             if self.describe(requested.controls) != requested
-                || !self.native.supports(previous, requested.controls)
+                || !supports(&self.native, previous, requested.controls)
             {
                 return Err(SwitchError::Scope);
             }
             let observed = unsafe { Native::observe() }?;
             self.installation
                 .issue(previous, observed, requested.controls)?;
-            unsafe { self.apply(requested.controls) }
+            unsafe { self.native.install(requested.controls) };
+            Ok(())
+        }
+
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        pub(in crate::metal::memory::mmu::internal) fn prepare_owned_lower(
+            &self,
+            table: InternalFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            native
+                .prepare_owned_lower(previous, table, root)
+                .map(|controls| self.describe(controls))
+                .ok_or(SwitchError::Scope)
+        }
+
+        // Both owned Lower directions use the original local pending receipt.
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        pub(in crate::metal::memory::mmu::internal) unsafe fn issue_owned_lower(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
+            unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
+        }
+
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        pub(in crate::metal::memory::mmu::internal) unsafe fn install_owned_lower(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<LocalInstall, SwitchError> {
+            unsafe { self.issue_owned_lower(expected, requested) }?;
+            self.settle(unsafe { Native::observe() }?)
         }
 
         /// Confirm the installed controls of the original pending operation.

@@ -26,7 +26,11 @@ pub(super) fn check_arm(
     let (binding, continuation) = units.live(current.id())?;
     if current.fund_entry().is_some()
         || binding.class != Class::Ordinary
-        || (timed && binding.affinity != Some(ProcessorId::new(original.processor())))
+        || binding.affinity.paired()
+        || (timed
+            && !binding
+                .affinity
+                .fixed(ProcessorId::new(original.processor())))
     {
         return Err(Error::Unsupported);
     }

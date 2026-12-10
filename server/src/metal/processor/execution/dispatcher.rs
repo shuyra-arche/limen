@@ -1,5 +1,6 @@
 //! Resident dispatcher admission, occupancy and local departure state.
 
+use crate::metal::memory::mmu::treaty::Context as NativeContext;
 use core::{
     cell::Cell,
     marker::PhantomData,
@@ -11,7 +12,10 @@ use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
-        executor::local::{self, stack::Stack},
+        executor::local::{
+            self,
+            stack::{Stack, StackExtent},
+        },
         treaty::{
             DispatchError, Interrupt, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
@@ -49,6 +53,23 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         Self {
             records: [const { Dispatcher::new() }; CAPACITY],
         }
+    }
+
+    /// Pay for a larger resident dispatcher stack before binding this set.
+    /// Rejection returns the original exclusive platform storage.
+    pub fn supply<const BYTES: usize>(
+        &mut self,
+        index: usize,
+        storage: &'static mut Stack<BYTES>,
+    ) -> Result<(), &'static mut Stack<BYTES>> {
+        let Some(record) = self.records.get_mut(index) else {
+            return Err(storage);
+        };
+        if BYTES < DISPATCH_BYTES || record.supplied_stack.is_some() {
+            return Err(storage);
+        }
+        record.supplied_stack = Some(storage.extent());
+        Ok(())
     }
 
     pub(crate) fn bind(&'static mut self) -> DispatchSet<Occupancy> {
@@ -92,8 +113,39 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// settle or transfer all obligations of the abandoned frames. The owner
     /// of the boot material must establish its independent retirement evidence.
     pub unsafe fn run<T>(&self, entry: &'static RuntimeEntry<T>) -> Result<!, DispatchError> {
+        unsafe { self.run_in(None, entry) }
+    }
+
+    /// Transfer to the permanent dispatcher stack of an already admitted
+    /// Metal context without creating a Room or a Nest relationship.
+    ///
+    /// # Safety
+    /// The caller retains the actual original installation owner, exact
+    /// dispatcher stack and executable mappings. The context is only a
+    /// readback key, not ownership. Settle or transfer abandoned-frame
+    /// obligations before this nonreturning switch, as for run.
+    pub unsafe fn run_in_context<T>(
+        &self,
+        context: NativeContext,
+        entry: &'static RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
+        unsafe { self.run_in(Some(context), entry) }
+    }
+
+    /// Enter only while the supplied, previously admitted native Context
+    /// still matches the actual local controls.
+    ///
+    /// # Safety
+    /// As for run. The caller retains the original context through entry
+    /// and the resident dispatcher stack and its executable paths are
+    /// already mapped there.
+    unsafe fn run_in<T>(
+        &self,
+        context: Option<NativeContext>,
+        entry: &'static RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
-        if !cooperative_ready() {
+        if !cooperative_ready_in(context) {
             return Err(DispatchError::Unsupported);
         }
         if !can_switch() {
@@ -134,7 +186,13 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// does not confer ownership or authorize access to another processor.
     pub fn resident_stack_range(&self) -> Result<Range<usize>, DispatchError> {
         let (_, local) = self.resident_dispatcher()?;
-        Ok(local.record.stack.range())
+        Ok(local.record.stack_range())
+    }
+
+    /// Recover the original locally prepared opportunity on its resident
+    /// dispatcher stack. This is not native entry or departure evidence.
+    pub fn pending_preparation(&self) -> Result<Option<Occupancy>, DispatchError> {
+        Ok(self.resident_dispatcher()?.1.prepared())
     }
 
     pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
@@ -305,9 +363,7 @@ pub(crate) fn cooperative_ready() -> bool {
 
 /// Qualify a fixed-local ordinary dispatch against the exact installed
 /// native controls. Unbound callers retain the established direct profile.
-pub(crate) fn cooperative_ready_in(
-    context: Option<crate::metal::memory::mmu::treaty::Context>,
-) -> bool {
+pub(crate) fn cooperative_ready_in(context: Option<NativeContext>) -> bool {
     let Some(context) = context else {
         return cooperative_ready();
     };
@@ -324,7 +380,13 @@ pub(crate) fn cooperative_ready_in(
 #[derive(Clone, Copy)]
 enum State<Occupancy> {
     Idle,
-    Running(Occupancy),
+    Prepared(Occupancy),
+    PreparedPeer(Occupancy),
+    Running {
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+    },
+    Restoring(LeaveReceipt<Occupancy>),
     Stopped(LeaveReceipt<Occupancy>),
 }
 
@@ -363,6 +425,7 @@ enum Stop {
 pub(crate) struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     stack: Stack<DISPATCH_BYTES>,
+    supplied_stack: Option<StackExtent>,
     dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
@@ -383,11 +446,18 @@ impl<Occupancy> Dispatcher<Occupancy> {
         Self {
             reserved: AtomicBool::new(false),
             stack: Stack::new(),
+            supplied_stack: None,
             dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
             accounting: Accounting::new(),
         }
+    }
+
+    fn stack_range(&self) -> Range<usize> {
+        self.supplied_stack
+            .as_ref()
+            .map_or_else(|| self.stack.range(), StackExtent::range)
     }
 
     /// The caller has established that this record belongs to the current Executor.
@@ -421,7 +491,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
         })
         .ok_or(DispatchError::Capacity)?;
     unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
-    unsafe { Saved::start_stack(records[slot].stack.top(), entry, argument) }
+    unsafe { Saved::start_stack(records[slot].stack_range().end, entry, argument) }
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
@@ -434,14 +504,115 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 
     pub(crate) fn on_dispatcher_stack(&self) -> bool {
-        let top = self.record.stack.top();
-        self.on_stack(top - DISPATCH_BYTES..top)
+        self.on_stack(self.record.stack_range())
     }
 
     pub(crate) fn running(&self) -> Option<Occupancy> {
+        self.running_context().map(|(occupancy, _)| occupancy)
+    }
+
+    /// Observe the original local execution and its exact admitted context
+    /// together. A saved continuation does not carry this local authority.
+    pub(crate) fn running_context(&self) -> Option<(Occupancy, Option<NativeContext>)> {
         match self.record.state.get() {
-            State::Running(occupancy) => Some(occupancy),
+            State::Running { occupancy, native } => Some((occupancy, native)),
             _ => None,
+        }
+    }
+
+    pub(crate) fn prepared(&self) -> Option<Occupancy> {
+        match self.record.state.get() {
+            State::Prepared(occupancy) => Some(occupancy),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn can_prepare(&self) -> bool {
+        matches!(self.record.state.get(), State::Idle)
+            && matches!(self.record.stop.get(), Stop::Closed)
+            && self.record.accounting.available()
+    }
+
+    pub(crate) fn prepare(&self, occupancy: Occupancy) {
+        assert!(self.can_prepare());
+        self.record.state.set(State::Prepared(occupancy));
+    }
+
+    pub(crate) fn withdraw_prepared(&self, occupancy: Occupancy) {
+        assert!(self.prepared() == Some(occupancy));
+        self.record.state.set(State::Idle);
+    }
+
+    // Commit the entry window, not evidence that a Unit instruction ran.
+    pub(crate) fn arm_prepared(&self, occupancy: Occupancy, native: NativeContext) {
+        assert!(self.prepared() == Some(occupancy));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
+    }
+
+    /// Switch the armed cooperative window. The caller owns the checked
+    /// continuation and current translation until actual machine departure.
+    pub(crate) unsafe fn enter_armed(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        argument: *const (),
+    ) {
+        assert!(self.running() == Some(occupancy) && can_switch());
+        assert!(!unsafe { context.suspended() });
+        self.switch(occupancy, |dispatcher| unsafe {
+            dispatcher.switch(context, argument)
+        });
+    }
+
+    pub(crate) fn prepare_peer(&self, occupancy: Occupancy) {
+        assert!(self.can_prepare());
+        self.record.state.set(State::PreparedPeer(occupancy));
+    }
+
+    pub(crate) fn prepared_peer(&self, occupancy: Occupancy) -> bool {
+        matches!(self.record.state.get(), State::PreparedPeer(exact) if exact == occupancy)
+    }
+
+    pub(crate) fn arm_peer(&self, occupancy: Occupancy, native: NativeContext) {
+        assert!(self.prepared_peer(occupancy));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
+    }
+
+    /// The original caller retains the predecessor and the actual installed
+    /// target until both native execution and translation have returned.
+    pub(crate) unsafe fn enter_peer(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        argument: *const (),
+    ) {
+        assert!(self.running() == Some(occupancy) && can_switch());
+        assert!(!unsafe { context.suspended() });
+        unsafe { self.record.dispatcher.switch(context, argument) };
+        // Receipt is real, but ordinary Room settlement is still closed
+        // until this processor proves the predecessor is current again.
+        self.record
+            .state
+            .set(State::Restoring(self.receipt(occupancy)));
+    }
+
+    pub(crate) fn release_peer(&self, occupancy: Occupancy) -> bool {
+        match self.record.state.get() {
+            State::Restoring(receipt) if receipt.occupancy() == occupancy => {
+                self.record.state.set(State::Stopped(receipt));
+                true
+            }
+            State::PreparedPeer(exact) if exact == occupancy => {
+                self.record.state.set(State::Idle);
+                false
+            }
+            _ => unreachable!("exact peer occupation on its original processor"),
         }
     }
 
@@ -450,31 +621,47 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter(
         &self,
         occupancy: Occupancy,
+        native: Option<NativeContext>,
         context: &Continuation,
         argument: *const (),
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
         // cooperative dispatch may only consume its own ABI continuation.
         assert!(!unsafe { context.suspended() });
-        self.transfer(occupancy, |dispatcher| unsafe {
+        self.transfer(occupancy, native, |dispatcher| unsafe {
             dispatcher.switch(context, argument)
         });
     }
 
-    fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
+    fn transfer(
+        &self,
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+        enter: impl FnOnce(&Continuation),
+    ) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
-        self.record.state.set(State::Running(occupancy));
+        self.record.state.set(State::Running { occupancy, native });
+        self.switch(occupancy, enter);
+    }
+
+    fn switch(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
         enter(&self.record.dispatcher);
         // The dispatcher is executing on its original stack again. Only now
         // does it publish a Leave receipt for the original occupancy.
-        self.record.state.set(State::Stopped(LeaveReceipt {
+        self.record
+            .state
+            .set(State::Stopped(self.receipt(occupancy)));
+    }
+
+    fn receipt(&self, occupancy: Occupancy) -> LeaveReceipt<Occupancy> {
+        LeaveReceipt {
             occupancy,
             departure: match self.record.stop.replace(Stop::Closed) {
                 Stop::Returning(departure) => departure,
                 _ => Departure::Cooperative,
             },
-        }));
+        }
     }
 
     /// Requires invocation on the stack of this exact running occupancy.
@@ -549,7 +736,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         &self,
         continuation: &Continuation,
         report: crate::metal::processor::treaty::PageFaultReport,
-        native: crate::metal::memory::mmu::treaty::Context,
+        native: NativeContext,
     ) -> bool {
         let pc = report.pc.get() as usize;
         let Some(end) = pc.checked_add(1) else {
@@ -575,7 +762,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         occupancy: Occupancy,
         continuation: &'static Continuation,
         report: crate::metal::processor::treaty::PageFaultReport,
-        native: crate::metal::memory::mmu::treaty::Context,
+        native: NativeContext,
     ) {
         assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
         let frame = unsafe { continuation.take_suspension() }.expect("original fault");
@@ -585,7 +772,9 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: pc + 1,
             continuation,
         });
-        self.transfer(occupancy, |dispatcher| unsafe { frame.resume(dispatcher) });
+        self.transfer(occupancy, Some(native), |dispatcher| unsafe {
+            frame.resume(dispatcher)
+        });
     }
 
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
@@ -598,6 +787,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter_recoverable(
         &self,
         occupancy: Occupancy,
+        native: Option<NativeContext>,
         recovery: TimerRecovery,
         argument: *const (),
         span: Range<usize>,
@@ -610,7 +800,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: span.end,
             retain: Some(recovery),
         });
-        self.transfer(occupancy, |dispatcher| unsafe {
+        self.transfer(occupancy, native, |dispatcher| unsafe {
             match suspended {
                 Some(saved) => saved.resume(dispatcher),
                 None => dispatcher.switch(context, argument),
@@ -634,7 +824,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             end: span.end,
             retain: None,
         });
-        unsafe { self.enter(occupancy, context, argument) };
+        unsafe { self.enter(occupancy, None, context, argument) };
     }
 }
 

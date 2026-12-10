@@ -51,6 +51,10 @@ pub fn enter(
             return Ok::<_, Error>(None);
         };
         let (binding, _) = units.live(candidate.unit())?;
+        if binding.affinity.paired() {
+            // Only a PeerDispatch retains K until the original Leave settles.
+            return Err(Error::Unsupported);
+        }
         Ok(Some((candidate, binding.memory.native())))
     })?;
     let Some((candidate, memory)) = prepared else {
@@ -82,7 +86,7 @@ pub fn enter(
         if let Some(span) = &span {
             // Only create_preemptible appoints a span on the ordinary queue.
             // Its binding survives yield, interception and redispatch.
-            if binding.affinity != Some(id)
+            if !binding.affinity.fixed(id)
                 || !crate::metal::processor::treaty::stop_ready()
                 || !unsafe { local.permits_recovery(context, span) }
             {
@@ -123,7 +127,6 @@ pub fn enter(
         }
     };
     let start = Start {
-        native,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -140,11 +143,12 @@ pub fn enter(
         match span {
             Some(span) => local.enter_recoverable(
                 occupancy,
+                native,
                 TimerRecovery::SchedulingTick(context),
                 argument,
                 span,
             ),
-            None => local.enter(occupancy, context, argument),
+            None => local.enter(occupancy, native, context, argument),
         }
     };
     Ok(Some(occupancy))
@@ -237,7 +241,7 @@ unsafe fn enter_with_stop(
             || binding.span.is_some()
             || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
-            || binding.affinity != Some(id)
+            || !binding.affinity.fixed(id)
             || !unsafe { local.permits_recovery(context, &span) }
         {
             return Err(Error::Unsupported);
@@ -253,7 +257,6 @@ unsafe fn enter_with_stop(
         return Ok(None);
     };
     let start = Start {
-        native: None,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -269,6 +272,7 @@ unsafe fn enter_with_stop(
         } else {
             local.enter_recoverable(
                 occupancy,
+                None,
                 TimerRecovery::Targeted(context),
                 (&raw const start).cast(),
                 span,
@@ -286,7 +290,6 @@ unsafe fn enter_with_stop(
     )
 )]
 pub(in crate::cross) struct Start {
-    pub(in crate::cross) native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(in crate::cross) terminal: Terminal,
     pub(in crate::cross) units: &'static UnitPool,
     pub(in crate::cross) room: &'static Room,
@@ -304,7 +307,6 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     let (_, local) = local(start.dispatchers).expect("attached processor");
     let unit = local.running().expect("authorized Kernel Unit").unit();
     let mut current = Current::entered(
-        start.native,
         start.units,
         start.room,
         start.dispatchers,
