@@ -67,6 +67,7 @@ pub(super) fn check(
     input: &Peer,
     trap: &'static RuntimeTrap,
     timer: Timer<'static>,
+    receiver: Receiver,
 ) -> Timer<'static> {
     static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
     static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
@@ -86,7 +87,6 @@ pub(super) fn check(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let receiver = unsafe { Receiver::admit(smp::peer()) }.unwrap();
     let lease = unsafe { trap.appoint_user_ipi(&SOURCE, receiver, recheck) }
         .ok()
         .unwrap();

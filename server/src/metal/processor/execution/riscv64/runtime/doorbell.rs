@@ -40,7 +40,7 @@ pub struct UserIpiObservation {
 
 pub struct UserIpiStorage {
     used: AtomicBool,
-    position: UnsafeCell<Option<Appointment>>,
+    pub(super) position: UnsafeCell<Option<Appointment>>,
 }
 
 // Admission reserves the sole position for an installed Runtime. Only its
@@ -54,9 +54,9 @@ impl UserIpiStorage {
     };
 }
 
-struct Appointment {
+pub(super) struct Appointment {
     receiver: Receiver,
-    recheck: fn(UserDoorbell),
+    pub(super) recheck: fn(UserDoorbell),
     observed: UserIpiObservation,
     debt: Option<Debt>,
 }
@@ -156,7 +156,6 @@ impl RuntimeTrap {
             || receiver.pending().is_err()
             || !supervisor::all_masked()
             || self.user_appointment().software.is_some()
-            || self.user_appointment().external.is_some()
         {
             return Err(receiver);
         }
@@ -213,16 +212,12 @@ impl RuntimeTrap {
             let software =
                 unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
             let timer = unsafe { (*timer.position.get()).as_mut() }.expect("original timer owner");
-            assert!(
-                software.debt.is_none(),
-                "unsettled software IRQ cannot reenter"
-            );
-            let result = match open(&mut software.receiver) {
+            let result = match software.open() {
                 Ok(()) => match unsafe { timer.enter(self, continuation, UserSource::SOFTWARE) } {
                     Ok(UserTimedReturn::Timer(capture)) => {
                         // Only the timer interrupted User. A concurrent SSIP
                         // remains the software owner's ordinary pending hint.
-                        if software.receiver.mask().is_err() {
+                        if software.mask().is_err() {
                             software.debt = Some(Debt::Return {
                                 _captured: capture.capture,
                             });
@@ -233,15 +228,10 @@ impl RuntimeTrap {
                     Ok(UserTimedReturn::Trap(capture)) => {
                         // The unused comparison is closed. Only a real SSIP
                         // capture can acknowledge the original software line.
-                        let settled = settle_original(UserIpiCapture {
-                            receiver: &mut software.receiver,
-                            capture,
-                        })
-                        .map_err(|original| original.capture);
-                        software.finish(settled)
+                        software.settle(capture)
                     }
                     Err(unentered) => {
-                        if software.receiver.mask().is_err() {
+                        if software.mask().is_err() {
                             software.debt = Some(Debt::Entry {
                                 _unentered: unentered,
                             });
@@ -288,6 +278,27 @@ fn settle_original(mut capture: UserIpiCapture<'_>) -> Result<UserIpiReturn, Use
 }
 
 impl Appointment {
+    pub(super) fn open(&mut self) -> Result<(), SoftwareEntryError> {
+        assert!(self.debt.is_none(), "unsettled software IRQ cannot reenter");
+        open(&mut self.receiver)
+    }
+
+    pub(super) fn mask(&mut self) -> Result<(), ReceptionError> {
+        self.receiver.mask()
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        capture: UserCapture,
+    ) -> (NativeUserStep, Option<UserDoorbell>) {
+        let settled = settle_original(UserIpiCapture {
+            receiver: &mut self.receiver,
+            capture,
+        })
+        .map_err(|original| original.capture);
+        self.finish(settled)
+    }
+
     unsafe fn step(
         &mut self,
         trap: &'static RuntimeTrap,
@@ -301,7 +312,7 @@ impl Appointment {
         self.finish(settled)
     }
 
-    fn refused(
+    pub(super) fn refused(
         &mut self,
         unentered: UserContinuation,
         error: SoftwareEntryError,

@@ -23,6 +23,8 @@ use crate::metal::{
     processor::{execution::runtime::RuntimeTrap, treaty::ProcessorId},
 };
 
+#[cfg(limen_firmware = "sbi")]
+use super::doorbell::UserIpiStorage;
 use super::{
     appointment::{Appointment as TimerAppointment, NativeUserStep, UserTimerStorage},
     external::{ExternalEntryError, UserExternalReturn, UserPlicCapture, before_window, captured},
@@ -195,7 +197,7 @@ impl RuntimeTrap {
         if !self.material.sources.external()
             || !supervisor::all_masked()
             || resources.pending().is_err()
-            || !self.user_appointment().external_available()
+            || self.user_appointment().external.is_some()
         {
             return Err(resources);
         }
@@ -229,14 +231,67 @@ impl RuntimeTrap {
         timer: Option<&'static UserTimerStorage>,
     ) -> Option<NativeUserStep> {
         let owner = unsafe { (*storage.position.get()).as_mut() }.expect("original PLIC owner");
-        assert!(
-            owner.debt.is_none(),
-            "unsettled external IRQ cannot reenter"
-        );
-        let timer = timer.map(|storage| {
+        let mut timer = timer.map(|storage| {
             unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
         });
-        unsafe { owner.step(self, continuation, timer) }
+        let result = unsafe {
+            owner.step(
+                self,
+                continuation,
+                timer.as_deref_mut(),
+                UserSource::EXTERNAL,
+            )
+        };
+        owner.finish(result, timer)
+    }
+
+    #[cfg(limen_firmware = "sbi")]
+    pub(super) unsafe fn step_external_software(
+        &'static self,
+        continuation: UserContinuation,
+        external: &'static UserPlicStorage,
+        timer: Option<&'static UserTimerStorage>,
+        software: &'static UserIpiStorage,
+    ) -> Option<NativeUserStep> {
+        let (step, notice, recheck) = {
+            let software =
+                unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
+            let (step, notice) = match software.open() {
+                Ok(()) => {
+                    let external = unsafe { (*external.position.get()).as_mut() }
+                        .expect("original PLIC owner");
+                    let mut timer = timer.map(|storage| {
+                        unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
+                    });
+                    let result = unsafe {
+                        external.step(
+                            self,
+                            continuation,
+                            timer.as_deref_mut(),
+                            UserSource::EXTERNAL_SOFTWARE,
+                        )
+                    };
+                    match result {
+                        Step::Trap(capture) => software.settle(capture),
+                        other => {
+                            // A timer or PLIC trap cannot acknowledge SSIP.
+                            // The original mailbox still owns a pending hint.
+                            if software.mask().is_err() {
+                                external.debt = Some(other.retain());
+                                unconfirmed()
+                            }
+                            (external.finish(other, timer)?, None)
+                        }
+                    }
+                }
+                Err(error) => software.refused(continuation, error),
+            };
+            (step, notice, software.recheck)
+        };
+        if let Some(notice) = notice {
+            recheck(notice);
+        }
+        Some(step)
     }
 }
 
@@ -245,8 +300,10 @@ impl Appointment {
         &mut self,
         trap: &'static RuntimeTrap,
         continuation: UserContinuation,
-        mut timer: Option<&mut TimerAppointment>,
-    ) -> Option<NativeUserStep> {
+        timer: Option<&mut TimerAppointment>,
+        sources: UserSource,
+    ) -> Step {
+        assert!(self.debt.is_none(), "unsettled external IRQ cannot reenter");
         let resources = &mut self.resources;
         let index = resources.destination.number();
         let mut mapping = resources.mapping.window();
@@ -271,39 +328,43 @@ impl Appointment {
                     _unentered: continuation,
                 });
             };
-            let issued = if let Some(timer) = timer.as_deref_mut() {
-                // A preexisting PLIC hint belongs to the device even if
-                // the timer could independently prepare a valid window.
-                match before_window(&receiver) {
-                    Ok(()) => {
-                        match unsafe { timer.enter(trap, continuation, UserSource::EXTERNAL) } {
-                            Ok(UserTimedReturn::Timer(capture)) => return Step::Timed(capture),
-                            Ok(UserTimedReturn::Trap(capture)) => {
-                                Ok(captured(&mut receiver, capture))
-                            }
-                            Err(original) => return Step::Refused(original),
-                        }
+            // A pending hint observed before the native entry still belongs
+            // to the device. It cannot label a capture from another source.
+            match before_window(&receiver) {
+                Ok(()) => {}
+                Err(ExternalEntryError::Pending) => {
+                    if settle_older(&mut receiver, &resources.device).is_ok() {
+                        return Step::Older(continuation);
                     }
-                    Err(error) => Err((continuation, error)),
+                    return Step::Retained(Debt::Entry {
+                        _unentered: continuation,
+                    });
+                }
+                Err(ExternalEntryError::Rejected(_)) => {
+                    return Step::Retained(Debt::Entry {
+                        _unentered: continuation,
+                    });
+                }
+            }
+            let capture = if let Some(timer) = timer {
+                match unsafe { timer.enter(trap, continuation, sources) } {
+                    Ok(UserTimedReturn::Timer(capture)) => return Step::Timed(capture),
+                    Ok(UserTimedReturn::Trap(capture)) => capture,
+                    Err(original) => return Step::Refused(original),
                 }
             } else {
-                unsafe { trap.enter_user_external(continuation, &mut receiver) }
-            };
-            match issued {
-                Ok(UserExternalReturn::Trap(capture)) => Step::Trap(capture),
-                Ok(UserExternalReturn::External(capture)) => native(capture, &resources.device),
-                Err((original, ExternalEntryError::Pending)) => {
-                    if settle_older(&mut receiver, &resources.device).is_ok() {
-                        Step::Older(original)
-                    } else {
-                        Step::Retained(Debt::Entry {
+                match unsafe { trap.capture_user(continuation, sources) } {
+                    Ok(capture) => capture,
+                    Err((original, _)) => {
+                        return Step::Retained(Debt::Entry {
                             _unentered: original,
-                        })
+                        });
                     }
                 }
-                Err((original, ExternalEntryError::Rejected(_))) => Step::Retained(Debt::Entry {
-                    _unentered: original,
-                }),
+            };
+            match captured(&mut receiver, capture) {
+                UserExternalReturn::Trap(capture) => Step::Trap(capture),
+                UserExternalReturn::External(capture) => native(capture, &resources.device),
             }
         })();
 
@@ -315,6 +376,14 @@ impl Appointment {
             self.debt = Some(result.retain());
             unconfirmed()
         }
+        result
+    }
+
+    fn finish(
+        &mut self,
+        result: Step,
+        timer: Option<&mut TimerAppointment>,
+    ) -> Option<NativeUserStep> {
         Some(match result {
             Step::Trap(capture) => NativeUserStep::Trap(capture),
             Step::Older(original) => {

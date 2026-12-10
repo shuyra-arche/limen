@@ -55,14 +55,6 @@ impl UserAppointment {
         #[cfg(limen_firmware = "sbi")]
         software: None,
     };
-
-    pub(super) fn external_available(self) -> bool {
-        #[cfg(limen_firmware = "sbi")]
-        if self.software.is_some() {
-            return false;
-        }
-        self.external.is_none()
-    }
 }
 
 pub(super) struct Appointment {
@@ -259,15 +251,21 @@ impl RuntimeTrap {
     ) -> Option<NativeUserStep> {
         self.check_user(&continuation, UserSource::MASKED).ok()?;
         let sources = self.user_appointment();
+        if let Some(storage) = sources.external {
+            #[cfg(limen_firmware = "sbi")]
+            if let Some(software) = sources.software {
+                return unsafe {
+                    self.step_external_software(continuation, storage, sources.timer, software)
+                };
+            }
+            return unsafe { self.step_external(continuation, storage, sources.timer) };
+        }
         #[cfg(limen_firmware = "sbi")]
         if let Some(software) = sources.software {
             return match sources.timer {
                 Some(timer) => unsafe { self.step_timer_software(continuation, timer, software) },
                 None => unsafe { self.step_doorbell(continuation, software) },
             };
-        }
-        if let Some(storage) = sources.external {
-            return unsafe { self.step_external(continuation, storage, sources.timer) };
         }
         if let Some(storage) = sources.timer {
             return unsafe { self.step_timer(continuation, storage) };

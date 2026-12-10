@@ -148,6 +148,33 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 
+pub(super) fn notify_plic_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    use super::user_plic::{IPI_CAPTURED, OLDER_HINT, USER_READY};
+    smp::await_condition(|| USER_READY.load(Acquire), "mixed User receive window");
+    let start: u64;
+    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
+    smp::await_condition(
+        || {
+            let current: u64;
+            unsafe { asm!("rdtime {}", out(reg) current, options(nostack, nomem)) };
+            current.wrapping_sub(start) >= 240_000
+        },
+        "first Sstc window before SBI delivery",
+    );
+    for _ in 0..4 {
+        send(boot, state);
+        smp::await_condition(
+            || IPI_CAPTURED.load(Acquire) || OLDER_HINT.load(Acquire),
+            "original SBI source settled or rechecked before User entry",
+        );
+        if IPI_CAPTURED.load(Acquire) {
+            return;
+        }
+        assert!(OLDER_HINT.swap(false, core::sync::atomic::Ordering::AcqRel));
+    }
+    panic!("no native software interrupt in the mixed window");
+}
+
 pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
     let phase = super::user::published_doorbell_phase();
     smp::await_condition(

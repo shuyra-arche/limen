@@ -337,6 +337,11 @@ impl UserSource {
         external: true,
         ..Self::MASKED
     };
+    #[cfg(limen_firmware = "sbi")]
+    pub(super) const EXTERNAL_SOFTWARE: Self = Self {
+        external: true,
+        ..Self::SOFTWARE
+    };
 }
 
 pub(super) struct Window {

@@ -4,8 +4,8 @@ use core::{
     arch::asm,
     mem::MaybeUninit,
     sync::atomic::{
-        AtomicU32,
-        Ordering::{Acquire, Release},
+        AtomicBool, AtomicU32,
+        Ordering::{AcqRel, Acquire, Release},
     },
     time::Duration,
 };
@@ -32,6 +32,7 @@ use limen_server::{
                     },
                 },
                 internal::{
+                    ipi::Receiver,
                     supervisor::Reception,
                     timer::{State as TimerState, Timer},
                 },
@@ -44,8 +45,8 @@ use limen_server::{
         },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{
-            PlicService, RiscvCpus, RuntimeTrap, UserPlicResources, UserPlicStorage,
-            UserTimerStorage,
+            PlicService, RiscvCpus, RuntimeTrap, UserDoorbell, UserIpiStorage, UserPlicResources,
+            UserPlicStorage, UserTimerStorage,
         },
     },
 };
@@ -59,6 +60,28 @@ mod rtc;
 type Mapping = RegisterMapping<&'static HartPeer>;
 static mut RTC: MaybeUninit<Mapping> = MaybeUninit::uninit();
 static SOURCE: AtomicU32 = AtomicU32::new(0);
+pub(super) static USER_READY: AtomicBool = AtomicBool::new(false);
+pub(super) static IPI_CAPTURED: AtomicBool = AtomicBool::new(false);
+pub(super) static OLDER_HINT: AtomicBool = AtomicBool::new(false);
+
+fn mailbox(event: UserDoorbell) {
+    let enabled: usize;
+    unsafe { asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem)) };
+    assert_eq!(
+        enabled, 0,
+        "mailbox service after all three sources are masked"
+    );
+    match event {
+        UserDoorbell::Interrupted => {
+            assert!(!IPI_CAPTURED.swap(true, AcqRel));
+            // Arm the independent device after the original software capture.
+            // The same User occupancy is still live and waiting for RTC.
+            arm();
+        }
+        UserDoorbell::BeforeEntry => assert!(!OLDER_HINT.swap(true, AcqRel)),
+        UserDoorbell::OutsideUser => panic!("unexpected late mixed-window notification"),
+    }
+}
 
 fn with_rtc<R>(f: impl FnOnce(&mut RegisterWindow<'_>) -> R) -> R {
     // Only this original local peer has the device grant. Each use ends
@@ -95,9 +118,11 @@ pub(super) fn check(
     tree: &DeviceTree<'static>,
     mut line: Reception,
     timer: Timer<'static>,
+    software: &mut Option<Receiver>,
 ) -> (Timer<'static>, Reception) {
     static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
     static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
     static mut CONTEXTS: [ContextSlot; 1] = [ContextSlot::EMPTY];
@@ -183,11 +208,20 @@ pub(super) fn check(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let mut ipi = Some(
+        unsafe { trap.appoint_user_ipi(&SOFTWARE, software.take().unwrap(), mailbox) }
+            .ok()
+            .unwrap(),
+    );
 
     let mut past = None;
     let mut timer_count = 0;
     for (ordinal, wait) in user::published_plic_waits().into_iter().enumerate() {
-        arm();
+        if ordinal == 0 {
+            USER_READY.store(true, Release);
+        } else {
+            arm();
+        }
         let occupied = entry::enter(
             &execution.units,
             &execution.room,
@@ -222,6 +256,18 @@ pub(super) fn check(
             (image.stack, 0x54, 0x72)
         );
         timer_count = timer_observation.completed;
+        if let Some(first) = ipi.take() {
+            let observed = first.observe().unwrap();
+            assert_eq!(observed.interruptions, 1);
+            let report = observed.last.unwrap();
+            assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 1);
+            assert!(wait.contains(&report.pc));
+            assert_eq!(
+                (report.stack, report.tp, report.gp),
+                (image.stack, 0x54, 0x72)
+            );
+            *software = Some(first.retire().ok().unwrap());
+        }
         if let Some((prior, old_round)) = past {
             assert_ne!(prior, occupied);
             assert!(claim.round() > old_round);
@@ -290,7 +336,7 @@ pub(super) fn check(
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
     write(
-        "PASS published User8004 receives Sstc and RTC PLIC twice and drains the late exact route\n",
+        "PASS published User8004 receives Sstc, SBI and RTC PLIC in one occupancy and drains the late exact route\n",
     );
     (timer, returned.local)
 }
