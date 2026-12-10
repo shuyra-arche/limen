@@ -17,7 +17,7 @@ mod table;
 pub use boot_words::BootWords;
 #[cfg(limen_target)]
 mod user_buffer;
-pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
+pub use table::{OwnedBranch, OwnedTable, map_leaf, map_user_leaf, read_private};
 #[cfg(limen_target)]
 pub(crate) use user_buffer::{copy_view_word, supports_user_buffer, user_buffer_word};
 pub mod usage;

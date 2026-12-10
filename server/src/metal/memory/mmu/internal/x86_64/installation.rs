@@ -66,9 +66,31 @@ impl Controls {
 /// physical address modifiers excluded. Keep that ownership, effective
 /// memory types and all affected table storage live through retirement.
 pub unsafe fn admit_root(processor: usize) -> Result<(LocalContext<'static>, Format), SwitchError> {
+    unsafe { admit(processor, false) }
+}
+
+/// Admit an owned root whose private branches can lead to explicit User
+/// leaves. Borrowed firmware branches still exclude User at the root.
+///
+/// # Safety
+/// The requirements of `admit_root` apply. The trusted owner must separately
+/// establish the exact User leaves and retain their protection and backing.
+pub unsafe fn admit_user_root(
+    processor: usize,
+) -> Result<(LocalContext<'static>, Format), SwitchError> {
+    unsafe { admit(processor, true) }
+}
+
+unsafe fn admit(
+    processor: usize,
+    user_branches: bool,
+) -> Result<(LocalContext<'static>, Format), SwitchError> {
     NativeRoot::check(processor)?;
     let initial = unsafe { Controls::current() };
-    let format = initial.local_format().ok_or(SwitchError::Scope)?;
+    let format = Format {
+        user_branches,
+        ..initial.local_format().ok_or(SwitchError::Scope)?
+    };
     Ok((
         LocalContext::bind(processor, NativeRoot { format }, initial),
         format,

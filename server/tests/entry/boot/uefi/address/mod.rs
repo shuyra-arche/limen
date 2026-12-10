@@ -20,10 +20,10 @@ use uefi::{
 
 #[cfg(target_arch = "x86_64")]
 #[path = "x86.rs"]
-mod native;
+pub(crate) mod native;
 #[cfg(target_arch = "aarch64")]
 #[path = "arm.rs"]
-mod native;
+pub(crate) mod native;
 mod nest;
 
 const PAGE: usize = 4096;
@@ -63,9 +63,9 @@ pub fn reserve() -> Result<(), Status> {
     nest::reserve()
 }
 
-struct Tables {
-    base: usize,
-    used: usize,
+pub(crate) struct Tables {
+    pub(crate) base: usize,
+    pub(crate) used: usize,
 }
 
 impl Tables {
@@ -103,6 +103,29 @@ impl Tables {
         access: LeafAccess,
         memory: Memory,
     ) {
+        self.map_with_rights(
+            format,
+            root,
+            depth,
+            va,
+            pa,
+            access,
+            memory,
+            Privilege::Kernel,
+        );
+    }
+
+    pub(crate) fn map_with_rights(
+        &mut self,
+        format: native::Format,
+        root: usize,
+        depth: usize,
+        va: usize,
+        pa: usize,
+        access: LeafAccess,
+        memory: Memory,
+        privilege: Privilege,
+    ) {
         let address = InternalAddress::new(va as u64);
         let mut table = root;
         for level in (1..depth).rev() {
@@ -120,7 +143,7 @@ impl Tables {
             .leaf(
                 PhysicalAddress::new(pa as u64),
                 0,
-                Privilege::Kernel,
+                privilege,
                 access,
                 memory,
             )
@@ -137,9 +160,9 @@ fn align_up(value: usize) -> usize {
     value.checked_add(PAGE - 1).unwrap() & !(PAGE - 1)
 }
 
-struct Image<'a> {
-    start: usize,
-    bytes: &'a [u8],
+pub(crate) struct Image<'a> {
+    pub(crate) start: usize,
+    pub(crate) bytes: &'a [u8],
 }
 
 impl Image<'_> {

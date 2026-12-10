@@ -1,0 +1,699 @@
+//! Real UEFI startup, independent boot-root retirement and Provider handoff.
+
+#[path = "../../../material/memory.rs"]
+mod memory;
+#[path = "../../../../../metal/memory/mmu/internal/owned.rs"]
+#[allow(dead_code)] // The sealed owner retains its active stock until guest completion.
+mod paid;
+#[path = "../../../../../basis/pend/supply.rs"]
+#[allow(dead_code)] // The installed grants remain resident until guest completion.
+mod pend;
+mod scenario;
+mod user;
+#[path = "../../../material/window.rs"]
+mod window;
+#[cfg(target_arch = "x86_64")]
+mod x86_stop;
+
+use crate::address::{Image as Pe, Tables, native};
+use core::{
+    arch::asm,
+    mem::MaybeUninit,
+    ptr, slice,
+    sync::atomic::{
+        AtomicBool,
+        Ordering::{Acquire, Release},
+    },
+};
+use guest::Boot;
+#[cfg(target_arch = "aarch64")]
+use limen_server::metal::memory::mmu::internal::map_leaf;
+#[cfg(target_arch = "x86_64")]
+use limen_server::metal::memory::mmu::internal::map_user_leaf;
+use limen_server::{
+    basis::{
+        cage::CageStorage,
+        nest::{
+            self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
+            Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+        },
+        pend::{HoldingSlot, RootSupply},
+        service::Grant,
+        unit::UnitPermit,
+    },
+    cross::custody::internal::{Effects, Source},
+    entry::{
+        boot::{Condition, Occupant, Retirement, seal::Runtime},
+        hook,
+    },
+    metal::{
+        memory::{
+            allocator::treaty::RegionDescription,
+            mmu::{
+                internal::{InternalFormat, QualifiedRoot, Usage},
+                treaty::{LeafAccess, LocalContext, Memory, Privilege},
+            },
+        },
+        platform::boot::treaty::write,
+        processor::treaty::{LocalStorage, Minor, RuntimeTrap, Stack},
+        sync::treaty::{Supply, TurnMode::Fast},
+    },
+};
+use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use memory::{extent, mapped};
+
+const PAGE: usize = 4096;
+const TABLES: usize = 32;
+const ARENA: usize = 2 * TABLES + 4 + 32;
+static WINDOW: window::Window<ARENA> = window::Window::new();
+static STACK: Stack<{ 64 * 1024 }> = Stack::new();
+static LOCAL: LocalStorage<16> = LocalStorage::new(Supply::new());
+static MINOR: Minor = Minor::new(&STACK, &LOCAL);
+static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
+static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;
+#[cfg(target_arch = "aarch64")]
+static mut PSCI: Option<limen_server::metal::platform::firmware::treaty::psci::Psci> = None;
+static HOOK: hook::Binding<()> =
+    hook::Binding::new((), |_, _| panic!("unappointed startup interrupt"));
+#[cfg(target_arch = "aarch64")]
+static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry());
+#[cfg(target_arch = "x86_64")]
+static USER_IST: Stack<{ 16 * 1024 }> = Stack::new();
+#[cfg(target_arch = "x86_64")]
+static TRAP: RuntimeTrap = RuntimeTrap::with_user(48, HOOK.entry(), &USER_IST);
+
+struct OldTables {
+    region: RegionDescription,
+    root: usize,
+    stack: PhysicalRange,
+    owner: paid::Tree,
+    format: InternalFormat,
+}
+static mut RETIRING: Option<OldTables> = None;
+static mut ACTIVE: (usize, usize) = (0, 0);
+
+pub fn reserve() -> Result<(), uefi::Status> {
+    #[cfg(target_arch = "x86_64")]
+    uefi_fixture::q35::prepare_minor()?;
+    WINDOW.prepare()
+}
+
+fn prepare_map(
+    machine: &native::Machine,
+    image: &Pe<'_>,
+    base: usize,
+    mapped_tables: PhysicalRange,
+    allocator: PhysicalRange,
+    arguments: usize,
+    user_pages: usize,
+    stable: bool,
+) -> (usize, usize) {
+    let mut tables = Tables { base, used: 0 };
+    let (lower, upper) = machine.roots(&mut tables, image);
+    machine.retain_window(&mut tables, lower, allocator);
+    let (format, levels) = machine.low();
+    #[cfg(target_arch = "x86_64")]
+    {
+        let address = x86_stop::apic();
+        tables.map_with_rights(
+            format,
+            lower,
+            levels,
+            address,
+            address,
+            LeafAccess::ReadWrite,
+            Memory::Device,
+            Privilege::Kernel,
+        );
+    }
+    for address in
+        (mapped_tables.start().get() as usize..mapped_tables.end().get() as usize).step_by(PAGE)
+    {
+        #[cfg(target_arch = "x86_64")]
+        if address == lower {
+            // retain_window already supplies the original PML4 read-only.
+            continue;
+        }
+        tables.map_with_rights(
+            format,
+            lower,
+            levels,
+            address,
+            address,
+            LeafAccess::ReadWrite,
+            Memory::Normal,
+            Privilege::Kernel,
+        );
+    }
+    for address in [arguments, arguments + PAGE] {
+        tables.map_with_rights(
+            format,
+            lower,
+            levels,
+            address,
+            address,
+            LeafAccess::ReadWrite,
+            Memory::Normal,
+            Privilege::Kernel,
+        );
+    }
+    #[cfg(target_arch = "aarch64")]
+    if stable {
+        for (va, pa, access) in user::leaves(user_pages) {
+            tables.map_with_rights(
+                format,
+                lower,
+                levels,
+                va,
+                pa,
+                access,
+                Memory::Normal,
+                Privilege::User,
+            );
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    let _ = (user_pages, stable);
+    assert!(tables.used <= TABLES);
+    (lower, upper)
+}
+
+pub fn check(mut boot: Boot<'_>) -> ! {
+    let view = uefi_fixture::check_handoff(&boot, Some(&MINOR));
+    let mut startup = uefi_fixture::inspect(&boot, &view);
+    let peer = uefi_fixture::target();
+    #[cfg(target_arch = "aarch64")]
+    let ticks_per_second = {
+        let frequency: u64;
+        unsafe { asm!("mrs {}, cntfrq_el0", out(reg) frequency, options(nomem, nostack)) };
+        let limen_server::metal::processor::treaty::Startup::Psci(service) = startup;
+        unsafe { (&raw mut PSCI).write(Some(service)) };
+        frequency
+    };
+    #[cfg(target_arch = "x86_64")]
+    let ticks_per_second = uefi_fixture::q35::tsc_frequency();
+    #[cfg(target_arch = "x86_64")]
+    x86_stop::prepare(uefi_fixture::q35::local_window(&boot).physical());
+    assert!(ticks_per_second != 0);
+    let ram = WINDOW.inspect(&boot);
+    let base = ram.start().get() as usize;
+    let stable = base + TABLES * PAGE;
+    let user_pages = stable + TABLES * PAGE;
+    let arguments = user_pages + 2 * PAGE;
+    let allocator = extent((user_pages + 4 * PAGE) as u64, ram.end().get());
+    let original = extent(base as u64, stable as u64);
+    let table_range = extent(base as u64, user_pages as u64);
+    let stack = boot
+        .exclusions()
+        .entries()
+        .find(|e| e.occupant == Occupant::MajorStack)
+        .unwrap()
+        .physical;
+    let evidence = unused(original);
+    let mut regions = [None];
+    let region = boot
+        .regions(ByteLength::new(PAGE as u64), Some(&evidence), &mut regions)
+        .unwrap()
+        .entries()
+        .next()
+        .unwrap();
+    assert_eq!(region.physical, original);
+    let loaded = boot.image();
+    let image = Pe {
+        start: loaded.start().get() as usize,
+        bytes: unsafe {
+            slice::from_raw_parts(
+                ptr::with_exposed_provenance(loaded.start().get() as usize),
+                loaded.length().get() as usize,
+            )
+        },
+    };
+    let machine = native::Machine::current(boot.processor(), &image);
+    // The minor retains the original firmware mapping and is released to
+    // ordinary Room attachment only after Seal. It never selected either
+    // newly built construction root. Neither processor owns a DMA requester.
+    unsafe { MINOR.start(peer, wait_minor, 0, &mut startup) }.unwrap();
+    wait(ticks_per_second, || MINOR.ready());
+    uefi_fixture::inspect_started(&startup, peer);
+    unsafe {
+        ptr::with_exposed_provenance_mut::<u8>(base).write_bytes(0, (2 * TABLES + 4) * PAGE);
+        user::install(user_pages);
+    }
+    let (early_lower, early_upper) = prepare_map(
+        &machine,
+        &image,
+        base,
+        table_range,
+        allocator,
+        arguments,
+        user_pages,
+        false,
+    );
+    let (lower, upper) = prepare_map(
+        &machine,
+        &image,
+        stable,
+        table_range,
+        allocator,
+        arguments,
+        user_pages,
+        true,
+    );
+    let format = owned_format(boot.processor(), machine.high());
+    let evidence = unused(allocator);
+    let mut tree = unsafe {
+        paid::Tree::prepare_with_delayed(&boot, allocator, &evidence, format, 10, Some(region))
+    };
+    install_tree(&mut tree, format, user_pages, allocator.start());
+    let [_, _, _, root] = tree.nodes;
+    let final_root = root.store.material(root.id).unwrap().1.start().get() as usize;
+    let funding = fund(&tree, allocator.start());
+    let terminal = boot.terminal();
+    static CAGE: CageStorage = CageStorage::new();
+    let cage = boot
+        .take_root_cage_seed()
+        .unwrap()
+        .publish(&CAGE)
+        .ok()
+        .unwrap();
+    let processor = boot.processor();
+    let major = boot.take_major().unwrap();
+    let seal = boot.into_seal().ok().unwrap();
+    unsafe {
+        machine.install_roots(early_lower, early_upper);
+        assert_eq!(live_roots(), (early_lower, early_upper));
+        machine.install_roots(lower, upper);
+    }
+    let (binding, permit) = install_nest(
+        processor,
+        format,
+        upper,
+        root,
+        cage,
+        tree.allowance,
+        allocator.start(),
+    );
+    assert_eq!(live_roots().1, final_root);
+    unsafe {
+        (&raw mut ACTIVE).write(live_roots());
+        (&raw mut RETIRING).write(Some(OldTables {
+            region,
+            root: early_lower,
+            stack,
+            owner: tree,
+            format,
+        }));
+        TRAP.install().unwrap();
+    }
+    let platform = scenario::Platform {
+        check_context,
+        retire,
+        start,
+        stop,
+        stopped,
+        time,
+        ticks_per_second,
+    };
+    let image = user::image();
+    scenario::enter(
+        seal,
+        major,
+        binding,
+        permit,
+        terminal,
+        image,
+        funding,
+        platform,
+        |work, route| {
+            let buffer = unsafe {
+                slice::from_raw_parts_mut(ptr::with_exposed_provenance_mut(arguments), 2 * PAGE)
+            };
+            scenario::write_start(buffer, image, work, route);
+            let (_, depth) = machine.low();
+            unsafe { revoke_writers(lower, depth, arguments) };
+        },
+    )
+}
+
+fn unused(range: PhysicalRange) -> Retirement {
+    let mut evidence = Retirement::new(range);
+    unsafe {
+        evidence.record(Condition::NoEarlyBorrow);
+        evidence.record(Condition::NoOldTranslationUse);
+        evidence.record(Condition::DevicesIsolated);
+    }
+    evidence
+}
+
+#[cfg(target_arch = "aarch64")]
+fn owned_format(_: usize, high: native::Format) -> InternalFormat {
+    InternalFormat::Aarch64(high)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn owned_format(processor: usize, _: native::Format) -> InternalFormat {
+    let (_, format) = unsafe {
+        limen_server::metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor)
+    }
+    .unwrap();
+    InternalFormat::X86_64(format)
+}
+
+fn install_tree(
+    tree: &mut paid::Tree,
+    format: InternalFormat,
+    pages: usize,
+    backing: PhysicalAddress,
+) {
+    let [leaf, _, _, _] = tree.nodes;
+    #[cfg(target_arch = "x86_64")]
+    {
+        for (va, pa, access) in user::leaves(pages) {
+            let index = (va >> 12) & 511;
+            unsafe {
+                map_user_leaf(
+                    leaf.store,
+                    leaf.id,
+                    index,
+                    PhysicalAddress::new(pa as u64),
+                    access,
+                    Fast,
+                )
+            }
+            .unwrap();
+        }
+        tree.link([0, 0, 1]);
+        let _ = (format, backing);
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe {
+            map_leaf(
+                leaf.store,
+                leaf.id,
+                0,
+                backing,
+                LeafAccess::ReadOnly,
+                Memory::Normal,
+                Fast,
+            )
+        }
+        .unwrap();
+        tree.link([0, 0, 0]);
+        let _ = (format, pages);
+    }
+}
+
+fn fund(tree: &paid::Tree, backing: PhysicalAddress) -> scenario::Funding {
+    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
+    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
+    let range = |n: u64| {
+        extent(
+            backing.get() + n * PAGE as u64,
+            backing.get() + (n + 2) * PAGE as u64,
+        )
+    };
+    let routes = unsafe { (&mut *(&raw mut ROUTES)).fund(tree.allowance, range(6), mapped) };
+    let units = unsafe { (&mut *(&raw mut UNITS)).fund(tree.allowance, range(8), mapped) };
+    scenario::Funding {
+        routes: routes.pend,
+        units: units.pend,
+    }
+}
+
+fn install_nest(
+    processor: usize,
+    format: InternalFormat,
+    previous: usize,
+    root: paid::Node,
+    cage: limen_server::basis::cage::CageOwner,
+    allowance: &limen_server::metal::memory::allocator::treaty::Allowance,
+    backing: PhysicalAddress,
+) -> (
+    limen_server::cross::custody::internal::Binding,
+    limen_server::basis::pend::HoldingAccess<DeckPermit>,
+) {
+    static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
+    #[cfg(target_arch = "aarch64")]
+    let (control, confirmed) = unsafe {
+        limen_server::metal::memory::mmu::internal::aarch64::installation::admit_boot_upper(
+            processor,
+            limen_server::metal::memory::mmu::internal::aarch64::context::Controls::current(),
+        )
+    }
+    .unwrap();
+    #[cfg(target_arch = "x86_64")]
+    let (control, confirmed) = unsafe {
+        limen_server::metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor)
+    }
+    .unwrap();
+    assert_eq!(
+        control.current().unwrap().root().unwrap().get() as usize,
+        previous
+    );
+    assert_eq!(format, {
+        #[cfg(target_arch = "aarch64")]
+        {
+            InternalFormat::Aarch64(confirmed)
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            InternalFormat::X86_64(confirmed)
+        }
+    });
+    let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
+    #[cfg(target_arch = "x86_64")]
+    let usage = unsafe {
+        Usage::prepare_shared(
+            root.store,
+            root.id,
+            control,
+            ptr::NonNull::new(ptr::with_exposed_provenance_mut(previous)).unwrap(),
+            0,
+            Fast,
+        )
+    };
+    #[cfg(target_arch = "aarch64")]
+    let usage = unsafe { Usage::prepare(root.store, root.id, control, Fast) };
+    let mut usage = usage.unwrap();
+    unsafe { usage.install().unwrap() };
+
+    static CLOSE: NestClose = NestClose::new();
+    static DECK_CLOSE: DeckClose = DeckClose::new();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static SOURCE: Source = Source::new(&QUALIFICATION);
+    static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
+    static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
+    static mut EFFECTS: Effects<1> = Effects::new();
+    static mut SPANS: SpanStorage<1> = SpanStorage::new();
+    static mut MAPS: MemoStorage<1> = MemoStorage::new();
+    static mut VIEWS: ViewStorage<1> = ViewStorage::new();
+    static mut DECKS: DeckStorage<1> = DeckStorage::new();
+    static mut LINKS: LinkStorage<1> = LinkStorage::new();
+    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut CUSTODY: MaybeUninit<
+        limen_server::cross::custody::internal::Custody<'static, 'static>,
+    > = MaybeUninit::uninit();
+    let nest = unsafe {
+        (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
+                &mut *(&raw mut LINKS),
+            )
+            .unwrap(),
+        )
+    };
+    // This is the as-yet-unpublished permanent owner. Its stock was
+    // established before the original construction root became active.
+    let start = backing.get();
+    let records = unsafe {
+        (&mut *(&raw mut RECORDS)).fund(
+            allowance,
+            extent(start + 10 * PAGE as u64, start + 12 * PAGE as u64),
+            mapped,
+        )
+    };
+    let publication = DeckPublication::new(RootSupply::new(records.pend, &HOLDING), &DECK_CLOSE);
+    let (custody, permit, _revoker, _object) = nest
+        .publish(
+            NestDestination::new(cage.directory(), &CLOSE),
+            usage,
+            unsafe { &mut *(&raw mut EFFECTS) },
+            &SOURCE,
+            publication,
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
+    (custody.execution_binding(), permit)
+}
+
+unsafe fn revoke_writers(lower: usize, depth: usize, arguments: usize) {
+    for address in [arguments, arguments + PAGE] {
+        let mut table = lower;
+        for level in (0..depth).rev() {
+            let index = address >> (12 + 9 * level) & 511;
+            let entry = ptr::with_exposed_provenance_mut::<u64>(table + index * 8);
+            let descriptor = unsafe { entry.read_volatile() };
+            assert_ne!(descriptor & 1, 0);
+            let physical = descriptor as usize & 0x0000_ffff_ffff_f000;
+            if level == 0 {
+                assert_eq!(physical, address);
+                unsafe { entry.write_volatile(0) };
+            }
+            table = physical;
+        }
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            asm!("invlpg [{}]", in(reg) address, options(nostack));
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        asm!(
+            "dsb ishst",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            options(nostack)
+        );
+    }
+}
+
+fn check_context() {
+    let active = unsafe { (&raw const ACTIVE).read() };
+    assert_eq!(live_roots(), active);
+}
+
+fn live_roots() -> (usize, usize) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let controls = unsafe {
+            limen_server::metal::memory::mmu::internal::aarch64::context::Controls::current()
+        };
+        (controls.ttbr0 as usize, controls.ttbr1 as usize)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let controls = unsafe {
+            limen_server::metal::memory::mmu::internal::x86_64::context::Controls::current()
+        };
+        (controls.cr3, controls.cr3)
+    }
+}
+
+fn retire(runtime: &Runtime) {
+    let OldTables {
+        region,
+        root,
+        stack,
+        mut owner,
+        format,
+    } = unsafe { (&mut *(&raw mut RETIRING)).take().unwrap() };
+    let mut stack_evidence = Retirement::new(stack);
+    assert!(runtime.record_stack_departure(&mut stack_evidence));
+    let mut retirement = Retirement::new(region.physical);
+    let source = owner.allowance.source();
+    let (lower, upper) = live_roots();
+    for installed in [lower, upper] {
+        assert!(
+            !region
+                .physical
+                .overlaps(extent(installed as u64, (installed + PAGE) as u64))
+        );
+    }
+    unsafe {
+        retirement.record(Condition::NoEarlyBorrow);
+        assert!(retirement.grant(source, region).is_err());
+        // Both native switches completed before the permanent dispatcher.
+        // The two construction trees have disjoint descendants, neither is
+        // a restore target of the installed Nest, and the AP used firmware.
+        retirement.record(Condition::TranslationRetired);
+        assert!(retirement.grant(source, region).is_err());
+        retirement.record(Condition::DevicesIsolated);
+    }
+    let mut grant = unsafe { retirement.grant(source, region) }.unwrap();
+    let id = grant.admit(Fast).unwrap();
+    assert_eq!(grant.admit(Fast), Ok(id));
+    assert!(
+        source
+            .regions()
+            .filter(|(_, r)| r.physical.overlaps(region.physical))
+            .eq([(id, region)])
+    );
+    let physical = extent(root as u64, (root + PAGE) as u64);
+    let node = unsafe { owner.prepare_node(format, 3, physical) };
+    assert_eq!(node.store.material(node.id).unwrap().1, physical);
+    let _fresh = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }
+        .ok()
+        .unwrap();
+    write(
+        "PASS Retirement: original UEFI construction tables admitted once and old root reissued on the permanent stack\n",
+    );
+}
+
+fn wait_minor(processor: usize, argument: usize) -> ! {
+    uefi_fixture::check_minor(&MINOR, processor);
+    while !RELEASE_MINOR.load(Acquire) {
+        core::hint::spin_loop();
+    }
+    unsafe { (&raw const MINOR_ENTRY).read().unwrap()(processor, argument) }
+}
+
+fn start(entry: fn(usize, usize) -> !) {
+    unsafe {
+        (&raw mut MINOR_ENTRY).write(Some(entry));
+    }
+    RELEASE_MINOR.store(true, Release);
+}
+
+#[cfg(target_arch = "aarch64")]
+fn stop() -> ! {
+    unsafe { (&raw const PSCI).read().unwrap().stop_current() }.unwrap()
+}
+
+#[cfg(target_arch = "aarch64")]
+fn stopped() -> bool {
+    let service = unsafe { (&raw const PSCI).read().unwrap() };
+    unsafe {
+        service
+            .verify_affinity(uefi_fixture::target(), false)
+            .is_ok()
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn stop() -> ! {
+    x86_stop::park()
+}
+
+#[cfg(target_arch = "x86_64")]
+fn stopped() -> bool {
+    x86_stop::observed(uefi_fixture::target())
+}
+
+#[cfg(target_arch = "aarch64")]
+fn time() -> u64 {
+    let ticks: u64;
+    unsafe {
+        asm!("mrs {}, cntpct_el0", out(reg) ticks, options(nomem, nostack));
+    }
+    ticks
+}
+
+#[cfg(target_arch = "x86_64")]
+fn time() -> u64 {
+    uefi_fixture::q35::tsc()
+}
+
+fn wait(ticks: u64, mut ready: impl FnMut() -> bool) {
+    let start = time();
+    while !ready() {
+        assert!(time().wrapping_sub(start) < ticks * 10);
+        core::hint::spin_loop();
+    }
+}

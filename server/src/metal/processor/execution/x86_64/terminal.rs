@@ -37,14 +37,14 @@ pub(in crate::metal) unsafe fn initialize() {
 
 // A 64-bit interrupt gate saves RIP, CS, RFLAGS, RSP and SS. Normalize the
 // hardware error-code slot before entering the common register-only stub.
-const VECTOR_BYTES: usize = 16;
+pub(super) const VECTOR_BYTES: usize = 16;
 
 pub(in crate::metal::processor) fn vector_address(vector: u8) -> usize {
     vectors as *const () as usize + usize::from(vector) * VECTOR_BYTES
 }
 
 #[unsafe(naked)]
-unsafe extern "sysv64" fn vectors() -> ! {
+pub(super) unsafe extern "sysv64" fn vectors() -> ! {
     naked_asm!(
         ".set vector, 0",
         ".rept 256",

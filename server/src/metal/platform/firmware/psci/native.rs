@@ -4,6 +4,7 @@ use core::arch::asm;
 use super::{Conduit, Psci};
 
 pub(in crate::metal::platform::firmware) const VERSION: usize = 0x8400_0000;
+pub(in crate::metal::platform::firmware) const CPU_OFF: usize = 0x8400_0002;
 pub(in crate::metal::platform::firmware) const CPU_ON: usize = 0xc400_0003;
 pub(in crate::metal::platform::firmware) const AFFINITY_INFO: usize = 0xc400_0004;
 pub(in crate::metal::platform::firmware) const SYSTEM_OFF: usize = 0x8400_0008;

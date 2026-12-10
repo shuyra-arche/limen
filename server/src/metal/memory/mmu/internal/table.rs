@@ -4,7 +4,7 @@ use super::{InternalFormat, descriptor};
 use crate::metal::{
     memory::mmu::{
         table::{TableBranch, TableError, TableId, TableStore},
-        treaty::{LeafAccess, Memory, TableMaterial},
+        treaty::{LeafAccess, Memory, Privilege, TableMaterial},
     },
     sync::treaty::TurnMode,
 };
@@ -65,6 +65,31 @@ pub unsafe fn map_leaf<M: TableMaterial>(
     let leaf = table
         .format
         .leaf(physical, table.level, access, memory)
+        .ok_or(TableError::Layout)?;
+    install_private(table, id, index, leaf, mode)
+}
+
+/// Construct an explicit normal User leaf in a privately prepared IA-32e tree.
+///
+/// # Safety
+/// The caller owns the page, its exact permissions and its authorized User
+/// address. The page and its mapping must remain valid through native use.
+pub unsafe fn map_user_leaf<M: TableMaterial>(
+    table: &OwnedTable<M>,
+    id: TableId,
+    index: usize,
+    physical: PhysicalAddress,
+    access: LeafAccess,
+    mode: TurnMode,
+) -> Result<(), TableError<M::Error>> {
+    let InternalFormat::X86_64(format) = table.format else {
+        return Err(TableError::Layout);
+    };
+    if table.level != 0 || !format.admits_user() {
+        return Err(TableError::Layout);
+    }
+    let leaf = format
+        .leaf(physical, 0, Privilege::User, access, Memory::Normal)
         .ok_or(TableError::Layout)?;
     install_private(table, id, index, leaf, mode)
 }

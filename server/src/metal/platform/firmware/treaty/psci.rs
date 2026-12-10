@@ -1,7 +1,7 @@
 //! Describe and verify the exact PSCI conduit used by platform consumers.
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
-use super::super::psci::native::{AFFINITY_INFO, CPU_ON, FEATURES, SYSTEM_OFF, VERSION};
+use super::super::psci::native::{AFFINITY_INFO, CPU_OFF, CPU_ON, FEATURES, SYSTEM_OFF, VERSION};
 pub use super::super::psci::{Conduit, Psci, PsciDescription, PsciError, PsciVersion};
 use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 
@@ -95,6 +95,24 @@ impl PsciDescription<'_> {
 impl Psci {
     pub fn version(self) -> PsciVersion {
         self.version
+    }
+
+    /// Leave the calling PE through PSCI CPU_OFF. The survivor must observe
+    /// the original affinity in the OFF state before relying on departure.
+    ///
+    /// # Safety
+    /// Own the local PE's shutdown and settle or independently transfer all
+    /// original locks, readers, entry and device effects before departing.
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    pub unsafe fn stop_current(self) -> Result<!, PsciError> {
+        if self.version.major >= 1 {
+            let features = unsafe { self.conduit.invoke(FEATURES, CPU_OFF, 0, 0) } as i32;
+            if features < 0 {
+                return Err(PsciError::Firmware(features));
+            }
+        }
+        let result = unsafe { self.conduit.invoke(CPU_OFF, 0, 0, 0) } as i32;
+        Err(PsciError::Firmware(result))
     }
 
     /// Check the current PSCI state of a described affinity at level zero.

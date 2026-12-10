@@ -47,12 +47,21 @@ impl Image {
 }
 
 pub(crate) const fn supported() -> bool {
-    cfg!(all(limen_target, target_arch = "riscv64"))
+    cfg!(all(
+        limen_target,
+        any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )
+    ))
 }
 
 #[cfg(limen_target)]
 mod live {
     use super::Image;
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    use crate::metal::processor::execution::runtime::integer_user as integer;
     use crate::metal::{memory::mmu::treaty::Context, processor::treaty::LocalExecution};
 
     #[cfg(target_arch = "riscv64")]
@@ -67,14 +76,26 @@ mod live {
     pub(crate) struct Ready {
         #[cfg(target_arch = "riscv64")]
         native: UserContinuation,
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        native: integer::User,
+        #[cfg(not(any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )))]
         unavailable: core::convert::Infallible,
     }
 
     pub(crate) struct Capture {
         #[cfg(target_arch = "riscv64")]
         native: UserCapture,
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        native: integer::User,
+        #[cfg(not(any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )))]
         unavailable: core::convert::Infallible,
     }
 
@@ -82,7 +103,7 @@ mod live {
         not(target_arch = "riscv64"),
         expect(
             dead_code,
-            reason = "the unsupported backend cannot produce a User step"
+            reason = "the bounded integer backend has synchronous User steps only"
         )
     )]
     pub(crate) enum Step {
@@ -121,7 +142,15 @@ mod live {
                 && NativeContext::current().and_then(NativeContext::mode)
                     == Some(crate::metal::memory::mmu::internal::riscv64::format::Format::Sv39)
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        {
+            integer::supports(context)
+        }
+        #[cfg(not(any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )))]
         {
             let _ = context;
             false
@@ -159,7 +188,20 @@ mod live {
             .ok()?;
             Some(Ready { native })
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        {
+            if funded {
+                return None;
+            }
+            Some(Ready {
+                native: integer::User::new(image, context)?,
+            })
+        }
+        #[cfg(not(any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )))]
         {
             let _ = (image, context, funded);
             None
@@ -208,7 +250,16 @@ mod live {
                     .map(|native| Ready { native });
                 Some(FundedStep::Interrupted { next, pc })
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                let _ = (local, occupancy);
+                None
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             {
                 let _ = (local, occupancy);
                 match self.unavailable {}
@@ -231,18 +282,36 @@ mod live {
                     },
                 })
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                Some(Step::Trap(Capture {
+                    native: unsafe { self.native.step() }?,
+                }))
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             match self.unavailable {}
         }
     }
 
     impl Capture {
         pub(crate) fn call(&self) -> Option<(u64, [u64; 6])> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            ))]
             {
                 self.native.call()
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             match self.unavailable {}
         }
 
@@ -253,7 +322,15 @@ mod live {
             {
                 self.native.page_fault()
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                None
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             match self.unavailable {}
         }
 
@@ -283,7 +360,16 @@ mod live {
                     native: self.native.retry().ok()?,
                 })
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                let _ = (local, occupancy, continuation, retained);
+                None
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             {
                 let _ = (local, occupancy, continuation, retained);
                 match self.unavailable {}
@@ -295,7 +381,15 @@ mod live {
             {
                 self.native.report().pc as u64
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                self.native.pc()
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             match self.unavailable {}
         }
 
@@ -306,7 +400,17 @@ mod live {
                     native: self.native.reply(words).ok()?,
                 })
             }
-            #[cfg(not(target_arch = "riscv64"))]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            {
+                Some(Ready {
+                    native: self.native.reply(words)?,
+                })
+            }
+            #[cfg(not(any(
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "x86_64"
+            )))]
             {
                 let _ = words;
                 match self.unavailable {}

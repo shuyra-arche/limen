@@ -27,6 +27,7 @@ use super::super::{profile::Observation, terminal};
 use super::{
     capture::vector,
     material::{GDT_ENTRIES, Layout, Material},
+    user,
 };
 
 const FIRST_EXTERNAL: u8 = 32;
@@ -34,6 +35,7 @@ const IRQ_IST: u8 = 1;
 const NMI_IST: u8 = 2;
 const DOUBLE_FAULT_IST: u8 = 3;
 const TERMINAL_IST: u8 = 4;
+const USER_IST: u8 = 5;
 const NMI: u8 = 2;
 const DOUBLE_FAULT: u8 = 8;
 
@@ -109,7 +111,7 @@ fn profile_ready() -> bool {
 }
 
 impl Layout {
-    fn prepare() -> Option<(Self, Descriptor)> {
+    fn prepare(user: bool) -> Option<(Self, Descriptor)> {
         let flags: usize;
         unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
         let code = machine::current_code();
@@ -121,7 +123,8 @@ impl Layout {
         let bytes = usize::from(descriptor.limit) + 1;
         if !bytes.is_multiple_of(size_of::<u64>())
             || usize::from(code) + size_of::<u64>() > bytes
-            || bytes + 2 * size_of::<u64>() > GDT_ENTRIES * size_of::<u64>()
+            || bytes + (2 + 2 * usize::from(user)) * size_of::<u64>()
+                > GDT_ENTRIES * size_of::<u64>()
             || descriptor.base == 0
             || descriptor.base.checked_add(bytes).is_none()
         {
@@ -132,6 +135,7 @@ impl Layout {
             Self {
                 code,
                 task: bytes as u16,
+                user,
             },
             descriptor,
         ))
@@ -159,7 +163,8 @@ impl Material {
         if self.published.load(Ordering::Acquire) {
             return Err(InstallError::Occupied);
         }
-        let (layout, previous) = Layout::prepare().ok_or(InstallError::Context)?;
+        let (layout, previous) =
+            Layout::prepare(self.user_stack.is_some()).ok_or(InstallError::Context)?;
         let entry = self.entry();
         let gdt = self.gdt.get().cast::<u64>();
         let idt = self.idt.get().cast::<Gate>();
@@ -180,6 +185,7 @@ impl Material {
                 vector if vector == self.vector => (irq_entry, IRQ_IST),
                 NMI => (fallback(vector), NMI_IST),
                 DOUBLE_FAULT => (fallback(vector), DOUBLE_FAULT_IST),
+                0..32 if layout.user && vector != 18 => (user::fault_vector(vector), USER_IST),
                 _ => (fallback(vector), TERMINAL_IST),
             };
             if address == 0 {
@@ -196,11 +202,20 @@ impl Material {
         stacks[usize::from(NMI_IST - 1)] = self.nmi.top() as u64;
         stacks[usize::from(DOUBLE_FAULT_IST - 1)] = self.double_fault.top() as u64;
         stacks[usize::from(TERMINAL_IST - 1)] = self.terminal.top() as u64;
+        if let Some(stack) = self.user_stack {
+            stacks[usize::from(USER_IST - 1)] = (stack.top() - user::ANCHOR_BYTES) as u64;
+        }
         let [task_low, task_high] = task_descriptor(task.expose_provenance());
         unsafe {
             task.write(TaskState::kernel(stacks));
             gdt.add(task_slot).write(task_low);
             gdt.add(task_slot + 1).write(task_high);
+            if layout.user {
+                // Flat present, accessed DPL-3 segments. CS.L and SS.B
+                // describe the native 64-bit entry returned by IRETQ.
+                gdt.add(task_slot + 2).write(0x00af_fb00_0000_ffff);
+                gdt.add(task_slot + 3).write(0x00cf_f300_0000_ffff);
+            }
         }
         let gdtr = Descriptor {
             base: gdt.expose_provenance(),
