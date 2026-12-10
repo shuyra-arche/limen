@@ -289,13 +289,12 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                         return Err(Error::Protection);
                     }
                     if bounded.tail > stop.start
-                        || unsafe { context.suspended() }
-                        || binding.span.is_some()
                         || binding.extension.is_some()
+                        || (binding.span.is_none() && unsafe { context.suspended() })
                     {
                         return Err(Error::Unsupported);
                     }
-                    (None, false)
+                    (binding.span.map(|(start, end)| start..end), false)
                 }
                 _ => return Err(Error::Unsupported),
             };
@@ -521,14 +520,15 @@ impl Measuring {
 }
 
 #[cfg(limen_target)]
-/// Run one finite trusted Unit through the exact published T Peer, using
+/// Run one trusted Unit through the exact published T Peer, using
 /// one original K Meter. The caller settles the returned original Leave.
 ///
 /// # Safety
 /// Both roots retain the exact Dispatcher and Unit mappings, trap state
-/// and local timing source. The finite T entry and total masked tail must
-/// satisfy the original certification. An unconfirmed K restoration is
-/// fatal to this dispatcher; it cannot allow another occupancy.
+/// and local timing source. A finite body stays masked; a recoverable
+/// body opens interrupts in its admitted span. The original certification
+/// covers entry, the stop or masked return, and verified K restoration.
+/// An unconfirmed K restoration is fatal to this dispatcher.
 pub unsafe fn enter_funded_peer<const N: usize>(
     units: &'static UnitPool,
     room: &'static Room,
@@ -586,13 +586,19 @@ pub unsafe fn enter_funded_peer<const N: usize>(
                 return Err(Error::Protection);
             }
             measuring.0.check_peer_entry(home, target, peer, native)?;
+            if let Some(span) = &measuring.0.span {
+                if !unsafe { local.permits_recovery_in(measuring.0.context, span, Some(native)) } {
+                    return Err(Error::Unsupported);
+                }
+            }
             measuring.0.opening(&local).ok_or(Error::Timing)?;
-            local.arm_funded_peer(occupancy, native);
             unsafe {
-                local.enter_peer(
+                local.enter_funded_peer(
                     occupancy,
+                    native,
                     measuring.0.context,
                     (&raw const measuring.0.start).cast(),
+                    measuring.0.span.clone(),
                 )
             };
             Ok(())

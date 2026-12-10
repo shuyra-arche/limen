@@ -19,8 +19,8 @@ pub(crate) const fn paired_context_supported() -> bool {
     cfg!(target_arch = "riscv64")
 }
 
-/// The native provider can keep its single armed timer under a continuous
-/// global mask through an owned-root peer switch and finite return.
+/// The native provider can retain the original timer through an owned-root
+/// peer switch and accept its interrupt in the admitted target window.
 #[cfg(limen_target)]
 pub(crate) const fn funded_peer_supported() -> bool {
     cfg!(target_arch = "riscv64")

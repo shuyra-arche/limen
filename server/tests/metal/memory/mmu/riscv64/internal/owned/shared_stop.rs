@@ -52,6 +52,8 @@ static READY: AtomicBool = AtomicBool::new(false);
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 pub(super) static FUND_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static FUND_INTERRUPT_ROOT: AtomicUsize = AtomicUsize::new(0);
+pub(super) static FUND_INTERRUPT_COMPARISON: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn funded_receiver(execution: &'static Resident) {
     // The actual peer owns the hook slot and interrupts are still masked.
@@ -62,11 +64,18 @@ fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
     use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
     if interrupt.cause() == Cause::Timer {
         let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
+        let (root, comparison): (usize, usize);
+        unsafe {
+            asm!("csrr {}, satp", "csrr {}, 0x14d",
+                out(reg) root, out(reg) comparison, options(nostack, nomem));
+        }
         assert!(
             exec.dispatchers
                 .funded_interrupt(exec.terminal, interrupt)
                 .unwrap()
         );
+        FUND_INTERRUPT_ROOT.store(root, core::sync::atomic::Ordering::Relaxed);
+        FUND_INTERRUPT_COMPARISON.store(comparison, core::sync::atomic::Ordering::Relaxed);
         FUND_INTERRUPTS.fetch_add(1, Release);
         return;
     }
