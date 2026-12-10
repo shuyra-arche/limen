@@ -110,12 +110,21 @@ impl AdmissionStore {
 }
 
 impl RoomState {
+    #[cfg(limen_target)]
+    pub(crate) fn boot_admissions(&self) -> usize {
+        self.admissions.tree.len()
+    }
+
     pub(crate) fn submit(
         &mut self,
         unit: UnitId,
         processors: Processors,
         class: Class,
     ) -> Result<AdmissionId, Error> {
+        #[cfg(limen_target)]
+        if matches!(self.boot, Some(super::super::BootGate::Sealed { .. })) {
+            return Err(Error::State);
+        }
         if unit.scope() != self.scope {
             return Err(Error::Gone);
         }

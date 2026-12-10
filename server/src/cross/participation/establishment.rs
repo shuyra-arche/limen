@@ -22,6 +22,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EstablishError {
     WrongProcessor,
+    WrongHandoff,
     Unsupported,
     SettlementSupply,
     Storage,

@@ -5,6 +5,10 @@ pub(super) mod identify;
 pub use call::ServiceError;
 mod sign;
 pub use sign::SignProvider;
+#[cfg(limen_target)]
+mod startup;
+#[cfg(limen_target)]
+pub use startup::StartupRoute;
 
 use crate::{
     basis::{

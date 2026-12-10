@@ -4,6 +4,8 @@ mod handoff;
 mod physical;
 mod regions;
 #[cfg(limen_target)]
+pub mod seal;
+#[cfg(limen_target)]
 use crate::metal::memory::allocator::treaty::RegionDescription;
 #[cfg(limen_target)]
 use crate::metal::platform::boot::treaty::Admission;

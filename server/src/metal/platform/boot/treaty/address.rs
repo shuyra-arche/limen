@@ -1,7 +1,7 @@
 //! Bounded Sv39 address handoff for a trusted RV64 major image.
 use crate::metal::memory::mmu::internal::riscv64::{context::Context, format::Format};
 use core::{arch::asm, ops::Range};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
@@ -97,12 +97,7 @@ fn pte(physical: usize, flags: u64) -> u64 {
 }
 
 impl Image {
-    fn check(
-        &self,
-        image: PhysicalRange,
-        description: Range<usize>,
-        supply: Range<usize>,
-    ) -> Result<(), Reject> {
+    fn check(&self, image: PhysicalRange, description: Range<usize>) -> Result<(), Reject> {
         let start = image.start().get() as usize;
         let end = image.end().get() as usize;
         let stack_bytes = end
@@ -159,9 +154,6 @@ impl Image {
         {
             return Err(Reject::Geometry);
         }
-        if !(self.low_writable <= supply.start && supply.end <= self.stable_load) {
-            return Err(Reject::Supply);
-        }
         Ok(())
     }
 
@@ -189,6 +181,8 @@ impl Image {
     /// Without the window, only the bounded stable DTB header is retained.
     /// The window path also preserves the original read-only identity pages
     /// so an already borrowed firmware description can outlive the switch.
+    /// The table supply may lie in the writable image or wholly inside
+    /// this window, where it can have a separate physical owner.
     ///
     /// # Safety
     /// The same ownership and continuity requirements as prepare apply. RAM
@@ -207,7 +201,7 @@ impl Image {
         let end = base
             .checked_add(core::mem::size_of::<Tables>())
             .ok_or(Reject::Supply)?;
-        self.check(image, description.clone(), base..end)?;
+        self.check(image, description.clone())?;
         if stack.start < self.low_writable
             || stack.end > self.stable_load
             || stack.start >= stack.end
@@ -237,6 +231,13 @@ impl Image {
         } else {
             None
         };
+        let image_supply = self.low_writable <= base && end <= self.stable_load;
+        let window_supply = ram
+            .as_ref()
+            .is_some_and(|window| window.start <= base && end <= window.end);
+        if !image_supply && !window_supply {
+            return Err(Reject::Supply);
+        }
         let description_pages = if let Some(window) = &ram {
             let first = description.start & !(PAGE - 1);
             let end = description
@@ -329,13 +330,18 @@ impl Image {
 }
 
 impl Prepared<'_> {
+    /// Physical geometry of the complete original table supply. Keeping
+    /// these bounds does not by itself grant access or permit reuse.
+    pub fn table_storage(&self) -> PhysicalRange {
+        PhysicalAddress::new(core::ptr::from_ref(self.tables).addr() as u64)
+            .range(ByteLength::new(core::mem::size_of::<Tables>() as u64))
+            .expect("original table pages checked before preparation")
+    }
+
     /// The exact planned context, not proof of admission or installation.
     pub fn context(&self) -> Context {
-        Context::paged(
-            Format::Sv39,
-            PhysicalAddress::new(core::ptr::from_ref(self.tables).addr() as u64),
-        )
-        .expect("original table pages checked before preparation")
+        Context::paged(Format::Sv39, self.table_storage().start())
+            .expect("original table pages checked before preparation")
     }
 }
 

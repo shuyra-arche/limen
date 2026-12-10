@@ -82,6 +82,16 @@ impl Retirement {
         self.observed |= condition as u8;
     }
 
+    /// The completed native handoff covers the original major stack only.
+    #[cfg(limen_target)]
+    pub(super) fn record_stack_departure(&mut self, stack: PhysicalRange) -> bool {
+        if !stack.covers(self.physical) {
+            return false;
+        }
+        self.observed |= Condition::RuntimeStack as u8;
+        true
+    }
+
     pub(super) fn completed(&self) -> Option<PhysicalRange> {
         let translation_safe =
             self.has(Condition::TranslationRetired) || self.has(Condition::NoOldTranslationUse);

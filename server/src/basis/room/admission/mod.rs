@@ -134,6 +134,21 @@ impl RoomState {
         Ok(self.admissions.get(slot).started)
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn check_first_admission(
+        &self,
+        kernel: (UnitId, AdmissionId),
+        user: UnitId,
+    ) -> Result<(), Error> {
+        if self.boot_admissions() != 1
+            || self.ready_started(kernel.0, kernel.1)?
+            || self.unit_slot(user).is_some()
+        {
+            return Err(Error::State);
+        }
+        Ok(())
+    }
+
     /// A saved native frame can qualify Stop only while the exact next Ready
     /// still follows the dispatch which captured it.
     pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<Slot, Error> {

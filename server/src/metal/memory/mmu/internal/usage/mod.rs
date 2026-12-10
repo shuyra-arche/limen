@@ -197,6 +197,33 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
 }
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
+    /// Withdraw the boot-only predecessor under its original installed owner.
+    #[cfg(limen_target)]
+    pub(crate) unsafe fn retire_boot_predecessor(
+        &mut self,
+        root: limen_treaty::model::PhysicalAddress,
+    ) -> Result<(), SwitchError> {
+        #[cfg(target_arch = "riscv64")]
+        {
+            if self.has_live_peer() || self.has_pending_edit() {
+                return Err(SwitchError::Scope);
+            }
+            let local = self.scope.local_mut()?;
+            let current = local.confirmed().ok_or(SwitchError::Current)?;
+            local.previous = unsafe {
+                local
+                    .control
+                    .release_boot_predecessor(local.previous, current, root)
+            }?;
+            Ok(())
+        }
+        #[cfg(not(target_arch = "riscv64"))]
+        {
+            let _ = root;
+            Err(SwitchError::Scope)
+        }
+    }
+
     pub(crate) fn root_id(&self) -> Option<TableId> {
         (!matches!(self.scope, Scope::Retired)).then_some(self.tree.root.id())
     }
