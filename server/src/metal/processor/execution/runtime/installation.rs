@@ -101,7 +101,6 @@ impl RuntimeTrap {
     }
 
     /// Observe the actual runtime on this ordinary Executor.
-    #[cfg(target_arch = "riscv64")]
     pub(in crate::metal::processor) fn current() -> Option<&'static Self> {
         local::ordinary_local()?.runtime()
     }

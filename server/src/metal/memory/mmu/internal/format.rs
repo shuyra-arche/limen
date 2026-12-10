@@ -51,7 +51,7 @@ impl InternalFormat {
         match self {
             Self::Riscv64(_) => riscv64::format::Format::branch(address),
             Self::Aarch64(format) => format.branch(address),
-            Self::X86_64(format) => format.branch(address, Privilege::Kernel),
+            Self::X86_64(format) => format.owned_branch(address),
         }
     }
 

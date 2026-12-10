@@ -3,7 +3,7 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(super) use limen_server::metal::memory::mmu::internal::x86_64::format::Format;
+pub(crate) use limen_server::metal::memory::mmu::internal::x86_64::format::Format;
 use limen_server::metal::memory::mmu::{
     internal::{
         InternalFormat,
@@ -21,7 +21,7 @@ struct Register {
     base: usize,
 }
 
-pub(super) struct Machine {
+pub(crate) struct Machine {
     format: Format,
     original: Controls,
     gdt: Register,
@@ -34,7 +34,7 @@ pub(super) fn branch(format: Format, address: PhysicalAddress) -> Option<u64> {
 }
 
 impl Machine {
-    pub(super) fn current(processor: usize, image: &Image<'_>) -> Self {
+    pub(crate) fn current(processor: usize, image: &Image<'_>) -> Self {
         let (control, format) = unsafe { admit_root(processor) }.expect("native four-level root");
         drop(control);
         let original = unsafe { Controls::current() };
@@ -59,11 +59,16 @@ impl Machine {
         }
     }
 
-    pub(super) fn high(&self) -> Format {
+    pub(crate) fn high(&self) -> Format {
         self.format
     }
 
-    pub(super) fn roots(&self, tables: &mut Tables, image: &Image<'_>) -> (usize, usize) {
+    #[allow(dead_code)] // The production guest builds independent construction roots.
+    pub(crate) fn low(&self) -> (Format, usize) {
+        (self.format, 4)
+    }
+
+    pub(crate) fn roots(&self, tables: &mut Tables, image: &Image<'_>) -> (usize, usize) {
         let root = tables.table();
         image.retain(tables, self.format, root, 4);
         // The original segment descriptors still serve exception delivery.
@@ -75,6 +80,13 @@ impl Machine {
             }
         }
         (root, root)
+    }
+
+    #[allow(dead_code)] // The production guest keeps its low construction stack.
+    pub(crate) unsafe fn install_roots(&self, lower: usize, upper: usize) {
+        assert_eq!(lower, upper);
+        unsafe { asm!("mfence", "mov cr3, {}", in(reg) upper, options(nostack, preserves_flags)) };
+        assert_eq!(unsafe { Controls::current() }.cr3, upper);
     }
 
     pub(super) fn prepare_read(&self, physical: usize) {
@@ -100,7 +112,7 @@ impl Machine {
         }
     }
 
-    pub(super) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
+    pub(crate) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
         // The real M1 predecessor's PML4 is readable through its own
         // retained lower view while the formal owner borrows slot zero.
         tables.map(self.format, lower, 4, lower, lower, LeafAccess::ReadOnly);

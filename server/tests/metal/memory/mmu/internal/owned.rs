@@ -17,7 +17,8 @@ use limen_server::{
         memory::{
             allocator::treaty::{
                 AllocationConstruction, AllocationId, Allowance, Balance, Config,
-                LookupObservation, MappedStorage, Plot, RamPurpose, Request, Search,
+                LookupObservation, MappedStorage, Plot, RamPurpose, RegionDescription, Request,
+                Search,
             },
             mmu::internal::InternalFormat,
         },
@@ -68,7 +69,7 @@ unsafe fn make_table(
         RamPurpose::PageTable,
     )
     .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
+    let mut observations = [LookupObservation::EMPTY; 2];
     let mut lookup = allowance
         .source()
         .lookup(request, None, &mut observations)
@@ -127,6 +128,17 @@ impl Tree {
         format: InternalFormat,
         additional_pages: usize,
     ) -> Self {
+        unsafe { Self::prepare_with_delayed(boot, range, evidence, format, additional_pages, None) }
+    }
+
+    pub(super) unsafe fn prepare_with_delayed(
+        boot: &Boot<'_>,
+        range: PhysicalRange,
+        evidence: &Retirement,
+        format: InternalFormat,
+        additional_pages: usize,
+        delayed: Option<RegionDescription>,
+    ) -> Self {
         let pages = LEVELS
             .checked_add(additional_pages)
             .expect("fixture capacity");
@@ -138,11 +150,13 @@ impl Tree {
             .regions(ByteLength::new(PAGE), Some(evidence), &mut scratch)
             .unwrap();
         assert!(regions.entries().map(|entry| entry.physical).eq([range]));
+        let maximum =
+            range.length().get() + delayed.map_or(0, |region| region.physical.length().get());
         let config = Config {
             granule: ByteLength::new(PAGE),
-            maximum: ByteLength::new(range.length().get()),
-            regions: 1,
-            grains,
+            maximum: ByteLength::new(maximum),
+            regions: 1 + usize::from(delayed.is_some()),
+            grains: (maximum / PAGE) as usize,
             roots: 8,
             allocations: pages,
             returns: pages,

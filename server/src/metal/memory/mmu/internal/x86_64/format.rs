@@ -8,6 +8,7 @@ pub struct Format {
     pub(super) physical_bits: u8,
     pub(super) gigabyte: bool,
     pub(super) pat: u64,
+    pub(super) user_branches: bool,
 }
 
 /// Exact cache encoding selected by the original PAT. MTRR and alias
@@ -43,6 +44,22 @@ impl Format {
             .then_some(raw | 3 | privilege_bit(privilege))
     }
 
+    pub(in crate::metal::memory::mmu::internal) fn owned_branch(
+        self,
+        address: PhysicalAddress,
+    ) -> Option<u64> {
+        let privilege = if self.user_branches {
+            Privilege::User
+        } else {
+            Privilege::Kernel
+        };
+        self.branch(address, privilege)
+    }
+
+    pub(in crate::metal::memory::mmu::internal) fn admits_user(self) -> bool {
+        self.user_branches
+    }
+
     /// Retain a present native root branch, excluding user access at the
     /// new root. The original subtree remains under its actual owner.
     /// This encoding check grants no ownership or mapping authority.
@@ -61,7 +78,7 @@ impl Format {
     /// Verify an original owned non-leaf descriptor after actual traversal.
     /// The native Accessed bit is the only admitted hardware mutation.
     pub fn matches_branch(self, address: PhysicalAddress, observed: u64) -> bool {
-        self.branch(address, Privilege::Kernel) == Some(observed & !(1 << 5))
+        self.owned_branch(address) == Some(observed & !(1 << 5))
     }
 
     /// Verify the exact installed leaf, allowing native A/D updates only.

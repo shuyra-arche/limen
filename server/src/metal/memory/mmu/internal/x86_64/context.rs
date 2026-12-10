@@ -42,6 +42,7 @@ impl Controls {
                 physical_bits,
                 gigabyte: description.gigabyte_pages(),
                 pat: self.pat?,
+                user_branches: false,
             })
     }
 }

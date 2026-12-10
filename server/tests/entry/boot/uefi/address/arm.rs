@@ -3,7 +3,7 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(super) use limen_server::metal::memory::mmu::internal::aarch64::format::Format;
+pub(crate) use limen_server::metal::memory::mmu::internal::aarch64::format::Format;
 use limen_server::metal::memory::mmu::internal::aarch64::{
     context::Controls,
     description::Aarch64Mmu,
@@ -21,7 +21,7 @@ const UPPER_FIELDS: u64 = 0xffbf << 16;
 const UPPER_WALK: u64 = 0xb510 << 16;
 const LOWER_SIZE: u64 = 0x3f;
 
-pub(super) struct Machine {
+pub(crate) struct Machine {
     original: Controls,
     lower: Format,
     upper: Format,
@@ -33,7 +33,7 @@ pub(super) fn branch(format: Format, address: PhysicalAddress) -> Option<u64> {
 }
 
 impl Machine {
-    pub(super) fn current(processor: usize, image: &Image<'_>) -> Self {
+    pub(crate) fn current(processor: usize, image: &Image<'_>) -> Self {
         let (control, upper) = unsafe { admit_inactive_upper(processor) }
             .expect("original EL1 with inactive upper root");
         drop(control);
@@ -66,22 +66,47 @@ impl Machine {
         }
     }
 
-    pub(super) fn high(&self) -> Format {
+    pub(crate) fn high(&self) -> Format {
         self.upper
     }
 
-    pub(super) fn roots(&self, tables: &mut Tables, image: &Image<'_>) -> (usize, usize) {
+    pub(crate) fn roots(&self, tables: &mut Tables, image: &Image<'_>) -> (usize, usize) {
         let lower = tables.table();
         let upper = tables.table();
         image.retain(tables, self.lower, lower, self.depth);
         (lower, upper)
     }
 
+    #[allow(dead_code)] // Production UEFI chooses its own low User leaves.
+    pub(crate) fn low(&self) -> (Format, usize) {
+        (self.lower, self.depth)
+    }
+
+    #[allow(dead_code)] // The production guest keeps its low construction stack.
+    pub(crate) unsafe fn install_roots(&self, lower: usize, upper: usize) {
+        let enabled = (self.original.tcr & !UPPER_FIELDS) | UPPER_WALK;
+        unsafe {
+            asm!(
+                "dsb ish", "ic iallu", "dsb ish", "isb",
+                "msr ttbr0_el1, {lower}", "msr ttbr1_el1, {upper}",
+                "msr tcr_el1, {enabled}", "isb",
+                "tlbi vmalle1is", "dsb ish", "isb",
+                lower = in(reg) lower, upper = in(reg) upper,
+                enabled = in(reg) enabled, options(nostack),
+            );
+        }
+        let observed = unsafe { Controls::current() };
+        assert_eq!(
+            (observed.ttbr0 as usize, observed.ttbr1 as usize),
+            (lower, upper)
+        );
+    }
+
     pub(super) fn prepare_read(&self, physical: usize) {
         unsafe { ptr::with_exposed_provenance_mut::<u64>(physical).write(0x4c696d656e) };
     }
 
-    pub(super) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
+    pub(crate) fn retain_window(&self, tables: &mut Tables, lower: usize, range: PhysicalRange) {
         if crate::LOWER_HANDOFF {
             // The isolated predecessor root remains readable through its
             // actual low view so the new owned root can borrow exactly slot 0.
