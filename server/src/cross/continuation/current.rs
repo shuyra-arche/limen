@@ -41,6 +41,15 @@ pub(in crate::cross) struct Running<'current> {
     native: Option<crate::metal::memory::mmu::treaty::Context>,
 }
 
+/// The exact occupancy to which one User step may return. Capturing this
+/// position grants no access by itself, and it cannot be reused on Yield.
+#[must_use]
+pub struct UserStep {
+    occupancy: Occupancy,
+    native: crate::metal::memory::mmu::treaty::Context,
+    local: PhantomData<*mut ()>,
+}
+
 impl Running<'_> {
     pub(in crate::cross) fn check_leave(&self) -> Result<(), Error> {
         if !treaty::cooperative_ready_in(self.native) {
@@ -112,6 +121,54 @@ impl Current {
             native,
             current: PhantomData,
         })
+    }
+
+    /// Observe the occupancy before entering or capturing native User state.
+    pub fn user_step(&self) -> Result<UserStep, Error> {
+        let running = self.running()?;
+        if self.is_funded() || self.has_segment() {
+            return Err(Error::Unsupported);
+        }
+        let native = running
+            .native
+            .filter(|root| root.root().is_some())
+            .ok_or(Error::Unsupported)?;
+        Ok(UserStep {
+            occupancy: running.occupancy,
+            native,
+            local: PhantomData,
+        })
+    }
+
+    #[cfg(limen_target)]
+    pub(in crate::cross) fn user_context(
+        &self,
+    ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
+        Ok(self.user_step()?.native)
+    }
+
+    /// Revalidate the original local dispatch before returning to User. The
+    /// original occupancy still owns any native work accepted before a Stop;
+    /// the authorization Turn ends before the instruction boundary.
+    pub fn enter_user_step<R>(
+        &self,
+        step: UserStep,
+        enter: impl FnOnce() -> R,
+    ) -> Result<R, Error> {
+        let running = self.running()?;
+        if running.occupancy != step.occupancy || running.native != Some(step.native) {
+            return Err(Error::Gone);
+        }
+        running.check_leave()?;
+        with_unit_room(self.units, self.room, |units, room| {
+            room.check_continuing(step.occupancy)?;
+            units.live(self.unit)?;
+            if !running.local.on_stack(units.stack_range(self.unit)?) {
+                return Err(Error::Protection);
+            }
+            Ok(())
+        })?;
+        Ok(enter())
     }
 
     pub(in crate::cross) fn has_segment(&self) -> bool {

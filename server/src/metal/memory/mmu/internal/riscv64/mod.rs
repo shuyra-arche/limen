@@ -6,3 +6,6 @@ pub mod format;
 pub mod installation;
 mod io;
 pub use io::map_io_page;
+
+mod user;
+pub use user::map_user_page;

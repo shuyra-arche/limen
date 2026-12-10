@@ -1,7 +1,7 @@
-//! CPU translation formats and supervisor permission encoding.
+//! CPU translation formats and native leaf permission encoding.
 
 use crate::metal::memory::mmu::{
-    sv::{self, ACCESSED, DIRTY, EXECUTE, PAGE_BYTES, PageNumber, READ, WRITE},
+    sv::{self, ACCESSED, DIRTY, EXECUTE, PAGE_BYTES, PageNumber, READ, USER, WRITE},
     treaty::LeafAccess,
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
@@ -68,12 +68,31 @@ impl Format {
         level: usize,
         permission: LeafAccess,
     ) -> Option<u64> {
+        self.leaf_with_scope(address, level, permission, 0)
+    }
+
+    /// Encode one 4 KiB User leaf in the initial Sv39 execution profile.
+    /// This provides a descriptor, not a placement or an execution grant.
+    pub fn user_page(self, address: PhysicalAddress, access: LeafAccess) -> Option<u64> {
+        if self != Self::Sv39 {
+            return None;
+        }
+        self.leaf_with_scope(address, 0, access, USER)
+    }
+
+    fn leaf_with_scope(
+        self,
+        address: PhysicalAddress,
+        level: usize,
+        permission: LeafAccess,
+        scope: u64,
+    ) -> Option<u64> {
         let page = PageNumber::new(address, self.leaf_size(level)?.get())?;
         let access = match permission {
             LeafAccess::ReadOnly => READ,
             LeafAccess::ReadWrite => READ | WRITE | DIRTY,
             LeafAccess::ReadExecute => READ | EXECUTE,
         };
-        Some(page.leaf(ACCESSED | access))
+        Some(page.leaf(ACCESSED | access | scope))
     }
 }

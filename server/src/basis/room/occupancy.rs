@@ -123,6 +123,20 @@ impl RoomState {
         self.active(occupancy).map(|_| ())
     }
 
+    /// Allow another native step only on the same still-open dispatch.
+    pub(crate) fn check_continuing(&self, occupancy: Occupancy) -> Result<(), Error> {
+        let entry = self.admissions.get(self.active(occupancy)?);
+        let participant = self.participants.original(occupancy.participation)?;
+        if !entry.started
+            || participant.gate != Gate::Opened
+            || entry.gate != Gate::Opened
+            || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
     pub(super) fn active(&self, occupancy: Occupancy) -> Result<Slot, Error> {
         let participant = self.participants.original(occupancy.participation)?;
         if participant.processor != occupancy.processor {

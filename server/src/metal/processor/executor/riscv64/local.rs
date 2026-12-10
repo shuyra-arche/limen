@@ -45,6 +45,17 @@ pub(in crate::metal) fn current_delivery() -> Option<(ProcessorId, &'static Deli
     Some((resident.executor.identity(), &resident.supervisor))
 }
 
+/// Read the installed address while the original ordinary entry still owns TP.
+/// Runtime uses it to bind the next vector to the same resident storage.
+pub(in crate::metal::processor) fn trap_storage_address() -> usize {
+    Native::address()
+}
+
+/// A verified ordinary hart has no native extension window to preserve.
+pub(in crate::metal::processor) fn trap_storage_integer() -> bool {
+    ordinary_storage().is_some_and(|resident| unsafe { resident.extension.get().read() == 0 })
+}
+
 pub(in crate::metal::processor::executor) struct Native;
 
 // The local register names the exact supplied resident storage.

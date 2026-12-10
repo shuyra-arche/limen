@@ -83,6 +83,7 @@ mod shared;
 mod shared_peers;
 mod shared_stop;
 mod smp;
+mod user;
 mod view_withdrawal;
 
 #[path = "../../../internal/mapping.rs"]
@@ -1471,6 +1472,18 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         prepare_tree(&mut tree, boot, range, None, &WITNESS, |tree, writable| {
             paired_unit::map_dispatchers(tree, writable, None);
         })
+    } else if !VIEW_ONLY {
+        prepare_tree(
+            &mut tree,
+            boot,
+            range,
+            device_registers,
+            &WITNESS,
+            |tree, writable| {
+                tree.identity(writable, LeafAccess::ReadWrite);
+                user::map(tree);
+            },
+        )
     } else {
         prepare_working_tree(&mut tree, boot, range, device_registers, &WITNESS)
     };
@@ -1495,6 +1508,12 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     assert_eq!(value, WITNESS.0[0]);
 
     if !VIEW_ONLY {
+        let saved = user::check(Context::paged(FORMAT, physical).unwrap());
+        unsafe { active.restore() }.unwrap();
+        let retained = active.detach(Fast).ok().unwrap();
+        user::reject_wrong_root(saved);
+        active = unsafe { retained.bind(&mut control, Fast) }.ok().unwrap();
+        unsafe { active.install() }.unwrap();
         cell_supply.check(&tree, edge_pool);
         check_leaf(&mut active, witness, read_only, writable);
         limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");

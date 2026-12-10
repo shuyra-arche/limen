@@ -175,16 +175,21 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "sd x31, 31*8(sp)",
         "csrr t0, sstatus",
         "sd t0, {status}(sp)",
-        "andi t0, t0, {supervisor}",
-        "beqz t0, 3f",
-        "csrr t0, sepc",
-        "sd t0, {pc}(sp)",
+        "csrr t1, sepc",
+        "sd t1, {pc}(sp)",
         // Only an actual admitted local Window may account for live
         // extensions. Save through native code before any Rust handler.
         "sd zero, {extension}(sp)",
         "sd zero, {reserved}(sp)",
+        // Both origins recover the original resident from admitted storage.
+        // User TP and GP are captured data, including if they are zero.
+        "ld tp, {size}(sp)",
         "beqz tp, 3f",
-        "ld a0, {resident}(tp)",
+        "andi t0, t0, {supervisor}",
+        "beqz t0, 8f",
+        "ld t0, 4*8(sp)",
+        "bne tp, t0, 3f",
+        "ld a0, {window}(tp)",
         "csrr a1, scause",
         // Page faults save the same complete native state as interrupts.
         // Only illegal-instruction first-use may resume its own frame here.
@@ -241,6 +246,21 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "csrw sscratch, t0",
         "mv a0, sp",
         "tail {resume_frame}",
+        // The Rust capture runs with the trusted stack, TP and kernel GP.
+        // It returns only to the original supervisor caller, never directly
+        // to User or through the native supervisor interruption machinery.
+        "8:",
+        ".option push",
+        ".option norelax",
+        "la gp, __global_pointer$",
+        ".option pop",
+        "mv a0, sp",
+        "csrr a1, scause",
+        "call {capture_user}",
+        "beqz a0, 3f",
+        "addi t0, sp, {size}",
+        "csrw sscratch, t0",
+        "tail {resume_frame}",
         "3: ld sp, 2*8(sp)",
         "tail {terminal}",
         "4: csrrw sp, sscratch, zero",
@@ -253,12 +273,13 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         supervisor = const SUPERVISOR_PREVIOUS,
         extension = const offset_of!(Frame, extension),
         reserved = const offset_of!(Frame, reserved),
-        resident = const EXTENSION_WINDOW,
+        window = const EXTENSION_WINDOW,
         extensions = const EXTENSION_MASK,
         illegal = const ILLEGAL_INSTRUCTION,
         preserve = sym preserve_all,
         first_use = sym first_use,
         dispatch = sym dispatch,
+        capture_user = sym super::user::capture,
         enter_frame = sym enter_frame,
         resume_frame = sym resume_frame,
         terminal = sym terminal,

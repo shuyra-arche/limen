@@ -1,6 +1,8 @@
 //! Trusted construction completed in one joint Turn, without retained request history.
 
-use crate::cross::continuation::{Current, Entry, KernelBinding, UnitPool, with_unit_room};
+use crate::cross::continuation::{
+    Current, Entry, ExecutionEntry, KernelBinding, UnitPool, with_unit_room,
+};
 use core::ops::Range;
 
 use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
@@ -317,6 +319,45 @@ pub unsafe fn create_local(
     )
 }
 
+/// Appoint a fixed-local User(0x8004) Unit in an original owned context.
+/// The Cage, Seat and immutable first instruction publish together.
+/// The intrinsic control relations use the Unit's independent continuation.
+///
+/// # Safety
+/// The trusted founder retains the exact read/execute code, writable
+/// nonexecutable stack, readonly argument data without writable aliases,
+/// and settled translations through the original Ended commit. The
+/// supplied values are not read from an unqualified user pointer.
+pub unsafe fn create_user_local(
+    units: &UnitPool,
+    image: treaty::user::Image,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    cage: CageLocator,
+) -> Result<UnitId, Error> {
+    if !treaty::user::supported() {
+        return Err(Error::Unsupported);
+    }
+    if !image.valid() {
+        return Err(Error::State);
+    }
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let mut binding = KernelBinding::new(ExecutionEntry::User8004(image), Some(processor));
+    binding.stoppable = true;
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    publish_context(
+        units,
+        binding,
+        Some(CageTarget::Existing(cage)),
+        native,
+        ContextAdmission::Permit(permit),
+        Origin::default(),
+        None,
+        &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
 /// Publish a fixed-local supervisor Unit under the exact independently
 /// installed Context. The resident slot is the trusted processor owner's
 /// authority. The joint publication rechecks both gates and hardware.
@@ -429,7 +470,7 @@ fn create_unit(
 }
 
 pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
-    KernelBinding::new(entry, affinity)
+    KernelBinding::new(ExecutionEntry::Kernel(entry), affinity)
 }
 
 pub(super) fn publish_unit(units: &UnitPool, binding: KernelBinding) -> Result<UnitId, Error> {
@@ -530,6 +571,12 @@ fn publish_context<'a, const N: usize>(
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
         #[cfg(limen_target)]
+        if matches!(binding.entry, ExecutionEntry::User8004(_))
+            && !treaty::user::context_supported(native)
+        {
+            return Err(Error::Unsupported);
+        }
+        #[cfg(limen_target)]
         if let ContextAdmission::Paired(peer) = admission {
             memory.check_peer(held, peer)?;
         }
@@ -601,7 +648,7 @@ pub unsafe fn create_segment(
         treaty::extension::ClaimError::Busy => Error::Busy,
         treaty::extension::ClaimError::Processor => Error::Unsupported,
     })?;
-    let mut binding = KernelBinding::new(entry, supply.affinity());
+    let mut binding = KernelBinding::new(ExecutionEntry::Kernel(entry), supply.affinity());
     binding.extension = Some(lease);
     publish_unit_with_space(units, binding, None, nest.map(Custody::execution_binding))
 }

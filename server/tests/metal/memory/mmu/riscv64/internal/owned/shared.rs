@@ -125,6 +125,7 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::DeckPermit>;
 pub(super) struct Peer {
+    deck: nest::DeckId,
     pub(super) binding: limen_server::cross::custody::internal::Binding,
     pub(super) original: &'static HartPeer,
     firmware: core::ops::Range<usize>,
@@ -142,8 +143,10 @@ fn run_unit(current: &mut Current) -> u64 {
     assert_eq!(current.processor(), smp::peer());
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
     unsafe { (VA as *mut u64).write_volatile(WORD) };
+    let pending = super::user::before_yield(current, &shared_stop::TRAP);
     current.yield_now().unwrap();
     assert_eq!(current.processor(), smp::peer());
+    super::user::after_yield(current, &shared_stop::TRAP, pending);
     read_only();
     WORD
 }
@@ -160,6 +163,8 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     let mut installation = unsafe { input.original.bind(&mut control) }.unwrap();
     unsafe { installation.install() }.unwrap();
     assert_eq!(Context::current(), Some(input.satp));
+    unsafe { shared_stop::TRAP.install() }.unwrap();
+    super::user::check_unit(execution, input.deck, input.binding, input.permit);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -389,6 +394,7 @@ pub(super) fn check(
     let third = shared_peers::start(owner, boot, 0);
     let fourth = shared_peers::start(owner, boot, 1);
     smp::start_shared(Peer {
+        deck: owner.context(),
         binding: owner.execution_binding(),
         original,
         firmware: boot.device_tree().unwrap(),

@@ -1,0 +1,488 @@
+//! Real User mapping and capture on the installed Runtime vector.
+
+use super::{FORMAT, Fast, LeafAccess, PAGE, Tree, extent, read_private};
+use core::{arch::global_asm, cell::UnsafeCell};
+use limen_server::{
+    cross::continuation::{Current, Error as ContinuationError, UserStep},
+    entry::hook::Binding,
+    metal::{
+        memory::mmu::internal::riscv64::{context::Context, map_user_page},
+        platform::boot::treaty::write,
+        processor::treaty::{
+            RuntimeTrap, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserStart,
+        },
+    },
+};
+use limen_treaty::{
+    model::{InternalAddress, PhysicalAddress},
+    start::{Description, PROFILE, Workspace},
+};
+
+const TEXT: u64 = 0x4000_1000;
+const STACK: u64 = 0x4000_3000;
+const ARGUMENTS: u64 = 0x4000_5000;
+const START_BYTES: u64 = 88;
+const APP_WORD: u64 = 0x4c69_6d65_6e;
+const TOP: usize = (STACK + PAGE) as usize;
+
+#[repr(C, align(4096))]
+struct Stack(UnsafeCell<[u8; PAGE as usize]>);
+
+// The guest reaches this stack only during the masked local witness.
+unsafe impl Sync for Stack {}
+
+static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
+
+#[repr(C, align(4096))]
+struct ReadOnly([u64; PAGE as usize / 8]);
+
+// Two-word parameter table followed by canonical Start v2. This is
+// immutable linked data, not a claim about a live provider or first issue.
+static START: ReadOnly = {
+    let mut words = [0; PAGE as usize / 8];
+    words[0] = ARGUMENTS + 16;
+    words[1] = START_BYTES;
+    words[2] = u64::from_le_bytes(*b"SHYRSTRT");
+    words[3] = 2;
+    words[4] = START_BYTES;
+    words[5] = PROFILE;
+    words[6] = 1;
+    words[9] = 8;
+    words[12] = APP_WORD;
+    ReadOnly(words)
+};
+static HOOK: Binding<()> = Binding::new((), |_, _| panic!("unexpected User witness IRQ"));
+static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
+
+unsafe extern "C" {
+    static limen_user_witness: u8;
+    static limen_user_witness_first: u8;
+    static limen_user_witness_second: u8;
+    static limen_user_witness_fetch: u8;
+    static limen_user_witness_store: u8;
+    static limen_user_witness_start: u8;
+    static limen_user_witness_start_call: u8;
+    static limen_user_unit_start: u8;
+}
+
+global_asm!(
+    r#"
+    .pushsection .rodata.limen.user_witness, "a", @progbits
+    .balign 4096
+    .option push
+    .option norvc
+    .globl limen_user_witness
+limen_user_witness:
+    li tp, 0x25
+    li gp, 0x37
+    li a0, 11
+    sd a0, -8(sp)
+    .globl limen_user_witness_first
+limen_user_witness_first:
+    ecall
+    ld a0, -8(sp)
+    addi a0, a0, 10
+    sd a0, -8(sp)
+    .globl limen_user_witness_second
+limen_user_witness_second:
+    ecall
+    .globl limen_user_witness_fetch
+limen_user_witness_fetch:
+    jr a0
+    .globl limen_user_witness_store
+limen_user_witness_store:
+    sd zero, -8(a0)
+    .globl limen_user_witness_start
+limen_user_witness_start:
+    li t0, 2
+    bne a1, t0, .Lbad_start
+    ld t1, 0(a0)
+    ld t2, 8(a0)
+    li t0, {start_bytes}
+    bne t2, t0, .Lbad_start
+    ld t3, 0(t1)
+    li t0, {magic}
+    bne t3, t0, .Lbad_start
+    ld t3, 24(t1)
+    li t0, {profile}
+    bne t3, t0, .Lbad_start
+    ld a0, 80(t1)
+    .globl limen_user_witness_start_call
+limen_user_witness_start_call:
+    ecall
+.Lbad_start:
+    mv a0, zero
+    j limen_user_witness_start_call
+
+    .globl limen_user_unit_start
+limen_user_unit_start:
+    // Read the actual initial readonly Start pair and application word.
+    li t0, 2
+    bne a1, t0, .Lbad_unit
+    ld t1, 0(a0)
+    ld t2, 80(t1)
+    li t0, {app_word}
+    bne t2, t0, .Lbad_unit
+    // Request(destination=0, sequence=1, Yield, zero arguments).
+    li a7, {request}
+    mv a0, zero
+    li a1, 1
+    li a2, 1
+    mv a3, zero
+    mv a4, zero
+    mv a5, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    // Recall the original completed result, then Forget it.
+    li a7, {recall}
+    mv a0, zero
+    li a1, 1
+    mv a2, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    li a7, {forget}
+    li a1, 1
+    mv a0, zero
+    ecall
+    li t0, 0x60000
+    bne a0, t0, .Lbad_unit
+    li a3, 0x6d5
+    j .Lexit_unit
+.Lbad_unit:
+    mv a3, zero
+.Lexit_unit:
+    li a7, {request}
+    mv a0, zero
+    mv a1, zero
+    li a2, 2
+    mv a4, zero
+    mv a5, zero
+    ecall
+    // Exit must not return to User.
+    unimp
+    .option pop
+    .balign 4096
+    .popsection
+"#,
+    start_bytes = const START_BYTES,
+    magic = const u64::from_le_bytes(*b"SHYRSTRT"),
+    profile = const PROFILE,
+    app_word = const APP_WORD,
+    request = const limen_treaty::control::REQUEST,
+    recall = const limen_treaty::control::RECALL,
+    forget = const limen_treaty::control::FORGET,
+);
+
+pub(super) fn map(tree: &mut Tree<'_>) {
+    let text = (&raw const limen_user_witness).addr() as u64;
+    let stack = USER_STACK.0.get().addr() as u64;
+    for (address, physical, access) in [
+        (TEXT, text, LeafAccess::ReadExecute),
+        (STACK, stack, LeafAccess::ReadWrite),
+        (
+            ARGUMENTS,
+            (&raw const START).addr() as u64,
+            LeafAccess::ReadOnly,
+        ),
+    ] {
+        let leaf = tree.node(0, address);
+        tree.node(1, address);
+        tree.node(2, address);
+        let index = FORMAT.index(InternalAddress::new(address), 0).unwrap();
+        // Both frames are exclusively reserved for this image, with
+        // supervisor-only original aliases and separated RX/RW User leaves.
+        unsafe {
+            map_user_page(
+                leaf.store,
+                leaf.id,
+                index,
+                extent(physical, physical + PAGE),
+                PhysicalAddress::new(physical),
+                access,
+                Fast,
+            )
+        }
+        .unwrap();
+        assert_eq!(
+            read_private(leaf.store, leaf.id, index, Fast).unwrap(),
+            FORMAT
+                .user_page(PhysicalAddress::new(physical), access)
+                .unwrap()
+        );
+    }
+    let leaf = tree.find(0, STACK).unwrap();
+    let guard = FORMAT.index(InternalAddress::new(STACK - PAGE), 0).unwrap();
+    assert_eq!(read_private(leaf.store, leaf.id, guard, Fast).unwrap(), 0);
+}
+
+fn user_address(symbol: *const u8) -> usize {
+    TEXT as usize + symbol.addr() - (&raw const limen_user_witness).addr()
+}
+
+fn enter_on(
+    trap: &'static RuntimeTrap,
+    root: Context,
+    entry: usize,
+    arguments: [usize; 2],
+) -> UserCapture {
+    // The fixture owns the actual private pages mapped above and their fixed
+    // image program; it does not stand in for the ordinary Room authority.
+    let continuation = unsafe {
+        trap.prepare_user(
+            UserMemory {
+                root,
+                executable: TEXT as usize..(TEXT + PAGE) as usize,
+                stack: STACK as usize..TOP,
+            },
+            UserStart {
+                entry,
+                stack: TOP,
+                arguments,
+            },
+        )
+    }
+    .ok()
+    .unwrap();
+    unsafe { trap.enter_user(continuation) }.ok().unwrap()
+}
+
+fn enter(root: Context, entry: usize, argument: usize) -> UserCapture {
+    enter_on(&TRAP, root, entry, [argument, 0])
+}
+
+pub(super) fn before_yield(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+) -> (UserStep, UserContinuation) {
+    let root = Context::current().unwrap();
+    let first = current.user_step().unwrap();
+    let return_to = current.user_step().unwrap();
+    let saved = current
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, [0, 0]))
+        .unwrap();
+    assert_eq!(saved.report().arguments[0], 11);
+    let next = saved.after_call().ok().unwrap();
+    let continued = current
+        .enter_user_step(return_to, || unsafe { trap.enter_user(next) })
+        .unwrap()
+        .ok()
+        .unwrap();
+    assert_eq!(continued.report().arguments[0], 21);
+    let stale = current.user_step().unwrap();
+    let first = current.user_step().unwrap();
+    let saved = current
+        .enter_user_step(first, || enter_on(trap, root, TEXT as usize, [0, 0]))
+        .unwrap();
+    assert_eq!(saved.report().arguments[0], 11);
+    (stale, saved.after_call().ok().unwrap())
+}
+
+pub(super) fn after_yield(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+    (old, next): (UserStep, UserContinuation),
+) {
+    let stale = current.enter_user_step(old, || unsafe { trap.enter_user(next) });
+    assert!(matches!(stale, Err(ContinuationError::Gone)));
+    let marker = unsafe {
+        USER_STACK
+            .0
+            .get()
+            .cast::<u64>()
+            .add(PAGE as usize / 8 - 1)
+            .read_volatile()
+    };
+    assert_eq!(marker, 11);
+    write("PASS Sv39 User return refused after original Room occupancy was replaced\n");
+}
+
+fn check_start(root: Context) {
+    let mut encoded = [0; START_BYTES as usize];
+    let argument = APP_WORD.to_le_bytes();
+    let length = Description {
+        clock_domain: 1,
+        handles: &[],
+        routes: &[],
+        arguments: &argument,
+    }
+    .write(
+        &mut encoded,
+        Workspace {
+            handles: &mut [],
+            identities: &mut [],
+        },
+    )
+    .unwrap();
+    assert_eq!(length, START_BYTES as usize);
+    // START is initialized for the complete immutable image page.
+    let image =
+        unsafe { core::slice::from_raw_parts((&raw const START).cast::<u8>(), PAGE as usize) };
+    assert_eq!(&image[16..16 + length], &encoded);
+    assert!(image[16 + length..].iter().all(|byte| *byte == 0));
+
+    let entered = enter_on(
+        &TRAP,
+        root,
+        user_address(&raw const limen_user_witness_start),
+        [ARGUMENTS as usize, 2],
+    )
+    .report();
+    assert_eq!(entered.cause, 8);
+    assert_eq!(
+        entered.pc,
+        user_address(&raw const limen_user_witness_start_call)
+    );
+    assert_eq!(entered.arguments[0], APP_WORD as usize);
+
+    let store = user_address(&raw const limen_user_witness_store);
+    let write_denied = enter(root, store, ARGUMENTS as usize + 8).report();
+    assert_eq!(
+        (write_denied.cause, write_denied.pc, write_denied.address),
+        (15, store, ARGUMENTS as usize)
+    );
+    write("PASS Sv39 User reads the Start v2 pair and readonly block\n");
+}
+
+pub(super) fn check(root: Context) -> UserContinuation {
+    assert_eq!(Context::current(), Some(root));
+    unsafe { TRAP.install() }.unwrap();
+    check_start(root);
+
+    let first = enter(root, TEXT as usize, 0);
+    let report = first.report();
+    assert_eq!(report.cause, 8);
+    assert_eq!(report.pc, user_address(&raw const limen_user_witness_first));
+    assert_eq!(report.arguments[0], 11);
+    assert_eq!(report.stack, TOP);
+    assert_eq!((report.tp, report.gp), (0x25, 0x37));
+    let second = unsafe { TRAP.enter_user(first.after_call().ok().unwrap()) }
+        .ok()
+        .unwrap();
+    let report = second.report();
+    assert_eq!(report.cause, 8);
+    assert_eq!(
+        report.pc,
+        user_address(&raw const limen_user_witness_second)
+    );
+    assert_eq!(report.arguments[0], 21);
+    assert_eq!(report.stack, TOP);
+    assert_eq!((report.tp, report.gp), (0x25, 0x37));
+
+    let kernel_code = (check as *const ()).addr();
+    let fetch = user_address(&raw const limen_user_witness_fetch);
+    for pc in [STACK as usize, kernel_code] {
+        let denied = enter(root, fetch, pc);
+        let report = denied.report();
+        assert_eq!((report.cause, report.pc, report.address), (12, pc, pc));
+        assert!(matches!(denied.after_call(), Err(UserError::Cause)));
+    }
+
+    let store = user_address(&raw const limen_user_witness_store);
+    let guard = enter(root, store, STACK as usize);
+    let report = guard.report();
+    assert_eq!(
+        (report.cause, report.pc, report.address),
+        (15, store, STACK as usize - 8)
+    );
+    assert!(matches!(guard.after_call(), Err(UserError::Cause)));
+    assert_eq!(Context::current(), Some(root));
+    write("PASS Sv39 User Runtime capture, return, K RX/NX/Guard denied\n");
+    enter(root, TEXT as usize, 0).after_call().ok().unwrap()
+}
+
+pub(super) fn reject_wrong_root(saved: UserContinuation) {
+    assert_eq!(Context::current(), Some(Context::BARE));
+    // The saved frame and its original root are retained in an unused
+    // nomination; the wrong local translation cannot issue the return.
+    assert!(matches!(
+        unsafe { TRAP.enter_user(saved) },
+        Err(UserError::Root)
+    ));
+    write("PASS Sv39 captured User return refused after native root withdrawal\n");
+}
+
+pub(super) fn check_unit(
+    execution: &'static guest::execution::Resident,
+    deck: limen_server::basis::nest::DeckId,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+) {
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::{Error, create_user_local},
+            occupancy::{entry, leave},
+        },
+        metal::processor::treaty::user::Image,
+    };
+
+    static CAGE: CageStorage = CageStorage::new();
+    let cage = CAGE.create().unwrap();
+    let image = Image {
+        entry: user_address(&raw const limen_user_unit_start),
+        stack: TOP,
+        arguments: ARGUMENTS as usize,
+        argument_count: 2,
+        executable: (TEXT as usize, (TEXT + PAGE) as usize),
+        writable_stack: (STACK as usize, TOP),
+        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
+    };
+    // An invalid pointer is refused before taking a Seat or binding a Cage.
+    let bad = Image {
+        arguments: TOP - 8,
+        ..image
+    };
+    assert_eq!(
+        unsafe { create_user_local(&execution.units, bad, binding, permit, cage.reference()) },
+        Err(Error::State)
+    );
+    // The guest holds the original three User pages and the exact deck and
+    // Cage used by this first published User Unit.
+    let unit =
+        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+            .unwrap();
+    assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
+    assert_eq!(execution.units.context(unit), Ok(Some(deck)));
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let dispatch = |phase| {
+        let occupancy = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupancy.unit(), unit);
+        assert_eq!(execution.units.lifecycle(unit), Ok(phase));
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupancy,
+        )
+        .unwrap();
+        occupancy
+    };
+    let yielded = dispatch(Lifecycle::Living);
+    let ended = dispatch(Lifecycle::Ending);
+    assert_eq!(yielded.admission(), ended.admission());
+    assert_ne!(yielded, ended);
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: 0x6d5 })
+    );
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    write(
+        "PASS published User8004 Unit with Seat/Cage, Start v2, Yield/Recall/Forget and terminal Exit\n",
+    );
+}
