@@ -129,7 +129,7 @@ impl RoomState {
             .ok_or(Error::Gone)
     }
 
-    pub(super) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
+    pub(crate) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
         let fund = self.fund_for(id)?;
         if fund.admission != Gate::Opened || fund.periods.exhausted() {
             return Err(Error::State);

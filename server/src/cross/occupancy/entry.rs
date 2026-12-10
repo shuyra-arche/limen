@@ -326,6 +326,15 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             }
             crate::basis::unit::End::Returned { value }
         }
+        #[cfg(limen_target)]
+        crate::cross::continuation::ExecutionEntry::FundedPeer(entry) => {
+            if start.funded.is_none() {
+                start
+                    .terminal
+                    .reject(format_args!("FAIL unqualified Funded Peer"));
+            }
+            super::charge::entry::end_peer(&current, start.terminal, (entry.body)())
+        }
         crate::cross::continuation::ExecutionEntry::User8004(image) => {
             crate::cross::continuation::user::run(&mut current, image)
         }

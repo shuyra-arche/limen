@@ -35,7 +35,7 @@ pub(crate) use super::execution::unavailable::{
 #[cfg(limen_target)]
 pub(crate) use execution::{
     Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
-    paired_context_supported, stop_ready, stop_ready_in,
+    funded_peer_supported, paired_context_supported, stop_ready, stop_ready_in,
 };
 #[cfg(limen_target)]
 pub use execution::{Dispatchers, Preemption, RuntimeEntry};

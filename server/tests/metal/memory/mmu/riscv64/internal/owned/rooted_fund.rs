@@ -481,7 +481,7 @@ fn comparison() -> u64 {
     count
 }
 
-fn service(
+pub(super) fn service(
     execution: &Resident,
     fund: FundId,
     sign: &Sign<'_, 1, Occupancy>,
@@ -506,7 +506,7 @@ fn service(
     }
 }
 
-fn receive_idle(until: u64) {
+pub(super) fn receive_idle(until: u64) {
     let previous = shared_stop::FUND_INTERRUPTS.load(Acquire);
     // Only an expired original Fund comparison is admitted in this idle
     // window. Keep the Rust dispatcher and timer borrows out of the window.

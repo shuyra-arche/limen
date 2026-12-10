@@ -265,6 +265,11 @@ impl SharedInstallation<'_, '_, '_> {
     }
 
     #[cfg(limen_target)]
+    pub(crate) fn installed_pair(&self) -> Option<(Context, &Peer, Context)> {
+        Some((self.previous, self.peer, self.installed_target()?))
+    }
+
+    #[cfg(limen_target)]
     pub(crate) fn restored_predecessor(&self) -> bool {
         self.peer.returned()
             && !self.installed

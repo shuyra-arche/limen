@@ -51,12 +51,17 @@ static mut HIGH_BACKING: SharedStack = SharedStack(Stack::new());
 static mut HIGH_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut HIGH_RUNTIME: MaybeUninit<High> = MaybeUninit::uninit();
 static HIGH_ENTRY: RuntimeEntry<()> = RuntimeEntry::new(run_high, ());
+static FUNDED_FOUNDED: AtomicU64 = AtomicU64::new(0);
+static FUNDED_RUNS: AtomicU64 = AtomicU64::new(0);
+static FUNDED_COMPARE: AtomicU64 = AtomicU64::new(0);
+static ORDINARY_DONE: AtomicU64 = AtomicU64::new(0);
 static HIGH_DONE: AtomicU64 = AtomicU64::new(0);
 static TARGET_ISSUED: AtomicU64 = AtomicU64::new(0);
 static CLOSED_WHILE_ISSUED: AtomicU64 = AtomicU64::new(0);
 
 struct High {
     kernel: Usage<'static, 'static, CellPage>,
+    firmware: Range<usize>,
     run: Run,
     context_supply: &'static PendPool<DeckPermit>,
 }
@@ -170,6 +175,8 @@ static mut PAID_PEERS: SharedPeers<1> = SharedPeers::new();
 static mut FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut CLOSED: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut NEXT: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut PAID: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut FUNDED: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
@@ -296,9 +303,28 @@ pub(super) fn check(
         .unwrap();
     if crate::HIGH_PEER_STACK {
         smp::await_condition(
+            || ORDINARY_DONE.load(Acquire) == 1,
+            "ordinary Unit ended at K",
+        );
+        assert!(resumed.returned());
+        let funded = offer(owner, unsafe { &mut *(&raw mut FUNDED) });
+        OFFER
+            .acquire(|slot| assert!(slot.replace(funded).is_none()))
+            .unwrap();
+        smp::await_condition(
+            || FUNDED_FOUNDED.load(Acquire) == 1,
+            "original finite T Unit published and K restored",
+        );
+        assert!(funded.returned());
+        let paid = offer(owner, unsafe { &mut *(&raw mut PAID) });
+        OFFER
+            .acquire(|slot| assert!(slot.replace(paid).is_none()))
+            .unwrap();
+        smp::await_condition(
             || HIGH_DONE.load(Acquire) == 1,
             "high Dispatcher finished at K",
         );
+        assert!(paid.returned());
     } else {
         smp::wait_peer_unit_switch();
     }
@@ -421,6 +447,7 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
     unsafe {
         (&raw mut HIGH_RUNTIME).write(MaybeUninit::new(High {
             kernel,
+            firmware,
             run,
             context_supply,
         }))
@@ -488,6 +515,7 @@ fn publish_home(
 fn run_high(_: &'static ()) -> ! {
     let High {
         kernel,
+        firmware,
         run,
         context_supply,
     } = unsafe { (&raw mut HIGH_RUNTIME).read().assume_init() };
@@ -495,7 +523,10 @@ fn run_high(_: &'static ()) -> ! {
     inspect_dispatcher(execution);
     high_permissions();
     let mut kernel = publish_home(kernel, context_supply);
+    let (target, permit) = (run.binding, run.permit);
     drive(execution, &mut Predecessor::Owned(&mut kernel), run);
+    ORDINARY_DONE.store(1, Release);
+    check_funded_peer(execution, &firmware, &mut kernel, target, permit);
     HIGH_DONE.store(1, Release);
     // The original high stack and both roots remain live through the
     // terminal witness. This case never switches the active stack to Bare.
@@ -503,6 +534,276 @@ fn run_high(_: &'static ()) -> ! {
         core::hint::black_box(&kernel);
         core::hint::spin_loop();
     }
+}
+
+#[inline(never)]
+fn check_funded_peer(
+    execution: &'static Resident,
+    firmware: &Range<usize>,
+    kernel: &mut Custody<'_, '_>,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+) {
+    use super::shared_stop;
+    use core::time::Duration;
+    use limen_server::metal::{
+        chrono::riscv64::description::RiscvTimebase, interrupt::treaty::AbsoluteTimer,
+    };
+    use limen_server::{
+        basis::{
+            room::{Occupancy, PeriodRecord},
+            sign::Sign,
+            unit::Lifecycle,
+        },
+        cross::{
+            founding::{self, create_funded_peer},
+            occupancy::charge::{
+                self,
+                entry::{enter_funded, enter_funded_peer},
+                settlement::vacate_funded,
+            },
+            park::DeadlineProgress,
+            participation::funded,
+        },
+        metal::{
+            chrono::{
+                riscv64::counter::Counter,
+                treaty::{LocalTiming, StopBounds, TimingBounds},
+            },
+            interrupt::{
+                riscv64::internal::{
+                    supervisor::{Reception, Supervisor},
+                    timer::Timer,
+                },
+                treaty::StopSource,
+            },
+            processor::description::riscv64::isa::RiscvIsa,
+        },
+    };
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let ordinary = room.local_participation(set).unwrap();
+    assert_eq!(room.begin_detach(ordinary), Ok(None));
+    room.detach(set, ordinary).unwrap();
+    unsafe { shared_stop::TRAP.install() }.unwrap();
+    shared_stop::funded_receiver(execution);
+
+    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let description = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&description).unwrap().unwrap();
+    let hart = smp::peer() as u64;
+    let cpu = cpus.cpu(hart).unwrap();
+    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&description).unwrap().unwrap();
+    let lines = Supervisor::take().unwrap();
+    static mut COUNTER: MaybeUninit<Counter<'static>> = MaybeUninit::uninit();
+    static mut LINE: MaybeUninit<Reception> = MaybeUninit::uninit();
+    static mut SOURCE: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
+    static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
+    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    let counter =
+        unsafe { (&mut *(&raw mut COUNTER)).write(Counter::admit(timebase, hart).unwrap()) };
+    let line = unsafe { (&mut *(&raw mut LINE)).write(lines.timer) };
+    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
+    unsafe { timer.clear() }.unwrap();
+    let timer = unsafe { (&mut *(&raw mut SOURCE)).write(StopSource::new(timer)) };
+    let clock = counter.clock();
+    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
+    let start = clock.sample().unwrap();
+    let hertz = clock.frequency();
+    let timing = unsafe {
+        LocalTiming::admit(
+            clock,
+            TimingBounds {
+                minimum_hertz: hertz,
+                maximum_hertz: hertz,
+                count_error: 1,
+                valid: 0..=start.count() + 4 * hertz.get(),
+            },
+        )
+    }
+    .unwrap();
+    let config = funded::FundConfig {
+        opens: clock.deadline(start.count()),
+        shuts: start.after(Duration::from_secs(2)).unwrap(),
+        quota: Duration::from_millis(800),
+        ceiling: Duration::from_millis(260),
+        stop: StopBounds {
+            elapsed: Duration::from_millis(120),
+            charged: Duration::from_millis(120),
+            start: Duration::from_millis(20),
+        },
+    };
+    let prepared =
+        unsafe { funded::PreparedFund::new(timer, timing, config, sign, &mut *(&raw mut PERIODS)) }
+            .unwrap();
+    let home = kernel.execution_binding();
+    let fund = unsafe { funded::attach_fund_in_context(room, set, prepared, home) }.unwrap();
+    let original_root = Context::current().unwrap();
+    let offered = wait_offer();
+    let mut installation = unsafe { kernel.bind_successor(home, target, offered) }.unwrap();
+    let tail = Duration::from_millis(5);
+    assert_eq!(
+        unsafe {
+            create_funded_peer(
+                units,
+                room,
+                fund,
+                paid_work,
+                tail,
+                home,
+                target,
+                permit,
+                &installation,
+            )
+        },
+        Err(founding::Error::Protection)
+    );
+    unsafe { installation.install() }.unwrap();
+    let target_root = Context::from_bits(TARGET.load(Acquire)).unwrap();
+    observe(target_root, WITNESS.0[0]);
+    assert!(
+        unsafe {
+            create_funded_peer(
+                units,
+                room,
+                fund,
+                paid_work,
+                tail,
+                target,
+                target,
+                permit,
+                &installation,
+            )
+        }
+        .is_err()
+    );
+    let unit = unsafe {
+        create_funded_peer(
+            units,
+            room,
+            fund,
+            paid_work,
+            tail,
+            home,
+            target,
+            permit,
+            &installation,
+        )
+    }
+    .unwrap();
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(set.pending_leave(), Ok(None));
+    unsafe { installation.withdraw() }.unwrap();
+    drop(installation);
+    observe(original_root, REPLACEMENT.0[0]);
+    admission::submit(units, room, unit).unwrap();
+    assert_eq!(
+        enter_funded(units, room, set, execution.terminal, fund, sign),
+        Err(charge::FundError::Execution(charge::Reason::Unsupported))
+    );
+    let period = room.funded_period(set, fund).unwrap();
+    assert!(
+        unsafe {
+            enter_funded_peer(
+                units,
+                room,
+                set,
+                execution.terminal,
+                fund,
+                sign,
+                kernel,
+                target,
+                offered,
+            )
+        }
+        .is_err()
+    );
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(FUNDED_RUNS.load(Acquire), 0);
+    FUNDED_FOUNDED.store(1, Release);
+    let fresh = wait_offer();
+    let occupancy = unsafe {
+        enter_funded_peer(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            kernel,
+            target,
+            fresh,
+        )
+    }
+    .unwrap()
+    .unwrap();
+    observe(original_root, REPLACEMENT.0[0]);
+    assert_eq!(occupancy.unit(), unit);
+    assert_eq!(FUNDED_RUNS.load(Acquire), 1);
+    assert_eq!(FUNDED_COMPARE.load(Acquire), comparison());
+    assert_eq!(set.pending_leave(), Ok(Some(occupancy)));
+    let result = vacate_funded(units, room, set, fund, occupancy).unwrap();
+    assert_eq!((result.period, result.occupancy), (period, occupancy));
+    assert!(result.evidence.minimum >= Duration::from_micros(50));
+    assert_eq!(result.spent, result.evidence.maximum);
+    assert_eq!(result.free + result.spent, Duration::from_millis(800));
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(
+        vacate_funded(units, room, set, fund, occupancy),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(
+        units.reap(unit),
+        Ok(End::Returned {
+            value: WITNESS.0[0]
+        })
+    );
+    funded::begin_fund_detach(room, fund).unwrap();
+    let until = clock.sample().unwrap().count() + hertz.get() / 2;
+    loop {
+        match super::rooted_fund::service(execution, fund, sign, clock, until) {
+            DeadlineProgress::Idle => break,
+            DeadlineProgress::AwaitInterrupt => super::rooted_fund::receive_idle(until),
+            other => panic!("original Fund comparison not settled: {other:?}"),
+        }
+    }
+    funded::detach_fund(room, set, fund, sign).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS funded T execution: original comparison, real T Unit, K restored, original Charge paid once\n",
+    );
+}
+
+fn comparison() -> u64 {
+    let count: u64;
+    unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack, nomem)) };
+    count
+}
+
+fn paid_work() -> u64 {
+    let target = Context::from_bits(TARGET.load(Acquire)).unwrap();
+    observe(target, WITNESS.0[0]);
+    let status: usize;
+    let start: u64;
+    unsafe {
+        asm!("csrr {}, sstatus", "rdtime {}", out(reg) status, out(reg) start, options(nostack, nomem))
+    };
+    assert_eq!(status & 2, 0, "interrupts stay masked on T");
+    assert_eq!(smp::execution().dispatchers.pending_leave(), Ok(None));
+    let original = comparison();
+    assert!(original > start + 1000);
+    let mut now: u64;
+    loop {
+        unsafe { asm!("rdtime {}", out(reg) now, options(nostack, nomem)) };
+        if now >= start + 1000 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    assert_eq!(comparison(), original);
+    FUNDED_COMPARE.store(original, Release);
+    assert_eq!(FUNDED_RUNS.fetch_add(1, Release), 0);
+    WITNESS.0[0]
 }
 
 #[inline(never)]

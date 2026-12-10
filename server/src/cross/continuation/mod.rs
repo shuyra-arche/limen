@@ -80,6 +80,16 @@ where
 pub enum ExecutionEntry {
     Kernel(Entry),
     User8004(treaty::user::Image),
+    #[cfg(limen_target)]
+    FundedPeer(FundedPeerEntry),
+}
+
+#[cfg(limen_target)]
+#[derive(Clone, Copy)]
+pub struct FundedPeerEntry {
+    pub(in crate::cross) home: crate::cross::custody::internal::Binding,
+    pub(in crate::cross) body: fn() -> u64,
+    pub(in crate::cross) tail: core::time::Duration,
 }
 
 /// The Unit's admitted entry and placement.

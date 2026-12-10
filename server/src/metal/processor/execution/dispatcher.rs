@@ -617,6 +617,16 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
+    pub(crate) fn arm_funded_peer(&self, occupancy: Occupancy, native: NativeContext) {
+        assert!(matches!(self.record.state.get(), State::Idle));
+        assert!(matches!(self.record.stop.get(), Stop::Closed));
+        assert!(self.accounting().observed() == Ok(Some(occupancy)));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
+    }
+
     /// The original caller retains the predecessor and the actual installed
     /// target until both native execution and translation have returned.
     pub(crate) unsafe fn enter_peer(

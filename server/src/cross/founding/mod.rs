@@ -31,6 +31,8 @@ use crate::{
     },
 };
 pub use error::Error;
+#[cfg(limen_target)]
+pub use funded::create_funded_peer;
 pub use funded::{create_funded, create_funded_in_context, create_funded_segment};
 #[cfg(limen_target)]
 pub use immediate::create_migratable_in_context;

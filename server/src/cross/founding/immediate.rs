@@ -499,6 +499,38 @@ pub(super) fn publish_funded_context(
     .map(|(unit, _)| unit)
 }
 
+#[cfg(limen_target)]
+pub(super) struct FundedPeer<'a> {
+    pub(super) room: &'static Room,
+    pub(super) fund: crate::basis::room::FundId,
+    pub(super) home: Binding,
+    pub(super) previous: crate::metal::memory::mmu::treaty::Context,
+    pub(super) peer: &'a crate::metal::memory::mmu::internal::Peer,
+    pub(super) native: crate::metal::memory::mmu::treaty::Context,
+}
+
+#[cfg(limen_target)]
+pub(super) fn publish_funded_peer(
+    units: &UnitPool,
+    binding: KernelBinding,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    fund: FundedPeer<'_>,
+) -> Result<UnitId, Error> {
+    let mut workspace = TurnWorkspace::<{ 8 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    publish_context(
+        units,
+        binding,
+        None,
+        target,
+        ContextAdmission::FundedPeer(permit, &fund),
+        Origin::default(),
+        None,
+        &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
 /// Publish a cooperative Kernel Unit for the current processor and one
 /// explicitly designated, original peer of the same installed Deck.
 ///
@@ -615,6 +647,8 @@ enum ContextAdmission<'recovery> {
     Permit(HoldingAccess<DeckPermit>),
     RecoverableUser(HoldingAccess<DeckPermit>, &'recovery UserRecovery),
     #[cfg(limen_target)]
+    FundedPeer(HoldingAccess<DeckPermit>, &'recovery FundedPeer<'recovery>),
+    #[cfg(limen_target)]
     Paired(&'static crate::metal::memory::mmu::internal::Peer),
 }
 
@@ -649,6 +683,14 @@ fn publish_context<'a, const N: usize>(
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
+    #[cfg(limen_target)]
+    if let ContextAdmission::FundedPeer(permit, fund) = admission {
+        plan.insert(&fund.room.state).expect("original Fund");
+        fund.home.plan(&mut plan)?;
+        permit
+            .plan(&mut plan)
+            .map_err(crate::basis::nest::Error::Pend)?;
+    }
     if let ContextAdmission::RecoverableUser(_, recovery) = admission {
         recovery.slot.plan(&mut plan).expect("original user fault");
     }
@@ -672,6 +714,19 @@ fn publish_context<'a, const N: usize>(
             memory.check_peer(held, peer)?;
         }
         let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
+        #[cfg(limen_target)]
+        if let ContextAdmission::FundedPeer(_, fund) = admission {
+            memory.check_peer(held, fund.peer)?;
+            fund.home.check_open(held)?;
+            if native != fund.native || fund.home.native_held(held, false)? != fund.previous {
+                return Err(Error::Protection);
+            }
+            let room = held.access(&fund.room.state).expect("original Fund");
+            if room.fund(affinity, fund.fund)?.link != Some(fund.home.original.id) {
+                return Err(Error::Protection);
+            }
+            room.check_funded_admission(fund.fund)?;
+        }
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
@@ -692,6 +747,8 @@ fn qualify_context_grant(
 ) -> Result<(), Error> {
     let (grant, recovery) = match *admission {
         ContextAdmission::Permit(grant) => (grant, None),
+        #[cfg(limen_target)]
+        ContextAdmission::FundedPeer(grant, _) => (grant, None),
         ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
         _ => return Ok(()),
     };

@@ -1,6 +1,6 @@
 //! Program coverage and enter the exact paid Occupancy.
 use super::{FundError, Reason as Error, dispatcher, settlement::vacate_funded};
-use crate::cross::continuation::{UnitPool, current::FundEntry};
+use crate::cross::continuation::{ExecutionEntry, UnitPool, current::FundEntry};
 use crate::{
     basis::{
         room::{Class, FundId, Occupancy, Room},
@@ -49,6 +49,35 @@ pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -
     terminal.reject(format_args!("FAIL Fund terminal continuation resumed"));
 }
 
+#[cfg(limen_target)]
+pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, value: u64) -> ! {
+    let Ok(running) = current.running() else {
+        terminal.reject(format_args!("FAIL funded peer terminal gate"));
+    };
+    if !treaty::stop_ready_in(running.native) || !treaty::can_switch() {
+        terminal.reject(format_args!("FAIL funded peer terminal profile"));
+    }
+    let Some(context) = running
+        .local
+        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
+    else {
+        terminal.reject(format_args!("FAIL funded peer terminal occupation"));
+    };
+    unsafe { running.local.leave(running.occupancy, context) };
+    terminal.reject(format_args!("FAIL funded peer continuation resumed"));
+}
+
+#[derive(Clone, Copy)]
+enum Route {
+    Local,
+    #[cfg(limen_target)]
+    Peer {
+        home: Binding,
+        target: Binding,
+        peer: &'static crate::metal::memory::mmu::internal::Peer,
+    },
+}
+
 /// Confirm coverage of the original stop bound before opening the Meter.
 /// The actual setting can be an earlier comparison owned by the same Timer.
 pub fn enter_funded<const N: usize>(
@@ -85,7 +114,7 @@ struct Prepared {
     occupancy: Occupancy,
     context: &'static Continuation,
     start: Start,
-    span: Range<usize>,
+    span: Option<Range<usize>>,
     native: Option<NativeContext>,
     memory: Option<Binding>,
     opens: Deadline<'static>,
@@ -108,6 +137,18 @@ fn prepare_funded<const N: usize>(
     terminal: Terminal,
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
+) -> Result<Option<(LocalExecution<'static, Occupancy>, Prepared)>, FundError> {
+    prepare_for(units, room, dispatchers, terminal, fund, sign, Route::Local)
+}
+
+fn prepare_for<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+    route: Route,
 ) -> Result<Option<(LocalExecution<'static, Occupancy>, Prepared)>, FundError> {
     room.check_scope(units.scope).map_err(Error::from)?;
     let (processor, local) = dispatcher(room, dispatchers, fund)?;
@@ -147,18 +188,20 @@ fn prepare_funded<const N: usize>(
     };
     let qualification = local.accounting().qualification().ok_or(Error::State)?;
     let native = qualification.native;
-    let memory: Option<Binding> = if native.is_some() {
-        units
+    let memory: Option<Binding> = match route {
+        Route::Local if native.is_none() => None,
+        Route::Local => units
             .state
             .acquire(|units| {
-                units
-                    .live(candidate.unit())
-                    .map(|(binding, _)| binding.memory.native())
+                let (binding, _) = units.live(candidate.unit())?;
+                match binding.entry {
+                    ExecutionEntry::Kernel(_) => Ok::<_, Error>(binding.memory.native()),
+                    _ => Err(Error::Unsupported),
+                }
             })
-            .map_err(Error::from)?
-            .map_err(Error::from)?
-    } else {
-        None
+            .map_err(Error::from)??,
+        #[cfg(limen_target)]
+        Route::Peer { home, .. } => Some(home),
     };
     if native.is_some() != memory.is_some() {
         return Err(Error::Protection.into());
@@ -197,32 +240,58 @@ fn prepare_funded<const N: usize>(
                     return Err(Error::Protection);
                 }
             }
+            #[cfg(limen_target)]
+            if let Route::Peer { target, peer, .. } = route {
+                target
+                    .check_peer(held, peer)
+                    .map_err(super::super::Error::from)
+                    .map_err(Error::from)?;
+            }
             let (units, room) = held
                 .access_pair(&units.state, &room.state)
                 .expect("original Fund owners");
             room.check_candidate_ready(candidate)?;
             let wait_reply = units.funded_wait_reply(candidate.unit())?;
             let (binding, context) = units.live(candidate.unit())?;
-            if binding.class != Class::Funded(fund)
-                || !binding.affinity.fixed(processor)
-                || !matches!(
-                    binding.entry,
-                    crate::cross::continuation::ExecutionEntry::Kernel(_)
-                )
-            {
+            if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }
             let link = memory.map(|memory| memory.original.id);
-            if binding.memory.native().map(|memory| memory.original.id) != link
-                || room.fund(processor, fund)?.link != link
-            {
+            if room.fund(processor, fund)?.link != link {
                 return Err(Error::Protection);
             }
+            let (span, segment) = match (route, binding.entry) {
+                (Route::Local, ExecutionEntry::Kernel(_)) => {
+                    if binding.memory.native().map(|memory| memory.original.id) != link {
+                        return Err(Error::Protection);
+                    }
+                    let (begin, end) = binding.span.ok_or(Error::State)?;
+                    let span = begin..end;
+                    if !unsafe { local.permits_recovery_in(context, &span, native) } {
+                        return Err(Error::Unsupported);
+                    }
+                    (Some(span), binding.extension.is_some())
+                }
+                #[cfg(limen_target)]
+                (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
+                    if bounded.home.original.id != home.original.id
+                        || binding.memory.native().map(|memory| memory.original.id)
+                            != Some(target.original.id)
+                    {
+                        return Err(Error::Protection);
+                    }
+                    if bounded.tail > stop.start
+                        || unsafe { context.suspended() }
+                        || binding.span.is_some()
+                        || binding.extension.is_some()
+                    {
+                        return Err(Error::Unsupported);
+                    }
+                    (None, false)
+                }
+                _ => return Err(Error::Unsupported),
+            };
             let entry = binding.entry;
-            let (begin, end) = binding.span.ok_or(Error::State)?;
-            if !unsafe { local.permits_recovery_in(context, &(begin..end), native) } {
-                return Err(Error::Unsupported);
-            }
             let opening = timing.sample().ok_or(Error::Timing)?;
             if !timing.can_start(opening, opens, planned, confirmed, stop.start) {
                 return Err(Error::Timing);
@@ -231,21 +300,18 @@ fn prepare_funded<const N: usize>(
             // The prepaid Charge and preallocated local Meter become
             // Armed together. Dispatch can still be safely cancelled.
             local.arm_meter(occupancy);
-            Ok((
-                occupancy,
-                context,
-                entry,
-                begin..end,
-                binding.extension.is_some(),
-                wait_reply,
-            ))
+            Ok((occupancy, context, entry, span, segment, wait_reply))
         };
-        let mut workspace = TurnWorkspace::<5>::new();
+        let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
         plan.insert(&units.state).expect("Fund Unit");
         plan.insert(&room.state).expect("Fund Room");
         if let Some(memory) = memory {
             memory.plan(&mut plan).map_err(|_| Error::Protection)?;
+        }
+        #[cfg(limen_target)]
+        if let Route::Peer { target, .. } = route {
+            target.plan(&mut plan).map_err(|_| Error::Protection)?;
         }
         Ok(plan
             .acquire(TurnMode::Slow, occupy)
@@ -429,7 +495,7 @@ impl Measuring {
                 native,
                 TimerRecovery::Targeted(context),
                 (&raw const start).cast(),
-                span,
+                span.expect("same-root recoverable entry"),
             )
         };
         Self::close(local, occupancy);
@@ -443,6 +509,173 @@ impl Measuring {
             .qualification()
             .and_then(|proof| proof.timing.sample());
         local.close_meter(occupancy, sample);
+    }
+}
+
+#[cfg(limen_target)]
+/// Run one finite trusted Unit through the exact published T Peer, using
+/// one original K Meter. The caller settles the returned original Leave.
+///
+/// # Safety
+/// Both roots retain the exact Dispatcher and Unit mappings, trap state
+/// and local timing source. The finite T entry and total masked tail must
+/// satisfy the original certification. An unconfirmed K restoration is
+/// fatal to this dispatcher; it cannot allow another occupancy.
+pub unsafe fn enter_funded_peer<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    set: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+    kernel: &mut crate::cross::custody::internal::Custody<'_, '_>,
+    target: Binding,
+    peer: &'static crate::metal::memory::mmu::internal::Peer,
+) -> Result<Option<Occupancy>, FundError> {
+    if !treaty::funded_peer_supported() {
+        return Err(Error::Unsupported.into());
+    }
+    let home = kernel.execution_binding();
+    let Some((local, prepared)) = prepare_for(
+        units,
+        room,
+        set,
+        terminal,
+        fund,
+        sign,
+        Route::Peer { home, target, peer },
+    )?
+    else {
+        return Ok(None);
+    };
+    let occupancy = prepared.occupancy;
+    let Ok(measuring) = prepared.start_meter(&local) else {
+        vacate_funded(units, room, set, fund, occupancy)?;
+        return Err(Error::Timing.into());
+    };
+    let mut installation = match unsafe { kernel.bind_successor(home, target, peer) } {
+        Ok(installation) => installation,
+        Err(reason) => {
+            deny_after_peer(&local, occupancy, terminal);
+            vacate_funded(units, room, set, fund, occupancy)?;
+            return Err(super::super::Error::from(reason).into());
+        }
+    };
+    let attempted = unsafe { installation.install() }
+        .map_err(|reason| {
+            Error::from(super::super::Error::from(
+                crate::basis::nest::Error::Switch(reason),
+            ))
+        })
+        .and_then(|()| {
+            let (previous, installed_peer, native) =
+                installation.installed_pair().ok_or(Error::Protection)?;
+            if !core::ptr::eq(installed_peer, peer)
+                || Some(previous) != measuring.0.native
+                || !treaty::stop_ready_in(Some(native))
+                || !treaty::can_switch()
+            {
+                return Err(Error::Protection);
+            }
+            measuring.0.check_peer_entry(home, target, peer, native)?;
+            measuring.0.opening(&local).ok_or(Error::Timing)?;
+            local.arm_funded_peer(occupancy, native);
+            unsafe {
+                local.enter_peer(
+                    occupancy,
+                    measuring.0.context,
+                    (&raw const measuring.0.start).cast(),
+                )
+            };
+            Ok(())
+        });
+    if unsafe { installation.withdraw() }.is_err() || !installation.restored_predecessor() {
+        terminal.reject(format_args!(
+            "FAIL original Fund K restore; occupation retained"
+        ));
+    }
+    if let Err(reason) = attempted {
+        deny_after_peer(&local, occupancy, terminal);
+        vacate_funded(units, room, set, fund, occupancy)?;
+        return Err(reason.into());
+    }
+    assert!(local.release_peer(occupancy));
+    Measuring::close(&local, occupancy);
+    Ok(Some(occupancy))
+}
+
+#[cfg(limen_target)]
+fn deny_after_peer(
+    local: &LocalExecution<'static, Occupancy>,
+    occupancy: Occupancy,
+    terminal: Terminal,
+) {
+    if !local.deny_metered_entry(occupancy) {
+        terminal.reject(format_args!("FAIL original Fund preparation retained"));
+    }
+    Measuring::close(local, occupancy);
+}
+
+#[cfg(limen_target)]
+impl Prepared {
+    fn check_peer_entry(
+        &self,
+        home: Binding,
+        target: Binding,
+        peer: &crate::metal::memory::mmu::internal::Peer,
+        native: NativeContext,
+    ) -> Result<(), Error> {
+        let occupancy = self.occupancy;
+        let fund = self.start.funded.expect("original Fund").id;
+        let units = self.start.units;
+        let room = self.start.room;
+        let mut workspace = TurnWorkspace::<8>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&units.state).expect("original Unit");
+        plan.insert(&room.state).expect("original Room");
+        home.plan(&mut plan).map_err(|_| Error::Protection)?;
+        target.plan(&mut plan).map_err(|_| Error::Protection)?;
+        plan.acquire(TurnMode::Slow, |held| {
+            home.check_continuation(held)
+                .map_err(|_| Error::Protection)?;
+            target
+                .check_peer(held, peer)
+                .map_err(super::super::Error::from)
+                .map_err(Error::from)?;
+            if Some(
+                home.native_held(held, false)
+                    .map_err(|_| Error::Protection)?,
+            ) != self.native
+                || target
+                    .check_execution(held)
+                    .map_err(|_| Error::Protection)?
+                    != native
+            {
+                return Err(Error::Protection);
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original Fund owners");
+            room.check_funded(fund, occupancy)?;
+            room.check_continuing(occupancy)?;
+            let (binding, context) = units.live(occupancy.unit())?;
+            let ExecutionEntry::FundedPeer(entry) = binding.entry else {
+                return Err(Error::Protection);
+            };
+            let processor =
+                crate::metal::processor::treaty::ProcessorId::new(occupancy.processor());
+            if !binding.affinity.fixed(processor)
+                || binding.class != Class::Funded(fund)
+                || entry.home.original.id != home.original.id
+                || room.fund(processor, fund)?.link != Some(home.original.id)
+                || binding.memory.native().map(|memory| memory.original.id)
+                    != Some(target.original.id)
+                || !core::ptr::eq(context, self.context)
+            {
+                return Err(Error::Protection);
+            }
+            Ok(())
+        })?
     }
 }
 
