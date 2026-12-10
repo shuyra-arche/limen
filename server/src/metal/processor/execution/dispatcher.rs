@@ -714,6 +714,20 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
     }
 
+    /// The User frame is retained by its original supervisor continuation.
+    /// The caller settled the exact captured expiry against the Fund timer
+    /// and holds no protected state across this physical departure.
+    pub(crate) unsafe fn leave_funded_user_stop(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+    ) {
+        assert!(self.accounting().observed() == Ok(Some(occupancy)));
+        assert!(matches!(self.record.stop.get(), Stop::Closed));
+        self.record.stop.set(Stop::Returning(Departure::Suspended));
+        unsafe { self.leave(occupancy, context) };
+    }
+
     /// The User trap has already returned to its original supervisor
     /// window. This selects a cooperative departure, not a native frame
     /// that the supervisor fault-resume path could restore.

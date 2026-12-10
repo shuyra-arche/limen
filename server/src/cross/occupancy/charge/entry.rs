@@ -25,6 +25,29 @@ use core::{num::NonZeroUsize, ops::Range};
 
 #[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
+    end_metered(current, terminal, MeterExit::Returned(value))
+}
+
+#[cfg(limen_target)]
+pub(in crate::cross) fn end_user(
+    current: &Current,
+    terminal: Terminal,
+    end: crate::basis::unit::End,
+) -> ! {
+    use crate::basis::unit::{End, ExecutionCause};
+    let result = match end {
+        End::Returned { value } => MeterExit::Returned(value),
+        End::Faulted(fault) => MeterExit::UserFault {
+            pc: fault.instruction.map(|address| address.get()),
+            page: fault.cause == ExecutionCause::Page,
+        },
+        End::Cancelled => terminal.reject(format_args!("FAIL unexpected Fund User End")),
+    };
+    end_metered(current, terminal, result)
+}
+
+#[cfg(limen_target)]
+fn end_metered(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     };
@@ -39,10 +62,7 @@ pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -
     if !treaty::stop_ready_in(native) || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     }
-    let Some(context) = running
-        .local
-        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
-    else {
+    let Some(context) = running.local.record_metered_exit(running.occupancy, result) else {
         terminal.reject(format_args!("FAIL Fund terminal occupation"));
     };
     unsafe { running.local.leave(running.occupancy, context) };
@@ -203,8 +223,11 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             .acquire(|units| {
                 let (binding, _) = units.live(candidate.unit())?;
                 match binding.entry {
-                    ExecutionEntry::Kernel(_) => Ok::<_, Error>(binding.memory.native()),
-                    _ => Err(Error::Unsupported),
+                    ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
+                        Ok::<_, Error>(binding.memory.native())
+                    }
+                    #[cfg(limen_target)]
+                    ExecutionEntry::FundedPeer(_) => Err(Error::Unsupported),
                 }
             })
             .map_err(Error::from)??,
@@ -279,6 +302,16 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                         return Err(Error::Unsupported);
                     }
                     (Some(span), binding.extension.is_some())
+                }
+                #[cfg(limen_target)]
+                (Route::Local, ExecutionEntry::User8004(_)) => {
+                    if !native.is_some_and(treaty::user::funded_supported)
+                        || binding.memory.native().map(|memory| memory.original.id) != link
+                        || unsafe { context.suspended() }
+                    {
+                        return Err(Error::Unsupported);
+                    }
+                    (None, false)
                 }
                 #[cfg(limen_target)]
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
@@ -498,13 +531,23 @@ impl Measuring {
             ..
         } = self.0;
         unsafe {
-            local.enter_recoverable(
-                occupancy,
-                native,
-                TimerRecovery::Targeted(context),
-                (&raw const start).cast(),
-                span.expect("same-root recoverable entry"),
-            )
+            if let Some(span) = span {
+                local.enter_recoverable(
+                    occupancy,
+                    native,
+                    TimerRecovery::Targeted(context),
+                    (&raw const start).cast(),
+                    span,
+                );
+            } else {
+                #[cfg(limen_target)]
+                {
+                    assert!(matches!(start.entry, ExecutionEntry::User8004(_)));
+                    local.enter(occupancy, native, context, (&raw const start).cast());
+                }
+                #[cfg(not(limen_target))]
+                unreachable!("native Funded User entry")
+            }
         };
         Self::close(local, occupancy);
         Ok(EntryOutcome::Entered(occupancy))

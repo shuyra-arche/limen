@@ -5,6 +5,9 @@ use crate::cross::continuation::{
 };
 use core::ops::Range;
 
+#[cfg(limen_target)]
+use crate::basis::room::Class;
+
 use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
 use crate::{
     basis::{
@@ -341,6 +344,33 @@ pub unsafe fn create_user_local(
     publish_user_local(units, image, native, cage, ContextAdmission::Permit(permit))
 }
 
+/// Publish a fixed-local User on the exact root of the original Fund.
+///
+/// # Safety
+/// The immutable image, original mapping retention and stack requirements
+/// of [create_user_local] apply. The caller certifies the native User entry,
+/// integer trap capture, local timer drain, and intrinsic control tail
+/// against the original Fund bounds.
+#[cfg(limen_target)]
+pub unsafe fn create_funded_user_local(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: crate::basis::room::FundId,
+    image: treaty::user::Image,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    cage: CageLocator,
+) -> Result<UnitId, Error> {
+    room.check_scope(units.scope)?;
+    publish_user_local(
+        units,
+        image,
+        native,
+        cage,
+        ContextAdmission::FundedUser(permit, room, fund),
+    )
+}
+
 /// One prepaid recovery registration for an immutable User image. It is
 /// attached only to the original installed Deck and the supplied local clock.
 pub struct UserFaultSource<'clock, const N: usize> {
@@ -408,8 +438,12 @@ fn publish_user_local(
     }
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let mut binding = KernelBinding::new(ExecutionEntry::User8004(image), Some(processor));
-    binding.stoppable = true;
-    let mut workspace = TurnWorkspace::<{ 5 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    match admission {
+        #[cfg(limen_target)]
+        ContextAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
+        _ => binding.stoppable = true,
+    }
+    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
     publish_context(
         units,
         binding,
@@ -647,6 +681,12 @@ enum ContextAdmission<'recovery> {
     Permit(HoldingAccess<DeckPermit>),
     RecoverableUser(HoldingAccess<DeckPermit>, &'recovery UserRecovery),
     #[cfg(limen_target)]
+    FundedUser(
+        HoldingAccess<DeckPermit>,
+        &'static Room,
+        crate::basis::room::FundId,
+    ),
+    #[cfg(limen_target)]
     FundedPeer(HoldingAccess<DeckPermit>, &'recovery FundedPeer<'recovery>),
     #[cfg(limen_target)]
     Paired(&'static crate::metal::memory::mmu::internal::Peer),
@@ -691,6 +731,13 @@ fn publish_context<'a, const N: usize>(
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
+    #[cfg(limen_target)]
+    if let ContextAdmission::FundedUser(permit, room, _) = admission {
+        plan.insert(&room.state).expect("original Fund");
+        permit
+            .plan(&mut plan)
+            .map_err(crate::basis::nest::Error::Pend)?;
+    }
     if let ContextAdmission::RecoverableUser(_, recovery) = admission {
         recovery.slot.plan(&mut plan).expect("original user fault");
     }
@@ -714,6 +761,17 @@ fn publish_context<'a, const N: usize>(
             memory.check_peer(held, peer)?;
         }
         let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
+        #[cfg(limen_target)]
+        if let ContextAdmission::FundedUser(_, room, fund) = admission {
+            if !treaty::user::funded_supported(native) {
+                return Err(Error::Unsupported);
+            }
+            let room = held.access(&room.state).expect("original Fund");
+            if room.fund(affinity, fund)?.link != Some(memory.original.id) {
+                return Err(Error::Protection);
+            }
+            room.check_funded_admission(fund)?;
+        }
         #[cfg(limen_target)]
         if let ContextAdmission::FundedPeer(_, fund) = admission {
             memory.check_peer(held, fund.peer)?;
@@ -749,6 +807,8 @@ fn qualify_context_grant(
         ContextAdmission::Permit(grant) => (grant, None),
         #[cfg(limen_target)]
         ContextAdmission::FundedPeer(grant, _) => (grant, None),
+        #[cfg(limen_target)]
+        ContextAdmission::FundedUser(grant, _, _) => (grant, None),
         ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
         _ => return Ok(()),
     };

@@ -217,6 +217,16 @@ impl TimedFrame {
 }
 
 impl UserCapture {
+    pub(crate) fn timer_interrupted(&self) -> bool {
+        self.cause == TIMER_CAUSE
+    }
+
+    pub(crate) fn original_timer_pending(&self) -> bool {
+        let pending: usize;
+        unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
+        self.timer_interrupted() && pending & (1 << 5) != 0
+    }
+
     pub fn report(&self) -> UserReport {
         let frame = &self.continuation.frame;
         UserReport {
@@ -230,7 +240,7 @@ impl UserCapture {
         }
     }
 
-    pub(super) fn resume_interrupt(self) -> Result<UserContinuation, UserError> {
+    pub(crate) fn resume_interrupt(self) -> Result<UserContinuation, UserError> {
         self.continuation.check_position()?;
         Ok(self.continuation)
     }
@@ -332,6 +342,22 @@ pub(super) struct Window {
 }
 
 impl RuntimeTrap {
+    pub(crate) fn supports_funded_user(&self) -> bool {
+        self.material.sources.timer() && supervisor::enabled_covered(false, true, false)
+    }
+
+    /// The original Fund arming remains resident. No mutable borrowing of
+    /// its comparator crosses the actual User instructions.
+    pub(crate) unsafe fn capture_funded_user(
+        &'static self,
+        continuation: UserContinuation,
+    ) -> Option<UserCapture> {
+        if !self.supports_funded_user() {
+            return None;
+        }
+        unsafe { self.capture_user(continuation, UserSource::Timer) }.ok()
+    }
+
     /// Prepare integer User entry on the exact installed runtime and root.
     ///
     /// # Safety
@@ -344,7 +370,24 @@ impl RuntimeTrap {
         memory: UserMemory,
         start: UserStart,
     ) -> Result<UserContinuation, UserError> {
-        let (processor, status) = self.user_context(memory.root, UserSource::Masked)?;
+        self.prepare_user_in(memory, start, UserSource::Masked)
+    }
+
+    pub(crate) unsafe fn prepare_funded_user(
+        &'static self,
+        memory: UserMemory,
+        start: UserStart,
+    ) -> Result<UserContinuation, UserError> {
+        self.prepare_user_in(memory, start, UserSource::Timer)
+    }
+
+    fn prepare_user_in(
+        &'static self,
+        memory: UserMemory,
+        start: UserStart,
+        source: UserSource,
+    ) -> Result<UserContinuation, UserError> {
+        let (processor, status) = self.user_context(memory.root, source)?;
         let low = |range: &Range<usize>| {
             0 < range.start && range.start < range.end && range.end <= USER_END
         };
