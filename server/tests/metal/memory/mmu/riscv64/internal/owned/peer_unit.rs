@@ -189,6 +189,10 @@ static mut STOP_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut USER_FOUNDING: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut USER_ENTER: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut USER_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_ENTER: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static ORDINARY_USER_PHASE: AtomicU64 = AtomicU64::new(0);
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
     let mut scratch = SharedAssociations::<2>::new();
@@ -318,6 +322,21 @@ pub(super) fn check(
             "ordinary Unit ended at K",
         );
         assert!(resumed.returned());
+        for (slot, phase) in [
+            (&raw mut ORDINARY_USER_FIRST, 1),
+            (&raw mut ORDINARY_USER_ENTER, 2),
+            (&raw mut ORDINARY_USER_RESUME, 3),
+        ] {
+            let fresh = offer(owner, unsafe { &mut *slot });
+            OFFER
+                .acquire(|position| assert!(position.replace(fresh).is_none()))
+                .unwrap();
+            smp::await_condition(
+                || ORDINARY_USER_PHASE.load(Acquire) >= phase,
+                "ordinary User returned its exact T Peer",
+            );
+            assert!(fresh.returned());
+        }
         let funded = offer(owner, unsafe { &mut *(&raw mut FUNDED) });
         OFFER
             .acquire(|slot| assert!(slot.replace(funded).is_none()))
@@ -560,6 +579,8 @@ fn run_high(_: &'static ()) -> ! {
     let (target, permit) = (run.binding, run.permit);
     drive(execution, &mut Predecessor::Owned(&mut kernel), run);
     ORDINARY_DONE.store(1, Release);
+    unsafe { super::shared_stop::TRAP.install() }.unwrap();
+    check_ordinary_user(execution, &mut kernel, target, permit);
     check_funded_peer(execution, &firmware, &mut kernel, target, permit);
     HIGH_DONE.store(1, Release);
     // The original high stack and both roots remain live through the
@@ -568,6 +589,81 @@ fn run_high(_: &'static ()) -> ! {
         core::hint::black_box(&kernel);
         core::hint::spin_loop();
     }
+}
+
+#[inline(never)]
+fn check_ordinary_user(
+    execution: &'static Resident,
+    kernel: &mut Custody<'_, '_>,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+) {
+    use limen_server::{basis::cage::CloseProgress, cross::founding::create_user_local};
+
+    static USER_CAGE: CageStorage = CageStorage::new();
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let cage = USER_CAGE.create().unwrap();
+    let original = Context::current().unwrap();
+    let home = kernel.execution_binding();
+    let founding = wait_offer();
+    let mut target_use = unsafe { kernel.bind_successor(home, target, founding) }.unwrap();
+    unsafe { target_use.install() }.unwrap();
+    assert_ne!(Context::current(), Some(original));
+    let unit = unsafe {
+        create_user_local(
+            units,
+            super::user::unit_image(),
+            target,
+            permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    unsafe { target_use.withdraw() }.unwrap();
+    drop(target_use);
+    observe(original, REPLACEMENT.0[0]);
+    admission::submit(units, room, unit).unwrap();
+    ORDINARY_USER_PHASE.store(1, Release);
+
+    let mut enter = || {
+        let fresh = wait_offer();
+        let mut dispatch = unsafe { peer::prepare_owned(units, room, set, kernel, home, fresh) }
+            .unwrap()
+            .unwrap();
+        let occupancy = dispatch.occupancy();
+        assert_eq!(occupancy.unit(), unit);
+        dispatch.install().unwrap();
+        assert_ne!(Context::current(), Some(original));
+        dispatch.enter(execution.terminal).unwrap();
+        assert_eq!(set.pending_leave(), Ok(None));
+        assert_eq!(
+            leave::vacate(units, room, set, occupancy),
+            Err(occupancy::Error::Busy)
+        );
+        dispatch.restore().unwrap();
+        observe(original, REPLACEMENT.0[0]);
+        assert!(fresh.returned());
+        assert_eq!(
+            dispatch.finish().map_err(|(error, _)| error),
+            Ok(Some(occupancy))
+        );
+        leave::vacate(units, room, set, occupancy).unwrap();
+        occupancy
+    };
+    let yielded = enter();
+    ORDINARY_USER_PHASE.store(2, Release);
+    let exited = enter();
+    assert_ne!(yielded, exited);
+    assert_eq!(yielded.admission(), exited.admission());
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x6d5 }));
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    ORDINARY_USER_PHASE.store(3, Release);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS ordinary T User: native Yield and Exit, two fresh Peers, K restored before each Leave
+",
+    );
 }
 
 #[inline(never)]
@@ -617,7 +713,6 @@ fn check_funded_peer(
     let ordinary = room.local_participation(set).unwrap();
     assert_eq!(room.begin_detach(ordinary), Ok(None));
     room.detach(set, ordinary).unwrap();
-    unsafe { shared_stop::TRAP.install() }.unwrap();
     shared_stop::funded_receiver(execution);
 
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };

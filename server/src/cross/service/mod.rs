@@ -3,12 +3,16 @@
 pub(super) mod call;
 pub(super) mod identify;
 pub use call::ServiceError;
+mod sign;
+pub use sign::SignProvider;
 
 use crate::{
     basis::{
         cage::{CageOwner, InitialReceive},
         pend::{BranchRevoker, PendPool},
-        service::{Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot},
+        service::{
+            Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot,
+        },
         unit::UnitId,
     },
     cross::continuation::{ExecutionEntry, UnitPool},
@@ -22,6 +26,7 @@ use crate::{
 pub struct ExecutionProvider {
     units: &'static UnitPool,
     supply: Provision,
+    contract: Contract,
 }
 
 pub struct RouteTarget<'a> {
@@ -32,13 +37,15 @@ pub struct RouteTarget<'a> {
 }
 
 impl ExecutionProvider {
-    fn describe_route(id: crate::basis::service::RouteId) -> limen_treaty::routing::InspectedRoute {
+    fn describe_route(
+        &self,
+        id: crate::basis::service::RouteId,
+    ) -> limen_treaty::routing::InspectedRoute {
         use core::num::NonZeroU64;
         use limen_treaty::{routing::InspectedRoute, start::RouteClass};
-        // This provider issues only the Execution business provision.
         InspectedRoute {
             identity: id.words(),
-            contract: NonZeroU64::new(4097).expect("Execution contract"),
+            contract: NonZeroU64::new(self.contract as u64).expect("business contract"),
             major: 1,
             minor: 0,
             class: RouteClass::Business,
@@ -46,9 +53,14 @@ impl ExecutionProvider {
     }
 
     pub fn new(units: &'static UnitPool) -> Result<Self, Error> {
+        Self::for_contract(units, Contract::Execution)
+    }
+
+    fn for_contract(units: &'static UnitPool, contract: Contract) -> Result<Self, Error> {
         Ok(Self {
             units,
             supply: Provision::new()?,
+            contract,
         })
     }
 
@@ -138,7 +150,13 @@ impl ExecutionProvider {
                     return Err(Error::Denied);
                 }
             }
-            route.publish(held, &self.supply, target.unit.binding(), inspect)
+            route.publish(
+                held,
+                &self.supply,
+                target.unit.binding(),
+                self.contract,
+                inspect,
+            )
         })?
     }
 }

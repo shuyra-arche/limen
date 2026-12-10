@@ -318,6 +318,8 @@ limen_user_submit_start:
 .Lsubmit_copied:
     li t0, 0x40000
     bne a0, t0, .Lsubmit_next
+    li t0, 16
+    beq a1, t0, .Lsubmit_wait_words
     li t0, 40
     bne a1, t0, .Lsubmit_next
     ld t0, 0(s0)
@@ -341,6 +343,15 @@ limen_user_submit_start:
     bne t1, t2, .Linspect_words
     // Reset the exact output so the next successful transfer must write.
     sd zero, -40(t0)
+    j .Lsubmit_next
+.Lsubmit_wait_words:
+    ld t0, 32(s0)
+    ld t1, 0(t0)
+    li t2, 1
+    bne t1, t2, .Lbad_unit
+    ld t1, 8(t0)
+    bnez t1, .Lbad_unit
+    sd zero, 0(t0)
 .Lsubmit_next:
     addi s0, s0, 80
     addi s1, s1, -1
@@ -1061,6 +1072,13 @@ pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Ima
     }
 }
 
+pub(super) fn unit_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_unit_start),
+        ..pager_image()
+    }
+}
+
 pub(super) fn pager_writer() -> limen_server::metal::processor::treaty::user::Image {
     limen_server::metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_user_pager_writer),
@@ -1099,15 +1117,7 @@ pub(super) fn check_unit(
 
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
-    let image = Image {
-        entry: user_address(&raw const limen_user_unit_start),
-        stack: TOP,
-        arguments: ARGUMENTS as usize,
-        argument_count: 2,
-        executable: (TEXT as usize, (TEXT + PAGE) as usize),
-        writable_stack: (STACK as usize, TOP),
-        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
-    };
+    let image = unit_image();
     // An invalid pointer is refused before taking a Seat or binding a Cage.
     let bad = Image {
         arguments: TOP - 8,
@@ -1939,6 +1949,23 @@ pub(super) fn check_submit(
     );
 }
 
+fn set_case_table(address: u64, cases: &[[u64; 10]], limit: u64) {
+    assert!(56 + cases.len() as u64 * 80 <= limit - address);
+    let offset = ((address - ROUTE_CASES) / 8) as usize;
+    unsafe {
+        let words = ROUTES.0.get().cast::<u64>().add(offset);
+        words.write(address + 56);
+        words.add(1).write(cases.len() as u64);
+        words
+            .add(7)
+            .cast::<[u64; 10]>()
+            .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
+    }
+}
+
+#[path = "user_sign.rs"]
+pub(super) mod sign_call;
+
 #[inline(never)]
 pub(super) fn check_recall_wait(
     execution: &'static guest::execution::Resident,
@@ -2042,20 +2069,7 @@ pub(super) fn check_recall_wait(
     const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
     const BUFFER_RECALL: u64 = RECALL | (1 << 32);
 
-    let table = |address, cases: &[[u64; 10]], limit| {
-        assert!(56 + cases.len() as u64 * 80 <= limit - address);
-        let offset = ((address - ROUTE_CASES) / 8) as usize;
-        unsafe {
-            let words = ROUTES.0.get().cast::<u64>().add(offset);
-            words.write(address + 56);
-            words.add(1).write(cases.len() as u64);
-            words
-                .add(7)
-                .cast::<[u64; 10]>()
-                .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
-        }
-    };
-    table(
+    set_case_table(
         ROUTE_CASES,
         &[
             [
@@ -2080,7 +2094,7 @@ pub(super) fn check_recall_wait(
         ],
         OBSERVER_CASES,
     );
-    table(
+    set_case_table(
         OBSERVER_CASES,
         &[
             [RECALL, observation, 1, 0, 0, 0, 0, 1 << 16, 0, 0],

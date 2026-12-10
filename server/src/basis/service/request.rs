@@ -1,10 +1,11 @@
 //! The single reserved request and retained result of a fixed local Route.
-use super::{Error, Grant, Provision, Role, Route, RouteAccess, RouteRef};
+use super::{Error, Grant, Provision, Role, Route, RouteAccess, RouteId, RouteRef};
 use crate::{
     basis::{
         cage::{CageLocator, LocalHandle},
         pend::{HoldingAccess, PendId},
         room::Occupancy,
+        sign::{Member, RegistrationId},
         unit::ExecutionBindingId,
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
@@ -35,6 +36,7 @@ pub(crate) struct RecallWait {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     Submit(Handle),
+    SignWait(Handle),
     Inspect,
 }
 
@@ -47,15 +49,36 @@ pub(crate) enum History {
     Busy,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WaitTarget {
+    pub(crate) route: RouteId,
+    pub(crate) sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct AdmittedWait {
+    pub(crate) target: WaitTarget,
+    pub(crate) member: Member,
+    pub(crate) link: RegistrationId,
+}
+
+pub(crate) enum Observed {
+    Received,
+    Admitted,
+    Resolved(Decision),
+}
+
 #[derive(Clone, Copy)]
 enum Entry {
     Received(Incoming),
+    Admitted(AdmittedWait),
     Resolved(Decision),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Decision {
     Done,
+    Wait([u64; 2]),
     Inspected(InspectedRoute),
     Rejected(Rejection),
 }
@@ -74,7 +97,8 @@ pub(crate) enum Rejection {
 impl Decision {
     pub(crate) fn words(self, body: bool) -> [u64; 3] {
         match self {
-            Self::Done => [4 << 16, 0, 0],
+            Self::Wait([outcome, detail]) if body => [4 << 16, outcome, detail],
+            Self::Done | Self::Wait(_) => [4 << 16, 0, 0],
             Self::Inspected(_) if body => [(4 << 16) | 11, InspectRoute::OUTPUT_BYTES, 0],
             Self::Inspected(_) => [4 << 16, 0, 0],
             Self::Rejected(reason) => [3 << 16, if body { reason as u64 } else { 0 }, 0],
@@ -215,10 +239,11 @@ impl Route {
         Ok(Next(slot, sequence))
     }
 
-    pub(crate) fn observe(&self, sequence: u64) -> Result<Option<Decision>, History> {
+    pub(crate) fn observe(&self, sequence: u64) -> Result<Observed, History> {
         match self.requests.present(sequence)? {
-            Entry::Received(_) => Ok(None),
-            Entry::Resolved(decision) => Ok(Some(decision)),
+            Entry::Received(_) => Ok(Observed::Received),
+            Entry::Admitted(_) => Ok(Observed::Admitted),
+            Entry::Resolved(decision) => Ok(Observed::Resolved(decision)),
         }
     }
 
@@ -226,7 +251,7 @@ impl Route {
         &mut self,
         sequence: u64,
     ) -> Result<Observation<'_>, History> {
-        if !matches!(self.requests.present(sequence)?, Entry::Received(_))
+        if matches!(self.requests.present(sequence)?, Entry::Resolved(_))
             || self.requests.observer.is_some()
         {
             return Err(History::Busy);
@@ -245,7 +270,7 @@ impl Route {
     pub(crate) fn decision(&self) -> Option<Decision> {
         match self.requests.current? {
             Entry::Resolved(decision) => Some(decision),
-            Entry::Received(_) => None,
+            Entry::Received(_) | Entry::Admitted(_) => None,
         }
     }
 
@@ -263,12 +288,15 @@ impl Route {
     }
 
     pub(crate) fn owes_work(&self) -> bool {
-        self.pending().is_some() || self.initial().is_some() || self.observer().is_some()
+        self.pending().is_some()
+            || self.admitted_wait().is_some()
+            || self.initial().is_some()
+            || self.observer().is_some()
     }
 
     pub(crate) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
         match self.requests.present(sequence)? {
-            Entry::Received(_) => Err(History::Busy),
+            Entry::Received(_) | Entry::Admitted(_) => Err(History::Busy),
             Entry::Resolved(_) => {
                 self.requests.retained = false;
                 self.requests.retire_forgotten();
@@ -280,8 +308,27 @@ impl Route {
     pub(crate) fn pending(&self) -> Option<(u64, Incoming)> {
         match self.requests.current? {
             Entry::Received(request) => Some((self.requests.watermark, request)),
-            Entry::Resolved(_) => None,
+            Entry::Admitted(_) | Entry::Resolved(_) => None,
         }
+    }
+
+    pub(crate) fn admitted_wait(&self) -> Option<AdmittedWait> {
+        match self.requests.current? {
+            Entry::Admitted(wait) => Some(wait),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn publish_wait(&mut self, original: (u64, Incoming), wait: AdmittedWait) {
+        assert!(self.pending() == Some(original), "original request");
+        assert_eq!(wait.target.route, self.id);
+        assert_eq!(wait.target.sequence, original.0);
+        self.requests.current = Some(Entry::Admitted(wait));
+    }
+
+    pub(crate) fn resolve_wait(&mut self, wait: AdmittedWait, decision: Decision) {
+        assert_eq!(self.admitted_wait(), Some(wait), "original admitted Wait");
+        self.requests.current = Some(Entry::Resolved(decision));
     }
 
     pub(crate) fn admit(&self) -> Result<(), Rejection> {

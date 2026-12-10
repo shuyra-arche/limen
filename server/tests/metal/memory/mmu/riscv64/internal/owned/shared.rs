@@ -136,7 +136,7 @@ pub(super) struct Peer {
     pub(super) permit: Grant,
     satp: Context,
     charge_target: Option<FundPeer>,
-    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
+    service_supplies: ServiceSupplies,
 }
 
 impl Peer {
@@ -205,7 +205,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         execution,
         input.binding,
         input.permit,
-        input.service_supplies,
+        (input.service_supplies.0, input.service_supplies.1),
     );
     super::user::check_recall_wait(
         execution,
@@ -214,6 +214,13 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         input.service_supplies.0,
     );
 
+    super::user::sign_call::check(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies.0,
+        input.service_supplies.2,
+    );
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver = unsafe {
         limen_server::metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer())
@@ -322,7 +329,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
+    service_supplies: ServiceSupplies,
 ) {
     use nest::{
         Placement,

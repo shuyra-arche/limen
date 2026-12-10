@@ -2,7 +2,10 @@
 //! and issuance; installed grants are only references to this relationship.
 
 mod request;
-pub(crate) use request::{Decision, History, Incoming, Operation, RecallWait, Rejection};
+pub(crate) use request::{
+    AdmittedWait, Decision, History, Incoming, Observed, Operation, RecallWait, Rejection,
+    WaitTarget,
+};
 
 use core::{
     num::NonZeroU64,
@@ -90,10 +93,17 @@ impl Provision {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Contract {
+    Execution = 4097,
+    Sign = 4104,
+}
+
 pub(crate) struct Route {
     id: RouteId,
     origin: ExecutionBindingId,
     open: bool,
+    pub(crate) contract: Contract,
     inspect: bool,
     requests: request::Slot,
 }
@@ -309,6 +319,7 @@ impl<'a> PreparedRoute<'a> {
         held: &mut TurnAccess<'_>,
         provider: &Provision,
         binding: ExecutionBindingId,
+        contract: Contract,
         inspect: bool,
     ) -> Result<(RouteAccess, Option<BranchRevoker>), Error> {
         let [route, receipt] = self.pair;
@@ -378,6 +389,7 @@ impl<'a> PreparedRoute<'a> {
                             id,
                             origin: binding,
                             open: true,
+                            contract,
                             inspect,
                             requests: request::Slot::EMPTY,
                         },

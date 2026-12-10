@@ -11,7 +11,8 @@ use crate::{
         pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
         room::{self, Occupancy, Room},
         service::{
-            self, Decision, Grant, History, Incoming, Operation, RecallWait, Rejection, RouteAccess,
+            self, Contract, Decision, Grant, History, Incoming, Observed, Operation, RecallWait,
+            Rejection, RouteAccess,
         },
         unit::{self, CallResult, UnitPermit, UnitRights},
     },
@@ -156,7 +157,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         if selector.form() == Form::Buffer && !route.supports_inspect() {
             return Err(Refusal::Unsupported);
         }
-        Ok::<_, Refusal>(entry_grant.pend_id())
+        Ok::<_, Refusal>((entry_grant.pend_id(), route.contract))
     };
     let plan_route = |plan: &mut TurnPlan<'_, '_>| {
         original.plan(plan);
@@ -170,10 +171,10 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
     };
     let (context, output) = call_turn(current, &grant, plan_route, |held| {
         // The same check also wins over a failed capture after the gap.
-        let pend = check(held)?;
+        let (pend, contract) = check(held)?;
         let (operation, output) = match captured {
             Some(result) => (Operation::Inspect, Some(result?)),
-            None => (capture_register(selector, words)?, None),
+            None => (capture_register(contract, selector, words)?, None),
         };
         let request = Incoming {
             call,
@@ -228,7 +229,11 @@ fn call_turn<R>(
     plan.acquire(TurnMode::Slow, operation)?
 }
 
-fn capture_register(selector: Selector, words: [u64; 6]) -> Result<Operation, Refusal> {
+fn capture_register(
+    contract: Contract,
+    selector: Selector,
+    words: [u64; 6],
+) -> Result<Operation, Refusal> {
     let (operation, [subject, unused1, unused2]) = Request::capture(selector, words)
         .and_then(|request| request.register())
         .map_err(|_| Refusal::Invalid)?;
@@ -236,10 +241,16 @@ fn capture_register(selector: Selector, words: [u64; 6]) -> Result<Operation, Re
         return Err(Refusal::Unsupported);
     }
     if unused1 != 0 || unused2 != 0 {
-        return Err(Refusal::Invalid);
+        return Err(match contract {
+            Contract::Execution => Refusal::Invalid,
+            Contract::Sign => Refusal::Unsupported,
+        });
     }
     let target = Handle::from_word(subject).ok_or(Refusal::Invalid)?;
-    Ok(Operation::Submit(target))
+    Ok(match contract {
+        Contract::Execution => Operation::Submit(target),
+        Contract::Sign => Operation::SignWait(target),
+    })
 }
 
 fn capture_buffer(
@@ -331,6 +342,7 @@ fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
         match decision {
             Decision::Inspected(body) => return CallResult::Inspected(body),
             Decision::Rejected(reason) => return CallResult::RejectedBuffer(reason as u64),
+            Decision::Wait(words) => return CallResult::WaitBuffer(words),
             Decision::Done => (),
         }
     }
@@ -358,6 +370,7 @@ fn return_result(
         CallResult::Register(words) => words,
         CallResult::Inspected(body) => write(current, output, 4 << 16, body.words()),
         CallResult::RejectedBuffer(reason) => write(current, output, 3 << 16, [reason, 0]),
+        CallResult::WaitBuffer(words) => write(current, output, 4 << 16, words),
     }
 }
 
@@ -404,12 +417,16 @@ fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         if !body && span.is_some() {
             return Err(Refusal::Invalid);
         }
-        if let Some(decision) = route.observe(sequence)? {
-            return Ok(ReceiptReply::Immediate(result_for(decision, buffer, body)));
-        }
+        let phase = match route.observe(sequence)? {
+            Observed::Resolved(decision) => {
+                return Ok(ReceiptReply::Immediate(result_for(decision, buffer, body)));
+            }
+            Observed::Received => 1,
+            Observed::Admitted => 2,
+        };
         if mode == 0 {
             return Ok(ReceiptReply::Immediate(CallResult::Register([
-                1 << 16,
+                phase << 16,
                 0,
                 0,
             ])));
@@ -501,6 +518,14 @@ pub enum ServiceError {
     Unit(unit::Error),
     Acquire(TurnAcquireError),
     WrongDispatcher,
+    Sign(crate::basis::sign::GrantError),
+    WaitState,
+}
+
+impl From<crate::basis::sign::WaitError> for ServiceError {
+    fn from(_: crate::basis::sign::WaitError) -> Self {
+        Self::WaitState
+    }
 }
 
 impl From<service::Error> for ServiceError {
@@ -537,7 +562,7 @@ impl ExecutionProvider {
         Ok(committed || returned)
     }
 
-    fn check_dispatcher(
+    pub(super) fn check_dispatcher(
         &self,
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
@@ -565,7 +590,9 @@ impl ExecutionProvider {
         let _ = plan.insert(&room.state);
         let pending = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
-            let pending = original.pending();
+            let pending = original
+                .pending()
+                .filter(|(_, request)| !matches!(request.operation, Operation::SignWait(_)));
             if let (Some(_), Some((call, _))) = (pending, original.initial()) {
                 held.access(&room.state)
                     .expect("Room")
@@ -615,7 +642,7 @@ impl ExecutionProvider {
                 let _ = units.call_recipient(call)?;
             }
             let decision = match authority {
-                Ok(None) => Decision::Inspected(Self::describe_route(route.id())),
+                Ok(None) => Decision::Inspected(self.describe_route(route.id())),
                 Ok(Some(target)) => match admission::submit_held(units, room, target) {
                     Ok(_) => Decision::Done,
                     Err(error) => Decision::Rejected(reject_admission(error)),
@@ -787,7 +814,7 @@ impl ExecutionProvider {
                 .holding::<Grant>(held, request.entry, Some(binding))
                 .map_err(reject_cage)?;
             let subject = match request.operation {
-                Operation::Inspect => None,
+                Operation::Inspect | Operation::SignWait(_) => None,
                 Operation::Submit(target) => {
                     let word = request
                         .cage
@@ -805,7 +832,7 @@ impl ExecutionProvider {
         })?)
     }
 
-    fn call_cage(
+    pub(super) fn call_cage(
         &self,
         held: &mut TurnAccess<'_>,
         unit: unit::UnitId,
@@ -820,19 +847,19 @@ impl ExecutionProvider {
         Ok(binding.proof())
     }
 
-    fn admit_call(
+    pub(super) fn check_route(
         &self,
         owner: &RouteAccess,
         held: &mut TurnAccess<'_>,
         request: Incoming,
-        inputs: Inputs,
-    ) -> Result<Option<unit::UnitId>, Rejection> {
+        discovered: HoldingAccess<Grant>,
+    ) -> Result<cage::BindingRef, Rejection> {
         let binding = self.call_cage(held, request.call.unit(), request.cage)?;
         let route = request
             .cage
             .holding::<Grant>(held, request.entry, Some(binding))
             .map_err(reject_cage)?;
-        if route != inputs.route
+        if route != discovered
             || route.pend_id() != request.pend
             || !owner.matches_route(
                 route
@@ -844,6 +871,17 @@ impl ExecutionProvider {
         {
             return Err(Rejection::Denied);
         }
+        Ok(binding)
+    }
+
+    fn admit_call(
+        &self,
+        owner: &RouteAccess,
+        held: &mut TurnAccess<'_>,
+        request: Incoming,
+        inputs: Inputs,
+    ) -> Result<Option<unit::UnitId>, Rejection> {
+        let binding = self.check_route(owner, held, request, inputs.route)?;
         let Operation::Submit(target) = request.operation else {
             return Ok(None);
         };
@@ -866,14 +904,14 @@ impl ExecutionProvider {
     }
 }
 
-fn reject_cage(error: cage::Error) -> Rejection {
+pub(super) fn reject_cage(error: cage::Error) -> Rejection {
     match error {
         cage::Error::TypeMismatch | cage::Error::WrongAudience => Rejection::Denied,
         _ => Rejection::Stale,
     }
 }
 
-fn reject_pend(error: pend::Error) -> Rejection {
+pub(super) fn reject_pend(error: pend::Error) -> Rejection {
     match error {
         pend::Error::Exhausted => Rejection::Stale,
         pend::Error::Capacity => Rejection::Capacity,

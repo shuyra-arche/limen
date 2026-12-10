@@ -112,6 +112,13 @@ const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
 const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
+const SIGN_BASE: u64 = PEND_BASE + 26 * PAGE;
+type SignPermit = limen_server::basis::sign::SignPermit;
+type ServiceSupplies = (
+    &'static PendPool<RouteGrant>,
+    &'static PendPool<UnitPermit>,
+    &'static PendPool<SignPermit>,
+);
 // Five one-shot working slot ranges stay disjoint from final data.
 const PAGES: usize = 176;
 const BACKING: usize = 16;
@@ -426,6 +433,7 @@ fn prepare_tree(
         PULL_BASE,
         ROUTE_BASE,
         SUBMISSION_BASE,
+        SIGN_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -855,7 +863,7 @@ fn check_processor_context(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<nest::DeckPermit>,
-    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
+    service_supplies: ServiceSupplies,
     delivery_supplies: (
         &'static PendPool<nest::delivery::Push>,
         &'static PendPool<nest::delivery::Pull>,
@@ -1430,6 +1438,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         record_supply::Storage::new();
     let submission_funding =
         unsafe { (&mut *(&raw mut SUBMISSION_RECORDS)).install(boot, SUBMISSION_BASE, edge_pool) };
+    static mut SIGN_RECORDS: record_supply::Storage<SignPermit> = record_supply::Storage::new();
+    let sign_funding =
+        unsafe { (&mut *(&raw mut SIGN_RECORDS)).install(boot, SIGN_BASE, edge_pool) };
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1701,7 +1712,11 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             flat_pend,
             pend_supply,
             context_supply,
-            (route_funding.pend, submission_funding.pend),
+            (
+                route_funding.pend,
+                submission_funding.pend,
+                sign_funding.pend,
+            ),
             delivery_supplies,
         );
         assert_eq!(
@@ -1852,6 +1867,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     }
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    sign_funding.refund();
     submission_funding.refund();
     route_funding.refund();
     pull_funding.refund();
