@@ -13,7 +13,7 @@ const DISPATCHER_HANDOFF: bool = true;
 mod handoff;
 
 guest::entry! {
-    platform: platform::Platform::native(1),
-    major: (96 * 1024, 16),
+    platform: platform::Platform::native(2),
+    major: (192 * 1024, 30),
     test: |boot| handoff::check(boot),
 }

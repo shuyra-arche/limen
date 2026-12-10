@@ -96,6 +96,10 @@ impl<T: 'static> RuntimeEntry<T> {
         Self { entry, input }
     }
 
+    pub(crate) fn input(&self) -> &T {
+        &self.input
+    }
+
     extern "C" fn enter(argument: *const ()) -> ! {
         // The only caller transfers a static reference to this original entry.
         let runtime = unsafe { &*argument.cast::<Self>() };

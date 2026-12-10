@@ -55,11 +55,24 @@ enum Gate {
     Closed,
 }
 
+#[cfg(limen_target)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum BootGate {
+    Pending(ProcessorId),
+    Sealed {
+        kernel: (crate::basis::unit::UnitId, AdmissionId),
+        user: crate::basis::unit::UnitId,
+    },
+    Running,
+}
+
 pub(crate) struct RoomState {
     scope: UnitScope,
     admissions: AdmissionStore,
     participants: ParticipantStore,
     ready: ReadyIndex,
+    #[cfg(limen_target)]
+    boot: Option<BootGate>,
 }
 
 impl RoomState {
@@ -75,7 +88,59 @@ impl RoomState {
             admissions,
             participants: participants.establish(),
             ready,
+            #[cfg(limen_target)]
+            boot: None,
         }
+    }
+}
+
+#[cfg(limen_target)]
+impl RoomState {
+    pub(crate) fn check_seal(&self, processor: ProcessorId) -> Result<(), Error> {
+        match self.boot {
+            Some(BootGate::Pending(original)) if original == processor => Ok(()),
+            Some(BootGate::Sealed { .. } | BootGate::Running) => Err(Error::Gone),
+            _ => Err(Error::State),
+        }
+    }
+
+    pub(crate) fn seal(
+        &mut self,
+        processor: ProcessorId,
+        kernel: (crate::basis::unit::UnitId, AdmissionId),
+        user: crate::basis::unit::UnitId,
+    ) -> Result<(), Error> {
+        self.check_seal(processor)?;
+        self.boot = Some(BootGate::Sealed { kernel, user });
+        Ok(())
+    }
+
+    pub(crate) fn submit_first_user<E>(
+        &mut self,
+        occupancy: Occupancy,
+        user: crate::basis::unit::UnitId,
+        submit: impl FnOnce(&mut Self) -> Result<AdmissionId, E>,
+    ) -> Result<AdmissionId, E>
+    where
+        E: From<Error>,
+    {
+        let gate = self.boot;
+        let qualified = Some(BootGate::Sealed {
+            kernel: (occupancy.unit(), occupancy.admission()),
+            user,
+        });
+        if gate != qualified {
+            return Err(Error::State.into());
+        }
+        self.check_continuing(occupancy)?;
+        // No observer can see the open gate until this original Submit has
+        // succeeded. An ordinary admission refusal preserves the startup gate.
+        self.boot = Some(BootGate::Running);
+        let result = submit(self);
+        if result.is_err() {
+            self.boot = gate;
+        }
+        result
     }
 }
 
@@ -108,6 +173,11 @@ impl Room {
             settlement_nodes,
             unit_scope,
         }
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn defer_attachment(&mut self, processor: ProcessorId) {
+        self.state.get_mut().boot = Some(BootGate::Pending(processor));
     }
 
     pub(crate) fn check_scope(&self, scope: UnitScope) -> Result<(), Error> {

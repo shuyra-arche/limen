@@ -199,6 +199,21 @@ impl Trees {
         );
     }
 
+    pub(super) fn map_user(&mut self, va: usize, pa: usize, access: LeafAccess) {
+        let leaf = self.node(0, va as u64);
+        self.node(1, va as u64);
+        self.node(2, va as u64);
+        let index = FORMAT.index(InternalAddress::new(va as u64), 0).unwrap();
+        let physical = PhysicalAddress::new(pa as u64);
+        let owned = physical.range(ByteLength::new(PAGE)).unwrap();
+        unsafe {
+            limen_server::metal::memory::mmu::internal::riscv64::map_user_page(
+                leaf.table, leaf.id, index, owned, physical, access, Fast,
+            )
+        }
+        .unwrap();
+    }
+
     pub(super) fn identity(&mut self, region: PhysicalRange, access: LeafAccess) {
         assert!(
             region.start().get().is_multiple_of(PAGE) && region.end().get().is_multiple_of(PAGE)

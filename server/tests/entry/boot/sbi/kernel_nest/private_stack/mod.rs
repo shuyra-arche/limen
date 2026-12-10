@@ -10,7 +10,10 @@ use limen_server::{
             UseStorage,
         },
         nest::{Placement, ViewId, ViewPhase, ViewProgress},
-        pend::{HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply, initial::InitialSpend},
+        pend::{
+            BranchRevoker, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply,
+            initial::InitialSpend,
+        },
     },
     cross::custody::internal::Custody,
     metal::{
@@ -126,6 +129,98 @@ pub(super) struct Mapping {
     funding: Funding,
     _object: Published<CellObject>,
     _grant: HoldingAccess<CellPermit>,
+}
+
+// The first User argument page shares the immutable physical origin with
+// this temporary ordinary writer. The successor root has no identity alias.
+pub(super) const ARGUMENT_RAM: u64 = RAM;
+pub(super) const ARGUMENT_WRITER: u64 = STACK;
+
+pub(super) struct ArgumentPages {
+    funding: Funding,
+    object: Published<CellObject>,
+}
+
+pub(super) fn prepare_arguments(funding: Funding, cage: &CageOwner) -> ArgumentPages {
+    let storage = unsafe {
+        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
+    };
+    let (object, _, _) = unsafe {
+        ordinary_ram::publish_shared(
+            &funding.allowance,
+            extent(RAM, RAM + BYTES),
+            mapped,
+            storage,
+            &SPEND,
+            &ALLOCATION,
+            cage,
+            &OBJECT,
+            &RETURN,
+            None,
+        )
+    };
+    ArgumentPages { funding, object }
+}
+
+impl ArgumentPages {
+    pub(super) fn writer(
+        &self,
+        tree: &mut tables::Owner,
+        custody: &mut Custody<'_, '_>,
+    ) -> ArgumentWriter {
+        let range = span(STACK, STACK + 2 * PAGE);
+        let reserved = custody.reserve_span(range).unwrap();
+        let address = InternalAddress::new(STACK);
+        let (branch, _) = tree.prepare_path(address);
+        unsafe {
+            custody
+                .supply_paths(reserved, range, &[branch], Fast)
+                .unwrap();
+            custody.advance_supply(Fast).unwrap();
+        }
+        let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+        let request = UseRequest::for_admitted(
+            custody.context(),
+            custody.qualification().id(),
+            Rights::READ_WRITE,
+        );
+        let (grant, revoke) = self
+            .object
+            .issue_access(
+                RootSupply::new(self.funding.grants, &HOLDING),
+                bytes,
+                request,
+                Fast,
+            )
+            .unwrap();
+        let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
+        let view = unsafe { custody.map(reserved, address, &ACCESS, access, Fast) }.unwrap();
+        assert!((0..8).any(
+            |_| unsafe { custody.advance_projection(view, Fast) }.unwrap() == ViewProgress::Active
+        ));
+        ArgumentWriter {
+            view,
+            grant,
+            revoke,
+        }
+    }
+}
+pub(super) struct ArgumentWriter {
+    view: ViewId,
+    grant: HoldingAccess<CellPermit>,
+    revoke: BranchRevoker,
+}
+
+impl ArgumentWriter {
+    pub(super) fn retire(self, custody: &mut Custody<'_, '_>) {
+        custody.nest().begin_unmap(self.view.mapping()).unwrap();
+        assert!((0..8).any(
+            |_| unsafe { custody.advance_projection(self.view, Fast) }.unwrap()
+                == ViewProgress::Removed
+        ));
+        self.revoke.revoke().unwrap();
+        self.grant.release().unwrap();
+    }
 }
 
 fn span(start: u64, end: u64) -> NestRange {

@@ -44,6 +44,7 @@ mod memory;
 mod pool;
 use memory::{extent, mapped, retirement};
 mod private_stack;
+mod production;
 mod tables;
 mod witness;
 
@@ -133,6 +134,8 @@ struct Handoff {
     cage: CageOwner,
     funding: Funding,
     stack: Option<private_stack::Funding>,
+    seal: Option<limen_server::entry::boot::seal::Seal>,
+    first: Option<(private_stack::ArgumentPages, production::Funding)>,
 }
 
 pub(super) fn check(mut boot: Boot<'_>) -> ! {
@@ -161,7 +164,9 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     assert_eq!(low_entry as u64, image.start().get());
     assert_eq!(image.end().get() - stable as u64, (2 + STACK_PAGES) * PAGE);
 
-    let end = if crate::PRIVATE_STACK_HANDOFF {
+    let end = if crate::DISPATCHER_HANDOFF {
+        production::window_end()
+    } else if crate::PRIVATE_STACK_HANDOFF {
         private_stack::window_end()
     } else {
         DECKS + 2 * PAGE
@@ -175,6 +180,12 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     assert!(boot.take_root_cage_seed().is_none());
     let cage = seed.publish(&HOME).ok().unwrap();
     CLOSED.close().unwrap();
+    let first = crate::DISPATCHER_HANDOFF.then(|| {
+        (
+            private_stack::prepare_arguments(private_stack::fund(&boot), &cage),
+            production::fund(&boot),
+        )
+    });
 
     tree.identity(
         extent(low_entry as u64, low_read_only as u64),
@@ -190,7 +201,18 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     );
     // The authority keeps only this qualified boot window (not all RAM)
     // usable while the original allocator and table views remain borrowed.
-    tree.identity(window, LeafAccess::ReadWrite);
+    if crate::DISPATCHER_HANDOFF {
+        tree.identity(
+            extent(window.start().get(), private_stack::ARGUMENT_RAM),
+            LeafAccess::ReadWrite,
+        );
+        tree.identity(
+            extent(private_stack::window_end(), end),
+            LeafAccess::ReadWrite,
+        );
+    } else {
+        tree.identity(window, LeafAccess::ReadWrite);
+    }
     tree.map(STABLE as u64, stable as u64, LeafAccess::ReadExecute);
     tree.map(
         STABLE as u64 + PAGE,
@@ -218,6 +240,9 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     tree.map(DTB_VA, dtb_pages.start().get(), LeafAccess::ReadOnly);
     // Same immutable bytes demonstrate a leaf available only in the new root.
     tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
+    if crate::DISPATCHER_HANDOFF {
+        production::map_user(&mut tree);
+    }
     let tree = tree.finish();
     let image_layout = Image {
         low_entry,
@@ -239,6 +264,7 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     let entry = unsafe { major.prepare_boot_entry(original, STABLE + 0x100, high_stack) }
         .ok()
         .expect("original Major authorizes the exact boot entry");
+    let seal = crate::DISPATCHER_HANDOFF.then(|| boot.into_seal().ok().expect("transferred Boot"));
     let mut handoff = Handoff {
         entry: Some(entry),
         original,
@@ -249,14 +275,17 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         cage,
         funding,
         stack,
+        seal,
+        first,
     };
     assert_eq!(Context::current(), Some(Context::BARE));
-    let result = unsafe {
-        prepared.enter(
-            header,
-            [adopt as *const () as usize, (&raw mut handoff).addr()],
-        )
+    let input = if crate::DISPATCHER_HANDOFF {
+        static mut HANDOFF: MaybeUninit<Handoff> = MaybeUninit::uninit();
+        unsafe { (&mut *(&raw mut HANDOFF)).write(handoff) as *mut Handoff }
+    } else {
+        &raw mut handoff
     };
+    let result = unsafe { prepared.enter(header, [adopt as *const () as usize, input.addr()]) };
     panic!("no confirmed early switch: {:?}", result);
 }
 
@@ -273,6 +302,8 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         cage,
         funding,
         stack,
+        seal,
+        first,
     } = handoff;
     let current = Context::paged(tables::FORMAT, tree.physical).unwrap();
     let original = *original;
@@ -290,7 +321,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         asm!("mv {}, sp", "csrr {}, stvec", out(reg) sp, out(reg) vector, options(nostack, nomem))
     };
     let address = NestAddress::new(PRIVATE);
-    if stack.is_none() {
+    if stack.is_none() && seal.is_none() {
         custody
             .reserve_span(NestRange::new(address, NestAddress::new(PRIVATE + PAGE)).unwrap())
             .unwrap();
@@ -320,8 +351,12 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         assert_eq!(Context::current(), Some(current));
         private_stack::run(major, custody, mapping, grant, *terminal, current.bits());
     }
-    if crate::DISPATCHER_HANDOFF {
-        enter_dispatcher(major, custody.execution_binding(), current);
+    if let Some(seal) = seal.take() {
+        let (arguments, funding) = first.as_ref().unwrap();
+        let writer = arguments.writer(tree, custody);
+        production::enter(
+            seal, major, custody, grant, *terminal, current, writer, funding,
+        );
     }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }
 }
@@ -424,109 +459,4 @@ fn publish_root(
     static mut CUSTODY: MaybeUninit<private_stack::ResidentCustody> = MaybeUninit::uninit();
     let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
     (custody, grant)
-}
-
-// This slice establishes and attaches one real resident dispatcher after M2.
-// It neither starts a Unit nor substitutes its unused resident stack supply
-// for the subsequent ordinary privately mapped Unit stack witness.
-#[inline(never)]
-fn enter_dispatcher(
-    major: limen_server::metal::processor::treaty::Major,
-    binding: limen_server::cross::custody::internal::Binding,
-    original: Context,
-) -> ! {
-    use limen_server::{
-        basis::{
-            room::{Admissions, Occupancy, Participants, Room},
-            unit::{KernelProfile, Stacks, UnitRecord},
-        },
-        cross::{
-            continuation::KernelBinding,
-            participation::{
-                self,
-                establishment::{EstablishError, establish_in, establish_with_stacks},
-            },
-        },
-        metal::processor::treaty::{DispatchSet, Dispatchers, RuntimeEntry},
-    };
-    static mut STACKS: Stacks<1> = Stacks::new();
-    static mut UNITS: [UnitRecord<KernelBinding>; 1] = [UnitRecord::EMPTY];
-    static mut ADMISSIONS: Admissions<1> = Admissions::new();
-    static mut PARTICIPANTS: Participants<1> = Participants::new();
-    static mut DISPATCH: Dispatchers<Occupancy, 1> = Dispatchers::new();
-    static mut ROOM: MaybeUninit<Room> = MaybeUninit::uninit();
-    static mut SET: MaybeUninit<DispatchSet<Occupancy>> = MaybeUninit::uninit();
-    static mut ENTRY: MaybeUninit<RuntimeEntry<Attached>> = MaybeUninit::uninit();
-
-    struct Attached {
-        room: &'static Room,
-        set: &'static DispatchSet<Occupancy>,
-        binding: limen_server::cross::custody::internal::Binding,
-        original: Context,
-    }
-    fn schedule(attached: &'static Attached) -> ! {
-        assert_eq!(Context::current(), Some(attached.original));
-        let stack = attached.set.resident_stack_range().unwrap();
-        let sp: usize;
-        unsafe { asm!("mv {}, sp", out(reg) sp, options(nostack, nomem)) };
-        assert!(stack.contains(&sp) && sp < STABLE);
-        assert_eq!(
-            participation::attach(attached.room, attached.set),
-            Err(participation::Error::Unsupported)
-        );
-        participation::attach_in(attached.room, attached.set, attached.binding).unwrap();
-        assert_eq!(attached.set.pending_leave(), Ok(None));
-        if let Some(mut console) = treaty::console() {
-            let _ = writeln!(
-                console,
-                "M3 RV64 dispatcher: native={:#x} resident-sp={:#x} attached=1 unit-started=0",
-                attached.original.bits(),
-                sp
-            );
-        }
-        guest::finish()
-    }
-
-    let original_setup = establish_with_stacks(
-        major,
-        KernelProfile::Context,
-        unsafe { &mut *(&raw mut STACKS) },
-        unsafe { &mut *(&raw mut UNITS) },
-        unsafe { &mut *(&raw mut ADMISSIONS) },
-        unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCH) },
-    );
-    let failure = original_setup
-        .err()
-        .expect("the old entry path must not accept the paged root");
-    assert_eq!(failure.reason, EstablishError::Unsupported);
-    let (_units, room, set) = establish_in(
-        failure.major,
-        binding,
-        failure.stacks,
-        failure.records,
-        failure.admissions,
-        failure.participants,
-        failure.dispatchers,
-    )
-    .map_err(|failure| failure.reason)
-    .unwrap();
-    let room = unsafe { (&mut *(&raw mut ROOM)).write(room) };
-    let set = unsafe { (&mut *(&raw mut SET)).write(set) };
-    let entry = unsafe {
-        (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(
-            schedule,
-            Attached {
-                room,
-                set,
-                binding,
-                original,
-            },
-        ))
-    };
-    assert!(matches!(
-        unsafe { set.run(entry) },
-        Err(limen_server::metal::processor::treaty::DispatchError::Unsupported)
-    ));
-    unsafe { participation::run_in(set, binding, entry) }.unwrap()
 }
