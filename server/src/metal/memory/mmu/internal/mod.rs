@@ -8,9 +8,13 @@ use super::descriptor;
 pub(crate) use descriptor::PAGE_BYTES;
 pub(super) mod format;
 pub use format::InternalFormat;
+#[cfg(limen_target)]
+mod boot_words;
 pub(super) mod installation;
 mod native_installation;
 mod table;
+#[cfg(limen_target)]
+pub use boot_words::BootWords;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 pub mod usage;
 pub use usage::{Peer, PeerSlots, SharedInstallation};

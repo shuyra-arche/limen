@@ -1,7 +1,7 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
 mod fault;
-pub use fault::{PageFaultCause, PageFaultReport, page_fault_supported};
+pub use fault::{PageFaultCause, PageFaultOrigin, PageFaultReport, page_fault_supported};
 
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;
@@ -30,12 +30,12 @@ pub use super::execution::unavailable::Interrupt;
 #[cfg(not(limen_target))]
 pub(crate) use super::execution::unavailable::{
     Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
-    stop_ready,
+    stop_ready, stop_ready_in,
 };
 #[cfg(limen_target)]
 pub(crate) use execution::{
     Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
-    paired_context_supported, stop_ready,
+    funded_peer_supported, paired_context_supported, stop_ready, stop_ready_in,
 };
 #[cfg(limen_target)]
 pub use execution::{Dispatchers, Preemption, RuntimeEntry};
@@ -98,7 +98,12 @@ pub(crate) use super::execution::runtime::{Capture, Handler};
 pub use super::execution::runtime::{Entry, InstallError, Interrupt, PageFault, RuntimeTrap};
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use super::execution::runtime::{
-    Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
+    PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
+    UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
+};
+#[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::execution::runtime::{
+    UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
 
 #[cfg(limen_target)]
@@ -113,3 +118,22 @@ pub use super::executor::local::{LocalStorage, stack::Stack};
 
 #[cfg(limen_handoff = "sbi")]
 pub use super::description::riscv64::cpu::RiscvCpus;
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::{
+    UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
+};
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
+
+#[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::execution::runtime::{
+    UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage,
+};
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::{
+    PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
+    UserPlicStorage,
+};

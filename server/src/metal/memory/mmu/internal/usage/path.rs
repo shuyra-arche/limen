@@ -58,6 +58,36 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         }
     }
 
+    /// Read the actual base-page descriptor from this confirmed owned path,
+    /// not from a raw root address or obsolete software layout.
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub(in crate::metal::memory::mmu::internal) fn read_base_leaf(
+        &self,
+        address: InternalAddress,
+        initial: bool,
+        mode: TurnMode,
+    ) -> Result<u64, TableError<M::Error>> {
+        let Path::Leaf(position) = self.path(address, mode)? else {
+            return Err(TableError::Scope);
+        };
+        let index = position
+            .store
+            .format
+            .index(address, 0)
+            .ok_or(TableError::Layout)?;
+        position.store.with_node(position.id, mode, |node, held| {
+            use crate::metal::memory::mmu::treaty::TableFormat;
+            let page = position.page(node)?;
+            // A live edit requires an issued Translation. Such an
+            // issuance can claim only an empty leaf, not an initial one.
+            if initial && position.store.format.claimed(&page.claims, index) {
+                return Err(TableError::Scope);
+            }
+            let word = super::super::table::live_entry(page, held, index)?;
+            Ok(unsafe { word.read() })
+        })
+    }
+
     /// Accept a range contained in one exact empty non-leaf entry, or a
     /// bounded interval of a real owned leaf table. The root owner has
     /// exclusive control of subsequent structural edits.

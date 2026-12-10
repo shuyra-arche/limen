@@ -61,6 +61,50 @@ impl<T: Send> ReturnCustody for ObjectSlot<T> {
     }
 }
 
+impl<T: Send + 'static> ObjectSlot<T> {
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn plan_resident(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan(plan);
+    }
+
+    pub(in crate::basis) fn resident_at<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+        key: RootRef,
+    ) -> Result<&'a T, Error> {
+        self.resident_mut_at(held, key).map(|value| &*value)
+    }
+
+    // An issuer can finish already accepted obligations after the
+    // directory detaches its authority. This is not resident admission.
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn retained_mut_at<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+        key: RootRef,
+    ) -> Result<&'a mut T, Error> {
+        match held.access(&self.custody).ok_or(Error::Protection)? {
+            Custody::Resident(origin, value) | Custody::Returned(origin, Some(value))
+                if *origin == key =>
+            {
+                Ok(value)
+            }
+            _ => Err(Error::Gone),
+        }
+    }
+
+    pub(in crate::basis) fn resident_mut_at<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+        key: RootRef,
+    ) -> Result<&'a mut T, Error> {
+        match held.access(&self.custody).ok_or(Error::Protection)? {
+            Custody::Resident(origin, value) if *origin == key => Ok(value),
+            _ => Err(Error::Gone),
+        }
+    }
+}
+
 impl<T: Send + 'static> Published<T> {
     pub(in crate::basis) fn plan_custody(&self, plan: &mut TurnPlan<'_, '_>) {
         self.slot.plan(plan);
@@ -70,10 +114,7 @@ impl<T: Send + 'static> Published<T> {
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a T, Error> {
-        match held.access(&self.slot.custody).ok_or(Error::Protection)? {
-            Custody::Resident(origin, value) if *origin == self.origin => Ok(value),
-            _ => Err(Error::Gone),
-        }
+        self.slot.resident_at(held, self.origin)
     }
 
     /// Edit only the domain object in the exact protected resident custody.
@@ -83,10 +124,7 @@ impl<T: Send + 'static> Published<T> {
         held: &mut TurnAccess<'_>,
         update: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Error> {
-        match held.access(&self.slot.custody).ok_or(Error::Protection)? {
-            Custody::Resident(origin, value) if *origin == self.origin => Ok(update(value)),
-            _ => Err(Error::Gone),
-        }
+        self.slot.resident_mut_at(held, self.origin).map(update)
     }
 }
 
@@ -119,6 +157,32 @@ impl<T> ObjectSlot<T> {
             }),
             _ => None,
         })?)
+    }
+
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn take_returned_if(
+        &'static self,
+        original: RootRef,
+        ready: impl FnOnce(&T) -> bool,
+    ) -> Result<(ReturnedObject<T>, Option<T>), Error> {
+        self.custody.acquire(|state| {
+            let Custody::Returned(origin, value) = state else {
+                return Err(Error::Pending);
+            };
+            if *origin != original {
+                return Err(Error::Gone);
+            }
+            if value.as_ref().is_some_and(|value| !ready(value)) {
+                return Err(Error::Pending);
+            }
+            Ok((
+                ReturnedObject {
+                    slot: self,
+                    origin: original,
+                },
+                value.take(),
+            ))
+        })?
     }
 
     pub(super) fn is_returned(&self, origin: RootRef) -> Result<bool, Error> {

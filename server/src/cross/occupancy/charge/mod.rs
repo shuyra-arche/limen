@@ -3,10 +3,47 @@ pub mod entry;
 pub mod settlement;
 
 use crate::{
-    basis::{room, unit},
+    basis::{
+        room::{self, FundId, Occupancy, Room},
+        unit,
+    },
     cross::{continuation, park::DeadlineError},
-    metal::{interrupt::treaty::StopFailure, sync::treaty::TurnAcquireError},
+    metal::{
+        interrupt::treaty::StopFailure,
+        processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId},
+        sync::treaty::TurnAcquireError,
+    },
 };
+
+/// The local Fund owns its exact admitted stop profile; an observed
+/// dispatcher or a similarly shaped address environment alone is not enough.
+pub(in crate::cross) fn dispatcher(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), FundError> {
+    continuation::check_dispatchers(room, dispatchers).map_err(Reason::from)?;
+    let (processor, local) = dispatchers
+        .resident_dispatcher()
+        .map_err(super::Error::from)?;
+    let native = local
+        .accounting()
+        .qualification()
+        .map(|qualification| qualification.native);
+    let Some(native) = native else {
+        // A retired Fund stays Gone even after its dispatcher is attached
+        // for ordinary execution. The absence of a timer is not its identity.
+        room.state
+            .acquire(|state| state.fund(processor, fund).map(|_| ()))
+            .map_err(Reason::from)?
+            .map_err(Reason::from)?;
+        return Err(Reason::State.into());
+    };
+    if !treaty::stop_ready_in(native) {
+        return Err(Reason::Protection.into());
+    }
+    Ok((processor, local))
+}
 
 /// Refusal at the original funded machine or Room transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

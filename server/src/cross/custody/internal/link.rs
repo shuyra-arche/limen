@@ -40,6 +40,8 @@ pub(super) struct SourceState {
     original: Option<LinkId>,
     pub(super) residence: Option<Residence>,
     pub(super) peers: &'static mut [Option<PeerUse>],
+    #[cfg(limen_target)]
+    pub(super) boot_words: Option<&'static crate::metal::memory::mmu::internal::BootWords>,
 }
 /// The permanent source slot uses its original Turn for generation and handoff.
 /// No native material or return position is stored in the logical Nest.
@@ -61,6 +63,8 @@ impl Source {
                 original: None,
                 residence: None,
                 peers: &mut [],
+                #[cfg(limen_target)]
+                boot_words: None,
             }),
         }
     }
@@ -121,6 +125,10 @@ impl SourceUse {
         state.residence = None;
         state.original = None;
         state.peers = &mut [];
+        #[cfg(limen_target)]
+        {
+            state.boot_words = None;
+        }
     }
     pub(super) fn reap(self, logical: DeckLocator, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let count = self.state(held)?.peers.len();
@@ -202,6 +210,14 @@ impl Binding {
             .association(self.original.id)?;
         Ok(())
     }
+    #[cfg(limen_target)]
+    pub(crate) fn boot_words(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<&'static crate::metal::memory::mmu::internal::BootWords>, Error> {
+        Ok(self.original.state(held)?.boot_words)
+    }
+
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.check_retained(held)?;
         self.logical.check_open(held)?;
@@ -867,6 +883,27 @@ impl DeckSlot {
     ) -> Result<ViewId, Error> {
         self.with_editor(context, |editor| unsafe {
             editor.publish_recovery(attempt, input, receiver, permit, mode)
+        })
+    }
+
+    /// Appoint a User recovery source on the original installed Deck of
+    /// this local CPU owner.
+    ///
+    /// # Safety
+    /// The trusted owner authorizes User access to recoverable contents on
+    /// this exact Deck subject to the supplied authority and rights.
+    pub unsafe fn reserve_user_recoverable_span(
+        &self,
+        context: DeckId,
+        range: limen_treaty::model::NestRange,
+        grant: crate::basis::pend::HoldingAccess<crate::basis::nest::NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<crate::basis::nest::SpanId, Error> {
+        self.with_editor(context, |editor| {
+            super::ReserveIssuer::new(editor.binding, editor.root, editor.qualification)
+                .reserve_user_recovery(range, grant, window, ceiling, mode)
         })
     }
 

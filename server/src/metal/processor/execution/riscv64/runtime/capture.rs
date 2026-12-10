@@ -24,6 +24,7 @@ use super::super::{
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
+pub(super) const EXTERNAL_CAUSE: usize = INTERRUPT | 9;
 const ILLEGAL_INSTRUCTION: usize = 2;
 
 /// The original live supervisor frame, cause and local return position.
@@ -115,6 +116,7 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let cause = match cause {
         SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
         TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
+        EXTERNAL_CAUSE if runtime.material.sources.external() => Cause::External,
         _ => return false,
     };
     let native = Native {
@@ -238,7 +240,7 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         // original instruction nor any other extension is re-executed here.
         "7: li t0, {illegal}",
         "bne a1, t0, 3f",
-        "beqz a0, 3f",
+        "beqz a0, 20f",
         "ld a1, {pc}(sp)",
         "call {first_use}",
         "beqz a0, 3f",
@@ -261,6 +263,16 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "addi t0, sp, {size}",
         "csrw sscratch, t0",
         "tail {resume_frame}",
+        // Only this complete, supervisor-owned illegal-instruction capture
+        // with no registered extension Window tries the local Panic stack.
+        // Keep sscratch busy. A fault during selection or diagnosis must
+        // still enter the system Emergency path rather than reset this stack.
+        "20: call {panic_stack}",
+        "beqz a0, 3f",
+        "ld a1, 2*8(sp)",
+        "mv sp, a0",
+        "mv a0, a1",
+        "tail {local_panic}",
         "3: ld sp, 2*8(sp)",
         "tail {terminal}",
         "4: csrrw sp, sscratch, zero",
@@ -280,6 +292,8 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         first_use = sym first_use,
         dispatch = sym dispatch,
         capture_user = sym super::user::capture,
+        panic_stack = sym super::panic_stack::select,
+        local_panic = sym super::super::terminal::panic_capture,
         enter_frame = sym enter_frame,
         resume_frame = sym resume_frame,
         terminal = sym terminal,

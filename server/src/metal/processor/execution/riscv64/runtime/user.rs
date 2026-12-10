@@ -9,7 +9,14 @@ use core::{
 };
 
 use crate::metal::{
-    interrupt::riscv64::internal::supervisor,
+    chrono::treaty::Deadline,
+    interrupt::{
+        riscv64::internal::{
+            supervisor,
+            timer::{Failure as TimerFailure, Timer},
+        },
+        treaty::{AbsoluteTimer, StopTimer},
+    },
     memory::mmu::internal::riscv64::{context::Context, format::Format},
     processor::{
         description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
@@ -18,7 +25,7 @@ use crate::metal::{
             local,
             riscv64::{entry as machine, local as native},
         },
-        treaty::{self, ProcessorId},
+        treaty::{self, PageFaultOrigin, PageFaultReport, ProcessorId},
     },
 };
 
@@ -28,6 +35,7 @@ use super::super::{
 };
 
 const USER_ECALL: usize = 8;
+const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;
 const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
 const USER_END: usize = 1 << 38;
@@ -84,6 +92,130 @@ pub struct UserCapture {
     address: usize,
 }
 
+/// Preparation or cleanup of an exclusive native Timer window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UserTimerError {
+    Source,
+    Native(UserError),
+    Timer(TimerFailure),
+}
+
+impl From<UserError> for UserTimerError {
+    fn from(error: UserError) -> Self {
+        Self::Native(error)
+    }
+}
+impl From<TimerFailure> for UserTimerError {
+    fn from(error: TimerFailure) -> Self {
+        Self::Timer(error)
+    }
+}
+
+/// The original User frame and the exact still-owned comparator. No
+/// continuation can be extracted until this physical comparison settles.
+#[must_use]
+pub struct UserTimedCapture<'timer, 'source> {
+    pub(super) timer: &'timer mut Timer<'source>,
+    pub(super) frame: TimedFrame,
+}
+
+// The native capture can be retained by the appointed owner without a
+// self-reference to a comparator in the same resident record.
+pub(super) struct TimedFrame {
+    capture: UserCapture,
+    comparison: u64,
+    due: bool,
+}
+
+/// Only a genuine expired original comparison produces Timer.
+pub enum UserTimedReturn {
+    Timer(UserTimerCapture),
+    Trap(UserCapture),
+}
+
+/// Actual User-origin timer capture after the original source is idle.
+/// This can return to User but cannot request a Kernel dispatcher stop.
+#[must_use]
+pub struct UserTimerCapture {
+    capture: UserCapture,
+    comparison: u64,
+}
+
+impl UserTimerCapture {
+    pub fn report(&self) -> UserReport {
+        self.capture.report()
+    }
+    pub fn comparison(&self) -> u64 {
+        self.comparison
+    }
+
+    /// Argument registers, stack and original interrupted PC are unchanged.
+    /// The caller still needs the actual current Unit and Room entry gate.
+    pub fn resume(self) -> Result<UserContinuation, UserError> {
+        self.capture.resume_interrupt()
+    }
+}
+
+impl UserTimedCapture<'_, '_> {
+    pub fn report(&self) -> UserReport {
+        self.frame.capture.report()
+    }
+
+    /// Mask and drain only the original accepted comparison. A failure to
+    /// confirm hardware returns the capture and retained driver to its owner.
+    pub fn settle(self) -> Result<UserTimedReturn, (Self, UserTimerError)> {
+        let Self { timer, frame } = self;
+        frame
+            .settle(timer)
+            .map_err(|(frame, error)| (Self { timer, frame }, error))
+    }
+}
+
+impl TimedFrame {
+    pub(super) fn settle(
+        mut self,
+        timer: &mut Timer<'_>,
+    ) -> Result<UserTimedReturn, (Self, UserTimerError)> {
+        let interrupt = self.capture.cause == TIMER_CAUSE;
+        let cleared = if interrupt {
+            if !self.due {
+                let valid = (|| {
+                    let clock = timer.clock();
+                    let observed = timer
+                        .confirmed_deadline()?
+                        .and_then(|deadline| clock.count_for(deadline));
+                    Ok::<_, TimerFailure>(
+                        observed == Some(self.comparison) && timer.pending()? && timer.due()?,
+                    )
+                })();
+                match valid {
+                    Ok(true) => self.due = true,
+                    Ok(false) => return Err((self, UserTimerError::Source)),
+                    Err(error) => return Err((self, error.into())),
+                }
+            }
+            // The private capture proves the original U trap and the typed
+            // exclusively borrowed timer retained an actual due comparison.
+            unsafe { timer.stop_due() }
+        } else {
+            // This arm serves only this one window. An earlier synchronous
+            // trap closes that arm without manufacturing an expiry receipt.
+            unsafe { timer.clear() }
+        };
+        if let Err(error) = cleared {
+            return Err((self, error.into()));
+        }
+        if interrupt {
+            Ok(UserTimedReturn::Timer(UserTimerCapture {
+                capture: self.capture,
+                comparison: self.comparison,
+            }))
+        } else {
+            Ok(UserTimedReturn::Trap(self.capture))
+        }
+    }
+}
+
 impl UserCapture {
     pub fn report(&self) -> UserReport {
         let frame = &self.continuation.frame;
@@ -96,6 +228,26 @@ impl UserCapture {
             gp: frame.registers[3],
             arguments: [frame.registers[10], frame.registers[11]],
         }
+    }
+
+    pub(super) fn resume_interrupt(self) -> Result<UserContinuation, UserError> {
+        self.continuation.check_position()?;
+        Ok(self.continuation)
+    }
+
+    /// Architectural facts from this exact User frame on its retained root.
+    /// This report alone grants no right to reserve a fault or reenter.
+    pub(crate) fn page_fault(&self) -> Option<PageFaultReport> {
+        use limen_treaty::model::InternalAddress;
+
+        Some(PageFaultReport {
+            origin: PageFaultOrigin::User,
+            processor: self.continuation.processor,
+            pc: InternalAddress::new(self.continuation.frame.pc as u64),
+            address: InternalAddress::new(self.address as u64),
+            cause: super::fault::from_scause(self.cause)?,
+            satp: self.continuation.memory.root.bits(),
+        })
     }
 
     pub(crate) fn call(&self) -> Option<(u64, [u64; 6])> {
@@ -114,6 +266,14 @@ impl UserCapture {
             *register = value as usize;
         }
         Ok(next)
+    }
+
+    /// Keep the exact faulting instruction. Only the original admitted
+    /// recovery path can use this continuation for another entry.
+    pub(crate) fn retry(self) -> Result<UserContinuation, UserError> {
+        self.page_fault().ok_or(UserError::Cause)?;
+        self.continuation.check_position()?;
+        Ok(self.continuation)
     }
 
     /// Select the next instruction after the original ECALL. No call
@@ -156,6 +316,14 @@ impl UserContinuation {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum UserSource {
+    Masked,
+    Timer,
+    Software,
+    External,
+}
+
 pub(super) struct Window {
     supervisor: Frame,
     capture: Option<(Frame, usize, usize)>,
@@ -176,7 +344,7 @@ impl RuntimeTrap {
         memory: UserMemory,
         start: UserStart,
     ) -> Result<UserContinuation, UserError> {
-        let (processor, status) = self.user_context(memory.root)?;
+        let (processor, status) = self.user_context(memory.root, UserSource::Masked)?;
         let low = |range: &Range<usize>| {
             0 < range.start && range.start < range.end && range.end <= USER_END
         };
@@ -214,14 +382,89 @@ impl RuntimeTrap {
     /// Capturing does not leave the occupancy.
     pub unsafe fn enter_user(
         &'static self,
-        mut continuation: UserContinuation,
+        continuation: UserContinuation,
     ) -> Result<UserCapture, UserError> {
-        let (processor, status) = self.user_context(continuation.memory.root)?;
-        if !ptr::eq(self, continuation.origin) || processor != continuation.processor {
-            return Err(UserError::Context);
+        unsafe { self.capture_user(continuation, UserSource::Masked) }.map_err(|(_, error)| error)
+    }
+
+    /// Run one User window with an exclusively appointed local timer.
+    ///
+    /// # Safety
+    /// The caller meets enter_user's exact authorization and mapping
+    /// contract. This timer is available solely for the appointed window;
+    /// no independent wake or stop obligation may rely on it.
+    pub unsafe fn enter_user_until<'timer, 'source>(
+        &'static self,
+        continuation: UserContinuation,
+        timer: &'timer mut Timer<'source>,
+        deadline: Deadline<'_>,
+    ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
+        unsafe { self.enter_user_timer(continuation, timer, deadline) }.map_err(|(_, error)| error)
+    }
+
+    // Appointed callers keep an unentered continuation on any refusal. The
+    // original owner still holds a possibly uncertain comparator effect.
+    pub(super) unsafe fn enter_user_timer<'timer, 'source>(
+        &'static self,
+        continuation: UserContinuation,
+        timer: &'timer mut Timer<'source>,
+        deadline: Deadline<'_>,
+    ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {
+        let (processor, _) = match self.user_context(continuation.memory.root, UserSource::Masked) {
+            Ok(context) => context,
+            Err(error) => return Err((continuation, error.into())),
+        };
+        if !self.material.sources.timer()
+            || !ptr::eq(self, continuation.origin)
+            || processor != continuation.processor
+            || timer.clock().processor() != processor.get()
+        {
+            return Err((continuation, UserTimerError::Source));
         }
-        continuation.check_position()?;
-        continuation.frame.status = user_status(status.bits());
+        if let Err(error) = continuation.check_position() {
+            return Err((continuation, error.into()));
+        }
+        let Some(comparison) = timer.clock().count_for(deadline) else {
+            return Err((continuation, UserTimerError::Source));
+        };
+        if let Err(error) = timer.arm_at(deadline) {
+            return Err((continuation, error.into()));
+        }
+        if timer.coverage().is_err() {
+            let error = unsafe { timer.clear() }
+                .err()
+                .map_or(UserTimerError::Source, Into::into);
+            return Err((continuation, error));
+        }
+        let capture = match unsafe { self.capture_user(continuation, UserSource::Timer) } {
+            Ok(capture) => capture,
+            Err((continuation, error)) => {
+                let error = unsafe { timer.clear() }
+                    .err()
+                    .map_or(error.into(), Into::into);
+                return Err((continuation, error));
+            }
+        };
+        Ok(UserTimedCapture {
+            timer,
+            frame: TimedFrame {
+                capture,
+                comparison,
+                due: false,
+            },
+        })
+    }
+
+    // No branch may permit unsupported sources into a User capture.
+    pub(super) unsafe fn capture_user(
+        &'static self,
+        mut continuation: UserContinuation,
+        source: UserSource,
+    ) -> Result<UserCapture, (UserContinuation, UserError)> {
+        let (processor, status) = match self.check_user(&continuation, source) {
+            Ok(context) => context,
+            Err(error) => return Err((continuation, error)),
+        };
         let mut window = Window {
             supervisor: empty_frame(),
             capture: None,
@@ -232,8 +475,9 @@ impl RuntimeTrap {
         // The slot belongs exclusively to the admitted hart. Supervisor
         // admission and the actual interrupt masks precede publication.
         if !unsafe { active.read() }.is_null() {
-            return Err(UserError::Busy);
+            return Err((continuation, UserError::Busy));
         }
+        continuation.frame.status = user_status(status.bits());
         unsafe {
             active.write(&raw mut window);
             enter(&raw const continuation.frame, &raw mut window.supervisor);
@@ -248,12 +492,33 @@ impl RuntimeTrap {
         })
     }
 
-    fn user_context(&self, root: Context) -> Result<(ProcessorId, Status), UserError> {
+    pub(super) fn check_user(
+        &self,
+        continuation: &UserContinuation,
+        source: UserSource,
+    ) -> Result<(ProcessorId, Status), UserError> {
+        let (processor, status) = self.user_context(continuation.memory.root, source)?;
+        if !ptr::eq(self, continuation.origin) || processor != continuation.processor {
+            return Err(UserError::Context);
+        }
+        continuation.check_position()?;
+        Ok((processor, status))
+    }
+
+    fn user_context(
+        &self,
+        root: Context,
+        source: UserSource,
+    ) -> Result<(ProcessorId, Status), UserError> {
         let owner = local::ordinary_local().ok_or(UserError::Context)?;
         let status = machine::status();
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
             || !profile::integer(status)
-            || !supervisor::all_masked()
+            || !supervisor::enabled_covered(
+                matches!(source, UserSource::Software),
+                matches!(source, UserSource::Timer),
+                matches!(source, UserSource::External),
+            )
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()
             || !treaty::can_switch()

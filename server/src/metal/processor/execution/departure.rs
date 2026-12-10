@@ -67,6 +67,7 @@ pub(crate) struct LeaveReceipt<Occupancy> {
 pub(super) enum Departure {
     PageFault(crate::metal::processor::treaty::PageFaultReport),
     Cooperative,
+    PreparationDenied,
     Discarded,
     Suspended,
     Unused,
@@ -81,6 +82,10 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.departure == Departure::Discarded
     }
 
+    pub(crate) fn cooperative(self) -> bool {
+        self.departure == Departure::Cooperative
+    }
+
     pub(crate) fn page_fault(self) -> Option<crate::metal::processor::treaty::PageFaultReport> {
         match self.departure {
             Departure::PageFault(report) => Some(report),
@@ -90,6 +95,10 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
 
     pub(crate) fn suspended(self) -> bool {
         self.departure == Departure::Suspended
+    }
+
+    pub(crate) fn preparation_denied(self) -> bool {
+        self.departure == Departure::PreparationDenied
     }
 
     pub(crate) fn unused(self) -> bool {

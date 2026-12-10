@@ -62,6 +62,17 @@ mod bound {
                 && unsafe { Native::observe() } == Ok(self.controls)
         }
 
+        /// The original live RV64 interrupt already verifies its processor
+        /// and masked native entry; it does not grant ordinary protection.
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        pub(in crate::metal) fn is_current_on_interrupt(
+            self,
+            interrupt: &crate::metal::processor::treaty::Interrupt<'_>,
+        ) -> bool {
+            self.processor == interrupt.processor().get()
+                && unsafe { Native::observe() } == Ok(self.controls)
+        }
+
         pub(crate) fn processor(self) -> usize {
             self.processor
         }

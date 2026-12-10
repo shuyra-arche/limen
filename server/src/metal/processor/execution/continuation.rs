@@ -9,6 +9,9 @@ use crate::metal::processor::treaty::{
 
 use super::backend::continuation::{Frame, Saved};
 
+#[cfg(target_arch = "riscv64")]
+use crate::metal::processor::treaty::PageFaultReport;
+
 /// Full original asynchronous frame, retained independently of the live Trap.
 pub(in crate::metal::processor::execution) struct Suspension {
     processor: ProcessorId,
@@ -36,7 +39,14 @@ impl Suspension {
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub(crate) struct Continuation {
     saved: UnsafeCell<Saved>,
-    suspension: UnsafeCell<Option<Suspension>>,
+    suspension: UnsafeCell<Option<Held>>,
+}
+
+enum Held {
+    Native(Suspension),
+    // The actual captured User frame remains on the supervisor stack.
+    #[cfg(target_arch = "riscv64")]
+    User(PageFaultReport),
 }
 
 impl Continuation {
@@ -66,7 +76,31 @@ impl Continuation {
     pub(in crate::metal::processor::execution) unsafe fn retain(&self, suspension: Suspension) {
         let stored = unsafe { &mut *self.suspension.get() };
         assert!(stored.is_none());
-        *stored = Some(suspension);
+        *stored = Some(Held::Native(suspension));
+    }
+
+    /// The genuine User capture is retained by the caller on this stack.
+    #[cfg(target_arch = "riscv64")]
+    pub(super) unsafe fn retain_user_fault(&self, report: PageFaultReport) {
+        let stored = unsafe { &mut *self.suspension.get() };
+        assert!(stored.is_none());
+        *stored = Some(Held::User(report));
+    }
+
+    /// The caller owns the inactive continuation under its original admission.
+    #[cfg(target_arch = "riscv64")]
+    pub(super) unsafe fn holds_user_fault(&self, report: PageFaultReport) -> bool {
+        matches!(
+            unsafe { &*self.suspension.get() },
+            Some(Held::User(original)) if *original == report
+        )
+    }
+
+    /// Clear only this exact admitted cooperative recovery.
+    #[cfg(target_arch = "riscv64")]
+    pub(super) unsafe fn release_user_fault(&self, report: PageFaultReport) {
+        assert!(unsafe { self.holds_user_fault(report) });
+        unsafe { self.suspension.get().write(None) };
     }
 
     /// # Safety
@@ -76,17 +110,25 @@ impl Continuation {
         processor: ProcessorId,
         span: &Range<usize>,
     ) -> bool {
-        unsafe {
-            (*self.suspension.get())
-                .as_ref()
-                .is_none_or(|saved| saved.valid_for(processor, span))
+        match unsafe { &*self.suspension.get() } {
+            None => true,
+            Some(Held::Native(saved)) => saved.valid_for(processor, span),
+            #[cfg(target_arch = "riscv64")]
+            Some(Held::User(_)) => false,
         }
     }
 
     /// # Safety
     /// The caller owns the inactive context and has admitted this recovery.
     pub(super) unsafe fn take_suspension(&self) -> Option<Suspension> {
-        unsafe { (*self.suspension.get()).take() }
+        let stored = unsafe { &mut *self.suspension.get() };
+        if !matches!(stored, Some(Held::Native(_))) {
+            return None;
+        }
+        match stored.take() {
+            Some(Held::Native(native)) => Some(native),
+            _ => unreachable!("original native frame"),
+        }
     }
 }
 

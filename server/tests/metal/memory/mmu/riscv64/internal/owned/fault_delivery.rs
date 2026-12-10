@@ -18,7 +18,10 @@ use limen_server::{
         },
     },
     cross::fault::{self as fault_protocol, Stopped},
-    metal::sync::treaty::TurnLock,
+    metal::{
+        processor::treaty::{PageFaultCause, PageFaultOrigin},
+        sync::treaty::TurnLock,
+    },
 };
 
 type Permit = pend::HoldingAccess<nest::DeckPermit>;
@@ -32,9 +35,20 @@ static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, fault_protocol::Err
     TurnLock::new(None);
 static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static USER_SPAN: TurnLock<Option<nest::SpanId>> = TurnLock::new(None);
+static USER_CAGE: CageStorage = CageStorage::new();
+static USER_OWNER: TurnLock<Option<cage::CageOwner>> = TurnLock::new(None);
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
     Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
+    ReserveUser(
+        nest::DeckId,
+        limen_treaty::model::NestRange,
+        pend::HoldingAccess<NestReserve>,
+        usize,
+    ),
+    StartUser(nest::DeckId, Permit, nest::SpanId),
+    CheckUserOrdinaryEntry,
     StartWriter(
         &'static Nest,
         nest::DeckId,
@@ -170,6 +184,73 @@ fn finish(exec: &Resident, unit: UnitId, end: End) {
 
 pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
     match step {
+        Step::ReserveUser(context, range, grant, borrowed) => {
+            // The issuing hart keeps this borrowed window alive until the
+            // synchronous fault_work hands back the owned Span.
+            let window = unsafe {
+                &*core::ptr::with_exposed_provenance::<limen_server::basis::flat::RecoveryWindow<'_>>(
+                    borrowed,
+                )
+            };
+            let span = unsafe {
+                slot.reserve_user_recoverable_span(
+                    context,
+                    range,
+                    grant,
+                    window,
+                    limen_server::basis::cell::Rights::READ,
+                    Fast,
+                )
+            }
+            .unwrap();
+            USER_SPAN
+                .acquire(|original| assert!(original.replace(span).is_none()))
+                .unwrap();
+        }
+        Step::StartUser(context, permit, span) => {
+            let clock = smp::fault_clock();
+            let count = clock.sample().unwrap().count() + 6 * clock.frequency().get();
+            let cage = USER_CAGE.create().unwrap();
+            let unit = unsafe {
+                limen_server::cross::founding::create_user_local_recoverable(
+                    &exec.units,
+                    super::user::pager_image(),
+                    slot.execution_binding(context).unwrap(),
+                    permit,
+                    cage.reference(),
+                    limen_server::cross::founding::UserFaultSource {
+                        slot: &ORIGINAL,
+                        span,
+                        sign: smp::fault_sign(),
+                        deadline: clock.deadline(count),
+                    },
+                )
+            }
+            .unwrap();
+            USER_OWNER
+                .acquire(|original| assert!(original.replace(cage).is_none()))
+                .unwrap();
+            admission::submit(&exec.units, &exec.room, unit).unwrap();
+            let leave =
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(leave.unit(), unit);
+            let report = exec.dispatchers.pending_page_fault(leave).unwrap().unwrap();
+            assert_eq!(report.origin, PageFaultOrigin::User);
+            assert_eq!(report.pc.get(), super::user::pager_load());
+            assert_eq!(report.address.get(), 0x4000_7008);
+            assert_eq!(report.cause, PageFaultCause::Load);
+            LEAVE
+                .acquire(|original| assert!(original.replace(leave).is_none()))
+                .unwrap();
+        }
+        Step::CheckUserOrdinaryEntry => {
+            assert_eq!(
+                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal),
+                Err(limen_server::cross::occupancy::Error::Unsupported)
+            );
+        }
         Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT
                 .acquire(|s| assert!(s.replace((value, sentinel)).is_none()))
@@ -265,6 +346,13 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+                if let Some(cage) = USER_OWNER.acquire(Option::take).unwrap() {
+                    cage.begin_close().unwrap();
+                    assert!(
+                        (0..16)
+                            .any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired)
+                    );
+                }
             } else {
                 assert!(next.is_none());
             }
@@ -368,6 +456,88 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
 pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, fault_protocol::Error> {
     smp::fault_work(Step::Deliver);
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
+}
+
+pub(super) fn check_user(
+    nest: &'static Nest,
+    peer: (nest::DeckId, Permit),
+    range: limen_treaty::model::NestRange,
+    reserve: pend::HoldingAccess<NestReserve>,
+    source: &limen_server::basis::flat::RecoveryWindow<'_>,
+    supply: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
+    expected: u64,
+    publish_and_resume: impl FnOnce(nest::SpanId, nest::RecoveryAttempt, &mut dyn FnMut()),
+) -> nest::SpanId {
+    static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
+    static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+    static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: cage::ObjectSlot<delivery::Owner> = cage::ObjectSlot::new();
+    let (queue, owner, close) = unsafe {
+        (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
+    }
+    .split();
+    let home = HOME.create().unwrap();
+    let publication = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, revoke) = publication
+        .issue_push(RootSupply::new(supply.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = publication
+        .issue_pull(RootSupply::new(supply.1, &PULL), Fast)
+        .unwrap();
+    smp::fault_work(Step::ReserveUser(
+        peer.0,
+        range,
+        reserve,
+        core::ptr::from_ref(source).expose_provenance(),
+    ));
+    let span = USER_SPAN.acquire(Option::take).unwrap().unwrap();
+    nest.configure_fault_route(span, reserve, push, Fast)
+        .unwrap();
+    smp::fault_work(Step::StartUser(peer.0, peer.1, span));
+    let attempt = deliver().unwrap();
+    let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(queue.receive(claim), Ok(notice));
+    assert_eq!(notice.attempt, attempt);
+    assert_eq!(notice.target.span, span);
+    assert_eq!(notice.target.context, peer.0);
+    assert_eq!(notice.pc.get(), super::user::pager_load());
+    smp::fault_work(Step::Park);
+    smp::fault_work(Step::Wake(false));
+    smp::fault_work(Step::Resume(None));
+    publish_and_resume(span, attempt, &mut || {
+        smp::fault_work(Step::Wake(true));
+        smp::fault_work(Step::CheckUserOrdinaryEntry);
+        smp::fault_work(Step::Resume(Some(expected)));
+    });
+    let sweep = revoke.revoke().unwrap();
+    for _ in 0..8 {
+        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        match nest.settle_fault_route(span, Fast) {
+            Ok(()) => break,
+            Err(nest::Error::Busy) => continue,
+            result => panic!("original User PUSH discovery: {result:?}"),
+        }
+    }
+    assert_eq!(nest.settle_fault_route(span, Fast), Err(nest::Error::Gone));
+    close.shut().unwrap();
+    close.close_route_at(0, Fast).unwrap();
+    assert_eq!(close.drain_at(0), Ok(None));
+    let push_id = push.pend_id();
+    let pull_id = pull.pend_id();
+    push.release().unwrap();
+    pull.release().unwrap();
+    limen_server::verification::retire_delivery(publication, &OBJECT, supply, &[push_id], pull_id);
+    home.begin_close().unwrap();
+    assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    span
 }
 
 pub(super) fn check(

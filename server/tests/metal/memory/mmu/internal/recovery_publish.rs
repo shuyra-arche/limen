@@ -24,6 +24,7 @@ pub(super) fn check(
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
     context_supply: &'static PendPool<DeckPermit>,
+    #[cfg(target_arch = "riscv64")] reserve_supply: &'static PendPool<NestReserve>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -152,6 +153,245 @@ pub(super) fn check(
         terms,
         span,
         context_supply,
+    );
+    #[cfg(target_arch = "riscv64")]
+    check_user_publication(
+        nest,
+        owner,
+        pager,
+        peer,
+        reserve_supply,
+        source,
+        flat,
+        held,
+        publication,
+        grants,
+        select,
+        bytes,
+    );
+    #[cfg(target_arch = "riscv64")]
+    check_user_retry(
+        nest,
+        owner,
+        peer,
+        reserve_supply,
+        source,
+        flat,
+        held,
+        publication,
+        grants.peer,
+        select,
+        bytes,
+        delivery_supplies,
+    );
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline(never)]
+fn check_user_retry(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    reserve_supply: &'static PendPool<NestReserve>,
+    source: &flat::RecoveryWindow<'_>,
+    flat: &Flat,
+    held: HeldAt,
+    publication: Publication,
+    grant: HoldingAccess<CellPermit>,
+    select: RecoveryHolding,
+    bytes: ByteRange,
+    delivery_supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
+) {
+    use super::super::super::{fault_delivery, projections as remote};
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &RESERVE),
+            domain.into(),
+            Fast,
+        )
+        .unwrap();
+    let span = fault_delivery::check_user(
+        nest,
+        peer,
+        domain.into(),
+        reserve,
+        source,
+        delivery_supplies,
+        INITIAL_WORD,
+        |_, attempt, resume| {
+            let input = RecoveryInput {
+                held,
+                publication,
+                access: flat
+                    .select_recoverable_shared(
+                        held,
+                        publication,
+                        &select,
+                        grant,
+                        bytes,
+                        cell::UseRequest::for_admitted(
+                            peer.0,
+                            owner.qualification().id(),
+                            Rights::READ,
+                        ),
+                        &INPUT,
+                        Fast,
+                    )
+                    .unwrap(),
+            };
+            let view = remote::publish(peer.0, attempt, input, &INPUT, peer.1).unwrap();
+            remote::advance(view, ViewProgress::Active);
+            resume();
+            nest.retract_recovery(attempt, view.mapping()).unwrap();
+            remote::advance(view, ViewProgress::Removed);
+            nest.acknowledge_recovery(
+                attempt,
+                Decision::Published {
+                    input,
+                    projection: view,
+                    revision: 1,
+                },
+            )
+            .unwrap();
+        },
+    );
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    reserve.release().unwrap();
+    reserve_authority::root(owner, reserve_supply, reserve.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    write(
+        "PASS original User load left through Pager, blocked ordinary entry and retried before Exit\n",
+    );
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline(never)]
+fn check_user_publication(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    pager: pend::HoldingAccess<DeckPermit>,
+    peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    reserve_supply: &'static PendPool<NestReserve>,
+    source: &flat::RecoveryWindow<'_>,
+    flat: &Flat,
+    held: HeldAt,
+    publication: Publication,
+    grants: NativeGrants,
+    select: RecoveryHolding,
+    bytes: ByteRange,
+) {
+    use super::super::super::user::check_recovered_read;
+    static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
+    static INPUT: UseReceiver = UseReceiver::new();
+    static SECOND: UseReceiver = UseReceiver::new();
+    // Vacant User pages on the original owned User leaf path. This exact
+    // original Deck is the only audience authorized for these contents.
+    let base = 0x4000_6000;
+    let domain = range(base, base + 2 * PAGE);
+    let address = base + PAGE + 8;
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(
+            RootSupply::new(reserve_supply, &RESERVE),
+            domain.into(),
+            Fast,
+        )
+        .unwrap();
+    let span = unsafe {
+        owner.reserve_user_recoverable_span(domain.into(), reserve, source, Rights::READ, Fast)
+    }
+    .unwrap();
+    let terms = RecoveryAddress {
+        context: owner.context(),
+        span,
+        address: InternalAddress::new(address).into(),
+        access: Rights::READ,
+    };
+    assert_eq!(
+        nest.request_recovery(
+            RecoveryAddress {
+                context: peer.0,
+                ..terms
+            },
+            peer.1,
+            Fast
+        ),
+        Err(nest::Error::Scope)
+    );
+    let original = nest.request_recovery(terms, pager, Fast).unwrap();
+    let prepare = |slot| RecoveryInput {
+        held,
+        publication,
+        access: flat
+            .select_recoverable_shared(
+                held,
+                publication,
+                &select,
+                grants.primary,
+                bytes,
+                cell::UseRequest::for_admitted(
+                    terms.context,
+                    owner.qualification().id(),
+                    Rights::READ,
+                ),
+                slot,
+                Fast,
+            )
+            .unwrap(),
+    };
+    let input = prepare(&INPUT);
+    let also = prepare(&SECOND);
+    check_recovered_read(address, None);
+    let view = unsafe { owner.publish_recovery(original, input, &INPUT, pager, Fast) }.unwrap();
+    assert!(!nest.recovery_ready(original, Fast).unwrap());
+    assert_eq!(
+        unsafe { owner.advance_projection(view, Fast) },
+        Ok(ViewProgress::Active)
+    );
+    assert!(nest.recovery_ready(original, Fast).unwrap());
+    check_recovered_read(address, Some(INITIAL_WORD));
+    let second = nest.request_recovery(terms, pager, Fast).unwrap();
+    assert_eq!(
+        unsafe { owner.publish_recovery(second, also, &SECOND, pager, Fast) },
+        Ok(view)
+    );
+    assert_eq!(SECOND.observe(), Ok(Some(also.access)));
+    SECOND.cancel(also.access, Fast).unwrap();
+    nest.retract_recovery(original, view.mapping()).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(view, Fast) },
+        Ok(ViewProgress::Removed)
+    );
+    check_recovered_read(address, None);
+    assert!(!nest.recovery_ready(second, Fast).unwrap());
+    for (attempt, input) in [(original, input), (second, also)] {
+        nest.acknowledge_recovery(
+            attempt,
+            Decision::Published {
+                input,
+                projection: view,
+                revision: 1,
+            },
+        )
+        .unwrap();
+    }
+    owner.nest().begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    reserve.release().unwrap();
+    reserve_authority::root(owner, reserve_supply, reserve.pend_id())
+        .reclaim(Fast)
+        .unwrap();
+    write(
+        "PASS fixed User recovery source publishes readonly native memory only on its original Deck\n",
     );
 }
 

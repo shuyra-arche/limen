@@ -44,6 +44,112 @@ pub unsafe fn create_funded(
     publish_unit(units, binding)
 }
 
+/// Publish one fixed-local funded Kernel span on the original certified root.
+///
+/// # Safety
+/// The exact installed translation, trusted entry, native stack and stop
+/// span satisfy create_funded and the original rooted Fund's timing bounds.
+pub unsafe fn create_funded_in_context(
+    units: &UnitPool,
+    room: &Room,
+    fund: FundId,
+    entry: Entry,
+    span: Range<usize>,
+    native: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+) -> Result<UnitId, Error> {
+    use crate::metal::processor::treaty;
+    if span.is_empty() {
+        return Err(Error::State);
+    }
+    room.check_scope(units.scope)?;
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let context = native.native()?;
+    if !treaty::stop_ready_in(Some(context)) {
+        return Err(Error::Unsupported);
+    }
+    if room
+        .state
+        .acquire(|room| room.fund(processor, fund).map(|assigned| assigned.link))??
+        != Some(native.original.id)
+    {
+        return Err(Error::Unsupported);
+    }
+    let mut binding = KernelBinding::new(
+        crate::cross::continuation::ExecutionEntry::Kernel(entry),
+        Some(processor),
+    );
+    binding.class = Class::Funded(fund);
+    binding.span = Some((span.start, span.end));
+    super::immediate::publish_funded_context(units, binding, native, permit)
+}
+
+/// Publish a fixed-local finite Unit in T against the independently
+/// published Fund on K. The founding Peer is evidence, not a future grant
+/// to dispatch. This operation does not occupy or charge the Unit.
+///
+/// # Safety
+/// Certify the supervisor function as finite and non-suspending. It must
+/// preserve the approved shared mappings, stack, native profile and the
+/// interrupt mask, and must fit the same Fund's original stop bound
+/// together with dispatch and restoration. The supplied nonzero tail
+/// bounds the entire remaining interval from final authorization to restored
+/// K and a closed Meter; it is not a claim of asynchronous stopping on T.
+/// The predecessor and installed
+/// founding Peer must retain this exact machine state through publication.
+#[cfg(limen_target)]
+pub unsafe fn create_funded_peer(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: FundId,
+    entry: fn() -> u64,
+    tail: core::time::Duration,
+    home: crate::cross::custody::internal::Binding,
+    target: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
+) -> Result<UnitId, Error> {
+    use crate::{
+        cross::continuation::{ExecutionEntry, FundedPeerEntry},
+        metal::processor::treaty,
+    };
+    if !treaty::funded_peer_supported() {
+        return Err(Error::Unsupported);
+    }
+    room.check_scope(units.scope)?;
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let (previous, peer, native) = installed.installed_pair().ok_or(Error::Protection)?;
+    if !treaty::stop_ready_in(Some(native)) {
+        return Err(Error::Unsupported);
+    }
+    if tail.is_zero() || home.context() == target.context() || previous == native {
+        return Err(Error::Protection);
+    }
+    let mut binding = KernelBinding::new(
+        ExecutionEntry::FundedPeer(FundedPeerEntry {
+            home: home.original.id,
+            body: entry,
+            tail,
+        }),
+        Some(processor),
+    );
+    binding.class = Class::Funded(fund);
+    super::immediate::publish_funded_peer(
+        units,
+        binding,
+        target,
+        permit,
+        super::immediate::FundedPeer {
+            room,
+            fund,
+            home,
+            previous,
+            peer,
+            native,
+        },
+    )
+}
+
 /// Admit the original native segment under this Fund's recoverable span.
 ///
 /// # Safety

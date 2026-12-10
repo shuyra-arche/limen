@@ -1,0 +1,199 @@
+//! A true published User8004 Unit interrupted under two real occupancies.
+
+use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, time::Duration};
+
+use guest::execution::Resident;
+use limen_server::metal::interrupt::treaty::AbsoluteTimer;
+use limen_server::{
+    basis::{
+        cage::{CageStorage, CloseProgress},
+        unit::{End, Lifecycle},
+    },
+    cross::{
+        admission,
+        continuation::ending,
+        founding::create_user_local,
+        occupancy::{entry, leave},
+    },
+    metal::{
+        chrono::{
+            riscv64::{counter::Counter, description::RiscvTimebase},
+            treaty::Clock,
+        },
+        interrupt::riscv64::internal::{
+            supervisor::{Reception, Supervisor},
+            timer::{State, Timer},
+        },
+        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
+        processor::{
+            description::riscv64::isa::RiscvIsa,
+            treaty::{RiscvCpus, RuntimeTrap, UserTimerStorage},
+        },
+    },
+};
+
+use super::{shared::Peer, smp, user};
+
+pub(super) struct Lines {
+    pub(super) description: DeviceTree<'static>,
+    pub(super) external: Option<Reception>,
+    pub(super) timer: Timer<'static>,
+    pub(super) clock: &'static Clock,
+}
+
+struct Slot(UnsafeCell<Option<Lines>>);
+// Only the original started peer writes this once and later consumes it
+// while actually running its original Kernel witness on the same hart.
+unsafe impl Sync for Slot {}
+static LINES: Slot = Slot(UnsafeCell::new(None));
+
+pub(super) fn take_lines(current: &limen_server::cross::continuation::Current) -> Lines {
+    assert_eq!(current.processor(), smp::peer());
+    unsafe { (&mut *LINES.0.get()).take().unwrap() }
+}
+
+pub(super) fn with_external(use_line: impl FnOnce(Reception, &DeviceTree<'static>) -> Reception) {
+    // This is still the same ordinary peer, before its Kernel fixture
+    // consumes the original lines. The User service does not access LINES.
+    let owner = unsafe { (&mut *LINES.0.get()).as_mut().unwrap() };
+    let line = owner.external.take().unwrap();
+    owner.external = Some(use_line(line, &owner.description));
+}
+
+#[inline(never)]
+pub(super) fn check_and_supply(
+    execution: &'static Resident,
+    input: &Peer,
+    trap: &'static RuntimeTrap,
+) {
+    let firmware = input.firmware();
+    // The original DTB is retained by the installed shared root until
+    // every source below is done. Only this once-started peer can get here.
+    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let description = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&description).unwrap().unwrap();
+    let hart = smp::peer() as u64;
+    let cpu = cpus.cpu(hart).unwrap();
+    let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&description).unwrap().unwrap();
+    let lines = Supervisor::take().unwrap();
+    static mut COUNTER: MaybeUninit<Counter<'static>> = MaybeUninit::uninit();
+    static mut TIMER_LINE: MaybeUninit<Reception> = MaybeUninit::uninit();
+    let counter =
+        unsafe { (&mut *(&raw mut COUNTER)).write(Counter::admit(timebase, hart).unwrap()) };
+    let line = unsafe { (&mut *(&raw mut TIMER_LINE)).write(lines.timer) };
+    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
+    unsafe { timer.clear() }.unwrap();
+    let clock = counter.clock();
+    assert_eq!(clock.frequency().get(), 10_000_000);
+    let timer = run(execution, input, trap, timer);
+    let local = unsafe { &mut *LINES.0.get() };
+    assert!(local.is_none());
+    *local = Some(Lines {
+        description,
+        external: Some(lines.external),
+        timer,
+        clock,
+    });
+}
+
+#[inline(never)]
+fn run(
+    execution: &'static Resident,
+    input: &Peer,
+    trap: &'static RuntimeTrap,
+    timer: Timer<'static>,
+) -> Timer<'static> {
+    static STORAGE: UserTimerStorage = UserTimerStorage::EMPTY;
+    static CAGE: CageStorage = CageStorage::new();
+    let cage = CAGE.create().unwrap();
+    let image = user::published_timer_image();
+    let unit = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            input.binding,
+            input.permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+
+    let timer = unsafe { trap.appoint_user_timer(&STORAGE, timer, Duration::ZERO) }
+        .err()
+        .expect("zero is not a real comparison interval");
+    assert_eq!(timer.state(), State::Idle);
+    let lease = unsafe { trap.appoint_user_timer(&STORAGE, timer, Duration::from_millis(15)) }
+        .ok()
+        .unwrap();
+    assert_eq!(lease.observe().unwrap().completed, 0);
+
+    // The witness measures each loop using this real read-only counter; it
+    // cannot program the supervisor comparator. Restore the inherited bitmask.
+    let inherited: usize;
+    unsafe {
+        asm!("csrrsi {}, scounteren, 2", out(reg) inherited, options(nostack));
+    }
+    let mut prior = None;
+    let mut observed = lease.observe().unwrap();
+    for span in user::published_timer_waits() {
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        assert_eq!(occupied.processor(), smp::peer());
+        let next = lease.observe().unwrap();
+        assert!(next.completed > observed.completed);
+        let (comparison, report) = next.last.unwrap();
+        assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
+        assert!(span.contains(&report.pc));
+        assert_eq!(
+            (report.stack, report.tp, report.gp),
+            (image.stack, 0x4b, 0x5d)
+        );
+        if let Some((old, prior_comparison)) = prior {
+            assert_ne!(occupied, old);
+            assert!(comparison > prior_comparison);
+            assert!(
+                leave::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    old
+                )
+                .is_err()
+            );
+        }
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+        prior = Some((occupied, comparison));
+        observed = next;
+    }
+    unsafe {
+        asm!("csrw scounteren, {}", in(reg) inherited, options(nostack));
+    }
+    let timer = lease.retire().ok().unwrap();
+    assert_eq!(timer.state(), State::Idle);
+    assert_eq!(timer.pending(), Ok(false));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: 0x74a })
+    );
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
+    write("PASS published User8004 receives Sstc in both exact Room occupancies and exits\n");
+    timer
+}

@@ -1,6 +1,6 @@
 //! Real User mapping and capture on the installed Runtime vector.
 
-use super::{FORMAT, Fast, LeafAccess, PAGE, Tree, extent, read_private};
+use super::{CellPage, FORMAT, Fast, LeafAccess, PAGE, Tree, Usage, extent, read_private};
 use core::{arch::global_asm, cell::UnsafeCell};
 use limen_server::{
     cross::continuation::{Current, Error as ContinuationError, UserStep},
@@ -14,13 +14,18 @@ use limen_server::{
     },
 };
 use limen_treaty::{
-    model::{InternalAddress, PhysicalAddress},
+    model::{ByteLength, InternalAddress, PhysicalAddress},
     start::{Description, PROFILE, Workspace},
 };
 
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
 const ARGUMENTS: u64 = 0x4000_5000;
+const BOOT_INPUT: u64 = ROUTE_CASES + 4000;
+const BOOT_OUTPUT: u64 = STACK + 64;
+const DYNAMIC: u64 = ARGUMENTS + PAGE;
+const ROUTE_CASES: u64 = 0x4000_8000;
+const DYNAMIC_WORD: u64 = 0x17b1_95aa_7941;
 const START_BYTES: u64 = 88;
 const APP_WORD: u64 = 0x4c69_6d65_6e;
 const TOP: usize = (STACK + PAGE) as usize;
@@ -31,10 +36,12 @@ struct Stack(UnsafeCell<[u8; PAGE as usize]>);
 // The guest reaches this stack only during the masked local witness.
 unsafe impl Sync for Stack {}
 
+static ROUTES: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 
 #[repr(C, align(4096))]
 struct ReadOnly([u64; PAGE as usize / 8]);
+static DYNAMIC_PAGE: ReadOnly = ReadOnly([DYNAMIC_WORD; PAGE as usize / 8]);
 
 // Two-word parameter table followed by canonical Start v2. This is
 // immutable linked data, not a claim about a live provider or first issue.
@@ -59,10 +66,38 @@ unsafe extern "C" {
     static limen_user_witness_first: u8;
     static limen_user_witness_second: u8;
     static limen_user_witness_fetch: u8;
+    static limen_user_witness_load: u8;
     static limen_user_witness_store: u8;
     static limen_user_witness_start: u8;
     static limen_user_witness_start_call: u8;
     static limen_user_unit_start: u8;
+    static limen_faulting_user_unit: u8;
+    static limen_user_pager_start: u8;
+    static limen_user_pager_load: u8;
+    static limen_user_identify_start: u8;
+    static limen_user_submit_start: u8;
+    static limen_user_timer_start: u8;
+    static limen_user_timer_wait: u8;
+    static limen_user_timer_done: u8;
+    static limen_user_ipi_start: u8;
+    static limen_user_ipi_post: u8;
+    static limen_user_ipi_wait: u8;
+    static limen_user_ipi_done: u8;
+    static limen_published_timed: u8;
+    static limen_published_wait_first: u8;
+    static limen_published_wait_first_end: u8;
+    static limen_published_wait_second: u8;
+    static limen_published_wait_second_end: u8;
+    static limen_published_doorbell: u8;
+    static limen_published_doorbell_wait_first: u8;
+    static limen_published_doorbell_wait_first_end: u8;
+    static limen_published_doorbell_wait_second: u8;
+    static limen_published_doorbell_wait_second_end: u8;
+    static limen_published_plic: u8;
+    static limen_published_plic_wait_first: u8;
+    static limen_published_plic_wait_first_end: u8;
+    static limen_published_plic_wait_second: u8;
+    static limen_published_plic_wait_second_end: u8;
 }
 
 global_asm!(
@@ -89,6 +124,10 @@ limen_user_witness_second:
     .globl limen_user_witness_fetch
 limen_user_witness_fetch:
     jr a0
+    .globl limen_user_witness_load
+limen_user_witness_load:
+    ld a0, 0(a0)
+    ecall
     .globl limen_user_witness_store
 limen_user_witness_store:
     sd zero, -8(a0)
@@ -162,10 +201,290 @@ limen_user_unit_start:
     ecall
     // Exit must not return to User.
     unimp
+
+    .globl limen_faulting_user_unit
+limen_faulting_user_unit:
+    sd zero, 0(zero)
+    unimp
+
+    .globl limen_user_pager_start
+limen_user_pager_start:
+    li t0, 0x40007008
+    .globl limen_user_pager_load
+limen_user_pager_load:
+    ld a3, 0(t0)
+    li a7, {request}
+    mv a0, zero
+    mv a1, zero
+    li a2, 2
+    mv a4, zero
+    mv a5, zero
+    ecall
+    unimp
+
+    .globl limen_user_identify_start
+limen_user_identify_start:
+    mv s2, a0
+.Lidentify_batch:
+    ld s0, 0(s2)
+    ld s1, 8(s2)
+.Lidentify_case:
+    ld a0, 0(s0)
+    mv a1, zero
+    li a2, 2
+    ld a3, 8(s0)
+    ld a4, 16(s0)
+    ld a5, 24(s0)
+    li a7, {recall}
+    ecall
+    ld t0, 32(s0)
+    bne a0, t0, .Lbad_unit
+    ld t0, 40(s0)
+    bne a1, t0, .Lbad_unit
+    ld t0, 48(s0)
+    bne a2, t0, .Lbad_unit
+    addi s0, s0, 56
+    addi s1, s1, -1
+    bnez s1, .Lidentify_case
+    ld t0, 16(s2)
+    beqz t0, .Lidentify_done
+    li a7, {request}
+    mv a0, zero
+    li a1, 1
+    li a2, 1
+    mv a3, zero
+    mv a4, zero
+    mv a5, zero
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    j .Lidentify_batch
+.Lidentify_done:
+    li a3, 0x723
+    j .Lexit_unit
+
+    .globl limen_user_submit_start
+limen_user_submit_start:
+    ld s0, 0(a0)
+    ld s1, 8(a0)
+    addi s2, a0, 16
+.Lsubmit_case:
+    ld a7, 0(s0)
+    ld a0, 8(s0)
+    ld a1, 16(s0)
+    ld a2, 24(s0)
+    ld a3, 32(s0)
+    ld a4, 40(s0)
+    ld a5, 48(s0)
+    ecall
+    ld t0, 56(s0)
+    bne a0, t0, .Lbad_unit
+    ld t0, 64(s0)
+    bne a1, t0, .Lbad_unit
+    ld t0, 72(s0)
+    bne a2, t0, .Lbad_unit
+    li t0, 0x40000
+    bne a0, t0, .Lsubmit_next
+    li t0, 40
+    bne a1, t0, .Lsubmit_next
+    li t0, {inspect_output}
+    mv t1, s2
+    addi t2, s2, 40
+.Linspect_words:
+    ld t3, 0(t0)
+    ld t4, 0(t1)
+    bne t3, t4, .Lbad_unit
+    addi t0, t0, 8
+    addi t1, t1, 8
+    bne t1, t2, .Linspect_words
+    // Reset the exact output so the next successful transfer must write.
+    sd zero, -40(t0)
+.Lsubmit_next:
+    addi s0, s0, 80
+    addi s1, s1, -1
+    bnez s1, .Lsubmit_case
+    li a3, 0x759
+    j .Lexit_unit
+    .globl limen_user_timer_start
+limen_user_timer_start:
+    li s7, 0x5b93
+    li tp, 0x25
+    li gp, 0x37
+    li a3, 0x725
+    ecall
+    .globl limen_user_timer_wait
+limen_user_timer_wait:
+    ld t2, 0(a0)
+    beqz t2, limen_user_timer_wait
+    .globl limen_user_timer_done
+limen_user_timer_done:
+    li t0, 0x5b93
+    bne s7, t0, .Ltimer_bad
+    li t0, 0x725
+    bne a3, t0, .Ltimer_bad
+    mv a0, a3
+    ecall
+.Ltimer_bad:
+    mv a0, zero
+    ecall
+    .globl limen_user_ipi_start
+limen_user_ipi_start:
+    li s7, 0x19b7
+    li tp, 0x25
+    li gp, 0x37
+    li a3, 0x135
+    ecall
+    .globl limen_user_ipi_post
+limen_user_ipi_post:
+    li t0, 1
+    amoswap.d.rl zero, t0, (a0)
+    .globl limen_user_ipi_wait
+limen_user_ipi_wait:
+    ld t2, 0(a0)
+    li t1, 2
+    bne t2, t1, limen_user_ipi_wait
+    .globl limen_user_ipi_done
+limen_user_ipi_done:
+    li t0, 0x19b7
+    bne s7, t0, .Lipi_bad
+    li t0, 0x135
+    bne a3, t0, .Lipi_bad
+    mv a0, a3
+    ecall
+.Lipi_bad:
+    mv a0, zero
+    ecall
+    .globl limen_published_timed
+limen_published_timed:
+    li tp, 0x4b
+    li gp, 0x5d
+    li s7, 0x512
+    rdtime t0
+    li t1, 1000000
+    add t1, t1, t0
+    .globl limen_published_wait_first
+limen_published_wait_first:
+    rdtime t0
+    bltu t0, t1, limen_published_wait_first
+    .globl limen_published_wait_first_end
+limen_published_wait_first_end:
+    li a7, {request}
+    li a0, 0
+    li a1, 1
+    li a2, 1
+    li a3, 0
+    li a4, 0
+    li a5, 0
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    rdtime t0
+    li t1, 1000000
+    add t1, t1, t0
+    .globl limen_published_wait_second
+limen_published_wait_second:
+    rdtime t0
+    bltu t0, t1, limen_published_wait_second
+    .globl limen_published_wait_second_end
+limen_published_wait_second_end:
+    li t0, 0x512
+    bne s7, t0, .Lbad_unit
+    li t0, 0x4b
+    bne tp, t0, .Lbad_unit
+    li t0, 0x5d
+    bne gp, t0, .Lbad_unit
+    li a3, 0x74a
+    j .Lexit_unit
+    .globl limen_published_doorbell
+limen_published_doorbell:
+    li tp, 0x64
+    li gp, 0x71
+    li s7, 0x4d52
+    li s0, {doorbell_word}
+    li t0, 1
+    amoswap.d.rl zero, t0, (s0)
+    .globl limen_published_doorbell_wait_first
+limen_published_doorbell_wait_first:
+    ld t0, 0(s0)
+    li t1, 2
+    bne t0, t1, limen_published_doorbell_wait_first
+    .globl limen_published_doorbell_wait_first_end
+limen_published_doorbell_wait_first_end:
+    li a7, {request}
+    li a0, 0
+    li a1, 1
+    li a2, 1
+    li a3, 0
+    li a4, 0
+    li a5, 0
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    ld t0, 0(s0)
+    li t1, 5
+    bne t0, t1, .Lbad_unit
+    li t0, 6
+    amoswap.d.rl zero, t0, (s0)
+    .globl limen_published_doorbell_wait_second
+limen_published_doorbell_wait_second:
+    ld t0, 0(s0)
+    li t1, 7
+    bne t0, t1, limen_published_doorbell_wait_second
+    .globl limen_published_doorbell_wait_second_end
+limen_published_doorbell_wait_second_end:
+    li t0, 0x4d52
+    bne s7, t0, .Lbad_unit
+    li t0, 0x64
+    bne tp, t0, .Lbad_unit
+    li t0, 0x71
+    bne gp, t0, .Lbad_unit
+    li a3, 0x751
+    j .Lexit_unit
+    .globl limen_published_plic
+limen_published_plic:
+    li tp, 0x54
+    li gp, 0x72
+    li s7, 0x67e5
+    li s0, {plic_word}
+    .globl limen_published_plic_wait_first
+limen_published_plic_wait_first:
+    ld t0, 0(s0)
+    li t1, 1
+    bne t0, t1, limen_published_plic_wait_first
+    .globl limen_published_plic_wait_first_end
+limen_published_plic_wait_first_end:
+    li a7, {request}
+    li a0, 0
+    li a1, 1
+    li a2, 1
+    li a3, 0
+    li a4, 0
+    li a5, 0
+    ecall
+    li t0, 0x40000
+    bne a0, t0, .Lbad_unit
+    .globl limen_published_plic_wait_second
+limen_published_plic_wait_second:
+    ld t0, 0(s0)
+    li t1, 2
+    bne t0, t1, limen_published_plic_wait_second
+    .globl limen_published_plic_wait_second_end
+limen_published_plic_wait_second_end:
+    li t0, 0x67e5
+    bne s7, t0, .Lbad_unit
+    li t0, 0x54
+    bne tp, t0, .Lbad_unit
+    li t0, 0x72
+    bne gp, t0, .Lbad_unit
+    li a3, 0x781
+    j .Lexit_unit
     .option pop
     .balign 4096
     .popsection
 "#,
+    doorbell_word = const STACK + 8,
+    plic_word = const STACK + 16,
+    inspect_output = const BOOT_OUTPUT,
     start_bytes = const START_BYTES,
     magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     profile = const PROFILE,
@@ -181,6 +500,11 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     for (address, physical, access) in [
         (TEXT, text, LeafAccess::ReadExecute),
         (STACK, stack, LeafAccess::ReadWrite),
+        (
+            ROUTE_CASES,
+            ROUTES.0.get().addr() as u64,
+            LeafAccess::ReadOnly,
+        ),
         (
             ARGUMENTS,
             (&raw const START).addr() as u64,
@@ -215,6 +539,179 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     let leaf = tree.find(0, STACK).unwrap();
     let guard = FORMAT.index(InternalAddress::new(STACK - PAGE), 0).unwrap();
     assert_eq!(read_private(leaf.store, leaf.id, guard, Fast).unwrap(), 0);
+}
+
+pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
+    use core::mem::MaybeUninit;
+    use limen_server::metal::memory::mmu::internal::BootWords;
+    static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    static mut SECOND: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    // The case table never reaches this separate, immutable input position.
+    let cases = ROUTES.0.get().cast::<u8>();
+    unsafe {
+        cases
+            .add((BOOT_INPUT - ROUTE_CASES) as usize)
+            .cast::<[u64; 2]>()
+            .write(limen_treaty::routing::InspectRoute::INPUT);
+    }
+    let input = cases.addr() as u64;
+    let output = USER_STACK.0.get().addr() as u64;
+    let input = (
+        InternalAddress::new(BOOT_INPUT),
+        extent(input, input + PAGE),
+    );
+    let output = (
+        InternalAddress::new(BOOT_OUTPUT),
+        extent(output, output + PAGE),
+    );
+    unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut WORDS), Fast) }
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert!(matches!(
+        unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut SECOND), Fast) },
+        Err((_, limen_server::basis::nest::Error::Busy))
+    ));
+}
+
+pub(super) fn boot_words_on_peer(
+    current: &mut Current,
+) -> (
+    limen_server::cross::continuation::BootOutput,
+    limen_server::basis::room::Occupancy,
+) {
+    assert_eq!(
+        current.read_boot_words(BOOT_INPUT),
+        Ok(limen_treaty::routing::InspectRoute::INPUT)
+    );
+    assert_eq!(
+        current.read_boot_words(BOOT_INPUT + 8),
+        Err(ContinuationError::Protection)
+    );
+    assert!(matches!(
+        current.prepare_boot_output(STACK),
+        Err(ContinuationError::Protection)
+    ));
+    (
+        current.prepare_boot_output(STACK + 64).unwrap(),
+        current.occupancy().unwrap(),
+    )
+}
+
+pub(super) fn boot_words_after_dispatch(
+    current: &mut Current,
+    returned: (
+        limen_server::cross::continuation::BootOutput,
+        limen_server::basis::room::Occupancy,
+    ),
+) {
+    let (output, previous) = returned;
+    let resumed = current.occupancy().unwrap();
+    assert_eq!(resumed.unit(), previous.unit());
+    assert_ne!(resumed, previous);
+    let words = [0x441, 0x442, 0x443, 0x444, 0x445];
+    current.write_boot_words(output, words).unwrap();
+    let kernel_alias = USER_STACK.0.get().cast::<u8>();
+    for (index, expected) in words.into_iter().enumerate() {
+        let found = unsafe {
+            kernel_alias
+                .add(64 + index * 8)
+                .cast::<u64>()
+                .read_volatile()
+        };
+        assert_eq!(u64::from_le(found), expected);
+    }
+    let original = current.prepare_boot_output(STACK + 64).unwrap();
+    current.write_boot_words(original, [0; 5]).unwrap();
+    write(
+        "PASS boot Buffer binding: actual shared Peer read, exact output reacquired after a real new Room occupancy\n",
+    );
+}
+
+pub(super) fn check_buffer_words(active: &mut Usage<'_, '_, CellPage>) {
+    use core::arch::asm;
+    use limen_server::metal::memory::mmu::table::TableError;
+    let reading = (&raw const START).addr() as u64;
+    let writing = USER_STACK.0.get().addr() as u64;
+    let input = extent(reading, reading + PAGE);
+    let output = extent(writing, writing + PAGE);
+    let argument = InternalAddress::new(ARGUMENTS);
+    let address = InternalAddress::new(STACK + PAGE - 48);
+    assert_eq!(
+        unsafe { active.read_user_words::<6>(InternalAddress::new(STACK), output, Fast) },
+        Err(TableError::Layout),
+    );
+    let original = unsafe { active.read_user_words::<5>(address, output, Fast) }.unwrap();
+    let words = [0x1283, 0x4576, 0x9801, 0x3004, 0x2205];
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(argument, input, Fast) },
+        Ok([ARGUMENTS + 16, START_BYTES]),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(argument, output, Fast) },
+        Err(TableError::Scope),
+    );
+    // The same physical bytes additionally have a supervisor-only alias.
+    // SUM would let software read it. The original PTE gate must refuse it.
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(InternalAddress::new(reading), input, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.write_user_words(argument, input, words, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<1>(InternalAddress::new(STACK - PAGE), output, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe {
+            active.read_user_words::<2>(InternalAddress::new(STACK + PAGE - 8), output, Fast)
+        },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<1>(InternalAddress::new(STACK + 4), output, Fast) },
+        Err(TableError::Layout),
+    );
+    let status = || {
+        let value: usize;
+        unsafe { asm!("csrr {}, sstatus", out(reg) value, options(nomem, nostack)) };
+        value & ((1 << 18) | 2)
+    };
+    assert_eq!(status(), 0);
+    unsafe { active.write_user_words(address, output, words, Fast) }.unwrap();
+    let physical = USER_STACK.0.get().cast::<u8>();
+    for (index, expected) in words.into_iter().enumerate() {
+        let offset = PAGE as usize - 48 + index * 8;
+        let actual = unsafe { physical.add(offset).cast::<u64>().read_volatile() };
+        assert_eq!(u64::from_le(actual), expected);
+    }
+    assert_eq!(
+        unsafe { active.read_user_words::<5>(address, output, Fast) },
+        Ok(words)
+    );
+    assert_eq!(status(), 0);
+    unsafe { active.write_user_words(address, output, original, Fast) }.unwrap();
+    write(
+        "PASS exact User buffer words: owned Sv39 leaf, supervisor alias and readonly/guard/cross-page denied, SUM restored\n",
+    );
+}
+
+pub(super) fn reject_inactive_buffer(active: &mut Usage<'_, '_, CellPage>) {
+    use limen_server::metal::memory::mmu::table::TableError;
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let reading = (&raw const START).addr() as u64;
+    assert_eq!(
+        unsafe {
+            active.read_user_words::<2>(
+                InternalAddress::new(ARGUMENTS),
+                extent(reading, reading + PAGE),
+                Fast,
+            )
+        },
+        Err(TableError::State),
+    );
 }
 
 fn user_address(symbol: *const u8) -> usize {
@@ -403,6 +900,101 @@ pub(super) fn reject_wrong_root(saved: UserContinuation) {
     write("PASS Sv39 captured User return refused after native root withdrawal\n");
 }
 
+pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root: Context) {
+    use limen_server::{
+        basis::cell::table::TableError,
+        metal::memory::mmu::{internal::TranslationPhase, treaty::Privilege},
+    };
+    let address = InternalAddress::new(DYNAMIC);
+    let physical = PhysicalAddress::new((&raw const DYNAMIC_PAGE).addr() as u64);
+    let bytes = ByteLength::new(PAGE);
+    let load = user_address(&raw const limen_user_witness_load);
+    let missing = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (missing.cause, missing.pc, missing.address),
+        (13, load, DYNAMIC as usize)
+    );
+    for outside in [0, super::ALIAS + PAGE] {
+        assert!(matches!(
+            active.prepare_user_translation(
+                InternalAddress::new(outside),
+                physical,
+                bytes,
+                LeafAccess::ReadOnly,
+                Fast,
+            ),
+            Err(TableError::Scope)
+        ));
+    }
+    let mut translation = active
+        .prepare_user_translation(address, physical, bytes, LeafAccess::ReadOnly, Fast)
+        .unwrap();
+    assert_eq!(translation.privilege(), Privilege::User);
+    assert_eq!(translation.phase(), TranslationPhase::Prepared);
+    // The dedicated immutable page stays live until this local use retires.
+    unsafe { active.install_translation(&mut translation, Fast) }.unwrap();
+    assert_eq!(translation.phase(), TranslationPhase::Active);
+    let read = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (read.cause, read.pc, read.arguments[0]),
+        (8, load + 4, DYNAMIC_WORD as usize)
+    );
+    let store = user_address(&raw const limen_user_witness_store);
+    let denied = enter(root, store, DYNAMIC as usize + 8).report();
+    assert_eq!(
+        (denied.cause, denied.pc, denied.address),
+        (15, store, DYNAMIC as usize)
+    );
+    unsafe { active.remove_translation(&mut translation, Fast) }.unwrap();
+    assert_eq!(translation.phase(), TranslationPhase::Removed);
+    let gone = enter(root, load, DYNAMIC as usize).report();
+    assert_eq!(
+        (gone.cause, gone.pc, gone.address),
+        (13, load, DYNAMIC as usize)
+    );
+    write("PASS live User translation admits only the actual readonly page until removal\n");
+}
+
+pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {
+    let root = Context::current().unwrap();
+    let load = user_address(&raw const limen_user_witness_load);
+    let read = enter(root, load, address as usize).report();
+    match value {
+        Some(value) => {
+            assert_eq!(
+                (read.cause, read.pc, read.arguments[0]),
+                (8, load + 4, value as usize)
+            );
+            let store = user_address(&raw const limen_user_witness_store);
+            let denied = enter(root, store, address as usize + 8).report();
+            assert_eq!(
+                (denied.cause, denied.pc, denied.address),
+                (15, store, address as usize)
+            );
+        }
+        None => assert_eq!(
+            (read.cause, read.pc, read.address),
+            (13, load, address as usize)
+        ),
+    }
+}
+
+pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_pager_start),
+        stack: TOP,
+        arguments: ARGUMENTS as usize,
+        argument_count: 2,
+        executable: (TEXT as usize, (TEXT + PAGE) as usize),
+        writable_stack: (STACK as usize, TOP),
+        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
+    }
+}
+
+pub(super) fn pager_load() -> u64 {
+    user_address(&raw const limen_user_pager_load) as u64
+}
+
 pub(super) fn check_unit(
     execution: &'static guest::execution::Resident,
     deck: limen_server::basis::nest::DeckId,
@@ -412,15 +1004,16 @@ pub(super) fn check_unit(
     use limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress},
-            unit::{End, Lifecycle},
+            unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
         },
         cross::{
             admission,
             continuation::ending,
+            fault,
             founding::{Error, create_user_local},
             occupancy::{entry, leave},
         },
-        metal::processor::treaty::user::Image,
+        metal::processor::treaty::{PageFaultCause, PageFaultOrigin, user::Image},
     };
 
     static CAGE: CageStorage = CageStorage::new();
@@ -451,7 +1044,7 @@ pub(super) fn check_unit(
     assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
     assert_eq!(execution.units.context(unit), Ok(Some(deck)));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
-    let dispatch = |phase| {
+    let dispatch = |original| {
         let occupancy = entry::enter(
             &execution.units,
             &execution.room,
@@ -461,7 +1054,24 @@ pub(super) fn check_unit(
         .unwrap()
         .unwrap();
         assert_eq!(occupancy.unit(), unit);
-        assert_eq!(execution.units.lifecycle(unit), Ok(phase));
+        assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+        if let Some(original) = original {
+            // Exit has given up the CPU but Room still owes settlement
+            // of this exact Park. An older Yield is not that evidence.
+            assert_eq!(
+                ending::finish_end(&execution.units, &execution.room, unit),
+                Err(ending::Error::Busy)
+            );
+            assert!(
+                leave::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    original,
+                )
+                .is_err()
+            );
+        }
         leave::vacate(
             &execution.units,
             &execution.room,
@@ -471,8 +1081,9 @@ pub(super) fn check_unit(
         .unwrap();
         occupancy
     };
-    let yielded = dispatch(Lifecycle::Living);
-    let ended = dispatch(Lifecycle::Ending);
+    let yielded = dispatch(None);
+    let ended = dispatch(Some(yielded));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(yielded.admission(), ended.admission());
     assert_ne!(yielded, ended);
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
@@ -480,9 +1091,1060 @@ pub(super) fn check_unit(
         execution.units.reap(unit),
         Ok(End::Returned { value: 0x6d5 })
     );
+    write("PASS User Exit intent kept the original Room Park until its exact Leave\n");
+    let fault_pc = user_address(&raw const limen_faulting_user_unit);
+    let image = Image {
+        entry: fault_pc,
+        ..image
+    };
+    let bad =
+        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+            .unwrap();
+    admission::submit(&execution.units, &execution.room, bad).unwrap();
+    let receipt = entry::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(receipt.unit(), bad);
+    assert_eq!(execution.units.lifecycle(bad), Ok(Lifecycle::Living));
+    let report = execution
+        .dispatchers
+        .pending_page_fault(receipt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.origin, PageFaultOrigin::User);
+    assert_eq!(report.pc, InternalAddress::new(fault_pc as u64));
+    assert_eq!(report.address, InternalAddress::new(0));
+    assert_eq!(report.cause, PageFaultCause::Store);
+    assert_eq!(report.processor.get(), receipt.processor());
+    assert_eq!(
+        execution.dispatchers.pending_page_fault(ended).unwrap(),
+        None
+    );
+    assert!(
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            receipt,
+        )
+        .is_err()
+    );
+    assert!(matches!(
+        fault::Stopped::discover(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            receipt,
+        ),
+        Err(fault::Error::Unsupported)
+    ));
+    fault::end_page_fault(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        receipt,
+    )
+    .unwrap();
+    ending::finish_end(&execution.units, &execution.room, bad).unwrap();
+    assert_eq!(
+        execution.units.reap(bad),
+        Ok(End::Faulted(ExecutionFault {
+            instruction: Some(InternalAddress::new(fault_pc as u64)),
+            cause: ExecutionCause::Page,
+            reason: FaultReason::NoRecoveryPath,
+        }))
+    );
+    write("PASS Native User fault receipt settled as End without retry or supervisor downgrade\n");
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     write(
         "PASS published User8004 Unit with Seat/Cage, Start v2, Yield/Recall/Forget and terminal Exit\n",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check_route(
+    execution: &'static guest::execution::Resident,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    records: &'static super::PendPool<super::RouteGrant>,
+) {
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress},
+            pend::{RecordCursor, RecordDiscovery},
+            service::{ReceiptRights, RouteSlot},
+            unit::End,
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            holding::CageSource,
+            occupancy::{entry, leave},
+            service::{ExecutionProvider, RouteTarget},
+        },
+        metal::processor::treaty::user::Image,
+    };
+
+    static ISSUER: CageStorage = CageStorage::new();
+    static TARGET: CageStorage = CageStorage::new();
+    static FULL: RouteSlot = RouteSlot::new();
+    static STATUS: RouteSlot = RouteSlot::new();
+    let issuer = ISSUER.create().unwrap();
+    let target = TARGET.create().unwrap();
+    let provider = ExecutionProvider::new(&execution.units).unwrap();
+    let image = Image {
+        entry: user_address(&raw const limen_user_identify_start),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    };
+    let create = || unsafe {
+        create_user_local(&execution.units, image, binding, permit, target.reference()).unwrap()
+    };
+    let unit = create();
+    let receive = |slot, rights| {
+        let receive = target.reserve_initial(2).unwrap();
+        let publication = provider
+            .open(
+                &issuer,
+                slot,
+                records,
+                RouteTarget {
+                    unit,
+                    cage: &target,
+                    receive,
+                    rights,
+                },
+                Fast,
+            )
+            .unwrap();
+        let handles = target.receipts().initial_result(receive).unwrap().unwrap();
+        let words = [
+            target.expose_handle(handles.as_slice()[0]).unwrap().word(),
+            target.expose_handle(handles.as_slice()[1]).unwrap().word(),
+        ];
+        target.receipts().forget(receive).unwrap();
+        (publication, handles, words)
+    };
+    let (full, full_handles, [route, receipt]) = receive(&FULL, ReceiptRights::FULL);
+    let (status, status_handles, [limited_route, limited_receipt]) =
+        receive(&STATUS, ReceiptRights::STATUS);
+    let [low, high] = full.id().words();
+    let [limited_low, limited_high] = status.id().words();
+    assert_ne!(full.id(), status.id());
+    let cases = |rows: &[[u64; 7]], yielding: bool| {
+        // This fixed-local fixture updates its physical page only after
+        // the previous occupancy actually left. User has a read-only leaf.
+        let words = ROUTES.0.get().cast::<u64>();
+        unsafe {
+            words.write(ROUTE_CASES + 24);
+            words.add(1).write(rows.len() as u64);
+            words.add(2).write(u64::from(yielding));
+            words
+                .add(3)
+                .cast::<[u64; 7]>()
+                .copy_from_nonoverlapping(rows.as_ptr(), rows.len());
+        }
+    };
+    let dispatch = |unit| {
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+    };
+    let finish = |unit| {
+        ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+        assert_eq!(
+            execution.units.reap(unit),
+            Ok(End::Returned { value: 0x723 })
+        );
+    };
+    let source = CageSource::from_owner(&target);
+    assert_eq!((limited_low != low, limited_high), (true, high));
+    cases(
+        &[
+            [receipt, route, 7, 0, 0, low, high],
+            [receipt, route, 7, 1, 0, low, high],
+            [receipt, route, 1, 1, 2, 0, 0],
+            [
+                limited_receipt,
+                limited_route,
+                1,
+                0,
+                0,
+                limited_low,
+                limited_high,
+            ],
+            [limited_receipt, limited_route, 7, 0, 3, 0, 0],
+            [receipt, limited_route, 1, 0, 3, 0, 0],
+            [route, receipt, 1, 0, 3, 0, 0],
+            [receipt, route, 7, 0, 0, low, high],
+        ],
+        true,
+    );
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+    dispatch(unit);
+    full.shut(Fast).unwrap();
+    status.receipt_revoker.revoke().unwrap();
+    cases(
+        &[
+            [receipt, route, 7, 0, 0, low, high],
+            [receipt, route, 7, 1, 3, 0, 0],
+            [limited_receipt, limited_route, 1, 0, 3, 0, 0],
+        ],
+        false,
+    );
+    dispatch(unit);
+    finish(unit);
+
+    source.release(status_handles.as_slice()[1], Fast).unwrap();
+    let replacement = create();
+    assert_ne!(replacement, unit);
+    cases(
+        &[
+            [receipt, route, 1, 0, 3, 0, 0],
+            [limited_receipt, limited_route, 1, 0, 4, 0, 0],
+        ],
+        false,
+    );
+    admission::submit(&execution.units, &execution.room, replacement).unwrap();
+    dispatch(replacement);
+    finish(replacement);
+
+    for handle in full_handles.as_slice() {
+        source.release(*handle, Fast).unwrap();
+    }
+    source.release(status_handles.as_slice()[0], Fast).unwrap();
+    for access in [full, status] {
+        access.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| access.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let mut cursor = RecordCursor::default();
+        let mut reclaimed = 0;
+        for _ in 0..16 {
+            match access.discover_root(records, &mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(root) => {
+                    root.reclaim(Fast).unwrap();
+                    reclaimed += 1;
+                }
+                RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        assert_eq!(reclaimed, 2);
+        access.retire(Fast).unwrap();
+    }
+    for cage in [&issuer, &target] {
+        cage.begin_close().unwrap();
+        assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
+    write(
+        "PASS exact Provider pair, status-only, Shut, revoked, stale, and reused Unit Identify\n",
+    );
+}
+
+#[inline(never)]
+pub(super) fn check_submit(
+    execution: &'static guest::execution::Resident,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    supplies: (
+        &'static super::PendPool<super::RouteGrant>,
+        &'static super::PendPool<super::UnitPermit>,
+    ),
+) {
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+            room,
+            service::{ReceiptRights, RouteSlot},
+            unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::{create_user_local, create_with_context_permit},
+            holding::{CageSource, unit::transfer_permit_to_cage},
+            occupancy::{entry, leave},
+            service::{ExecutionProvider, RouteTarget, ServiceError},
+        },
+        metal::processor::treaty::user::Image,
+    };
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    fn task(_: &mut Current) -> u64 {
+        assert_eq!(RAN.fetch_add(1, Relaxed), 0);
+        0x761
+    }
+
+    static ISSUER: CageStorage = CageStorage::new();
+    static CONSUMER: CageStorage = CageStorage::new();
+    static SUBJECTS: CageStorage = CageStorage::new();
+    static SUBJECT: ObjectSlot<UnitCustody> = ObjectSlot::new();
+    static ROUTE: RouteSlot = RouteSlot::new();
+    static STATUS_ROUTE: RouteSlot = RouteSlot::new();
+    static SUBMIT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
+
+    let issuer = ISSUER.create().unwrap();
+    let consumer = CONSUMER.create().unwrap();
+    let subjects = SUBJECTS.create().unwrap();
+    let (route_records, subject_records) = supplies;
+    let image = Image {
+        entry: user_address(&raw const limen_user_submit_start),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    };
+    let caller = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            binding,
+            permit,
+            consumer.reference(),
+        )
+    }
+    .unwrap();
+    let original =
+        unsafe { create_with_context_permit(&execution.units, task, binding, permit, None) }
+            .unwrap();
+    let subject = execution
+        .units
+        .publish_in(original, subjects.directory(), &SUBJECT, Fast)
+        .unwrap();
+    let provider = ExecutionProvider::new(&execution.units).unwrap();
+    let receive = consumer.reserve_initial(2).unwrap();
+    let route = provider
+        .open(
+            &issuer,
+            &ROUTE,
+            route_records,
+            RouteTarget {
+                unit: caller,
+                cage: &consumer,
+                receive,
+                rights: ReceiptRights::FULL,
+            },
+            Fast,
+        )
+        .unwrap();
+    let handles = consumer
+        .receipts()
+        .initial_result(receive)
+        .unwrap()
+        .unwrap();
+    consumer.receipts().forget(receive).unwrap();
+    let route_word = consumer
+        .expose_handle(handles.as_slice()[0])
+        .unwrap()
+        .word();
+    let receipt = consumer
+        .expose_handle(handles.as_slice()[1])
+        .unwrap()
+        .word();
+    let install = |rights, storage| {
+        let (permit, _) = subject
+            .issue_permit(
+                &execution.units,
+                rights,
+                RootSupply::new(subject_records, storage),
+                Fast,
+            )
+            .unwrap();
+        let position = consumer.reserve().unwrap();
+        let handle =
+            transfer_permit_to_cage(&execution.units, permit, &consumer, position, Fast).unwrap();
+        consumer.receipts().forget(position).unwrap();
+        (handle, consumer.expose_handle(handle).unwrap().word())
+    };
+    let (submit_handle, submit) = install(UnitRights::SUBMIT, &SUBMIT);
+    let (inspect_handle, inspect) = install(UnitRights::INSPECT, &INSPECT);
+    const DONE: u64 = 4 << 16;
+    const FORGOTTEN: u64 = 6 << 16;
+    const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
+    const BUFFER_RECALL: u64 = RECALL | (1 << 32);
+    let [low, high] = route.id().words();
+    let alias = USER_STACK.0.get().addr() as u64 + 64;
+    let cases = [
+        [REQUEST, route_word, 0, 4, submit, 0, 0, 9, 0, 0],
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
+        [REQUEST, route_word, 1, 4, 0, 0, 0, 2, 0, 0],
+        [REQUEST, route_word, 1, 4, submit, 0, 0, DONE, 0, 0],
+        [REQUEST, route_word, 1, 0, 0, 5, 9, 8, 0, 0],
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 5, 0, 0],
+        [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+        [RECALL, receipt, 1, 1, 0, 0, 0, DONE, 0, 0],
+        [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
+        [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
+        [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
+        [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
+        [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [RECALL, receipt, 0, 2, route_word, 7, 1, 0, low, high],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            3,
+            BOOT_INPUT + 8,
+            16,
+            BOOT_OUTPUT,
+            40,
+            10,
+            0,
+            0,
+        ],
+        [RECALL, receipt, 3, 0, 0, 0, 0, 9, 0, 0],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            3,
+            BOOT_INPUT,
+            16,
+            BOOT_OUTPUT,
+            16,
+            DONE | 11,
+            40,
+            0,
+        ],
+        [BUFFER_REQUEST, route_word, 3, u64::MAX, 3, 1, 5, 8, 0, 0],
+        [RECALL, receipt, 3, 0, 0, 0, 0, DONE | 11, 40, 0],
+        [BUFFER_RECALL, receipt, 3, 0, alias, 40, 0, DONE | 10, 0, 0],
+        [
+            BUFFER_RECALL,
+            receipt,
+            3,
+            0,
+            BOOT_OUTPUT,
+            40,
+            0,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 3, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [BUFFER_RECALL, receipt, 3, 0, BOOT_OUTPUT, 40, 0, 7, 0, 0],
+        [BUFFER_REQUEST, route_word, 3, u64::MAX, 3, 1, 5, 7, 0, 0],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            4,
+            BOOT_INPUT,
+            16,
+            BOOT_OUTPUT,
+            40,
+            DONE,
+            40,
+            0,
+        ],
+        [
+            BUFFER_RECALL,
+            receipt,
+            4,
+            1,
+            BOOT_OUTPUT,
+            40,
+            0,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 4, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [REQUEST, route_word, 5, 4, submit, 0, 0, 3 << 16, 2, 0],
+        [RECALL, receipt, 5, 0, 0, 0, 0, 3, 0, 0],
+    ];
+    let table = |cases: &[[u64; 10]], expected: [u64; 5]| {
+        assert!(56 + cases.len() as u64 * 80 <= BOOT_INPUT - ROUTE_CASES);
+        let words = ROUTES.0.get().cast::<u64>();
+        unsafe {
+            words.write(ROUTE_CASES + 56);
+            words.add(1).write(cases.len() as u64);
+            words.add(2).cast::<[u64; 5]>().write(expected);
+            words
+                .add(7)
+                .cast::<[u64; 10]>()
+                .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
+        }
+    };
+    table(&cases, [low, high, 4097, 1 << 16, 1]);
+    let depart = |unit| {
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        occupied
+    };
+    let vacate = |occupied| {
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap()
+    };
+    let service = || provider.service_call(&route, &execution.room, &execution.dispatchers);
+    admission::submit(&execution.units, &execution.room, caller).unwrap();
+    let first = depart(caller);
+    assert_eq!(RAN.load(Relaxed), 0);
+    assert_eq!(service(), Err(ServiceError::Room(room::Error::Busy)));
+    vacate(first);
+    assert_eq!(
+        entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    vacate(depart(original));
+    assert_eq!(RAN.load(Relaxed), 1);
+    ending::finish_end(&execution.units, &execution.room, original).unwrap();
+    assert_eq!(
+        execution.units.lifecycle(original),
+        Ok(Lifecycle::Ended(End::Returned { value: 0x761 }))
+    );
+
+    let second = depart(caller);
+    assert_ne!(first, second);
+    vacate(second);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let third = depart(caller);
+    assert_ne!(third, second);
+    vacate(third);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let fourth = depart(caller);
+    assert_ne!(fourth, third);
+    vacate(fourth);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let fifth = depart(caller);
+    assert_ne!(fifth, fourth);
+    vacate(fifth);
+    route.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
+    assert_eq!(
+        route.retire(Fast),
+        Err(limen_server::basis::service::Error::Cage(
+            limen_server::basis::cage::Error::Pending
+        ))
+    );
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+    vacate(depart(caller));
+    assert_eq!(RAN.load(Relaxed), 1);
+    ending::finish_end(&execution.units, &execution.room, caller).unwrap();
+    assert_eq!(
+        execution.units.reap(caller),
+        Ok(End::Returned { value: 0x759 })
+    );
+
+    let source = CageSource::from_owner(&consumer);
+    for handle in handles
+        .as_slice()
+        .iter()
+        .copied()
+        .chain([submit_handle, inspect_handle])
+    {
+        source.release(handle, Fast).unwrap();
+    }
+    assert_eq!(
+        subject.reap(&execution.units, Fast),
+        Ok(End::Returned { value: 0x761 })
+    );
+    subject.publication().revoke(Fast).unwrap();
+    assert!(
+        (0..16).any(|_| subject.publication().advance(Fast).unwrap() == ObjectProgress::Detached)
+    );
+    let mut cursor = RecordCursor::default();
+    let mut retired = 0;
+    for _ in 0..16 {
+        match subject
+            .publication()
+            .discover_root(subject_records, &mut cursor, 64)
+            .unwrap()
+        {
+            RecordDiscovery::Found(root) => {
+                root.reclaim(Fast).unwrap();
+                retired += 1;
+            }
+            RecordDiscovery::More => {}
+            RecordDiscovery::End => break,
+        }
+    }
+    assert_eq!(retired, 2);
+    let returned = SUBJECT.returned().unwrap().unwrap();
+    assert_eq!(returned.take().unwrap().unit(), original);
+    returned.retire(Fast).unwrap();
+
+    let retire = |access: &limen_server::basis::service::RouteAccess| {
+        let mut cursor = RecordCursor::default();
+        let mut retired = 0;
+        for _ in 0..16 {
+            match access
+                .discover_root(route_records, &mut cursor, 64)
+                .unwrap()
+            {
+                RecordDiscovery::Found(root) => {
+                    root.reclaim(Fast).unwrap();
+                    retired += 1;
+                }
+                RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
+            }
+        }
+        assert_eq!(retired, 2);
+        access.retire(Fast).unwrap();
+    };
+    retire(&route);
+
+    // Exercise the restricted Receipt on a separately published User
+    // binding without increasing the original Cage's four prepaid slots.
+    let observer = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            binding,
+            permit,
+            consumer.reference(),
+        )
+    }
+    .unwrap();
+    let status_receive = consumer.reserve_initial(2).unwrap();
+    let status = provider
+        .open(
+            &issuer,
+            &STATUS_ROUTE,
+            route_records,
+            RouteTarget {
+                unit: observer,
+                cage: &consumer,
+                receive: status_receive,
+                rights: ReceiptRights::STATUS,
+            },
+            Fast,
+        )
+        .unwrap();
+    let status_handles = consumer
+        .receipts()
+        .initial_result(status_receive)
+        .unwrap()
+        .unwrap();
+    consumer.receipts().forget(status_receive).unwrap();
+    let status_route = consumer
+        .expose_handle(status_handles.as_slice()[0])
+        .unwrap()
+        .word();
+    let status_receipt = consumer
+        .expose_handle(status_handles.as_slice()[1])
+        .unwrap()
+        .word();
+    table(
+        &[
+            [RECALL, status_receipt, 0, 2, status_route, 7, 1, 3, 0, 0],
+            [
+                BUFFER_REQUEST,
+                status_route,
+                1,
+                BOOT_INPUT,
+                16,
+                0,
+                0,
+                DONE | 11,
+                40,
+                0,
+            ],
+            [BUFFER_RECALL, status_receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+            [
+                BUFFER_RECALL,
+                status_receipt,
+                1,
+                0,
+                BOOT_OUTPUT,
+                40,
+                0,
+                2,
+                0,
+                0,
+            ],
+            [RECALL, status_receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+            [FORGET, status_receipt, 1, 0, 0, 0, 0, 3, 0, 0],
+        ],
+        [0; 5],
+    );
+    admission::submit(&execution.units, &execution.room, observer).unwrap();
+    let observing = depart(observer);
+    vacate(observing);
+    assert_eq!(
+        provider.service_call(&status, &execution.room, &execution.dispatchers),
+        Ok(true)
+    );
+    assert_eq!(
+        provider.service_call(&status, &execution.room, &execution.dispatchers),
+        Ok(false)
+    );
+    let resumed = depart(observer);
+    assert_ne!(resumed, observing);
+    vacate(resumed);
+    ending::finish_end(&execution.units, &execution.room, observer).unwrap();
+    assert_eq!(
+        execution.units.reap(observer),
+        Ok(End::Returned { value: 0x759 })
+    );
+    for handle in status_handles.as_slice() {
+        source.release(*handle, Fast).unwrap();
+    }
+    status.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| status.advance(Fast).unwrap() == ObjectProgress::Detached));
+    retire(&status);
+    for cage in [&consumer, &issuer, &subjects] {
+        cage.begin_close().unwrap();
+        assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
+    write(
+        "PASS routed User Submit: real Call leave, one admitted Unit, replay, Recall, Forget and detached return\n",
+    );
+    write(
+        "PASS routed User InspectRoute: exact U-mode result, size, address, retained Recall, status-only, replay and Forget\n",
+    );
+}
+
+pub(super) fn user_wait(ready: bool) {
+    let flag = ROUTES.0.get().cast::<u64>();
+    unsafe { flag.write_volatile(u64::from(ready)) };
+}
+
+pub(super) fn wait_code() -> core::ops::Range<usize> {
+    user_address(&raw const limen_user_timer_wait)..user_address(&raw const limen_user_timer_done)
+}
+
+pub(super) fn prepare_wait(trap: &'static RuntimeTrap, root: Context) -> UserContinuation {
+    unsafe {
+        trap.prepare_user(
+            UserMemory {
+                root,
+                executable: TEXT as usize..(TEXT + PAGE) as usize,
+                stack: STACK as usize..TOP,
+            },
+            UserStart {
+                entry: user_address(&raw const limen_user_timer_start),
+                stack: TOP,
+                arguments: [ROUTE_CASES as usize, 0],
+            },
+        )
+        .unwrap()
+    }
+}
+
+pub(super) fn published_plic_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_published_plic),
+        ..pager_image()
+    }
+}
+
+pub(super) fn published_plic_waits() -> [core::ops::Range<usize>; 2] {
+    [
+        user_address(&raw const limen_published_plic_wait_first)
+            ..user_address(&raw const limen_published_plic_wait_first_end),
+        user_address(&raw const limen_published_plic_wait_second)
+            ..user_address(&raw const limen_published_plic_wait_second_end),
+    ]
+}
+
+pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(2)) }
+}
+
+pub(super) fn published_doorbell_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_published_doorbell),
+        ..pager_image()
+    }
+}
+
+pub(super) fn published_doorbell_waits() -> [core::ops::Range<usize>; 2] {
+    [
+        user_address(&raw const limen_published_doorbell_wait_first)
+            ..user_address(&raw const limen_published_doorbell_wait_first_end),
+        user_address(&raw const limen_published_doorbell_wait_second)
+            ..user_address(&raw const limen_published_doorbell_wait_second_end),
+    ]
+}
+
+// Independent of the first stack word reserved for the controlled IPI.
+pub(super) fn published_doorbell_phase() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(1)) }
+}
+
+pub(super) fn published_timer_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_published_timed),
+        ..pager_image()
+    }
+}
+
+pub(super) fn published_timer_waits() -> [core::ops::Range<usize>; 2] {
+    [
+        user_address(&raw const limen_published_wait_first)
+            ..user_address(&raw const limen_published_wait_first_end),
+        user_address(&raw const limen_published_wait_second)
+            ..user_address(&raw const limen_published_wait_second_end),
+    ]
+}
+
+#[inline(never)]
+pub(super) fn check_timer(
+    current: &Current,
+    trap: &'static RuntimeTrap,
+    clock: &limen_server::metal::chrono::treaty::Clock,
+    timer: &mut limen_server::metal::interrupt::riscv64::internal::timer::Timer<'_>,
+) {
+    use core::time::Duration;
+    use limen_server::metal::{
+        interrupt::riscv64::internal::timer::State,
+        processor::treaty::{UserTimedReturn, UserTimerError},
+    };
+
+    let occupied = current.occupancy().unwrap();
+    let root = Context::current().unwrap();
+    assert_eq!(clock.processor(), occupied.processor());
+    assert_eq!(timer.state(), State::Idle);
+    let waits = wait_code();
+    user_wait(false);
+    let prepare = || prepare_wait(trap, root);
+    let rejected = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(prepare(), timer, clock.deadline(0))
+        })
+        .unwrap();
+    assert!(matches!(rejected, Err(UserTimerError::Timer(_))));
+    assert_eq!(timer.state(), State::Idle);
+
+    let initial = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(prepare())
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let start = waits.start;
+    assert_eq!(
+        (initial.report().cause, initial.report().pc),
+        (8, start - 4)
+    );
+    let original = initial.after_call().ok().unwrap();
+    let before = clock.sample().unwrap();
+    let deadline = before.after(Duration::from_millis(20)).unwrap();
+    let captured = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(original, timer, deadline)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let report = captured.report();
+    assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
+    assert!(waits.contains(&report.pc));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+    assert_eq!(report.arguments, [ROUTE_CASES as usize, 0]);
+    assert_eq!(current.occupancy(), Ok(occupied));
+    let accepted = match captured.settle().ok().unwrap() {
+        UserTimedReturn::Timer(accepted) => accepted,
+        UserTimedReturn::Trap(_) => panic!("actual timer was not accepted"),
+    };
+    assert_eq!(accepted.report(), report);
+    assert!(accepted.comparison() > before.count());
+    assert!(clock.sample().unwrap().count() >= accepted.comparison());
+    assert_eq!(timer.state(), State::Idle);
+    assert!(!timer.pending().unwrap());
+
+    user_wait(true);
+    let deadline = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_secs(1))
+        .unwrap();
+    let returned = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(accepted.resume().unwrap(), timer, deadline)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let captured = match returned.settle().ok().unwrap() {
+        UserTimedReturn::Trap(capture) => capture,
+        UserTimedReturn::Timer(_) => panic!("earlier real ECALL is not a timer"),
+    };
+    let final_report = captured.report();
+    assert_eq!((final_report.cause, final_report.arguments[0]), (8, 0x725));
+    assert_eq!(
+        (final_report.stack, final_report.tp, final_report.gp),
+        (TOP, 0x25, 0x37)
+    );
+    assert_eq!(timer.state(), State::Idle);
+    assert!(!timer.pending().unwrap());
+    assert_eq!(current.occupancy(), Ok(occupied));
+    assert_eq!(Context::current(), Some(root));
+    write(
+        "PASS actual User Sstc capture, original comparator drained and exact occupied frame resumed\n",
+    );
+}
+
+// The fixture reserves the bottom word of the existing RW User stack. No
+// argument/read-only route page is modified to publish an IRQ rendezvous.
+pub(super) fn ipi_phase() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>()) }
+}
+
+#[inline(never)]
+pub(super) fn check_ipi(current: &Current, trap: &'static RuntimeTrap) {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    use limen_server::metal::{
+        interrupt::riscv64::internal::ipi::Receiver,
+        processor::treaty::{UserIpiError, UserIpiReturn},
+    };
+
+    let occupied = current.occupancy().unwrap();
+    let root = Context::current().unwrap();
+    let mut receiver = unsafe { Receiver::admit(occupied.processor()).unwrap() };
+    let phase = ipi_phase();
+    assert_eq!(phase.load(Acquire), 0);
+    let address = STACK as usize;
+    let prepare = || unsafe {
+        trap.prepare_user(
+            UserMemory {
+                root,
+                executable: TEXT as usize..(TEXT + PAGE) as usize,
+                stack: STACK as usize..TOP,
+            },
+            UserStart {
+                entry: user_address(&raw const limen_user_ipi_start),
+                stack: TOP,
+                arguments: [address, 0],
+            },
+        )
+        .unwrap()
+    };
+
+    let entered = current
+        .enter_user_step(current.user_step().unwrap(), || {
+            let prepared = prepare();
+            unsafe { trap.enter_user_for_ipi(prepared, &mut receiver) }
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let initial = match entered.settle().ok().unwrap() {
+        UserIpiReturn::Trap(capture) => capture,
+        UserIpiReturn::Software(_) => panic!("ECALL before any publication isn't a doorbell"),
+    };
+    let start = user_address(&raw const limen_user_ipi_post);
+    let wait = user_address(&raw const limen_user_ipi_wait);
+    let stop = user_address(&raw const limen_user_ipi_done);
+    assert_eq!(
+        (initial.report().cause, initial.report().pc),
+        (8, start - 4)
+    );
+    assert!(!receiver.pending().unwrap());
+
+    let original = initial.after_call().unwrap();
+    let captured = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_for_ipi(original, &mut receiver)
+        })
+        .unwrap()
+        .ok()
+        .unwrap();
+    let report = captured.report();
+    assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 1);
+    assert!((wait..stop).contains(&report.pc));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+    assert_eq!(report.arguments, [address, 0]);
+    assert_eq!(phase.load(Acquire), 1);
+    assert_eq!(current.occupancy(), Ok(occupied));
+    let accepted = match captured.settle().ok().unwrap() {
+        UserIpiReturn::Software(accepted) => accepted,
+        UserIpiReturn::Trap(_) => panic!("real remote doorbell not accepted"),
+    };
+    assert_eq!(accepted.report(), report);
+    assert!(!receiver.pending().unwrap());
+
+    // Publish that phase one was received, then resume with all local
+    // masks off. Another old/pending hint must not become a fresh receipt.
+    phase.store(2, Release);
+    let returned = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(accepted.resume().unwrap())
+        })
+        .unwrap()
+        .unwrap();
+    let report = returned.report();
+    assert_eq!((report.cause, report.arguments[0]), (8, 0x135));
+    assert_eq!((report.stack, report.tp, report.gp), (TOP, 0x25, 0x37));
+
+    super::smp::await_condition(|| receiver.pending().unwrap(), "second original doorbell");
+    let rejected = current
+        .enter_user_step(current.user_step().unwrap(), || {
+            let prepared = prepare();
+            unsafe { trap.enter_user_for_ipi(prepared, &mut receiver) }
+        })
+        .unwrap();
+    let Err((unentered, UserIpiError::Source)) = rejected else {
+        panic!("a pending old hint cannot open a new User receive window");
+    };
+    assert!(
+        receiver.pending().unwrap(),
+        "ordinary owner retains the old hint"
+    );
+    receiver.acknowledge().unwrap();
+    unsafe { receiver.shut() }.unwrap();
+    let replay = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user(unentered)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!((replay.report().cause, replay.report().pc), (8, start - 4));
+    assert_eq!(current.occupancy(), Ok(occupied));
+    assert_eq!(Context::current(), Some(root));
+    write(
+        "PASS actual remote User SSIP, original receiver drained and exact occupied frame resumed
+",
     );
 }

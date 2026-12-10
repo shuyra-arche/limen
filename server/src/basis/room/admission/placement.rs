@@ -16,6 +16,7 @@ pub(crate) enum LeaveDestination {
 pub(in crate::basis::room) enum LeaveRequest {
     Ready(OccupancyId),
     Wait { park: Park, next: OccupancyId },
+    End,
     Release,
 }
 

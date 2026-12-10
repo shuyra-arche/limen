@@ -4,7 +4,7 @@ use core::{
     arch::naked_asm,
     cell::UnsafeCell,
     sync::atomic::{
-        AtomicBool,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
@@ -19,7 +19,7 @@ use limen_server::{
     entry::hook::Binding,
     metal::{
         interrupt::{
-            riscv64::internal::ipi::{Receiver, SendState, Sender, Target},
+            riscv64::internal::ipi::{IpiIssue, Receiver, SendState, Sender, Target},
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
@@ -47,12 +47,29 @@ static HOOK: Binding<Slot> = Binding::new(
     let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
     exec.dispatchers.retain_page_fault(fault).unwrap();
 });
-pub(super) static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
+pub(super) static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::All);
 static READY: AtomicBool = AtomicBool::new(false);
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
+pub(super) static FUND_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn funded_receiver(execution: &'static Resident) {
+    // The actual peer owns the hook slot and interrupts are still masked.
+    unsafe { (&mut *HOOK.owner().0.get()).resident = Some(execution) };
+}
 
 fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
+    use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
+    if interrupt.cause() == Cause::Timer {
+        let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
+        assert!(
+            exec.dispatchers
+                .funded_interrupt(exec.terminal, interrupt)
+                .unwrap()
+        );
+        FUND_INTERRUPTS.fetch_add(1, Release);
+        return;
+    }
     assert!(REQUESTED.load(Acquire));
     let local = unsafe { &mut *slot.0.get() };
     let exec = local.resident.unwrap();
@@ -131,21 +148,70 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 
-pub(super) fn stop(
-    boot: &Boot<'_>,
+pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    let phase = super::user::published_doorbell_phase();
+    smp::await_condition(
+        || phase.load(Acquire) == 1,
+        "first published User receive window",
+    );
+    let first = send(boot, state);
+    smp::await_condition(
+        || phase.load(Acquire) == 3,
+        "original published User yielded",
+    );
+    let earlier = send(boot, state);
+    assert_ne!(first, earlier);
+    phase.store(4, Release);
+    smp::await_condition(
+        || phase.load(Acquire) == 6,
+        "second published User receive window",
+    );
+    let second = send(boot, state);
+    assert_ne!(earlier, second);
+    smp::await_condition(
+        || phase.load(Acquire) == 8,
+        "published User left before late doorbell",
+    );
+    let outside = send(boot, state);
+    assert_ne!(second, outside);
+    phase.store(9, Release);
+}
+
+pub(super) fn notify_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    let phase = super::user::ipi_phase();
+    smp::await_condition(
+        || phase.load(Acquire) == 1,
+        "the actual User instruction publishes the receive phase",
+    );
+    let original = send(boot, state);
+    smp::await_condition(
+        || phase.load(Acquire) == 2,
+        "the same receiver settles its first User IPI",
+    );
+    let later = send(boot, state);
+    assert_ne!(original, later);
+}
+
+pub(super) fn stop<'tree>(
+    boot: &Boot<'tree>,
     peer: &'static limen_server::metal::memory::mmu::internal::Peer,
+    state: &mut SendState<'tree>,
 ) {
     smp::await_condition(|| READY.load(Acquire), "remote Unit stop window");
     peer.close();
     assert!(!peer.returned());
+    REQUESTED.store(true, Release);
+    send(boot, state);
+}
+
+fn send<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) -> IpiIssue<'tree> {
     let cpus = boot.riscv_cpus();
     let sbi = boot.sbi_services();
-    let mut state = SendState::FRESH;
     let mut sender = unsafe {
         Sender::bind(
             cpus,
             boot.processor(),
-            &mut state,
+            state,
             sbi.hart_state_management().unwrap().unwrap(),
             sbi.ipi().unwrap().unwrap(),
         )
@@ -153,6 +219,8 @@ pub(super) fn stop(
     .unwrap();
     let target = Target::describe(&cpus.cpu(smp::peer() as u64).unwrap()).unwrap();
     let mut route = unsafe { sender.bind_ipi(&target) }.unwrap();
-    REQUESTED.store(true, Release);
-    assert!(matches!(route.notify().unwrap(), Issuance::Confirmed(_)));
+    match route.notify().unwrap() {
+        Issuance::Confirmed(issue) => issue,
+        _ => panic!("SBI didn't confirm the original send"),
+    }
 }

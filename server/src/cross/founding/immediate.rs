@@ -9,13 +9,16 @@ use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Mater
 use crate::{
     basis::{
         cage::{CageLocator, CageOwner, CageTarget},
-        nest::{DeckId, DeckPermit},
+        nest::{DeckId, DeckPermit, Placement, SpanId, SpanPhase},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
-        unit::{KernelProfile, Origin, UnitId},
+        sign::{Sign, SignId},
+        unit::{KernelProfile, Origin, UnitId, fault::FaultSlot},
     },
     cross::custody::internal::{Binding, Custody, DeckSlot},
     metal::{
+        chrono::treaty::{Clock, Deadline},
+        memory::mmu::treaty::Privilege,
         processor::treaty::{self, ProcessorId, extension::Supply},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
@@ -335,6 +338,68 @@ pub unsafe fn create_user_local(
     permit: HoldingAccess<DeckPermit>,
     cage: CageLocator,
 ) -> Result<UnitId, Error> {
+    publish_user_local(units, image, native, cage, ContextAdmission::Permit(permit))
+}
+
+/// One prepaid recovery registration for an immutable User image. It is
+/// attached only to the original installed Deck and the supplied local clock.
+pub struct UserFaultSource<'clock, const N: usize> {
+    pub slot: &'static FaultSlot,
+    pub span: SpanId,
+    pub sign: &'static Sign<'static, N, Occupancy>,
+    pub deadline: Deadline<'clock>,
+}
+
+/// Appoint an initially dormant User Unit with one prepaid recovery attempt
+/// in its original source. The attempt's history is retained through End.
+///
+/// # Safety
+/// The requirements of create_user_local apply. Retain the original fault
+/// delivery service, its reserved supplies and the appointed Sign through
+/// the corresponding User recovery or terminal settlement.
+pub unsafe fn create_user_local_recoverable<const N: usize>(
+    units: &UnitPool,
+    image: treaty::user::Image,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    cage: CageLocator,
+    source: UserFaultSource<'_, N>,
+) -> Result<UnitId, Error> {
+    if !treaty::user::supported() {
+        return Err(Error::Unsupported);
+    }
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let clock = source.sign.clock;
+    let deadline = clock.count_for(source.deadline).ok_or(Error::State)?;
+    if clock.processor() != processor.get()
+        || deadline == u64::MAX
+        || clock.sample().ok_or(Error::State)?.count() >= deadline
+    {
+        return Err(Error::State);
+    }
+    let recovery = UserRecovery {
+        slot: source.slot,
+        span: source.span,
+        sign: source.sign.identity(),
+        clock,
+        deadline,
+    };
+    publish_user_local(
+        units,
+        image,
+        native,
+        cage,
+        ContextAdmission::RecoverableUser(permit, &recovery),
+    )
+}
+
+fn publish_user_local(
+    units: &UnitPool,
+    image: treaty::user::Image,
+    native: Binding,
+    cage: CageLocator,
+    admission: ContextAdmission<'_>,
+) -> Result<UnitId, Error> {
     if !treaty::user::supported() {
         return Err(Error::Unsupported);
     }
@@ -344,13 +409,13 @@ pub unsafe fn create_user_local(
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let mut binding = KernelBinding::new(ExecutionEntry::User8004(image), Some(processor));
     binding.stoppable = true;
-    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 5 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
     publish_context(
         units,
         binding,
         Some(CageTarget::Existing(cage)),
         native,
-        ContextAdmission::Permit(permit),
+        admission,
         Origin::default(),
         None,
         &mut workspace,
@@ -407,6 +472,58 @@ pub unsafe fn create_with_context_permit(
         cage.map(CageTarget::Existing),
         native,
         ContextAdmission::Permit(permit),
+        Origin::default(),
+        None,
+        &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
+pub(super) fn publish_funded_context(
+    units: &UnitPool,
+    binding: KernelBinding,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+) -> Result<UnitId, Error> {
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    publish_context(
+        units,
+        binding,
+        None,
+        native,
+        ContextAdmission::Permit(permit),
+        Origin::default(),
+        None,
+        &mut workspace,
+    )
+    .map(|(unit, _)| unit)
+}
+
+#[cfg(limen_target)]
+pub(super) struct FundedPeer<'a> {
+    pub(super) room: &'static Room,
+    pub(super) fund: crate::basis::room::FundId,
+    pub(super) home: Binding,
+    pub(super) previous: crate::metal::memory::mmu::treaty::Context,
+    pub(super) peer: &'a crate::metal::memory::mmu::internal::Peer,
+    pub(super) native: crate::metal::memory::mmu::treaty::Context,
+}
+
+#[cfg(limen_target)]
+pub(super) fn publish_funded_peer(
+    units: &UnitPool,
+    binding: KernelBinding,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    fund: FundedPeer<'_>,
+) -> Result<UnitId, Error> {
+    let mut workspace = TurnWorkspace::<{ 8 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    publish_context(
+        units,
+        binding,
+        None,
+        target,
+        ContextAdmission::FundedPeer(permit, &fund),
         Origin::default(),
         None,
         &mut workspace,
@@ -517,9 +634,20 @@ fn publish_unit_in_context(
     .map(|(unit, _)| unit)
 }
 
-enum ContextAdmission {
+struct UserRecovery {
+    slot: &'static FaultSlot,
+    span: SpanId,
+    sign: SignId,
+    clock: &'static Clock,
+    deadline: u64,
+}
+
+enum ContextAdmission<'recovery> {
     Trusted,
     Permit(HoldingAccess<DeckPermit>),
+    RecoverableUser(HoldingAccess<DeckPermit>, &'recovery UserRecovery),
+    #[cfg(limen_target)]
+    FundedPeer(HoldingAccess<DeckPermit>, &'recovery FundedPeer<'recovery>),
     #[cfg(limen_target)]
     Paired(&'static crate::metal::memory::mmu::internal::Peer),
 }
@@ -529,7 +657,7 @@ fn publish_context<'a, const N: usize>(
     binding: KernelBinding,
     space: Option<CageTarget>,
     memory: Binding,
-    admission: ContextAdmission,
+    admission: ContextAdmission<'_>,
     origin: Origin,
     creator: Option<(&'a Room, Occupancy)>,
     workspace: &mut TurnWorkspace<'a, N>,
@@ -549,10 +677,22 @@ fn publish_context<'a, const N: usize>(
     if let Some(space) = space {
         space.plan(&mut plan);
     }
-    if let ContextAdmission::Permit(grant) = admission {
+    if let ContextAdmission::Permit(grant) | ContextAdmission::RecoverableUser(grant, _) = admission
+    {
         grant
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
+    }
+    #[cfg(limen_target)]
+    if let ContextAdmission::FundedPeer(permit, fund) = admission {
+        plan.insert(&fund.room.state).expect("original Fund");
+        fund.home.plan(&mut plan)?;
+        permit
+            .plan(&mut plan)
+            .map_err(crate::basis::nest::Error::Pend)?;
+    }
+    if let ContextAdmission::RecoverableUser(_, recovery) = admission {
+        recovery.slot.plan(&mut plan).expect("original user fault");
     }
     plan.acquire(TurnMode::Slow, |held| {
         if let Some((room, occupancy)) = creator {
@@ -560,14 +700,7 @@ fn publish_context<'a, const N: usize>(
                 .expect("creating Room")
                 .check_occupied(occupancy)?;
         }
-        if let ContextAdmission::Permit(grant) = admission {
-            let authority = grant
-                .resolve(held)
-                .map_err(crate::basis::nest::Error::Pend)?;
-            if !authority.admits_unit(memory.context()) {
-                return Err(crate::basis::nest::Error::Scope.into());
-            }
-        }
+        qualify_context_grant(held, memory, &admission)?;
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
         #[cfg(limen_target)]
@@ -581,12 +714,91 @@ fn publish_context<'a, const N: usize>(
             memory.check_peer(held, peer)?;
         }
         let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
+        #[cfg(limen_target)]
+        if let ContextAdmission::FundedPeer(_, fund) = admission {
+            memory.check_peer(held, fund.peer)?;
+            fund.home.check_open(held)?;
+            if native != fund.native || fund.home.native_held(held, false)? != fund.previous {
+                return Err(Error::Protection);
+            }
+            let room = held.access(&fund.room.state).expect("original Fund");
+            if room.fund(affinity, fund.fund)?.link != Some(fund.home.original.id) {
+                return Err(Error::Protection);
+            }
+            room.check_funded_admission(fund.fund)?;
+        }
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
         views.validate(memory.logical, held, unit)?;
-        commit_binding(held, units, unit, binding, space, Some(memory), origin)
+        let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
+        bind_user_recovery(held, units, unit, &admission);
+        Ok(created)
     })?
+}
+
+// Recovery-specific projections do not enlarge the ordinary construction
+// frame. The caller still holds the same original joint Turn throughout.
+#[inline(never)]
+fn qualify_context_grant(
+    held: &mut TurnAccess<'_>,
+    memory: Binding,
+    admission: &ContextAdmission<'_>,
+) -> Result<(), Error> {
+    let (grant, recovery) = match *admission {
+        ContextAdmission::Permit(grant) => (grant, None),
+        #[cfg(limen_target)]
+        ContextAdmission::FundedPeer(grant, _) => (grant, None),
+        ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
+        _ => return Ok(()),
+    };
+    let authority = grant
+        .resolve(held)
+        .map_err(crate::basis::nest::Error::Pend)?;
+    if !authority.admits_unit(memory.context()) {
+        return Err(crate::basis::nest::Error::Scope.into());
+    }
+    if let Some(recovery) = recovery {
+        if !authority.admits_recovery(memory.context()) {
+            return Err(crate::basis::nest::Error::Scope.into());
+        }
+        recovery.slot.check_vacant(held)?;
+        if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
+            return Err(Error::State);
+        }
+        let state = held.access(memory.logical.state()).expect("original Nest");
+        let source = state
+            .placement_source(Placement::Reserved(recovery.span))?
+            .ok_or(crate::basis::nest::Error::Scope)?;
+        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
+            || source.privilege(memory.context())? != Privilege::User
+        {
+            return Err(crate::basis::nest::Error::Scope.into());
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn bind_user_recovery(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    unit: UnitId,
+    admission: &ContextAdmission<'_>,
+) {
+    if let ContextAdmission::RecoverableUser(permit, recovery) = *admission {
+        units
+            .bind_fault(
+                held,
+                unit,
+                recovery.slot,
+                recovery.span,
+                permit,
+                recovery.deadline,
+                recovery.sign,
+            )
+            .expect("preflighted original User fault supply");
+    }
 }
 
 fn commit_binding(

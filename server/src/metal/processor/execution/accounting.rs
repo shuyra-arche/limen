@@ -9,6 +9,8 @@ use crate::metal::{
 
 use crate::metal::processor::treaty::{Continuation, LeaveReceipt, LocalExecution};
 
+use crate::metal::memory::mmu::treaty::Context;
+
 type Comparator = &'static mut dyn StopTimer<Failure = StopFailure>;
 
 #[derive(Clone, Copy)]
@@ -48,6 +50,7 @@ pub(crate) struct Accounting<Occupancy> {
 pub(crate) struct Qualification {
     pub(crate) timing: LocalTiming<'static>,
     pub(crate) stop: StopBounds,
+    pub(crate) native: Option<Context>,
 }
 
 impl<Occupancy> Accounting<Occupancy> {
@@ -66,9 +69,19 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         self.timing.borrow().is_none() && self.timer.borrow().is_none() && self.idle()
     }
 
-    pub(crate) fn attach(&self, timer: Comparator, timing: LocalTiming<'static>, stop: StopBounds) {
+    pub(crate) fn attach(
+        &self,
+        timer: Comparator,
+        timing: LocalTiming<'static>,
+        stop: StopBounds,
+        native: Option<Context>,
+    ) {
         assert!(self.available());
-        *self.timing.borrow_mut() = Some(Qualification { timing, stop });
+        *self.timing.borrow_mut() = Some(Qualification {
+            timing,
+            stop,
+            native,
+        });
         *self.timer.borrow_mut() = Some(timer);
     }
 
@@ -203,12 +216,13 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         &self,
         occupancy: Occupancy,
         context: &'static Continuation,
+        native: Option<Context>,
         sample: Option<Sample<'static>>,
     ) -> bool {
         match self.accounting().start(occupancy, context, sample) {
             Ok(()) => true,
             Err(prepared) => {
-                unsafe { self.cancel_unstarted(occupancy) };
+                unsafe { self.cancel_unstarted(occupancy, native) };
                 self.accounting().cancel(prepared);
                 false
             }

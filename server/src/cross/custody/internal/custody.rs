@@ -33,6 +33,104 @@ impl<'c, 's> Custody<'c, 's> {
     pub(crate) fn installed_usage(&self) -> &Usage<'c, 's, CellPage> {
         &self.payload.root
     }
+    /// Claim the exact published successor over this installed original.
+    /// The caller retains both roots across native installation and return.
+    ///
+    /// # Safety
+    /// The platform must qualify shared mappings, the active dispatcher
+    /// stack and the native receiver for both roots. Keep the original
+    /// installation duty through any unconfirmed native effect.
+    #[cfg(limen_target)]
+    pub unsafe fn bind_successor<'local>(
+        &'local mut self,
+        home: Binding,
+        target: Binding,
+        peer: &'static crate::metal::memory::mmu::internal::Peer,
+    ) -> Result<crate::metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error>
+    {
+        let mut workspace = TurnWorkspace::<6>::new();
+        let mut plan = workspace.plan();
+        home.plan(&mut plan)?;
+        target.plan(&mut plan)?;
+        plan.acquire(TurnMode::Slow, |held| unsafe {
+            self.claim_successor(held, home, target, peer)
+        })?
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) unsafe fn claim_successor<'local>(
+        &'local mut self,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        home: Binding,
+        target: Binding,
+        peer: &'static crate::metal::memory::mmu::internal::Peer,
+    ) -> Result<crate::metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error>
+    {
+        let original = self.execution_binding();
+        if original.original.id != home.original.id || home.context() == target.context() {
+            return Err(Error::Scope);
+        }
+        let (_, installed) = self.payload.root.installed().ok_or(Error::Scope)?;
+        if home.check_execution(held)? != installed {
+            return Err(Error::Scope);
+        }
+        target.check_peer(held, peer)?;
+        unsafe { peer.bind_over(&mut self.payload.root) }.map_err(Error::Switch)
+    }
+
+    /// Publish the exact pair of fixed initial buffers once. An unaccepted
+    /// request returns its original empty position.
+    ///
+    /// # Safety
+    /// Own both ordinary RAM pages and retain their backing until all
+    /// ordinary Unit and peer duties have ended. Exclude conflicting writers
+    /// and Rust references. The initial translations may not be changed.
+    #[cfg(limen_target)]
+    pub unsafe fn appoint_boot_words(
+        &mut self,
+        input: (
+            limen_treaty::model::InternalAddress,
+            limen_treaty::model::PhysicalRange,
+        ),
+        output: (
+            limen_treaty::model::InternalAddress,
+            limen_treaty::model::PhysicalRange,
+        ),
+        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let page = match unsafe { self.payload.root.boot_words(input, output, mode) } {
+            Ok(page) => page,
+            Err(error) => return Err((slot, Error::Table(error))),
+        };
+        let binding = self.execution_binding();
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        if let Err(error) = binding.plan(&mut plan) {
+            return Err((slot, error));
+        }
+        let mut supplied = Some(slot);
+        match plan.acquire(mode, |held| {
+            binding.check_admission(held)?;
+            let state = binding.original.state(held)?;
+            if state.boot_words.is_some() {
+                return Err(Error::Busy);
+            }
+            state.boot_words = Some(supplied.take().expect("original slot").write(page));
+            Ok(())
+        }) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err((supplied.expect("unconsumed slot"), error)),
+            Err(error) => Err((supplied.expect("unconsumed slot"), error.into())),
+        }
+    }
+
     pub fn qualification(&self) -> &'static Qualification {
         self.payload.source.source.qualification()
     }

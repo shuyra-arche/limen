@@ -130,6 +130,10 @@ impl<'a> Timer<'a> {
         })
     }
 
+    pub(in crate::metal) fn source_clock(&self) -> &'a Clock {
+        self.counter.clock()
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

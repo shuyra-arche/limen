@@ -1,0 +1,270 @@
+//! The real published User runner receives the original retained PLIC route.
+
+use core::{
+    arch::asm,
+    mem::MaybeUninit,
+    sync::atomic::{
+        AtomicU32,
+        Ordering::{Acquire, Release},
+    },
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        cage::{CageStorage, CloseProgress},
+        unit::{End, Lifecycle},
+    },
+    cross::{
+        admission,
+        continuation::ending,
+        founding::create_user_local,
+        occupancy::{entry, leave},
+    },
+    metal::{
+        interrupt::{
+            riscv64::{
+                external::{
+                    Barrier,
+                    plic::{
+                        ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
+                        Source, SourceSlot, State,
+                    },
+                },
+                internal::supervisor::Reception,
+            },
+            treaty::{ClaimConfirmation, ClaimId, RouteControl},
+        },
+        memory::{
+            access::treaty::register::{RegisterMapping, RegisterWindow},
+            mmu::internal::Peer as HartPeer,
+        },
+        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
+        processor::treaty::{
+            PlicService, RiscvCpus, RuntimeTrap, UserPlicResources, UserPlicStorage,
+        },
+    },
+};
+use limen_treaty::model::{InternalAddress, PhysicalRange};
+
+use super::{shared::Peer, smp, user};
+
+#[path = "../../../../../interrupt/riscv64/external/rtc.rs"]
+mod rtc;
+
+type Mapping = RegisterMapping<&'static HartPeer>;
+static mut RTC: MaybeUninit<Mapping> = MaybeUninit::uninit();
+static SOURCE: AtomicU32 = AtomicU32::new(0);
+
+fn with_rtc<R>(f: impl FnOnce(&mut RegisterWindow<'_>) -> R) -> R {
+    // Only this original local peer has the device grant. Each use ends
+    // before the next, and callback authority never borrows the PLIC map.
+    let map = unsafe { (&mut *(&raw mut RTC)).assume_init_mut() };
+    f(&mut map.window())
+}
+
+fn arm() {
+    with_rtc(|alarm| rtc::arm(alarm, 60_000_000));
+}
+
+fn service(claim: ClaimId) -> Result<(), Failure> {
+    if claim.source() != SOURCE.load(Acquire) {
+        return Err(Failure::Scope);
+    }
+    with_rtc(rtc::clear);
+    user::published_plic_phase().fetch_add(1, Release);
+    Ok(())
+}
+
+fn confirm(claim: ClaimId) -> ClaimConfirmation {
+    // This fixture uses the declared QEMU virt PLIC gateway: the scoped
+    // ordered completion to the original enabled context is accepted.
+    // Device drain and successive original deliveries are tested separately.
+    unsafe { ClaimConfirmation::platform_accepted(claim) }
+}
+
+#[inline(never)]
+pub(super) fn check(
+    execution: &'static Resident,
+    input: &Peer,
+    trap: &'static RuntimeTrap,
+    tree: &DeviceTree<'static>,
+    mut line: Reception,
+) -> Reception {
+    static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
+    static CAGE: CageStorage = CageStorage::new();
+    static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
+    static mut CONTEXTS: [ContextSlot; 1] = [ContextSlot::EMPTY];
+    static mut SOURCES: [SourceSlot; 1] = [SourceSlot::EMPTY];
+    static mut ROUTES: [RouteSlot; 1] = [RouteSlot::EMPTY];
+
+    let rtc = tree
+        .nodes()
+        .find(|node| node.compatible(b"google,goldfish-rtc").unwrap())
+        .unwrap();
+    let source = Source::read(tree, rtc).unwrap();
+    let controller = source.controller();
+    let cpus = RiscvCpus::read(tree).unwrap().unwrap();
+    let destination = Destination::read(tree, &cpus, controller, line.hart()).unwrap();
+    let index = destination.number();
+    let route = Route::connect(source, destination).unwrap();
+    let retained = |range: PhysicalRange| unsafe {
+        // The original shared installation and its runtime retain the exact
+        // two static MMIO apertures until the original PLIC lease releases
+        // its source. Shared root changes do not edit these leaves.
+        RegisterMapping::admit(
+            range,
+            InternalAddress::new(range.start().get()),
+            input.original,
+        )
+        .ok()
+        .unwrap()
+    };
+    let registers = unsafe { (&mut *(&raw mut PLIC)).write(retained(controller.registers())) };
+    unsafe { (&mut *(&raw mut RTC)).write(retained(rtc.register(0).unwrap())) };
+    with_rtc(rtc::clear);
+    SOURCE.store(source.number(), Release);
+    let mut native = unsafe {
+        Controller::admit(
+            controller,
+            Limits::new(7, 7).unwrap(),
+            &mut *(&raw mut CONTEXTS),
+            &mut *(&raw mut SOURCES),
+            &mut *(&raw mut ROUTES),
+        )
+    }
+    .unwrap();
+    let mut binding = {
+        let mut mapping = registers.window();
+        let mut access = unsafe { native.access(&mut mapping, Barrier::native()) }.unwrap();
+        unsafe { access.prepare(destination, 1) }.unwrap();
+        let mut binding = unsafe { access.reserve(route, 3) }.unwrap();
+        unsafe {
+            access.control(&mut binding).unwrap().publish().unwrap();
+            access.open(index, &mut line).unwrap();
+        }
+        access.pause_reception(index, &mut line).unwrap();
+        binding
+    };
+    let resources = UserPlicResources {
+        controller: native,
+        destination,
+        local: line,
+        mapping: registers,
+        device: PlicService {
+            service,
+            confirmation: confirm,
+        },
+    };
+    let lease = unsafe { trap.appoint_user_plic(&STORAGE, resources) }
+        .ok()
+        .unwrap();
+    let phase = user::published_plic_phase();
+    assert_eq!(phase.load(Acquire), 0);
+    let cage = CAGE.create().unwrap();
+    let image = user::published_plic_image();
+    let unit = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            input.binding,
+            input.permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    admission::submit(&execution.units, &execution.room, unit).unwrap();
+
+    let mut past = None;
+    for (ordinal, wait) in user::published_plic_waits().into_iter().enumerate() {
+        arm();
+        let occupied = entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        assert_eq!(occupied.processor(), smp::peer());
+        let seen = lease.observe().unwrap();
+        assert_eq!(
+            (seen.before_entry, seen.interruptions),
+            (0, ordinal as u64 + 1)
+        );
+        let (claim, native) = seen.last.unwrap();
+        assert_eq!(native.cause, (1 << (usize::BITS - 1)) | 9);
+        assert!(wait.contains(&native.pc));
+        assert_eq!(
+            (native.stack, native.tp, native.gp),
+            (image.stack, 0x54, 0x72)
+        );
+        assert_eq!(claim.controller(), controller.registers().start());
+        assert_eq!(claim.context(), index as u64);
+        assert_eq!(claim.source(), source.number());
+        if let Some((prior, old_round)) = past {
+            assert_ne!(prior, occupied);
+            assert!(claim.round() > old_round);
+            assert!(
+                leave::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    prior
+                )
+                .is_err()
+            );
+        }
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+        past = Some((occupied, claim.round()));
+    }
+
+    // A genuine later RTC compares while the exact User has already left.
+    // This old source must not be counted as a third User interrupt.
+    let done = lease.observe();
+    arm();
+    smp::await_condition(
+        || {
+            let pending: usize;
+            unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
+            pending & (1 << 9) != 0
+        },
+        "late actual RTC PLIC hint outside User",
+    );
+    let Err(lease) = lease.retire() else {
+        panic!("late original PLIC obligation cannot be discarded");
+    };
+    assert_eq!(lease.service_pending(), Ok(true));
+    assert_eq!(lease.service_pending(), Ok(false));
+    assert_eq!(lease.observe(), done);
+    assert_eq!(phase.load(Acquire), 3);
+
+    let mut returned = lease.retire().ok().unwrap();
+    let mut mapping = returned.mapping.window();
+    let mut access =
+        unsafe { returned.controller.access(&mut mapping, Barrier::native()) }.unwrap();
+    {
+        let mut original = access.control(&mut binding).unwrap();
+        original.mask().unwrap();
+        unsafe { original.retire() }.unwrap();
+    }
+    unsafe { access.shut(index, &mut returned.local) }.unwrap();
+    assert_eq!(access.state(index), Ok(State::Shut));
+    access.detach(index).unwrap();
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: 0x781 })
+    );
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
+    write("PASS published User8004 receives real RTC PLIC twice and drains the late exact route\n");
+    returned.local
+}

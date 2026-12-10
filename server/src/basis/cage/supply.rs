@@ -9,6 +9,7 @@ use super::{
     SUPPLIED_BINDINGS, SUPPLIED_HANDLES, SUPPLIED_RECEIVES, TurnMode, TurnWorkspace,
     binding::BindingPosition,
     receive::{Audience, ReceivePosition},
+    wire::WirePosition,
 };
 
 use crate::basis::pend::HoldingPosition;
@@ -16,6 +17,7 @@ use crate::basis::pend::HoldingPosition;
 pub(super) struct Tables<const H: usize, const R: usize, const B: usize> {
     pub(super) binding_slots: [BindingPosition; B],
     pub(super) handles: [HoldingPosition; H],
+    pub(super) wire: [Option<WirePosition>; H],
     pub(super) receives: [ReceivePosition; R],
 }
 
@@ -23,6 +25,7 @@ impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
     const EMPTY: Self = Self {
         binding_slots: [const { BindingPosition::Vacant(None) }; B],
         handles: [const { HoldingPosition::EMPTY }; H],
+        wire: [None; H],
         receives: [const {
             ReceivePosition {
                 generation: None,

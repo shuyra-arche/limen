@@ -9,7 +9,12 @@ pub use installation::{InstallError, RuntimeTrap};
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{
-    Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
+    PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
+    UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
+};
+#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::backend::runtime::{
+    UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
@@ -49,3 +54,22 @@ impl Return {
         unsafe { frame.return_to(self.dispatcher.saved()) };
     }
 }
+
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{
+    UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
+};
+
+#[cfg(target_arch = "riscv64")]
+pub(in crate::metal::processor) use super::backend::runtime::NativeUserStep;
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
+
+#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+pub use super::backend::runtime::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};
+
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{
+    PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
+    UserPlicStorage,
+};

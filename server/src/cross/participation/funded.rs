@@ -5,11 +5,9 @@ use crate::{
         sign::{Sign, SignId},
     },
     cross::{
-        continuation::check_funded_local as check_local,
-        occupancy::{
-            charge::{FundError, Reason as Error},
-            entry::dispatcher,
-        },
+        continuation::check_dispatchers,
+        custody::internal::Binding,
+        occupancy::charge::{FundError, Reason as Error, dispatcher},
         participation::qualify_attachment,
     },
     metal::{
@@ -144,7 +142,46 @@ pub fn attach_fund(
     dispatchers: &DispatchSet<Occupancy>,
     prepared: PreparedFund<'static>,
 ) -> Result<FundId, FundAttachFailure> {
-    let (processor, local) = match qualify_attachment(room, dispatchers) {
+    attach(room, dispatchers, prepared, None)
+}
+
+/// Attach a fixed-local Fund to the exact already-installed original Deck.
+///
+/// # Safety
+/// In addition to PreparedFund's actual timing and stop proof, the trusted
+/// caller retains the exact logical/physical installation, resident
+/// dispatcher, native vector and all authorised spans until Fund retirement.
+/// A different root or reused physical address does not authorize a charge.
+pub unsafe fn attach_fund_in_context(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    prepared: PreparedFund<'static>,
+    binding: Binding,
+) -> Result<FundId, FundAttachFailure> {
+    attach(room, dispatchers, prepared, Some(binding))
+}
+
+fn attach(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    prepared: PreparedFund<'static>,
+    binding: Option<Binding>,
+) -> Result<FundId, FundAttachFailure> {
+    let located = if binding.is_some() {
+        (|| {
+            check_dispatchers(room, dispatchers).map_err(|_| super::Error::Protection)?;
+            let local = dispatchers.resident_dispatcher()?;
+            if crate::metal::sync::treaty::turn_capacity().ok_or(super::Error::Protection)?
+                < room.settlement_nodes
+            {
+                return Err(super::Error::Capacity);
+            }
+            Ok(local)
+        })()
+    } else {
+        qualify_attachment(room, dispatchers)
+    };
+    let (processor, local) = match located {
         Ok(local) => local,
         Err(reason) => {
             use super::Error as Attach;
@@ -164,7 +201,7 @@ pub fn attach_fund(
             });
         }
     };
-    if !treaty::stop_ready() || processor.get() != prepared.timing.clock().processor() {
+    if processor.get() != prepared.timing.clock().processor() {
         return Err(FundAttachFailure {
             prepared,
             reason: Error::Protection.into(),
@@ -177,27 +214,59 @@ pub fn attach_fund(
         });
     }
     let mut original = Some(prepared);
-    let result = room.state.acquire(|state| {
-        let position = state.attachment_position(processor)?;
+    let mut workspace = TurnWorkspace::<4>::new();
+    let mut plan = workspace.plan();
+    let planned = plan.insert(&room.state).is_ok()
+        && binding.is_none_or(|binding| binding.plan(&mut plan).is_ok());
+    if !planned {
+        return Err(FundAttachFailure {
+            prepared: original.take().expect("unaccepted Fund"),
+            reason: Error::Capacity.into(),
+        });
+    }
+    let result = plan.acquire(TurnMode::Slow, |held| {
+        let native = binding
+            .map(|binding| binding.check_admission(held))
+            .transpose()
+            .map_err(|_| Error::Protection)?;
+        if native.is_some_and(|context| context.processor() != processor.get())
+            || !treaty::stop_ready_in(native)
+        {
+            return Err(Error::Protection);
+        }
+        let state = held.access(&room.state).expect("original Room");
+        let position = state.attachment_position(processor).map_err(Error::from)?;
         let id = room.fund_identity(position);
         let prepared = original.take().expect("original unaccepted Fund");
-        state.attach_fund(
-            processor,
-            id,
-            prepared.schedule,
-            prepared.sign,
-            prepared.periods,
-        );
+        let link = binding.map(|binding| binding.original.id);
+        if link.is_some() {
+            state.attach_fund_in(
+                processor,
+                id,
+                prepared.schedule,
+                prepared.sign,
+                prepared.periods,
+                link,
+            );
+        } else {
+            state.attach_fund(
+                processor,
+                id,
+                prepared.schedule,
+                prepared.sign,
+                prepared.periods,
+            );
+        }
         local
             .accounting()
-            .attach(prepared.comparator, prepared.timing, prepared.stop);
-        Ok::<_, crate::basis::room::Error>(id)
+            .attach(prepared.comparator, prepared.timing, prepared.stop, native);
+        Ok(id)
     });
     match result {
         Ok(Ok(id)) => Ok(id),
         Ok(Err(error)) => Err(FundAttachFailure {
             prepared: original.expect("unaccepted Fund"),
-            reason: Error::from(error).into(),
+            reason: error.into(),
         }),
         Err(error) => Err(FundAttachFailure {
             prepared: original.expect("unaccepted Fund"),
@@ -232,8 +301,7 @@ pub fn detach_fund<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<DetachedFund, FundError> {
-    let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local().map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers, fund)?;
     let mut workspace = TurnWorkspace::<2>::new();
     let mut plan = workspace.plan();
     plan.insert(&room.state).expect("Room owner");
@@ -286,8 +354,7 @@ pub fn advance_funded_period(
     fund: FundId,
     expected: PeriodKey,
 ) -> Result<PeriodSettlement, FundError> {
-    let (processor, local) = dispatcher(room, dispatchers)?;
-    check_local().map_err(Error::from)?;
+    let (processor, local) = dispatcher(room, dispatchers, fund)?;
     if !local.accounting().idle() {
         return Err(Error::Busy.into());
     }

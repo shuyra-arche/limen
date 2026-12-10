@@ -25,6 +25,8 @@ use limen_server::{
             RetirementProgress, RootSupply,
             initial::{Handle, Initial, InitialSpend},
         },
+        service::Grant as RouteGrant,
+        unit::UnitPermit,
     },
     entry::boot::Boot,
     metal::{
@@ -79,11 +81,16 @@ mod fixed;
 mod paired_unit;
 mod peer_unit;
 mod projections;
+mod rooted_fund;
 mod shared;
 mod shared_peers;
 mod shared_stop;
 mod smp;
 mod user;
+mod user_doorbell;
+mod user_irq;
+mod user_plic;
+mod user_timer;
 mod view_withdrawal;
 
 #[path = "../../../internal/mapping.rs"]
@@ -103,12 +110,18 @@ const CONTROL_BASE: u64 = PEND_BASE + 14 * PAGE;
 // The SMP fixture owns the intervening two pages at 0x8431_0000.
 const PUSH_BASE: u64 = PEND_BASE + 18 * PAGE;
 const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
-const PAGES: usize = 128;
+const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
+const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
+// Five one-shot working slot ranges stay disjoint from final data.
+const PAGES: usize = 176;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
 // actual sizes depend on the linked guest's Sv39 leaf-table boundaries.
-const CAPACITY: usize = 23;
-const WORKING_SLOTS: usize = 4 * CAPACITY;
+// The shared-root RTC/PLIC witness can add four low leaf tables: the
+// full 6 MiB PLIC aperture and the device's independent 4 KiB page.
+// The later cross-root-entry mapping still needs its original four nodes.
+const CAPACITY: usize = 23 + 4;
+const WORKING_SLOTS: usize = 5 * CAPACITY;
 
 // These roots have independent lifetimes, including one retained while the
 // primary tree expands. Give each a distinct one-shot slot after all paths.
@@ -411,6 +424,8 @@ fn prepare_tree(
         CONTROL_BASE,
         PUSH_BASE,
         PULL_BASE,
+        ROUTE_BASE,
+        SUBMISSION_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -840,6 +855,7 @@ fn check_processor_context(
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     context_supply: &'static PendPool<nest::DeckPermit>,
+    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
     delivery_supplies: (
         &'static PendPool<nest::delivery::Push>,
         &'static PendPool<nest::delivery::Pull>,
@@ -865,10 +881,12 @@ fn check_processor_context(
         owner,
         primary,
         boot,
+        range,
         bootstrap,
         supply,
         flat_supply,
         reserve_supply,
+        service_supplies,
     );
     static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
@@ -884,7 +902,12 @@ fn check_processor_context(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range, None, &WITNESS);
+    let node = prepare_tree(&mut peer, boot, range, None, &WITNESS, |tree, writable| {
+        tree.identity(writable, LeafAccess::ReadWrite);
+        // The User recovery witness runs on this original independent
+        // root after all other native users of the image stack returned.
+        user::map(tree);
+    });
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
@@ -1399,6 +1422,13 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let pull_funding =
         unsafe { (&mut *(&raw mut PULL_RECORDS)).install(boot, PULL_BASE, edge_pool) };
     let delivery_supplies = (push_funding.pend, pull_funding.pend);
+    static mut ROUTE_RECORDS: record_supply::Storage<RouteGrant> = record_supply::Storage::new();
+    let route_funding =
+        unsafe { (&mut *(&raw mut ROUTE_RECORDS)).install(boot, ROUTE_BASE, edge_pool) };
+    static mut SUBMISSION_RECORDS: record_supply::Storage<UnitPermit> =
+        record_supply::Storage::new();
+    let submission_funding =
+        unsafe { (&mut *(&raw mut SUBMISSION_RECORDS)).install(boot, SUBMISSION_BASE, edge_pool) };
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
@@ -1482,6 +1512,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             |tree, writable| {
                 tree.identity(writable, LeafAccess::ReadWrite);
                 user::map(tree);
+                user_irq::map_devices(tree, &boot.device_tree_description().unwrap());
             },
         )
     } else {
@@ -1508,8 +1539,12 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     assert_eq!(value, WITNESS.0[0]);
 
     if !VIEW_ONLY {
-        let saved = user::check(Context::paged(FORMAT, physical).unwrap());
+        let context = Context::paged(FORMAT, physical).unwrap();
+        user::check_buffer_words(&mut active);
+        let saved = user::check(context);
+        user::check_live_translation(&mut active, context);
         unsafe { active.restore() }.unwrap();
+        user::reject_inactive_buffer(&mut active);
         let retained = active.detach(Fast).ok().unwrap();
         user::reject_wrong_root(saved);
         active = unsafe { retained.bind(&mut control, Fast) }.ok().unwrap();
@@ -1611,7 +1646,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         if PAIRED {
             paired_unit::check(&mut owner, &tree, boot, range, bootstrap);
         } else if crate::PEER_UNIT_SWITCH {
-            peer_unit::check(&mut owner, &tree, boot, range, bootstrap);
+            peer_unit::check(&mut owner, &tree, boot, range, bootstrap, context_supply);
         } else {
             view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);
         }
@@ -1660,6 +1695,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             flat_pend,
             pend_supply,
             context_supply,
+            (route_funding.pend, submission_funding.pend),
             delivery_supplies,
         );
         assert_eq!(
@@ -1810,6 +1846,8 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     }
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    submission_funding.refund();
+    route_funding.refund();
     pull_funding.refund();
     push_funding.refund();
     control_funding.refund();

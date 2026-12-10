@@ -175,6 +175,15 @@ impl RoomState {
                 Ok(())
             }
             Placement::Occupied {
+                leave: Some(LeaveRequest::End),
+                ..
+            } if stoppable => {
+                // Stop can select the Unit's cause, but not dispose of its
+                // ExitIntent or the original native departure.
+                self.admissions.get_mut(slot).gate = Gate::Closed;
+                Ok(())
+            }
+            Placement::Occupied {
                 leave: Some(LeaveRequest::Ready(_)),
                 ..
             } if stoppable => {

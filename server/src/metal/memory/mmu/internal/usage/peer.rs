@@ -265,6 +265,11 @@ impl SharedInstallation<'_, '_, '_> {
     }
 
     #[cfg(limen_target)]
+    pub(crate) fn installed_pair(&self) -> Option<(Context, &Peer, Context)> {
+        Some((self.previous, self.peer, self.installed_target()?))
+    }
+
+    #[cfg(limen_target)]
     pub(crate) fn restored_predecessor(&self) -> bool {
         self.peer.returned()
             && !self.installed
@@ -447,4 +452,9 @@ native_fixture! {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[path = "../../../../../../tests/metal/memory/mmu/internal/owned_peer_scope.rs"]
     mod verification;
+}
+
+native_fixture! {
+    #[path = "../../../../../../tests/metal/memory/mmu/internal/funded_peer_switch.rs"]
+    mod funded_verification;
 }

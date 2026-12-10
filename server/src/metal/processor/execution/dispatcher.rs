@@ -17,7 +17,7 @@ use crate::metal::{
             stack::{Stack, StackExtent},
         },
         treaty::{
-            DispatchError, Interrupt, ProcessorId, Terminal, can_switch,
+            DispatchError, Interrupt, PageFaultOrigin, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
@@ -338,6 +338,22 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .accounting()
             .observed()
             .map_err(|()| DispatchError::Context)?;
+        #[cfg(target_arch = "riscv64")]
+        if let Some(native) = local
+            .accounting()
+            .qualification()
+            .and_then(|proof| proof.native)
+        {
+            let exact = active
+                .is_none_or(|occupancy| local.running_context() == Some((occupancy, Some(native))))
+                && native.is_current_on_interrupt(&interrupt);
+            if !exact {
+                if active.is_some() {
+                    terminal.reject(format_args!("FAIL Fund original native context"));
+                }
+                return Err(DispatchError::Context);
+            }
+        }
         let mut timer = local
             .accounting()
             .timer()
@@ -374,6 +390,23 @@ pub(crate) fn cooperative_ready_in(context: Option<NativeContext>) -> bool {
     #[cfg(not(target_arch = "riscv64"))]
     {
         context.is_current() && cooperative_ready()
+    }
+}
+
+/// Select the actual save shape for a stop-eligible local entry. This does
+/// not grant timer authority or attest to a Charge or occupation.
+pub(crate) fn stop_execution_profile_in(context: Option<NativeContext>) -> bool {
+    let Some(context) = context else {
+        return cooperative_ready();
+    };
+    #[cfg(target_arch = "riscv64")]
+    {
+        cooperative::rooted_stop_floor(context)
+    }
+    #[cfg(not(target_arch = "riscv64"))]
+    {
+        let _ = context;
+        false
     }
 }
 
@@ -584,6 +617,16 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
+    pub(crate) fn arm_funded_peer(&self, occupancy: Occupancy, native: NativeContext) {
+        assert!(matches!(self.record.state.get(), State::Idle));
+        assert!(matches!(self.record.stop.get(), Stop::Closed));
+        assert!(self.accounting().observed() == Ok(Some(occupancy)));
+        self.record.state.set(State::Running {
+            occupancy,
+            native: Some(native),
+        });
+    }
+
     /// The original caller retains the predecessor and the actual installed
     /// target until both native execution and translation have returned.
     pub(crate) unsafe fn enter_peer(
@@ -671,6 +714,38 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
     }
 
+    /// The User trap has already returned to its original supervisor
+    /// window. This selects a cooperative departure, not a native frame
+    /// that the supervisor fault-resume path could restore.
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::metal::processor) unsafe fn depart_user_page_fault(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        report: crate::metal::processor::treaty::PageFaultReport,
+        retained: bool,
+    ) -> bool {
+        let Some((current, Some(root))) = self.running_context() else {
+            return false;
+        };
+        if current != occupancy
+            || report.origin != PageFaultOrigin::User
+            || !report.matches_context(root)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || !can_switch()
+        {
+            return false;
+        }
+        if retained {
+            unsafe { context.retain_user_fault(report) };
+        }
+        self.record
+            .stop
+            .set(Stop::Returning(Departure::PageFault(report)));
+        unsafe { self.leave(occupancy, context) };
+        true
+    }
+
     pub(crate) fn stopped(&self) -> Option<LeaveReceipt<Occupancy>> {
         match self.record.state.get() {
             State::Stopped(receipt) => Some(receipt),
@@ -693,14 +768,40 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     /// The ordinary caller owns the exact original Room reservation and has
     /// excluded every future start under it. It has never transferred to
     /// the Unit or started charging this occupancy.
-    pub(crate) unsafe fn cancel_unstarted(&self, occupancy: Occupancy) {
-        assert!(self.on_dispatcher_stack() && cooperative_ready() && can_switch());
+    pub(crate) unsafe fn cancel_unstarted(
+        &self,
+        occupancy: Occupancy,
+        native: Option<NativeContext>,
+    ) {
+        assert!(self.on_dispatcher_stack() && stop_execution_profile_in(native) && can_switch());
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(matches!(self.record.stop.get(), Stop::Closed));
         self.record.state.set(State::Stopped(LeaveReceipt {
             occupancy,
             departure: Departure::Unused,
         }));
+    }
+
+    /// Confirm the original dispatcher after metered preparation that did
+    /// not enter a Unit. A different or unconfirmed root cannot open Leave.
+    pub(crate) fn deny_metered_entry(&self, occupancy: Occupancy) -> bool {
+        let Some(native) = self.accounting().qualification().map(|proof| proof.native) else {
+            return false;
+        };
+        if !self.on_dispatcher_stack()
+            || !stop_execution_profile_in(native)
+            || !can_switch()
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || self.accounting().observed() != Ok(Some(occupancy))
+        {
+            return false;
+        }
+        self.record.state.set(State::Stopped(LeaveReceipt {
+            occupancy,
+            departure: Departure::PreparationDenied,
+        }));
+        true
     }
 }
 
@@ -715,6 +816,16 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         context: &Continuation,
         span: &Range<usize>,
     ) -> bool {
+        unsafe { self.permits_recovery_in(context, span, None) }
+    }
+
+    /// Check a retained stop span under its actual local address profile.
+    pub(crate) unsafe fn permits_recovery_in(
+        &self,
+        context: &Continuation,
+        span: &Range<usize>,
+        native: Option<NativeContext>,
+    ) -> bool {
         if span.is_empty()
             || !matches!(self.record.state.get(), State::Idle)
             || !matches!(self.record.stop.get(), Stop::Closed)
@@ -724,7 +835,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         let Some(executor) = local::ordinary_local() else {
             return false;
         };
-        if executor.runtime().is_none() || !cooperative_ready() {
+        if executor.runtime().is_none() || !stop_execution_profile_in(native) {
             return false;
         }
         unsafe { context.permits_recovery(executor.identity(), span) }
@@ -738,21 +849,29 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         report: crate::metal::processor::treaty::PageFaultReport,
         native: NativeContext,
     ) -> bool {
-        let pc = report.pc.get() as usize;
-        let Some(end) = pc.checked_add(1) else {
-            return false;
-        };
-        self.on_dispatcher_stack()
-            && cooperative_ready_in(Some(native))
-            && report.matches_context(native)
-            && local::ordinary_local()
+        if !self.on_dispatcher_stack()
+            || !cooperative_ready_in(Some(native))
+            || !report.matches_context(native)
+            || !local::ordinary_local()
                 .is_some_and(|p| p.identity() == report.processor && p.runtime().is_some())
-            && matches!(self.record.state.get(), State::Idle)
-            && matches!(self.record.stop.get(), Stop::Closed)
-            && unsafe {
-                continuation.suspended()
-                    && continuation.permits_recovery(report.processor, &(pc..end))
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+        {
+            return false;
+        }
+        match report.origin {
+            PageFaultOrigin::Supervisor => {
+                let pc = report.pc.get() as usize;
+                pc.checked_add(1).is_some_and(|end| unsafe {
+                    continuation.suspended()
+                        && continuation.permits_recovery(report.processor, &(pc..end))
+                })
             }
+            #[cfg(target_arch = "riscv64")]
+            PageFaultOrigin::User => unsafe { continuation.holds_user_fault(report) },
+            #[cfg(not(target_arch = "riscv64"))]
+            PageFaultOrigin::User => false,
+        }
     }
 
     /// The Room and original recovery owners have admitted this saved frame
@@ -765,6 +884,14 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         native: NativeContext,
     ) {
         assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
+        #[cfg(target_arch = "riscv64")]
+        if report.origin == PageFaultOrigin::User {
+            unsafe { continuation.release_user_fault(report) };
+            self.transfer(occupancy, Some(native), |dispatcher| unsafe {
+                dispatcher.switch(continuation, core::ptr::null())
+            });
+            return;
+        }
         let frame = unsafe { continuation.take_suspension() }.expect("original fault");
         let pc = report.pc.get() as usize;
         self.record.stop.set(Stop::FaultWindow {
@@ -793,7 +920,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         span: Range<usize>,
     ) {
         let context = recovery.continuation();
-        assert!(can_switch() && unsafe { self.permits_recovery(context, &span) });
+        assert!(can_switch() && unsafe { self.permits_recovery_in(context, &span, native) });
         let suspended = unsafe { context.take_suspension() };
         self.record.stop.set(Stop::Allowed {
             start: span.start,

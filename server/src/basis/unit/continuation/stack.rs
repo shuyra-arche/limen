@@ -25,6 +25,8 @@ pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
     funded_wait_reply: FundedWaitReply,
+    #[cfg(limen_target)]
+    call: UnsafeCell<[Option<super::call::Call>; super::call::POSITIONS]>,
     supplied: Option<Supply>,
 }
 
@@ -48,6 +50,7 @@ impl Storage {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
             funded_wait_reply: FundedWaitReply(AtomicU8::new(0)),
+            call: UnsafeCell::new([const { None }; super::call::POSITIONS]),
             supplied: None,
         }
     }
@@ -182,6 +185,16 @@ pub(super) struct StackLease {
 }
 
 impl StackLease {
+    #[cfg(limen_target)]
+    pub(super) fn call(&mut self) -> Result<&mut Option<super::call::Call>, Error> {
+        // The nonduplicable lease and original Unit owner protect the
+        // prepaid return field. Its address does not depend on stack frames
+        // copied during Room admission or Unit construction.
+        unsafe { &mut *self.storage.call.get() }
+            .first_mut()
+            .ok_or(Error::Capacity)
+    }
+
     pub(super) fn funded_wait_reply(&self) -> &'static FundedWaitReply {
         &self.storage.funded_wait_reply
     }
@@ -232,6 +245,14 @@ impl StackPool {
 
     /// The former Unit must have settled every use and forbidden future entry.
     pub(super) unsafe fn release(&mut self, lease: StackLease) {
+        #[cfg(limen_target)]
+        let lease = {
+            let mut lease = lease;
+            if let Ok(slot) = lease.call() {
+                assert!(slot.is_none(), "original Call is still retained");
+            }
+            lease
+        };
         assert!(ptr::eq(&self.supply[lease.index], lease.storage));
         unsafe { lease.context().retire() };
         self.next[lease.index] = self.free;

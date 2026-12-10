@@ -27,6 +27,7 @@ use crate::{
     },
     cross::custody::internal::{Binding, Custody},
     metal::{
+        memory::mmu::treaty::Privilege,
         processor::treaty::{DispatchSet, Dispatchers, PageFaultCause, ProcessorId},
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
@@ -117,7 +118,7 @@ fn publish(
     let target = binding
         .logical
         .locate_fault(terms.address, terms.access)?
-        .resolve_route(binding.qualification())?;
+        .resolve_route(binding.qualification(), Privilege::Kernel)?;
     assert_eq!(target.terms, terms);
     let request = binding.logical.owner().prepare_request(terms, permit)?;
     let mut space = TurnWorkspace::<TURNS>::new();
@@ -290,7 +291,7 @@ pub fn check_delivery(
         .logical
         .locate_fault(terms.address, terms.access)
         .unwrap()
-        .resolve_route(binding.qualification())
+        .resolve_route(binding.qualification(), Privilege::Kernel)
         .unwrap();
     let sweep = revoker.revoke().unwrap();
     let mut detached = false;

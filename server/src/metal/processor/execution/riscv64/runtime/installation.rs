@@ -26,11 +26,12 @@ impl RuntimeTrap {
         supervisor::enabled_covered(
             self.material.sources.software(),
             self.material.sources.timer(),
+            self.material.sources.external(),
         )
     }
 
     pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
-        self.material.sources.timer() && supervisor::enabled_covered(false, true)
+        self.material.sources.timer() && supervisor::enabled_covered(false, true, false)
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
@@ -57,6 +58,14 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
     unsafe fn apply(&'static self) -> Result<(), InstallError> {
         let resident = native::trap_storage_address();
         if resident == 0 {
+            return Err(InstallError::Context);
+        }
+        if self
+            .material
+            .panic
+            .as_ref()
+            .is_some_and(|panic| !panic.admit())
+        {
             return Err(InstallError::Context);
         }
         // The common installer holds the one-time claim on this ordinary

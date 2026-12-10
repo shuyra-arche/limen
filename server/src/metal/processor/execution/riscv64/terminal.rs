@@ -28,6 +28,16 @@ pub(in crate::metal) unsafe extern "C" fn trap() -> ! {
 }
 
 extern "C" fn capture(stack: usize) -> ! {
+    observe(stack).report()
+}
+
+pub(super) extern "C" fn panic_capture(stack: usize) -> ! {
+    let panic_sp: usize;
+    unsafe { asm!("mv {}, sp", out(reg) panic_sp, options(nomem, nostack)) };
+    observe(stack).report_local(panic_sp)
+}
+
+fn observe(stack: usize) -> diagnostic::Trap {
     let (cause, pc, value, status);
     unsafe {
         asm!(
@@ -42,7 +52,6 @@ extern "C" fn capture(stack: usize) -> ! {
         stack,
         status,
     }
-    .report()
 }
 
 /// Park this processor when the supplied platform reset is absent or returns.

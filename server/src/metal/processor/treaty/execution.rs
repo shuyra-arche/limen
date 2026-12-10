@@ -19,8 +19,21 @@ pub(crate) const fn paired_context_supported() -> bool {
     cfg!(target_arch = "riscv64")
 }
 
+/// The native provider can keep its single armed timer under a continuous
+/// global mask through an owned-root peer switch and finite return.
+#[cfg(limen_target)]
+pub(crate) const fn funded_peer_supported() -> bool {
+    cfg!(target_arch = "riscv64")
+}
+
 pub(crate) fn stop_ready() -> bool {
-    cooperative_ready()
+    stop_ready_in(None)
+}
+
+/// Observe the original local execution and timer-entry shape. The
+/// returned observation does not admit an Occupancy or program a timer.
+pub(crate) fn stop_ready_in(context: Option<crate::metal::memory::mmu::treaty::Context>) -> bool {
+    crate::metal::processor::execution::dispatcher::stop_execution_profile_in(context)
         && local::ordinary_local()
             .and_then(|executor| executor.runtime())
             .is_some_and(|runtime| runtime.stop_ready())

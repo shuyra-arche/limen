@@ -5,6 +5,11 @@ use crate::{
     metal::processor::treaty::Continuation,
 };
 
+#[cfg(limen_target)]
+mod call;
+#[cfg(limen_target)]
+pub(crate) use call::CallResult;
+mod exit;
 pub mod fault;
 mod stack;
 
@@ -27,6 +32,7 @@ pub(super) struct Execution<Binding, Material> {
 pub struct Resident {
     stack: StackLease,
     resume: Option<Resume>,
+    exit: [Option<exit::Intent>; exit::POSITIONS],
 }
 
 enum Resume {
@@ -44,7 +50,7 @@ pub(crate) struct WaitRecipient<'a>(&'a mut Option<Resume>);
 
 impl<'a> WaitRecipient<'a> {
     fn check(slot: &'a mut Option<Resume>) -> Result<Self, Error> {
-        if matches!(slot, Some(Resume::Observed(..))) {
+        if !matches!(slot, None | Some(Resume::Stack)) {
             return Err(Error::WaitResult);
         }
         Ok(Self(slot))
@@ -86,6 +92,7 @@ impl<Binding: 'static> Units<Binding> {
             Ok(Resident {
                 stack,
                 resume: None,
+                exit: [const { None }; exit::POSITIONS],
             })
         })
     }
@@ -207,6 +214,10 @@ impl<Binding: 'static> Units<Binding> {
     /// and Metal no longer holds any use of this exact continuation.
     pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
         self.finish_with(id, |supply, material| unsafe {
+            assert!(
+                material.exit.iter().all(Option::is_none),
+                "ExitIntent has not handed off"
+            );
             supply.release(material.stack);
         })
     }

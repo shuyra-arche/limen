@@ -2,7 +2,7 @@
 use super::super::continuation::Frame;
 use crate::metal::processor::{
     execution::runtime::{PageFault, Return},
-    treaty::{PageFaultCause, PageFaultReport, ProcessorId},
+    treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId},
 };
 use limen_treaty::model::InternalAddress;
 
@@ -43,6 +43,7 @@ impl<'frame> PageFault<'frame> {
     ) -> Self {
         Self {
             report: PageFaultReport {
+                origin: PageFaultOrigin::Supervisor,
                 processor,
                 cause,
                 pc: InternalAddress::new(frame.pc as u64),

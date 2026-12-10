@@ -40,4 +40,18 @@ impl Trap {
             "FAIL Limen boot trap: cause={cause:#x} pc={pc:#x} value={value:#x} stack={stack:#x} status={status:#x}\n"
         ))
     }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::metal) fn report_local(self, panic_sp: usize) -> ! {
+        let Self {
+            cause,
+            pc,
+            value,
+            stack,
+            status,
+        } = self;
+        terminal_for_trap().reject(format_args!(
+            "FAIL Limen local panic: cause={cause:#x} pc={pc:#x} value={value:#x} stack={stack:#x} status={status:#x} panic-sp={panic_sp:#x}\n"
+        ))
+    }
 }

@@ -39,6 +39,14 @@ struct Inputs {
 }
 
 fn creator(current: &mut Current) -> u64 {
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+    let watermark = {
+        let mark = core::hint::black_box(0u8);
+        let range = super::unit_stack((&raw const mark).addr());
+        // The creator exclusively owns its current stack through both
+        // preparations and preserves the old bytes across each Yield.
+        unsafe { super::stack::Watermark::paint(range) }
+    };
     let input = INPUT.acquire(|input| input.unwrap()).unwrap();
     for grant in input.grants {
         let key = REQUEST.key().unwrap();
@@ -66,6 +74,8 @@ fn creator(current: &mut Current) -> u64 {
         super::trace_stack("delegated Cage prepare returned");
         current.yield_now().unwrap();
     }
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+    watermark.report("delegated-cage-creator");
     83
 }
 

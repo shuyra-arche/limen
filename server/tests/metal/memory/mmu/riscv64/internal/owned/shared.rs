@@ -124,6 +124,10 @@ fn signal(step: Step) {
 }
 
 type Grant = pend::HoldingAccess<nest::DeckPermit>;
+type FundPeer = limen_server::cross::occupancy::charge::entry::verification::Target;
+static FUND_PEER_RETURN: limen_server::metal::sync::treaty::TurnLock<
+    Option<QualifiedRoot<CellPage>>,
+> = limen_server::metal::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
     deck: nest::DeckId,
     pub(super) binding: limen_server::cross::custody::internal::Binding,
@@ -131,6 +135,14 @@ pub(super) struct Peer {
     firmware: core::ops::Range<usize>,
     pub(super) permit: Grant,
     satp: Context,
+    charge_target: Option<FundPeer>,
+    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
+}
+
+impl Peer {
+    pub(super) fn firmware(&self) -> core::ops::Range<usize> {
+        self.firmware.clone()
+    }
 }
 
 pub(super) fn read_only() {
@@ -143,15 +155,33 @@ fn run_unit(current: &mut Current) -> u64 {
     assert_eq!(current.processor(), smp::peer());
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
     unsafe { (VA as *mut u64).write_volatile(WORD) };
+    super::user::check_ipi(current, &shared_stop::TRAP);
+    let mut original = super::user_timer::take_lines(current);
+    super::user_irq::check(
+        current,
+        &shared_stop::TRAP,
+        &original.description,
+        original.external.take().unwrap(),
+    );
+    super::user::check_timer(
+        current,
+        &shared_stop::TRAP,
+        original.clock,
+        &mut original.timer,
+    );
+
+    super::rooted_fund::retain_timer(current, original.timer, original.clock);
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
+    let output = super::user::boot_words_on_peer(current);
     current.yield_now().unwrap();
     assert_eq!(current.processor(), smp::peer());
     super::user::after_yield(current, &shared_stop::TRAP, pending);
+    super::user::boot_words_after_dispatch(current, output);
     read_only();
     WORD
 }
 
-pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
+pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     let bytes = unsafe {
         core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
     };
@@ -165,6 +195,24 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
     assert_eq!(Context::current(), Some(input.satp));
     unsafe { shared_stop::TRAP.install() }.unwrap();
     super::user::check_unit(execution, input.deck, input.binding, input.permit);
+    super::user::check_route(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies.0,
+    );
+    super::user::check_submit(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies,
+    );
+
+    super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
+    super::user_timer::with_external(|line, tree| {
+        super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line)
+    });
+    super::user_doorbell::check(execution, &input, &shared_stop::TRAP);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -221,6 +269,11 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         execution.units.reap(unit),
         Ok(End::Returned { value: WORD })
     );
+    let charge_target = input.charge_target.take().unwrap();
+    let returned = super::rooted_fund::check(execution, &input, &mut installation, charge_target);
+    FUND_PEER_RETURN
+        .acquire(|slot| assert!(slot.replace(returned).is_none()))
+        .unwrap();
     shared_stop::dispatch(execution, &input);
     signal(Step::UnitEnded);
     wait(Step::CheckUnmap);
@@ -237,16 +290,19 @@ pub(super) fn check(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     boot: &Boot<'_>,
+    range: PhysicalRange,
     permit: Grant,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
+    service_supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
 ) {
     use nest::{
         Placement,
         ViewProgress::{Active, Pending, Removed},
     };
     use shared_peers::Step as PeerStep;
+    super::user::appoint_boot_words(owner);
     static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
@@ -390,6 +446,18 @@ pub(super) fn check(
         unsafe { owner.begin_prune(addr, Fast) },
         Err(nest::Error::Table(TableError::State))
     );
+    let mut alternate = Tree {
+        first_slot: 4 * CAPACITY,
+        allowance: tree.allowance,
+        handle: tree.handle,
+        nodes: [None; CAPACITY],
+        count: 0,
+    };
+    let node = prepare_working_tree(&mut alternate, boot, range, None, &REPLACEMENT);
+    let target_physical = node.store.material(node.id).unwrap().1.start();
+    let native = Context::paged(FORMAT, target_physical).unwrap();
+    let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+
     let charged = tree.allowance.balance().unwrap();
     let third = shared_peers::start(owner, boot, 0);
     let fourth = shared_peers::start(owner, boot, 1);
@@ -400,7 +468,19 @@ pub(super) fn check(
         firmware: boot.device_tree().unwrap(),
         permit,
         satp: Context::current().unwrap(),
+        charge_target: Some(FundPeer {
+            root,
+            native,
+            witness: REPLACEMENT.0[0],
+            kernel_word: WITNESS.0[0],
+            address: ALIAS as usize,
+        }),
+        service_supplies,
     });
+    let mut notifications =
+        limen_server::metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    shared_stop::notify_published_user(boot, &mut notifications);
+    shared_stop::notify_user(boot, &mut notifications);
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
     let second = SECOND
@@ -459,7 +539,7 @@ pub(super) fn check(
     PROTECT.acknowledge(result).unwrap();
     read_only();
     signal(Step::ResumeUnit);
-    shared_stop::stop(boot, original);
+    shared_stop::stop(boot, original, &mut notifications);
     wait(Step::UnitEnded);
     owner.nest().begin_unmap(mapping.mapping()).unwrap();
     for _ in 0..2 {
@@ -567,6 +647,15 @@ pub(super) fn check(
     after.close();
     assert!(after.returned());
 
+    let root = FUND_PEER_RETURN
+        .acquire(|slot| slot.take().unwrap())
+        .unwrap();
+    assert_eq!(root.id(), node.id);
+    let mut retirement = root.begin_retirement(Fast).ok().unwrap();
+    assert!((0..(CAPACITY * 8 + 4)).any(|_| {
+        retirement.advance(Fast).unwrap()
+            == limen_server::metal::memory::mmu::table::TableProgress::Complete
+    }));
     refund_cell(home, object, authority, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(

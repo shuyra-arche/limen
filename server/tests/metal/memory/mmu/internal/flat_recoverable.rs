@@ -927,6 +927,8 @@ pub(crate) unsafe fn check(
                 wrong_version,
                 load,
                 context_supply,
+                #[cfg(target_arch = "riscv64")]
+                reserve_supply,
                 delivery_supplies,
             );
         }

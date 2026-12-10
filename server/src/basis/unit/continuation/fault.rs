@@ -77,6 +77,18 @@ impl FaultSlot {
         plan.insert(&self.0)
     }
 
+    /// Reserve nothing if this original supply already serves another Unit.
+    pub(crate) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if held
+            .access(&self.0)
+            .expect("original fault protection")
+            .is_some()
+        {
+            return Err(Error::Capacity);
+        }
+        Ok(())
+    }
+
     /// An observation of the exact original continuation, not authority.
     pub(crate) fn snapshot(&self, unit: UnitId) -> Result<FaultContinuation, Error> {
         self.0.acquire(|state| {

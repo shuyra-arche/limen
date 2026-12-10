@@ -11,6 +11,8 @@ mod claim_consumer;
 mod consumer;
 #[path = "../../route.rs"]
 mod route_consumer;
+#[path = "rtc.rs"]
+mod rtc;
 
 use limen_server::{
     entry::boot::Boot,
@@ -34,42 +36,12 @@ use limen_server::{
 };
 use limen_treaty::model::{InternalAddress, PhysicalRange};
 
-const RTC_TIME_LOW: usize = 0x00;
-const RTC_TIME_HIGH: usize = 0x04;
-const RTC_ALARM_LOW: usize = 0x08;
-const RTC_ALARM_HIGH: usize = 0x0c;
-const RTC_ENABLE: usize = 0x10;
-const RTC_CLEAR_ALARM: usize = 0x14;
-const RTC_CLEAR_INTERRUPT: usize = 0x1c;
-
 fn mapped(range: PhysicalRange) -> RegisterWindow<'static> {
     unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
 }
 
 fn synchronize() {
     unsafe { core::arch::asm!("fence iorw, iorw", options(nostack)) };
-}
-
-fn clear_alarm(rtc: &mut RegisterWindow<'_>) {
-    unsafe {
-        rtc.write_u32(RTC_ENABLE, 0).unwrap();
-        rtc.write_u32(RTC_CLEAR_ALARM, 1).unwrap();
-        rtc.write_u32(RTC_CLEAR_INTERRUPT, 1).unwrap();
-    }
-    synchronize();
-}
-
-fn arm_alarm(rtc: &mut RegisterWindow<'_>) {
-    unsafe {
-        let low = rtc.read_u32(RTC_TIME_LOW).unwrap();
-        let high = rtc.read_u32(RTC_TIME_HIGH).unwrap();
-        let target = ((u64::from(high) << 32) | u64::from(low)).wrapping_add(1_000_000);
-        rtc.write_u32(RTC_ALARM_HIGH, (target >> 32) as u32)
-            .unwrap();
-        rtc.write_u32(RTC_ALARM_LOW, target as u32).unwrap();
-        rtc.write_u32(RTC_ENABLE, 1).unwrap();
-    }
-    synchronize();
 }
 
 fn receive(clock: &Clock) {
@@ -90,7 +62,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         .unwrap();
     let mut serial = mapped(uart.register(0).unwrap());
     let mut alarm = mapped(rtc.register(0).unwrap());
-    clear_alarm(&mut alarm);
+    rtc::clear(&mut alarm);
     let cpus = boot.riscv_cpus();
     let hart = boot.processor() as u64;
     let uart_source = Source::read(&tree, uart).unwrap();
@@ -245,7 +217,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         unsafe { mapping.read_u32(enable_word(index)) }.unwrap() & rtc_bit,
         rtc_bit
     );
-    arm_alarm(&mut alarm);
+    rtc::arm(&mut alarm, 1_000_000);
     let pending_word = 0x1000 + rtc_id as usize / 32 * 4;
     let deadline = clock.sample().unwrap().count() + clock.frequency().get() * 2;
     while unsafe { mapping.read_u32(pending_word) }.unwrap() & rtc_bit == 0 {
@@ -268,7 +240,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         assert!(claim.identity().round() > prior.round());
         claim.identity()
     };
-    clear_alarm(&mut alarm);
+    rtc::clear(&mut alarm);
     let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
     let mut receiver = domain.receiver(destination, &local.external).unwrap();
     let mut original = claim_consumer::pending(&mut receiver, receipt);

@@ -24,6 +24,33 @@ fn dispatch(state: &mut RoomState, processor: ProcessorId, expected: UnitId) -> 
 }
 
 #[test]
+fn end_park_survives_stop_and_requires_its_own_settlement() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut state = state(unit);
+    state.attach(processor).unwrap();
+    let participant = state.participation(processor).unwrap();
+    let admission = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
+    let original = dispatch(&mut state, processor, unit);
+    assert_eq!(state.end_parked(original), Ok(false));
+    assert_eq!(state.park_end(original), Ok(()));
+    assert_eq!(state.park_end(original), Err(Error::Busy));
+    assert_eq!(state.check_continuing(original), Err(Error::Busy));
+    assert_eq!(
+        state.request_leave(original, LeaveDestination::Release),
+        Err(Error::Busy)
+    );
+    assert_eq!(state.begin_stop(unit, true), Ok(()));
+    assert_eq!(state.begin_detach(participant), Ok(Some(original)));
+    assert_eq!(state.end_parked(original), Ok(true));
+    assert_eq!(state.commit_leave(original), Err(Error::Busy));
+    assert_eq!(state.admission(unit), Some(admission));
+    assert_eq!(state.check_occupied(original), Ok(()));
+}
+
+#[test]
 fn ready_and_participant_identity_are_retained_until_exact_departure() {
     let (_units, [unit, second]) = room_units::<2>();
     let first = ProcessorId::new(1);

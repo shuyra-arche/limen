@@ -9,7 +9,48 @@ use limen_server::metal::{
     sync::treaty::TurnLock,
 };
 
+#[path = "../../../../../processor/execution/runtime_terminal/fault.rs"]
+mod fault;
+
+use limen_server::{
+    entry::hook::Binding as Hook,
+    metal::processor::treaty::{RuntimeTrap, Sources},
+};
+
+static HOOK: Hook<()> = Hook::new((), |_, _| panic!("unexpected interrupt"));
+static LOCAL: RuntimeTrap = RuntimeTrap::with_panic(
+    HOOK.entry(),
+    Sources::Software,
+    &fault::limen_runtime_terminal_panic,
+);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Ordinary,
+    Same,
+    Other,
+}
+
+fn mode(boot: &Boot<'_>) -> Mode {
+    let tree = boot.device_tree_description().unwrap();
+    let mut nodes = tree.nodes();
+    let root = nodes.next().unwrap().id();
+    let mut chosen =
+        nodes.filter(|node| node.parent_id() == Some(root) && node.name() == b"chosen");
+    let args = chosen
+        .next()
+        .and_then(|node| node.property(b"bootargs").unwrap());
+    assert!(chosen.next().is_none());
+    match args {
+        None | Some(b"\0") => Mode::Ordinary,
+        Some(b"limen.root-round-trip=same\0") => Mode::Same,
+        Some(b"limen.root-round-trip=other\0") => Mode::Other,
+        _ => panic!("unexpected root-round-trip bootargs"),
+    }
+}
+
 struct Roots {
+    mode: Mode,
     kernel: QualifiedRoot<CellPage>,
     target: QualifiedRoot<CellPage>,
     kernel_physical: PhysicalAddress,
@@ -87,6 +128,7 @@ pub(super) fn check(boot: &mut Boot<'_>) {
         (kernel_tree.count + target_tree.count) as u64 * PAGE
     );
     let start = Roots {
+        mode: mode(boot),
         kernel: original,
         target: next,
         kernel_physical: kernel.store.material(kernel.id).unwrap().1.start(),
@@ -149,6 +191,17 @@ pub(super) fn on_resident_stack(stack: Range<usize>) {
     assert_eq!(Context::current(), Some(Context::BARE));
     unsafe { kernel.install() }.unwrap();
     observe(&stack, roots.kernel_physical, WITNESS.0[0]);
+    if roots.mode != Mode::Ordinary {
+        let panic = fault::limen_runtime_terminal_panic.range();
+        assert!(panic.end <= stack.start || stack.end <= panic.start);
+        unsafe { LOCAL.install() }.unwrap();
+        if roots.mode == Mode::Same {
+            limen_server::metal::platform::boot::treaty::write(
+                "OBS runtime-terminal owned: installation root\n",
+            );
+            unsafe { fault::invalid_stack() }
+        }
+    }
     {
         let mut installed = unsafe { target.bind_over(&mut kernel, Fast) }
             .map_err(|(_, error)| error)
@@ -156,6 +209,12 @@ pub(super) fn on_resident_stack(stack: Range<usize>) {
         observe(&stack, roots.kernel_physical, WITNESS.0[0]);
         unsafe { installed.install() }.unwrap();
         observe(&stack, roots.target_physical, REPLACEMENT.0[0]);
+        if roots.mode == Mode::Other {
+            limen_server::metal::platform::boot::treaty::write(
+                "OBS runtime-terminal owned: distinct target root\n",
+            );
+            unsafe { fault::invalid_stack() }
+        }
         let (mut installed, error) = installed
             .detach(Fast)
             .err()

@@ -14,7 +14,18 @@ pub struct UnitId {
     pub(super) generation: NonZeroU64,
 }
 
+/// Unit bindings do not change within one live Unit generation. This is
+/// not an authority and does not keep the binding or the Unit alive.
+#[cfg(limen_target)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ExecutionBindingId(UnitId);
+
 impl UnitId {
+    #[cfg(limen_target)]
+    pub(crate) fn binding(self) -> ExecutionBindingId {
+        ExecutionBindingId(self)
+    }
+
     pub(crate) fn scope(self) -> Scope {
         self.scope
     }
