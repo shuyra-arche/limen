@@ -2,6 +2,10 @@
 
 mod admission;
 mod authority;
+#[cfg(limen_target)]
+mod buffer;
+#[cfg(limen_target)]
+pub(crate) use buffer::BufferPosition;
 mod effect;
 mod index;
 mod record;

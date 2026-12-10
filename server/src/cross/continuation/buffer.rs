@@ -109,3 +109,208 @@ impl Current {
         })?
     }
 }
+
+pub(in crate::cross) enum UserOutput {
+    Boot(BootOutput),
+    Pageable(PageableOutput),
+}
+
+pub(in crate::cross) struct PageableOutput {
+    link: LinkId,
+    unit: crate::basis::unit::UnitId,
+    address: u64,
+    capacity: u64,
+    // InspectRoute is bounded to five words and can span up to two pages.
+    pages: [Option<crate::basis::nest::view::BufferPosition>; 2],
+}
+
+impl Current {
+    pub(in crate::cross) fn read_user_buffer(&self, address: u64) -> Result<[u64; 2], Error> {
+        match self.read_boot_words(address) {
+            Ok(words) => Ok(words),
+            Err(Error::Protection | Error::Unsupported) => {
+                let (link, position, first) =
+                    self.buffer_word(address, BufferWord::Read, None, None)?;
+                let next = address.checked_add(8).ok_or(Error::Protection)?;
+                let expected = (page(address) == page(next)).then_some(position);
+                let (_, _, second) =
+                    self.buffer_word(next, BufferWord::Read, Some(link), expected)?;
+                Ok([first, second])
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(in crate::cross) fn prepare_user_output(
+        &self,
+        address: u64,
+        capacity: u64,
+    ) -> Result<UserOutput, Error> {
+        match self.prepare_boot_output(address) {
+            Ok(output) => Ok(UserOutput::Boot(output)),
+            Err(Error::Protection | Error::Unsupported) => {
+                if capacity == 0 || capacity > 40 || !capacity.is_multiple_of(8) {
+                    return Err(Error::Protection);
+                }
+                let (link, first, _) =
+                    self.buffer_word(address, BufferWord::Prepare, None, None)?;
+                let last = address.checked_add(capacity - 8).ok_or(Error::Protection)?;
+                let second = if page(last) != page(address) {
+                    Some(
+                        self.buffer_word(last, BufferWord::Prepare, Some(link), None)?
+                            .1,
+                    )
+                } else {
+                    None
+                };
+                Ok(UserOutput::Pageable(PageableOutput {
+                    link,
+                    unit: self.id(),
+                    address,
+                    capacity,
+                    pages: [Some(first), second],
+                }))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(in crate::cross) fn write_user_output<const N: usize>(
+        &self,
+        output: UserOutput,
+        words: [u64; N],
+    ) -> Result<(), Error> {
+        match output {
+            UserOutput::Boot(output) => self.write_boot_output(output, words),
+            UserOutput::Pageable(output) => {
+                if self.id() != output.unit || N == 0 || N as u64 > output.capacity / 8 {
+                    return Err(Error::Protection);
+                }
+                for (index, word) in words.into_iter().enumerate() {
+                    let address = output.address + index as u64 * 8;
+                    let page = usize::from(page(address) != page(output.address));
+                    let position = output.pages[page].ok_or(Error::Protection)?;
+                    self.buffer_word(
+                        address,
+                        BufferWord::Write(word),
+                        Some(output.link),
+                        Some(position),
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn page(address: u64) -> u64 {
+    address / crate::metal::memory::mmu::internal::PAGE_BYTES
+}
+
+enum BufferWord {
+    Read,
+    Prepare,
+    Write(u64),
+}
+
+impl Current {
+    #[inline(never)]
+    fn buffer_word(
+        &self,
+        address: u64,
+        operation: BufferWord,
+        expected_link: Option<LinkId>,
+        expected: Option<crate::basis::nest::view::BufferPosition>,
+    ) -> Result<(LinkId, crate::basis::nest::view::BufferPosition, u64), Error> {
+        use crate::{
+            basis::{
+                cell::Rights,
+                nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
+            },
+            metal::memory::mmu::internal::{copy_view_word, user_buffer_word},
+        };
+        use limen_treaty::model::NestAddress;
+
+        if !user_buffer_word(address) {
+            return Err(Error::Protection);
+        }
+        let address = NestAddress::new(address);
+        let running = self.running()?;
+        let occupancy = running.occupancy;
+        let binding = self.units.state.acquire(|units| {
+            units
+                .live(occupancy.unit())?
+                .0
+                .memory
+                .native()
+                .ok_or(Error::Unsupported)
+        })??;
+        let link = binding.original.id;
+        if expected_link.is_some_and(|original| original != link) {
+            return Err(Error::Protection);
+        }
+        let view = binding
+            .logical
+            .buffer_view(address)
+            .map_err(|_| Error::Protection)?;
+        let mut work = TurnWorkspace::<{ PROJECTION_TURNS + 4 }>::new();
+        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        plan.insert(&self.units.state).expect("Unit");
+        plan.insert(&self.room.state).expect("Room");
+        binding.plan(&mut plan).map_err(|_| Error::Protection)?;
+        view.plan(&mut plan).map_err(|_| Error::Protection)?;
+
+        plan.acquire(TurnMode::Slow, |held| {
+            let native = binding
+                .check_execution(held)
+                .map_err(|_| Error::Protection)?;
+            if Some(native) != running.native {
+                return Err(Error::Protection);
+            }
+            let (units, room) = held
+                .access_pair(&self.units.state, &self.room.state)
+                .expect("original owners");
+            room.check_continuing(occupancy)?;
+            if !running.local.on_stack(units.stack_range(occupancy.unit())?)
+                || units
+                    .live(occupancy.unit())?
+                    .0
+                    .memory
+                    .native()
+                    .map(|actual| actual.original.id)
+                    != Some(link)
+            {
+                return Err(Error::Protection);
+            }
+            let rights = match operation {
+                BufferWord::Read => Rights::READ,
+                BufferWord::Prepare | BufferWord::Write(_) => Rights::READ_WRITE,
+            };
+            let (position, word) = view
+                .with_buffer_word(
+                    binding.logical,
+                    occupancy.unit(),
+                    held,
+                    address,
+                    rights,
+                    expected,
+                    || {
+                        // The joined View and Cell access remain protected for this
+                        // one load or store. Preparation never touches User memory.
+                        match operation {
+                            BufferWord::Prepare => Some(0),
+                            BufferWord::Read => unsafe {
+                                copy_view_word(native, address.get(), None)
+                            },
+                            BufferWord::Write(word) => unsafe {
+                                copy_view_word(native, address.get(), Some(word))
+                            },
+                        }
+                    },
+                )
+                .map_err(|_| Error::Protection)?;
+            Ok((link, position, word.ok_or(Error::Protection)?))
+        })?
+    }
+}

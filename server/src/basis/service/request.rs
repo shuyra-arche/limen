@@ -3,7 +3,7 @@ use super::{Error, Grant, Provision, Role, Route, RouteAccess, RouteRef};
 use crate::{
     basis::{
         cage::{CageLocator, LocalHandle},
-        pend::PendId,
+        pend::{HoldingAccess, PendId},
         room::Occupancy,
         unit::ExecutionBindingId,
     },
@@ -11,7 +11,7 @@ use crate::{
 };
 use limen_treaty::{
     model::Handle,
-    routing::{InspectRoute, InspectedRoute},
+    routing::{Form, InspectRoute, InspectedRoute},
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -21,6 +21,15 @@ pub(crate) struct Incoming {
     pub(crate) entry: LocalHandle,
     pub(crate) pend: PendId,
     pub(crate) operation: Operation,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct RecallWait {
+    pub(crate) call: Occupancy,
+    pub(crate) cage: CageLocator,
+    pub(crate) entry: LocalHandle,
+    pub(crate) holding: HoldingAccess<Grant>,
+    pub(crate) buffer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,22 +85,34 @@ impl Decision {
 pub(super) struct Slot {
     watermark: u64,
     current: Option<Entry>,
+    initial: Option<(Occupancy, Form)>,
+    observer: Option<RecallWait>,
+    retained: bool,
 }
 
 impl Slot {
     pub(super) const EMPTY: Self = Self {
         watermark: 0,
         current: None,
+        initial: None,
+        observer: None,
+        retained: false,
     };
 
     fn present(&self, sequence: u64) -> Result<Entry, History> {
         if sequence == 0 || sequence > self.watermark {
             return Err(History::InvalidSequence);
         }
-        if sequence != self.watermark {
+        if sequence != self.watermark || !self.retained {
             return Err(History::Expired);
         }
         self.current.ok_or(History::Expired)
+    }
+
+    fn retire_forgotten(&mut self) {
+        if !self.retained && self.initial.is_none() && self.observer.is_none() {
+            self.current = None;
+        }
     }
 }
 
@@ -120,17 +141,26 @@ impl Grant {
         current: ExecutionBindingId,
         required: u8,
     ) -> Result<(&'a mut Route, bool), Error> {
-        let Role::Receipt(rights) = self.role else {
+        let body = self.observation(current, required)?;
+        Ok((self.reference.resident(held)?, body))
+    }
+
+    pub(crate) fn observation(
+        self,
+        current: ExecutionBindingId,
+        required: u8,
+    ) -> Result<bool, Error> {
+        let Role::Receipt { rights, audience } = self.role else {
             return Err(Error::Denied);
         };
-        if rights.0 & required != required {
+        if audience != current || rights.0 & required != required {
             return Err(Error::Denied);
         }
-        Ok((self.reference.original(held, current)?, rights.0 & 2 != 0))
+        Ok(rights.0 & 2 != 0)
     }
 
     pub(crate) fn plan_receipt(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        if !matches!(self.role, Role::Receipt(_)) {
+        if !matches!(self.role, Role::Receipt { .. }) {
             return Err(Error::Denied);
         }
         self.reference.plan(plan);
@@ -141,9 +171,19 @@ impl Grant {
 pub(crate) struct Next<'a>(&'a mut Slot, u64);
 
 impl Next<'_> {
-    pub(crate) fn publish(self, request: Incoming) {
+    pub(crate) fn publish(self, request: Incoming, form: Form) {
         self.0.watermark = self.1;
         self.0.current = Some(Entry::Received(request));
+        self.0.initial = Some((request.call, form));
+        self.0.retained = true;
+    }
+}
+
+pub(crate) struct Observation<'a>(&'a mut Option<RecallWait>);
+
+impl Observation<'_> {
+    pub(crate) fn publish(self, wait: RecallWait) {
+        *self.0 = Some(wait);
     }
 }
 
@@ -175,31 +215,63 @@ impl Route {
         Ok(Next(slot, sequence))
     }
 
-    pub(crate) fn recall(
-        &self,
-        sequence: u64,
-        wait: bool,
-        body: bool,
-    ) -> Result<[u64; 3], History> {
-        Ok(match self.observe(sequence, wait)? {
-            Some(decision) => decision.words(body),
-            None => [1 << 16, 0, 0],
-        })
-    }
-
-    pub(crate) fn observe(&self, sequence: u64, wait: bool) -> Result<Option<Decision>, History> {
+    pub(crate) fn observe(&self, sequence: u64) -> Result<Option<Decision>, History> {
         match self.requests.present(sequence)? {
-            Entry::Received(_) if wait => Err(History::Busy),
             Entry::Received(_) => Ok(None),
             Entry::Resolved(decision) => Ok(Some(decision)),
         }
+    }
+
+    pub(crate) fn reserve_observation(
+        &mut self,
+        sequence: u64,
+    ) -> Result<Observation<'_>, History> {
+        if !matches!(self.requests.present(sequence)?, Entry::Received(_))
+            || self.requests.observer.is_some()
+        {
+            return Err(History::Busy);
+        }
+        Ok(Observation(&mut self.requests.observer))
+    }
+
+    pub(crate) fn initial(&self) -> Option<(Occupancy, Form)> {
+        self.requests.initial
+    }
+
+    pub(crate) fn observer(&self) -> Option<RecallWait> {
+        self.requests.observer
+    }
+
+    pub(crate) fn decision(&self) -> Option<Decision> {
+        match self.requests.current? {
+            Entry::Resolved(decision) => Some(decision),
+            Entry::Received(_) => None,
+        }
+    }
+
+    pub(crate) fn finish_return(&mut self, call: Occupancy) {
+        if self.initial().is_some_and(|(original, _)| original == call) {
+            self.requests.initial = None;
+        } else {
+            assert!(
+                self.observer()
+                    .is_some_and(|observer| observer.call == call)
+            );
+            self.requests.observer = None;
+        }
+        self.requests.retire_forgotten();
+    }
+
+    pub(crate) fn owes_work(&self) -> bool {
+        self.pending().is_some() || self.initial().is_some() || self.observer().is_some()
     }
 
     pub(crate) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
         match self.requests.present(sequence)? {
             Entry::Received(_) => Err(History::Busy),
             Entry::Resolved(_) => {
-                self.requests.current = None;
+                self.requests.retained = false;
+                self.requests.retire_forgotten();
                 Ok([6 << 16, 0, 0])
             }
         }
@@ -239,6 +311,10 @@ impl RouteAccess {
             .reference
             .storage
             .retained_mut_at(held, self.reference.origin)?)
+    }
+
+    pub(crate) fn matches_grant(&self, grant: Grant) -> bool {
+        self.matches_route(grant.reference)
     }
 
     pub(crate) fn matches_route(&self, candidate: RouteRef) -> bool {

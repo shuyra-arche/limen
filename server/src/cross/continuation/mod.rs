@@ -6,6 +6,8 @@ pub mod ending;
 #[cfg(limen_target)]
 pub use buffer::BootOutput;
 #[cfg(limen_target)]
+pub(in crate::cross) use buffer::UserOutput;
+#[cfg(limen_target)]
 mod segment;
 #[cfg(limen_target)]
 pub(in crate::cross) mod user;

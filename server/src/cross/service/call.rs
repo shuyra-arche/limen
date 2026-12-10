@@ -10,17 +10,19 @@ use crate::{
         cage,
         pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
         room::{self, Occupancy, Room},
-        service::{self, Decision, Grant, History, Incoming, Operation, Rejection, RouteAccess},
+        service::{
+            self, Decision, Grant, History, Incoming, Operation, RecallWait, Rejection, RouteAccess,
+        },
         unit::{self, CallResult, UnitPermit, UnitRights},
     },
     cross::{
         admission,
-        continuation::{BootOutput, Current, Error as CurrentError, check_dispatchers},
-        holding::{HoldingSource, SourceError},
+        continuation::{Current, Error as CurrentError, UserOutput, check_dispatchers},
+        holding::{Admission, HoldingSource, SourceError},
     },
     metal::{
         processor::treaty::DispatchSet,
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 
@@ -138,8 +140,6 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         5 => Refusal::Busy,
         _ => Refusal::Denied,
     })?;
-    let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 4 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
     let check = |held: &mut TurnAccess<'_>| {
         held.access(&current.room.state)
             .ok_or(Refusal::Denied)?
@@ -158,21 +158,17 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         }
         Ok::<_, Refusal>(entry_grant.pend_id())
     };
+    let plan_route = |plan: &mut TurnPlan<'_, '_>| {
+        original.plan(plan);
+        Ok(())
+    };
     let captured = if selector.form() == Form::Buffer {
-        let mut plan = work.plan_with_pins(&mut pins);
-        original.plan(&mut plan);
-        grant.plan_authority(&mut plan)?;
-        let _ = plan.insert(&current.room.state);
-        plan.acquire(TurnMode::Slow, check)??;
+        call_turn(current, &grant, plan_route, check)?;
         Some(capture_buffer(current, selector, words))
     } else {
         None
     };
-    let mut plan = work.plan_with_pins(&mut pins);
-    original.plan(&mut plan);
-    grant.plan_authority(&mut plan)?;
-    let _ = plan.insert(&current.room.state);
-    let (context, output) = plan.acquire(TurnMode::Slow, |held| {
+    let (context, output) = call_turn(current, &grant, plan_route, |held| {
         // The same check also wins over a failed capture after the gap.
         let pend = check(held)?;
         let (operation, output) = match captured {
@@ -205,23 +201,31 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
             .expect("original route")
             .next(words[1])
             .expect("preflighted request")
-            .publish(request);
+            .publish(request, selector.form());
         Ok((context, output))
-    })??;
+    })?;
 
-    // All locks and pins are returned, not just the Turn callback. The
-    // saved User capture stays on this original cooperative stack.
-    drop(pins);
+    // The saved output position stays on this original cooperative stack.
     unsafe { running.local.leave(call, context) };
     let result = current.resume_with(|units| units.take_call(call))?;
-    Ok(match (output, result) {
-        (None, CallResult::Register(words)) => words,
-        (Some(output), CallResult::Inspected(body)) => output.write(current, 4 << 16, body.words()),
-        (Some(output), CallResult::RejectedBuffer(reason)) => {
-            output.write(current, 3 << 16, [reason, 0])
-        }
-        _ => unreachable!("original Call form"),
-    })
+    Ok(return_result(current, Ok(output), result))
+}
+
+/// Each authority check returns its Turns and pins before user copy or leave.
+#[inline(never)]
+fn call_turn<R>(
+    current: &Current,
+    grant: &Admission<Grant>,
+    plan_route: impl FnOnce(&mut TurnPlan<'_, '_>) -> Result<(), Refusal>,
+    operation: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Refusal>,
+) -> Result<R, Refusal> {
+    let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 4 }>::new();
+    let mut pins = [const { None }; HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
+    plan_route(&mut plan)?;
+    grant.plan_authority(&mut plan)?;
+    let _ = plan.insert(&current.room.state);
+    plan.acquire(TurnMode::Slow, operation)?
 }
 
 fn capture_register(selector: Selector, words: [u64; 6]) -> Result<Operation, Refusal> {
@@ -251,7 +255,7 @@ fn capture_buffer(
         return Err(Refusal::Invalid);
     }
     let captured = current
-        .read_boot_words(input.start)
+        .read_user_buffer(input.start)
         .map_err(buffer_refusal)?;
     if captured[0] == 0 {
         return Err(Refusal::Invalid);
@@ -271,7 +275,7 @@ fn buffer_refusal(error: CurrentError) -> Refusal {
 }
 
 struct Output {
-    position: Option<BootOutput>,
+    position: Option<UserOutput>,
     capacity: u64,
 }
 
@@ -291,7 +295,7 @@ impl Output {
         Ok(Self {
             position: Some(
                 current
-                    .prepare_boot_output(span.start)
+                    .prepare_user_output(span.start, capacity)
                     .map_err(buffer_refusal)?,
             ),
             capacity,
@@ -304,7 +308,7 @@ impl Output {
             return [tag | 11, bytes, 0];
         }
         if current
-            .write_boot_output(self.position.expect("nonempty output"), words)
+            .write_user_output(self.position.expect("nonempty output"), words)
             .is_err()
         {
             return [tag | 10, 0, 0];
@@ -322,6 +326,47 @@ fn entry_grant_cage(
     Ok(binding.cage.as_ref().ok_or(Refusal::Denied)?.reference())
 }
 
+fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
+    if buffer && body {
+        match decision {
+            Decision::Inspected(body) => return CallResult::Inspected(body),
+            Decision::Rejected(reason) => return CallResult::RejectedBuffer(reason as u64),
+            Decision::Done => (),
+        }
+    }
+    CallResult::Register(decision.words(body))
+}
+
+fn return_result(
+    current: &Current,
+    output: Result<Option<Output>, Refusal>,
+    result: CallResult,
+) -> [u64; 3] {
+    fn write<const N: usize>(
+        current: &Current,
+        output: Result<Option<Output>, Refusal>,
+        tag: u64,
+        words: [u64; N],
+    ) -> [u64; 3] {
+        match output {
+            Ok(Some(output)) => output.write(current, tag, words),
+            Ok(None) => unreachable!("original Call form"),
+            Err(error) => [tag | error.words()[0], 0, 0],
+        }
+    }
+    match result {
+        CallResult::Register(words) => words,
+        CallResult::Inspected(body) => write(current, output, 4 << 16, body.words()),
+        CallResult::RejectedBuffer(reason) => write(current, output, 3 << 16, [reason, 0]),
+    }
+}
+
+enum ReceiptReply {
+    Immediate(CallResult),
+    Wait { body: bool },
+    Parked(&'static crate::metal::processor::treaty::Continuation),
+}
+
 #[inline(never)]
 fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u64; 3], Refusal> {
     let [wire, sequence, mode, x, y, z] = words;
@@ -331,65 +376,116 @@ fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         return Err(Refusal::Invalid);
     }
     let span = Buffer::decode(x, y).map_err(|_| Refusal::Invalid)?;
-    let occupancy = current.occupancy()?;
+    let running = current.running()?;
+    let call = running.occupancy;
     let cage = current.cage_source()?.ok_or(Refusal::Denied)?;
-    let local = cage.resolve_wire(Handle::from_word(wire).ok_or(Refusal::Invalid)?)?;
-    let source = HoldingSource::<Grant>::from((cage, local)).discover()?;
-    let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 4 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut discovery = work.plan_with_pins(&mut pins);
-    source.plan_authority(&mut discovery)?;
-    let found = discovery.acquire(TurnMode::Slow, |held| {
-        source
-            .holding(held)?
-            .resolve(held)
-            .map_err(SourceError::from)
-    })??;
-    let mut plan = work.plan_with_pins(&mut pins);
-    source.plan_authority(&mut plan)?;
-    found.plan_receipt(&mut plan)?;
-    let _ = plan.insert(&current.room.state);
-    let (immediate, observed) = plan.acquire(TurnMode::Slow, |held| {
+    let entry = cage.resolve_wire(Handle::from_word(wire).ok_or(Refusal::Invalid)?)?;
+    let source = HoldingSource::<Grant>::from((cage, entry)).discover()?;
+    let found = call_turn(
+        current,
+        &source,
+        |_| Ok(()),
+        |held| Ok(source.holding(held)?.resolve(held)?),
+    )?;
+    let check = |held: &mut TurnAccess<'_>, prepared: Option<&Result<Option<Output>, Refusal>>| {
         held.access(&current.room.state)
             .ok_or(Refusal::Denied)?
-            .check_continuing(occupancy)
+            .check_continuing(call)
             .map_err(CurrentError::from)?;
-        let checked = source.holding(held)?.resolve(held)?;
+        let holding = source.holding(held)?;
+        let checked = holding.resolve(held)?;
         let (route, body) =
-            checked.receipt(held, occupancy.unit().binding(), if forget { 4 } else { 1 })?;
+            checked.receipt(held, call.unit().binding(), if forget { 4 } else { 1 })?;
         if forget {
-            Ok((route.forget(sequence)?, None))
-        } else if !buffer {
-            Ok((route.recall(sequence, mode == 1, body)?, None))
-        } else if !body {
-            if span.is_some() {
-                return Err(Refusal::Invalid);
-            }
-            Ok((route.recall(sequence, mode == 1, false)?, None))
-        } else {
-            match route.observe(sequence, mode == 1)? {
-                Some(decision) => Ok(([0; 3], Some(decision))),
-                None => Ok(([1 << 16, 0, 0], None)),
-            }
+            return Ok(ReceiptReply::Immediate(CallResult::Register(
+                route.forget(sequence)?,
+            )));
         }
-    })??;
-    drop(pins);
-    let written = |tag, words, prepare: Result<Output, Refusal>| match prepare {
-        Ok(output) => output.write(current, tag, words),
-        Err(error) => [tag | error.words()[0], 0, 0],
+        if !body && span.is_some() {
+            return Err(Refusal::Invalid);
+        }
+        if let Some(decision) = route.observe(sequence)? {
+            return Ok(ReceiptReply::Immediate(result_for(decision, buffer, body)));
+        }
+        if mode == 0 {
+            return Ok(ReceiptReply::Immediate(CallResult::Register([
+                1 << 16,
+                0,
+                0,
+            ])));
+        }
+        let Some(output) = prepared else {
+            return Ok(ReceiptReply::Wait { body });
+        };
+        if let Err(error) = output {
+            return Err(*error);
+        }
+        let _ = route.reserve_observation(sequence)?;
+        let cage = entry_grant_cage(current, held)?;
+        let (units, room) = held
+            .access_pair(&current.units.state, &current.room.state)
+            .ok_or(Refusal::Denied)?;
+        if !running
+            .local
+            .on_stack(units.stack_range(call.unit()).map_err(CurrentError::from)?)
+        {
+            return Err(Refusal::Denied);
+        }
+        let (_, context) = units.live(call.unit()).map_err(CurrentError::from)?;
+        let park = units.call_park(call).map_err(CurrentError::from)?;
+        room.park_call(call).map_err(CurrentError::from)?;
+        park.publish();
+        checked
+            .receipt(held, call.unit().binding(), 1)
+            .expect("authorized Receipt")
+            .0
+            .reserve_observation(sequence)
+            .expect("reserved observation")
+            .publish(RecallWait {
+                call,
+                cage,
+                entry,
+                holding,
+                buffer,
+            });
+        Ok(ReceiptReply::Parked(context))
     };
-    // The immutable words are independently owed to this authorized
-    // observation. Forget may now close future reads without erasing them.
-    let output = || Output::prepare(current, span);
-    Ok(match observed {
-        None => immediate,
-        Some(Decision::Done) => [4 << 16, 0, 0],
-        Some(Decision::Inspected(body)) => written(4 << 16, body.words(), output()),
-        Some(Decision::Rejected(reason)) => match output() {
-            Ok(output) => output.write(current, 3 << 16, [reason as u64, 0]),
-            Err(error) => [(3 << 16) | error.words()[0], 0, 0],
-        },
-    })
+    let observe = |prepared| {
+        call_turn(
+            current,
+            &source,
+            |plan| Ok(found.plan_receipt(plan)?),
+            |held| check(held, prepared),
+        )
+    };
+    match observe(None)? {
+        ReceiptReply::Immediate(result) => {
+            let output = match result {
+                CallResult::Register(_) => Ok(None),
+                _ => Output::prepare(current, span).map(Some),
+            };
+            Ok(return_result(current, output, result))
+        }
+        ReceiptReply::Wait { body } => {
+            let output = if buffer && body {
+                Output::prepare(current, span).map(Some)
+            } else {
+                Ok(None)
+            };
+            running.check_leave()?;
+            let reply = observe(Some(&output))?;
+            let result = match reply {
+                ReceiptReply::Immediate(result) => result,
+                ReceiptReply::Parked(context) => {
+                    unsafe { running.local.leave(call, context) };
+                    current.resume_with(|units| units.take_call(call))?
+                }
+                ReceiptReply::Wait { .. } => unreachable!("original observation preparation"),
+            };
+            Ok(return_result(current, output, result))
+        }
+        ReceiptReply::Parked(_) => unreachable!("observation requires preparation"),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -429,29 +525,51 @@ impl From<TurnAcquireError> for ServiceError {
 }
 
 impl ExecutionProvider {
-    /// Claim and complete at most one original Execution Call. The provider
-    /// does not dereference userspace or borrow its supervisor stack.
+    /// Advance the original request and a pending execution return.
     pub fn service_call(
         &self,
         route: &RouteAccess,
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, ServiceError> {
+        let committed = self.commit_call(route, room, dispatchers)?;
+        let returned = self.recover_call(route, room, dispatchers)?;
+        Ok(committed || returned)
+    }
+
+    fn check_dispatcher(
+        &self,
+        room: &Room,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<(), ServiceError> {
         room.check_scope(self.units.scope)?;
         check_dispatchers(room, dispatchers).map_err(|_| ServiceError::WrongDispatcher)?;
         dispatchers
             .resident_dispatcher()
             .map_err(|_| ServiceError::WrongDispatcher)?;
+        Ok(())
+    }
+
+    /// Commit at most one original effect and its immutable decision under
+    /// the same Turn. A later dispatcher owns only the remaining returns.
+    pub fn commit_call(
+        &self,
+        route: &RouteAccess,
+        room: &Room,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<bool, ServiceError> {
+        self.check_dispatcher(room, dispatchers)?;
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         route.plan_call(&mut plan);
         let _ = plan.insert(&room.state);
         let pending = plan.acquire(TurnMode::Slow, |held| {
-            let pending = route.work(held, &self.supply)?.pending();
-            if let Some((_, request)) = pending {
+            let original = route.work(held, &self.supply)?;
+            let pending = original.pending();
+            if let (Some(_), Some((call, _))) = (pending, original.initial()) {
                 held.access(&room.state)
-                    .ok_or(ServiceError::WrongDispatcher)?
-                    .call_departed(request.call)?;
+                    .expect("Room")
+                    .call_departed(call)?;
             }
             Ok::<_, ServiceError>(pending)
         })??;
@@ -481,6 +599,7 @@ impl ExecutionProvider {
             if original.pending() != Some(pending) {
                 return Ok(false);
             }
+            let initial = original.initial();
             let open = original.admit().and_then(|()| match request.operation {
                 Operation::Inspect if !original.supports_inspect() => Err(Rejection::Unsupported),
                 _ => Ok(()),
@@ -491,9 +610,10 @@ impl ExecutionProvider {
             let (units, room) = held
                 .access_pair(&self.units.state, &room.state)
                 .ok_or(ServiceError::WrongDispatcher)?;
-            room.call_departed(request.call)?;
-            // Check the recipient before attempting the real business effect.
-            let _ = units.call_recipient(request.call)?;
+            if let Some((call, _)) = initial {
+                room.call_departed(call)?;
+                let _ = units.call_recipient(call)?;
+            }
             let decision = match authority {
                 Ok(None) => Decision::Inspected(Self::describe_route(route.id())),
                 Ok(Some(target)) => match admission::submit_held(units, room, target) {
@@ -502,18 +622,6 @@ impl ExecutionProvider {
                 },
                 Err(error) => Decision::Rejected(error),
             };
-            units
-                .call_recipient(request.call)
-                .expect("checked original recipient")
-                .publish(match decision {
-                    Decision::Inspected(body) => CallResult::Inspected(body),
-                    Decision::Rejected(reason) if request.operation == Operation::Inspect => {
-                        CallResult::RejectedBuffer(reason as u64)
-                    }
-                    _ => CallResult::Register(decision.words(true)),
-                });
-            room.settle_call(request.call)
-                .expect("actual departed Call");
             route
                 .work(held, &self.supply)
                 .expect("qualified route")
@@ -522,13 +630,158 @@ impl ExecutionProvider {
         })?
     }
 
+    /// Recover a committed return from the provider's retained record,
+    /// or close a revoked observation. This path cannot admit business work.
+    pub fn recover_call(
+        &self,
+        route: &RouteAccess,
+        room: &Room,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<bool, ServiceError> {
+        self.check_dispatcher(room, dispatchers)?;
+        let mut probe = TurnWorkspace::<3>::new();
+        let mut plan = probe.plan();
+        route.plan_call(&mut plan);
+        let _ = plan.insert(&self.units.state);
+        let _ = plan.insert(&room.state);
+        let (returned, observer) = plan.acquire(TurnMode::Slow, |held| {
+            let original = route.work(held, &self.supply)?;
+            if let (Some((call, form)), Some(decision)) = (original.initial(), original.decision())
+            {
+                let result = result_for(decision, form == Form::Buffer, true);
+                self.deliver_return(route, room, held, call, result)?;
+                Ok::<_, ServiceError>((true, None))
+            } else {
+                Ok((false, original.observer()))
+            }
+        })??;
+        let Some(observer) = observer else {
+            return Ok(returned);
+        };
+
+        let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 4 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        route.plan_call(&mut plan);
+        let _ = plan.insert(&self.units.state);
+        let _ = plan.insert(&room.state);
+        observer.cage.plan(&mut plan);
+        let authority = match observer.holding.plan_authority(&mut plan) {
+            Ok(()) => true,
+            Err(pend::Error::Exhausted | pend::Error::Receiver | pend::Error::Revoked) => false,
+            Err(error) => return Err(service::Error::from(error).into()),
+        };
+        plan.acquire(TurnMode::Slow, |held| {
+            let original = route.work(held, &self.supply)?;
+            if original.observer() != Some(observer) {
+                return Ok(false);
+            }
+            let decision = original.decision();
+            let body = if authority {
+                self.observer_body(route, held, observer)
+            } else {
+                Err(Rejection::Denied)
+            };
+            let result = match (body, decision) {
+                (Err(_), _) => CallResult::Register(Refusal::Denied.words()),
+                (Ok(body), Some(decision)) => result_for(decision, observer.buffer, body),
+                (Ok(_), None) => return Ok(false),
+            };
+            self.deliver_return(route, room, held, observer.call, result)?;
+            Ok(true)
+        })?
+    }
+
+    fn deliver_return(
+        &self,
+        route: &RouteAccess,
+        room: &Room,
+        held: &mut TurnAccess<'_>,
+        call: Occupancy,
+        result: CallResult,
+    ) -> Result<(), ServiceError> {
+        let (units, room) = held
+            .access_pair(&self.units.state, &room.state)
+            .expect("original owners");
+        room.call_departed(call)?;
+        units.call_recipient(call)?.publish(result);
+        room.settle_call(call).expect("actual departed Call");
+        route
+            .work(held, &self.supply)
+            .expect("original Route")
+            .finish_return(call);
+        Ok(())
+    }
+
+    /// Withdraw the exact departed call's admission without cancelling its
+    /// original business request or another Unit's observation.
+    pub fn withdraw_call(
+        &self,
+        route: &RouteAccess,
+        room: &Room,
+        call: Occupancy,
+    ) -> Result<(), ServiceError> {
+        room.check_scope(self.units.scope)?;
+        let mut work = TurnWorkspace::<3>::new();
+        let mut plan = work.plan();
+        route.plan_call(&mut plan);
+        let _ = plan.insert(&self.units.state);
+        let _ = plan.insert(&room.state);
+        plan.acquire(TurnMode::Slow, |held| {
+            let original = route.work(held, &self.supply)?;
+            if !original
+                .initial()
+                .is_some_and(|(occupancy, _)| occupancy == call)
+                && !original
+                    .observer()
+                    .is_some_and(|observer| observer.call == call)
+            {
+                return Err(room::Error::Gone.into());
+            }
+            let (units, room) = held
+                .access_pair(&self.units.state, &room.state)
+                .expect("original owners");
+            let recipient = units.call_recipient(call)?;
+            room.withdraw_call(call)?;
+            recipient.publish(CallResult::Register([13, 0, 0]));
+            route
+                .work(held, &self.supply)
+                .expect("original Route")
+                .finish_return(call);
+            Ok(())
+        })?
+    }
+
+    fn observer_body(
+        &self,
+        route: &RouteAccess,
+        held: &mut TurnAccess<'_>,
+        observer: RecallWait,
+    ) -> Result<bool, Rejection> {
+        let proof = self.call_cage(held, observer.call.unit(), observer.cage)?;
+        let holding = observer
+            .cage
+            .holding::<Grant>(held, observer.entry, Some(proof))
+            .map_err(reject_cage)?;
+        if holding != observer.holding {
+            return Err(Rejection::Denied);
+        }
+        let grant = holding.resolve(held).map_err(reject_pend)?;
+        if !route.matches_grant(grant) {
+            return Err(Rejection::Denied);
+        }
+        grant
+            .observation(observer.call.unit().binding(), 1)
+            .map_err(|_| Rejection::Denied)
+    }
+
     fn discover_call(&self, request: Incoming) -> Result<Result<Inputs, Rejection>, ServiceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         request.cage.plan(&mut plan);
         let _ = plan.insert(&self.units.state);
         Ok(plan.acquire(TurnMode::Slow, |held| {
-            let binding = self.original_cage(held, request)?;
+            let binding = self.call_cage(held, request.call.unit(), request.cage)?;
             let route = request
                 .cage
                 .holding::<Grant>(held, request.entry, Some(binding))
@@ -552,17 +805,16 @@ impl ExecutionProvider {
         })?)
     }
 
-    fn original_cage(
+    fn call_cage(
         &self,
         held: &mut TurnAccess<'_>,
-        request: Incoming,
+        unit: unit::UnitId,
+        cage: cage::CageLocator,
     ) -> Result<cage::BindingRef, Rejection> {
         let units = held.access(&self.units.state).ok_or(Rejection::Stale)?;
-        let (binding, _) = units
-            .live(request.call.unit())
-            .map_err(|_| Rejection::Stale)?;
+        let (binding, _) = units.live(unit).map_err(|_| Rejection::Stale)?;
         let binding = binding.cage.as_ref().ok_or(Rejection::Stale)?;
-        if binding.reference() != request.cage {
+        if binding.reference() != cage {
             return Err(Rejection::Stale);
         }
         Ok(binding.proof())
@@ -575,7 +827,7 @@ impl ExecutionProvider {
         request: Incoming,
         inputs: Inputs,
     ) -> Result<Option<unit::UnitId>, Rejection> {
-        let binding = self.original_cage(held, request)?;
+        let binding = self.call_cage(held, request.call.unit(), request.cage)?;
         let route = request
             .cage
             .holding::<Grant>(held, request.entry, Some(binding))

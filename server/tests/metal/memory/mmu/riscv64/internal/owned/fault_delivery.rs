@@ -38,6 +38,152 @@ static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new
 static USER_SPAN: TurnLock<Option<nest::SpanId>> = TurnLock::new(None);
 static USER_CAGE: CageStorage = CageStorage::new();
 static USER_OWNER: TurnLock<Option<cage::CageOwner>> = TurnLock::new(None);
+static PAGEABLE_CALL: TurnLock<Option<PageableCall>> = TurnLock::new(None);
+type RouteGrant = limen_server::basis::service::Grant;
+
+struct PageableCall {
+    provider: limen_server::cross::service::ExecutionProvider,
+    route: limen_server::basis::service::RouteAccess,
+    issuer: cage::CageOwner,
+    caller: cage::CageOwner,
+    handles: [cage::LocalHandle; 2],
+    unit: UnitId,
+    records: &'static PendPool<RouteGrant>,
+}
+
+fn dispatch(exec: &'static Resident, unit: UnitId) {
+    let call = occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(call.unit(), unit);
+    occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, call).unwrap();
+}
+
+impl PageableCall {
+    fn start(
+        exec: &'static Resident,
+        slot: &DeckSlot,
+        context: nest::DeckId,
+        permit: Permit,
+        records: &'static PendPool<RouteGrant>,
+    ) -> Self {
+        use limen_server::{
+            basis::service::{ReceiptRights, RouteSlot},
+            cross::service::{ExecutionProvider, RouteTarget},
+        };
+        static ISSUER: CageStorage = CageStorage::new();
+        static CALLER: CageStorage = CageStorage::new();
+        static ROUTE: RouteSlot = RouteSlot::new();
+
+        let issuer = ISSUER.create().unwrap();
+        let caller = CALLER.create().unwrap();
+        let unit = unsafe {
+            limen_server::cross::founding::create_user_local(
+                &exec.units,
+                super::user::pageable_call_entry(),
+                slot.execution_binding(context).unwrap(),
+                permit,
+                caller.reference(),
+            )
+        }
+        .unwrap();
+        let provider = ExecutionProvider::new(&exec.units).unwrap();
+        let receive = caller.reserve_initial(2).unwrap();
+        let route = provider
+            .open(
+                &issuer,
+                &ROUTE,
+                records,
+                RouteTarget {
+                    unit,
+                    cage: &caller,
+                    receive,
+                    rights: ReceiptRights::FULL,
+                },
+                Fast,
+            )
+            .unwrap();
+        let delivered = caller.receipts().initial_result(receive).unwrap().unwrap();
+        caller.receipts().forget(receive).unwrap();
+        let [route_slot, receipt_slot] = delivered.as_slice().try_into().unwrap();
+        let wire = |handle| caller.expose_handle(handle).unwrap().word();
+        super::user::configure_pageable_calls(
+            wire(route_slot),
+            wire(receipt_slot),
+            route.id().words(),
+        );
+
+        admission::submit(&exec.units, &exec.room, unit).unwrap();
+        dispatch(exec, unit);
+        if exec.units.lifecycle(unit) == Ok(Lifecycle::Ending) {
+            ending::finish_end(&exec.units, &exec.room, unit).unwrap();
+            panic!(
+                "pageable call ended before publication: {:?}",
+                exec.units.lifecycle(unit)
+            );
+        }
+        assert_eq!(
+            provider.service_call(&route, &exec.room, &exec.dispatchers),
+            Ok(true)
+        );
+        // The first output was delivered. This time the saved continuation
+        // appoints the same address before its mapping is withdrawn.
+        dispatch(exec, unit);
+        Self {
+            provider,
+            route,
+            issuer,
+            caller,
+            handles: [route_slot, receipt_slot],
+            unit,
+            records,
+        }
+    }
+
+    fn finish(self, exec: &'static Resident) {
+        use cage::ObjectProgress;
+        use limen_server::{
+            basis::pend::{RecordCursor, RecordDiscovery},
+            cross::holding::CageSource,
+        };
+        assert_eq!(
+            self.provider
+                .service_call(&self.route, &exec.room, &exec.dispatchers),
+            Ok(true)
+        );
+        assert_eq!(
+            self.provider
+                .service_call(&self.route, &exec.room, &exec.dispatchers),
+            Ok(false)
+        );
+        dispatch(exec, self.unit);
+        // The guest required Address, verified the replacement was untouched,
+        // then recovered the retained body at that address and forgot it.
+        finish(exec, self.unit, End::Returned { value: 0x759 });
+        let source = CageSource::from_owner(&self.caller);
+        for handle in self.handles {
+            source.release(handle, Fast).unwrap();
+        }
+        self.route.revoke(Fast).unwrap();
+        assert!((0..16).any(|_| self.route.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let mut cursor = RecordCursor::default();
+        for _ in 0..2 {
+            let RecordDiscovery::Found(root) = self
+                .route
+                .discover_root(self.records, &mut cursor, 64)
+                .unwrap()
+            else {
+                panic!("missing original route root");
+            };
+            root.reclaim(Fast).unwrap();
+        }
+        self.route.retire(Fast).unwrap();
+        for cage in [self.issuer, self.caller] {
+            cage.begin_close().unwrap();
+            assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+        }
+    }
+}
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
     Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
@@ -48,6 +194,8 @@ pub(crate) enum Step {
         usize,
     ),
     StartUser(nest::DeckId, Permit, nest::SpanId),
+    StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
+    FinishPageableCall,
     CheckUserOrdinaryEntry,
     StartWriter(
         &'static Nest,
@@ -198,7 +346,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                     range,
                     grant,
                     window,
-                    limen_server::basis::cell::Rights::READ,
+                    limen_server::basis::cell::Rights::READ_WRITE,
                     Fast,
                 )
             }
@@ -245,6 +393,17 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|original| assert!(original.replace(leave).is_none()))
                 .unwrap();
         }
+        Step::StartPageableCall(context, permit, records) => {
+            let call = PageableCall::start(exec, slot, context, permit, records);
+            PAGEABLE_CALL
+                .acquire(|state| assert!(state.replace(call).is_none()))
+                .unwrap();
+        }
+        Step::FinishPageableCall => PAGEABLE_CALL
+            .acquire(Option::take)
+            .unwrap()
+            .unwrap()
+            .finish(exec),
         Step::CheckUserOrdinaryEntry => {
             assert_eq!(
                 occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal),

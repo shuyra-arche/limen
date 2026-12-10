@@ -29,6 +29,9 @@ pub(super) fn check(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
+    #[cfg(target_arch = "riscv64")] route_records: &'static PendPool<
+        limen_server::basis::service::Grant,
+    >,
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
@@ -183,6 +186,7 @@ pub(super) fn check(
         select,
         bytes,
         delivery_supplies,
+        route_records,
     );
 }
 
@@ -204,8 +208,9 @@ fn check_user_retry(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
+    route_records: &'static PendPool<limen_server::basis::service::Grant>,
 ) {
-    use super::super::super::{fault_delivery, projections as remote};
+    use super::super::super::{fault_delivery, projections as remote, smp};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static INPUT: UseReceiver = UseReceiver::new();
     let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
@@ -225,8 +230,8 @@ fn check_user_retry(
         source,
         delivery_supplies,
         INITIAL_WORD,
-        |_, attempt, resume| {
-            let input = RecoveryInput {
+        |span, attempt, resume| {
+            let prepare = || RecoveryInput {
                 held,
                 publication,
                 access: flat
@@ -239,16 +244,22 @@ fn check_user_retry(
                         cell::UseRequest::for_admitted(
                             peer.0,
                             owner.qualification().id(),
-                            Rights::READ,
+                            Rights::READ_WRITE,
                         ),
                         &INPUT,
                         Fast,
                     )
                     .unwrap(),
             };
+            let input = prepare();
             let view = remote::publish(peer.0, attempt, input, &INPUT, peer.1).unwrap();
             remote::advance(view, ViewProgress::Active);
             resume();
+            smp::fault_work(fault_delivery::Step::StartPageableCall(
+                peer.0,
+                peer.1,
+                route_records,
+            ));
             nest.retract_recovery(attempt, view.mapping()).unwrap();
             remote::advance(view, ViewProgress::Removed);
             nest.acknowledge_recovery(
@@ -256,6 +267,34 @@ fn check_user_retry(
                 Decision::Published {
                     input,
                     projection: view,
+                    revision: 1,
+                },
+            )
+            .unwrap();
+            let replacement = nest
+                .request_recovery(
+                    RecoveryAddress {
+                        context: peer.0,
+                        span,
+                        address: InternalAddress::new(0x4000_7100).into(),
+                        access: Rights::WRITE,
+                    },
+                    peer.1,
+                    Fast,
+                )
+                .unwrap();
+            let input = prepare();
+            let next = remote::publish(peer.0, replacement, input, &INPUT, peer.1).unwrap();
+            assert_ne!(view, next);
+            remote::advance(next, ViewProgress::Active);
+            smp::fault_work(fault_delivery::Step::FinishPageableCall);
+            nest.retract_recovery(replacement, next.mapping()).unwrap();
+            remote::advance(next, ViewProgress::Removed);
+            nest.acknowledge_recovery(
+                replacement,
+                Decision::Published {
+                    input,
+                    projection: next,
                     revision: 1,
                 },
             )
@@ -268,6 +307,9 @@ fn check_user_retry(
     reserve_authority::root(owner, reserve_supply, reserve.pend_id())
         .reclaim(Fast)
         .unwrap();
+    write(
+        "PASS pageable Call Buffer: live copy, same-address replacement rejected, original result recovered by Recall\n",
+    );
     write(
         "PASS original User load left through Pager, blocked ordinary entry and retried before Exit\n",
     );

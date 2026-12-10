@@ -1077,6 +1077,7 @@ fn check_processor_context(
             reserve_supply,
             context_supply,
             delivery_supplies,
+            service_supplies.0,
         );
     }
     context_authority::settle(nest, owner.id(), context_supply);

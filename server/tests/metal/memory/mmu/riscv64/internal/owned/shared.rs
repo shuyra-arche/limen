@@ -207,6 +207,12 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         input.permit,
         input.service_supplies,
     );
+    super::user::check_recall_wait(
+        execution,
+        input.binding,
+        input.permit,
+        input.service_supplies.0,
+    );
 
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver = unsafe {

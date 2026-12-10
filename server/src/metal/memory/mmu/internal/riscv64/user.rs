@@ -62,8 +62,6 @@ pub(in crate::metal::memory::mmu::internal) mod words {
     const SUM: usize = 1 << 18;
     const VALID: u64 = 1;
     const PPN: u64 = PageNumber::MASK << 10;
-    // InspectRoute's fixed output has five words. A future pageable
-    // transport needs separate per-page authorities and resumable copying.
     const MAX_WORDS: usize = 5;
 
     impl<M: TableMaterial> Usage<'_, '_, M> {
@@ -149,6 +147,35 @@ pub(in crate::metal::memory::mmu::internal) mod words {
             usize::try_from(start).map_err(|_| TableError::Layout)
         }
     }
+    /// Copy one word from a qualified, retained User View.
+    ///
+    /// # Safety
+    /// The caller jointly holds the exact active view of this installed
+    /// context, continuous ordinary-data access and its backing. The native
+    /// mapping cannot change until the copy completes.
+    pub(crate) unsafe fn copy_view_word(
+        context: crate::metal::memory::mmu::treaty::Context,
+        address: u64,
+        write: Option<u64>,
+    ) -> Option<u64> {
+        let status = entry::status();
+        if !status.masked()
+            || status.bits() & SUM != 0
+            || !context.is_current()
+            || !crate::metal::memory::mmu::internal::user_buffer_word(address)
+        {
+            return None;
+        }
+        let address = address as usize;
+        match write {
+            Some(word) => {
+                unsafe { store_words(address, [word]) };
+                Some(word)
+            }
+            None => Some(unsafe { load_words::<1>(address) }[0]),
+        }
+    }
+
     pub(in crate::metal::memory::mmu::internal) fn copy_profile() -> bool {
         let status = entry::status();
         status.masked() && status.bits() & SUM == 0 && treaty::can_switch()
