@@ -16,7 +16,7 @@ const DIRECT: &str =
 const NESTED: &str = "OBS runtime-terminal nested: original software capture, scratch busy";
 const LOCAL: &str = "OBS runtime-terminal local: installed supervisor Panic material";
 
-fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
+fn linked_guest(root: &Path, evidence: &Path, test: &str) -> PathBuf {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(
         || root.join("server/verify/target"),
@@ -33,7 +33,7 @@ fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
         "-p",
         "riscv64-guest",
         "--test",
-        TEST,
+        test,
         "--target",
         "riscv64gc-unknown-none-elf",
         "--no-run",
@@ -49,15 +49,12 @@ fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
     let output = command.output().unwrap();
     fs::write(evidence.join("cargo.stdout"), &output.stdout).unwrap();
     fs::write(evidence.join("cargo.stderr"), &output.stderr).unwrap();
-    assert!(
-        output.status.success(),
-        "runtime-terminal guest build failed"
-    );
+    assert!(output.status.success(), "{test} guest build failed");
     let artifacts = cargo::images(&String::from_utf8(output.stdout).unwrap()).unwrap();
     assert_eq!(artifacts.len(), 1);
     let artifact = &artifacts[0];
     assert_eq!(artifact.kind, cargo::Kind::Test);
-    assert_eq!(artifact.target, TEST);
+    assert_eq!(artifact.target, test);
     artifact.image.canonicalize().unwrap()
 }
 
@@ -82,7 +79,13 @@ fn linked_positions(image: &Path) -> (u64, std::ops::Range<u64>) {
     (pc.address(), panic.address()..panic.address() + 16 * 1024)
 }
 
-fn verify_fault(directory: &Path, marker: &str, pc: u64, panic: Option<&std::ops::Range<u64>>) {
+fn verify_fault(
+    directory: &Path,
+    marker: &str,
+    pc: u64,
+    panic: Option<&std::ops::Range<u64>>,
+    normal_marker: &str,
+) {
     let logs = ["serial.log", "semihost.log", "console.log"]
         .map(|name| fs::read_to_string(directory.join(name)).unwrap());
     let kind = if panic.is_some() {
@@ -96,7 +99,7 @@ fn verify_fault(directory: &Path, marker: &str, pc: u64, panic: Option<&std::ops
     let mut diagnostics = Vec::new();
     let mut markers = Vec::new();
     for (index, log) in logs.iter().enumerate() {
-        assert!(!log.contains(NORMAL), "unexpected normal return");
+        assert!(!log.contains(normal_marker), "unexpected normal return");
         for (line, record) in log.split_inclusive('\n').enumerate() {
             let trimmed = record.trim_end_matches(['\r', '\n']);
             if trimmed.starts_with("OBS runtime-terminal ") {
@@ -195,14 +198,47 @@ fn run_fault(command: &mut Command, directory: &Path) -> qmp::Shutdown {
 
 #[test]
 fn installed_runtime_uses_independent_terminal_path_for_invalid_stack() {
+    observe(
+        TEST,
+        NORMAL,
+        &[
+            ("direct", DIRECT, false),
+            ("nested", NESTED, false),
+            ("local", LOCAL, true),
+            ("local-nested", NESTED, false),
+        ],
+    );
+}
+
+#[test]
+fn owned_sv39_selects_panic_only_on_installation_root() {
+    observe(
+        "root-round-trip",
+        "PASS owned root round-trip: resident stack, exact predecessor, distinct leaves and both refunds",
+        &[
+            (
+                "same",
+                "OBS runtime-terminal owned: installation root",
+                true,
+            ),
+            (
+                "other",
+                "OBS runtime-terminal owned: distinct target root",
+                false,
+            ),
+        ],
+    );
+}
+
+fn observe(test: &str, normal_marker: &str, cases: &[(&str, &str, bool)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../..")
         .canonicalize()
         .unwrap();
     let profile = env::var("LIMEN_TEST_PROFILE").unwrap();
-    let evidence = root.join(".integration/runtime-terminal").join(profile);
+    let evidence = root.join(".integration").join(test).join(profile);
     evidence::fresh(&evidence).unwrap();
-    let image = linked_guest(&root, &evidence);
+    let image = linked_guest(&root, &evidence, test);
     let hash = evidence::digest(&image).unwrap();
     let (pc, panic) = linked_positions(&image);
     let normal = native::run(
@@ -215,22 +251,17 @@ fn installed_runtime_uses_independent_terminal_path_for_invalid_stack() {
     assert!(
         fs::read_to_string(normal.join("serial.log"))
             .unwrap()
-            .contains(NORMAL)
+            .contains(normal_marker)
     );
-    for (name, marker, local) in [
-        ("direct", DIRECT, None),
-        ("nested", NESTED, None),
-        ("local", LOCAL, Some(&panic)),
-        ("local-nested", NESTED, None),
-    ] {
+    for &(name, marker, local) in cases {
         let fault = evidence.join(name);
         evidence::fresh(&fault).unwrap();
         let mut command = machine::prepare(&image, platform::Purpose::Test, &fault, true).unwrap();
-        command.args(["-append", &format!("limen.runtime-terminal={name}")]);
+        command.args(["-append", &format!("limen.{test}={name}")]);
         let shutdown = run_fault(&mut command, &fault);
         assert!(shutdown.guest);
         assert_eq!(shutdown.reason, "guest-shutdown");
-        verify_fault(&fault, marker, pc, local);
+        verify_fault(&fault, marker, pc, local.then_some(&panic), normal_marker);
         assert_eq!(evidence::digest(&image).unwrap(), hash);
         evidence::json(
             &fault.join("observation.json"),

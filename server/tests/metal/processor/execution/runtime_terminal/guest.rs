@@ -1,6 +1,6 @@
 //! The same real RV64 runtime entry in ordinary and terminal executions.
 use core::{
-    arch::{asm, naked_asm},
+    arch::asm,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use limen_server::{
@@ -8,9 +8,13 @@ use limen_server::{
     metal::{
         interrupt::riscv64::internal::supervisor::Cause,
         platform::boot::treaty::write,
-        processor::treaty::{Interrupt, PanicStack, RuntimeTrap, Sources},
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
 };
+
+#[path = "fault.rs"]
+mod fault;
+use fault::{invalid_stack, limen_runtime_terminal_panic};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mode {
@@ -26,8 +30,6 @@ static NESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static HOOK: Binding<()> = Binding::new((), receive);
 static RUNTIME: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
-#[unsafe(no_mangle)]
-static limen_runtime_terminal_panic: PanicStack = PanicStack::new();
 static LOCAL: RuntimeTrap = RuntimeTrap::with_panic(
     HOOK.entry(),
     Sources::Software,
@@ -51,18 +53,6 @@ fn receive(_: &(), interrupt: Interrupt<'_>) {
         write("OBS runtime-terminal nested: original software capture, scratch busy\n");
         unsafe { invalid_stack() };
     }
-}
-
-#[unsafe(naked)]
-unsafe extern "C" fn invalid_stack() -> ! {
-    naked_asm!(
-        "mv sp, zero",
-        ".balign 4",
-        ".globl limen_runtime_terminal_fault_pc",
-        "limen_runtime_terminal_fault_pc:",
-        ".4byte 0",
-        "j limen_runtime_terminal_fault_pc",
-    );
 }
 
 fn mode(boot: &Boot<'_>) -> Mode {
