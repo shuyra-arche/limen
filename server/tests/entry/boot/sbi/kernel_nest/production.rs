@@ -165,7 +165,9 @@ static TRAP: RuntimeTrap = RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All);
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<8> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static MINOR_FINISHED: AtomicBool = AtomicBool::new(false);
+static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
+static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);
+static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(late_dispatch, ());
 
 #[repr(align(4096))]
@@ -324,17 +326,21 @@ struct BootUnits {
 static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
 static mut RUNTIME: Option<&'static Runtime> = None;
 static mut PREPARED: MaybeUninit<Prepared> = MaybeUninit::uninit();
+static mut BOOT_TABLES: Option<(
+    &'static mut private_stack::ResidentCustody,
+    tables::BootTables,
+)> = None;
 
 #[inline(never)]
 pub(super) fn enter(
     mut seal: Seal,
     major: Major,
-    custody: &mut private_stack::ResidentCustody,
+    custody: &'static mut private_stack::ResidentCustody,
     grant: HoldingAccess<DeckPermit>,
     terminal: Terminal,
     original: Context,
     writer: private_stack::ArgumentWriter,
-    funding: &Funding,
+    (funding, early_tables): (&Funding, tables::BootTables),
 ) -> ! {
     static mut STACKS: Stacks<3> = Stacks::new();
     static mut K_STACK: Stack<{ 64 * 1024 }> = Stack::new();
@@ -571,6 +577,7 @@ pub(super) fn enter(
         .map_err(|failure| failure.reason)
         .unwrap();
     let prepared = unsafe { (&mut *(&raw mut PREPARED)).write(prepared) };
+    unsafe { (&raw mut BOOT_TABLES).write(Some((custody, early_tables))) };
     unsafe { prepared.enter() }.unwrap()
 }
 
@@ -640,10 +647,27 @@ fn late_dispatch(_: &'static ()) -> ! {
     // The original Ready K is fixed to the major's retained owned Context.
     assert_eq!(occupancy, Ok(None));
     let participant = room.local_participation(dispatchers).unwrap();
+    MINOR_ATTACHED.store(true, Release);
+    wait_until(|| REQUEST_PARKED.load(Acquire));
+
+    let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
+    assert_eq!(
+        first.provider.commit_call(first.route, room, dispatchers),
+        Ok(true)
+    );
     assert_eq!(room.begin_detach(participant), Ok(None));
     room.detach(dispatchers, participant).unwrap();
-    MINOR_FINISHED.store(true, Release);
-    loop {
+    // The original accepted effect and its decision both survive here.
+    // The departing hart holds no Unit, Room slot or Turn at HART_STOP.
+    REQUEST_COMMITTED.store(true, Release);
+    unsafe { first.minor.1.stop_current() }.unwrap()
+}
+
+fn wait_until(mut ready: impl FnMut() -> bool) {
+    let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
+    let start = time();
+    while !ready() {
+        assert!(time().wrapping_sub(start) < first.ticks_per_second * 5);
         core::hint::spin_loop();
     }
 }
@@ -682,16 +706,18 @@ fn schedule(runtime: &'static Runtime) -> ! {
     let mut other =
         limen_server::entry::boot::Retirement::new(super::extent(ROUTE_RAM, ROUTE_RAM + PAGE));
     assert!(!runtime.record_stack_departure(&mut other));
+    let (custody, tables) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
+    tables.retire(custody);
+    assert_eq!(Context::current(), Some(first.original));
+    write(
+        "PASS Retirement: original Sv39 tables admitted once and old root reissued on the permanent stack\n",
+    );
     unsafe {
         (&raw mut RUNTIME).write(Some(runtime));
     }
     let (peer, hsm) = first.minor;
     unsafe { MINOR.start(peer, late_minor, 0, &mut Startup::Sbi(hsm)) }.unwrap();
-    let start = time();
-    while !MINOR_FINISHED.load(Acquire) {
-        assert!(time().wrapping_sub(start) < first.ticks_per_second * 5);
-        core::hint::spin_loop();
-    }
+    wait_until(|| MINOR_ATTACHED.load(Acquire));
     assert!(MINOR.ready());
     assert_eq!(
         participation::attach(runtime.room(), runtime.dispatchers()),
@@ -732,7 +758,9 @@ fn schedule(runtime: &'static Runtime) -> ! {
     }
     .unwrap();
     dispatch(first.user);
-    assert_eq!(first.provider.commit_call(first.route, room, set), Ok(true));
+    assert_eq!(hsm.is_stopped(peer), Ok(false));
+    REQUEST_PARKED.store(true, Release);
+    wait_until(|| REQUEST_COMMITTED.load(Acquire) && hsm.is_stopped(peer).unwrap());
     assert_eq!(
         first.provider.commit_call(first.route, room, set),
         Ok(false)
@@ -767,6 +795,10 @@ fn schedule(runtime: &'static Runtime) -> ! {
         Ok(End::Returned { value: USER_RETURN })
     );
     assert_eq!(entry::enter(units, room, set, runtime.terminal()), Ok(None));
+    assert_eq!(hsm.is_stopped(peer), Ok(true));
+    write(
+        "PASS Provider: original hart stopped after commit, survivor recovered the original return at saturation\n",
+    );
     write(
         "PASS Seal: permanent stack, original K Ready, normal Attach and K-to-U dispatch, repeated Seal refused\n",
     );

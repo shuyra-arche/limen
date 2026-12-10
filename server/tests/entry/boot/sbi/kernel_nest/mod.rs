@@ -15,7 +15,7 @@ use limen_server::{
     metal::{
         memory::{
             allocator::treaty::{
-                Allowance,
+                Allowance, RegionDescription,
                 pool::{GroupReceipt, GroupSlot, Pool, Stable},
             },
             mmu::{
@@ -36,7 +36,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{NestAddress, NestRange};
+use limen_treaty::model::{ByteLength, NestAddress, NestRange};
 
 #[path = "../../material/memory.rs"]
 mod memory;
@@ -55,6 +55,8 @@ const ROOT_ONLY: u64 = DTB_VA + PAGE;
 const PRIVATE: u64 = 0x0040_0000;
 const EDGES: u64 = 0x8462_0000;
 const DECKS: u64 = EDGES + 2 * PAGE;
+const EARLY_TABLES: u64 = production::window_end();
+const EARLY_TABLES_END: u64 = EARLY_TABLES + core::mem::size_of::<Tables>() as u64;
 
 static mut EARLY: Tables = Tables::empty();
 static HOME: CageStorage = CageStorage::new();
@@ -136,6 +138,7 @@ struct Handoff {
     stack: Option<private_stack::Funding>,
     seal: Option<limen_server::entry::boot::seal::Seal>,
     first: Option<(private_stack::ArgumentPages, production::Funding)>,
+    early_tables: Option<RegionDescription>,
 }
 
 pub(super) fn check(mut boot: Boot<'_>) -> ! {
@@ -165,7 +168,7 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     assert_eq!(image.end().get() - stable as u64, (2 + STACK_PAGES) * PAGE);
 
     let end = if crate::DISPATCHER_HANDOFF {
-        production::window_end()
+        EARLY_TABLES_END
     } else if crate::PRIVATE_STACK_HANDOFF {
         private_stack::window_end()
     } else {
@@ -173,7 +176,20 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     };
     let window = extent(tables::range().start().get(), end);
     let _scope = retirement(&boot, window);
-    let mut tree = tables::Trees::qualify(&boot);
+    let early_tables = crate::DISPATCHER_HANDOFF.then(|| {
+        // Discover the provenance while the private supply is still virgin.
+        // This observation does not admit it to the successor's allocator.
+        let scope = extent(EARLY_TABLES, EARLY_TABLES_END);
+        let evidence = retirement(&boot, scope);
+        let mut storage = [None];
+        let regions = boot
+            .regions(ByteLength::new(PAGE), Some(&evidence), &mut storage)
+            .unwrap();
+        let description = regions.entries().next().unwrap();
+        assert_eq!(description.physical, scope);
+        description
+    });
+    let mut tree = tables::Trees::qualify(&boot, early_tables);
     let funding = fund(&boot);
     let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(&boot));
     let seed = boot.take_root_cage_seed().expect("actual Boot Cage source");
@@ -252,11 +268,23 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         stable_entry: STABLE,
         stable_vector: STABLE + 0x100,
     };
-    let tables = unsafe { &mut *(&raw mut EARLY) };
+    let tables = unsafe {
+        if let Some(region) = early_tables {
+            let tables =
+                ptr::with_exposed_provenance_mut::<Tables>(region.physical.start().get() as usize);
+            tables.write(Tables::empty());
+            &mut *tables
+        } else {
+            &mut *(&raw mut EARLY)
+        }
+    };
     let prepared = unsafe {
         image_layout.prepare_with_ram(image, description, boot_stack, Some(window), tables)
     }
     .expect("bounded early transition");
+    if let Some(region) = early_tables {
+        assert_eq!(prepared.table_storage(), region.physical);
+    }
     let original = prepared.context();
     let major = boot.take_major().expect("actual native Major");
     let high_stack =
@@ -277,6 +305,7 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         stack,
         seal,
         first,
+        early_tables,
     };
     assert_eq!(Context::current(), Some(Context::BARE));
     let input = if crate::DISPATCHER_HANDOFF {
@@ -304,6 +333,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         stack,
         seal,
         first,
+        early_tables,
     } = handoff;
     let current = Context::paged(tables::FORMAT, tree.physical).unwrap();
     let original = *original;
@@ -354,8 +384,16 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
     if let Some(seal) = seal.take() {
         let (arguments, funding) = first.as_ref().unwrap();
         let writer = arguments.writer(tree, custody);
+        let early_tables = tree.boot_tables(early_tables.take().unwrap());
         production::enter(
-            seal, major, custody, grant, *terminal, current, writer, funding,
+            seal,
+            major,
+            custody,
+            grant,
+            *terminal,
+            current,
+            writer,
+            (funding, early_tables),
         );
     }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }

@@ -72,6 +72,16 @@ pub(in crate::metal::memory::mmu) struct NativeRoot<'a> {
     boot: Option<Context>,
 }
 
+impl NativeRoot<'_> {
+    pub(in crate::metal::memory::mmu::internal) fn boot_predecessor(&self) -> Option<Context> {
+        self.boot
+    }
+
+    pub(in crate::metal::memory::mmu::internal) fn forget_boot_predecessor(&mut self) {
+        self.boot = None;
+    }
+}
+
 unsafe impl NativeInstallation for NativeRoot<'_> {
     type Controls = Context;
     type Profile = MaximumMode;

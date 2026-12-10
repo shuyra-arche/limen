@@ -33,6 +33,24 @@ impl<'c, 's> Custody<'c, 's> {
     pub(crate) fn installed_usage(&self) -> &Usage<'c, 's, CellPage> {
         &self.payload.root
     }
+
+    /// Settle local translations for the exact boot-only predecessor and
+    /// relinquish its restore path. RV64 uses Bare for eventual withdrawal.
+    ///
+    /// # Safety
+    /// The caller owns the old tree and the installation. All other hardware
+    /// and software users of the old tree must already be gone. The successor
+    /// must be independent of the old tables. The caller must qualify the
+    /// physical continuation, including code, stacks, vectors and live data,
+    /// before any eventual withdrawal to Bare.
+    #[cfg(limen_target)]
+    pub unsafe fn retire_boot_predecessor(
+        &mut self,
+        root: limen_treaty::model::PhysicalAddress,
+    ) -> Result<(), Error> {
+        unsafe { self.payload.root.retire_boot_predecessor(root) }.map_err(Error::Switch)
+    }
+
     /// Claim the exact published successor over this installed original.
     /// The caller retains both roots across native installation and return.
     ///

@@ -10,11 +10,12 @@ use limen_server::{
         },
         pend::initial::{Handle, Initial, InitialSpend, Revoker},
     },
+    entry::boot::{Condition, Retirement},
     metal::{
         memory::{
             allocator::treaty::{
-                AllocationConstruction, Allowance, Config, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
+                AllocationConstruction, Allocator, Allowance, Config, LookupObservation,
+                MappedStorage, RamPurpose, RegionDescription, Request, Search,
             },
             mmu::{
                 internal::{
@@ -45,6 +46,10 @@ static BUILD: [AllocationConstruction; NODES + 1] =
 static mut STORES: [MaybeUninit<Store>; NODES + 1] = [const { MaybeUninit::uninit() }; NODES + 1];
 static mut BRANCHES: [[Branch; NODES]; NODES + 1] =
     [const { [const { Branch::EMPTY }; NODES] }; NODES + 1];
+static RECYCLE_CELL: CellStorage = CellStorage::for_table();
+static RECYCLE_BUILD: AllocationConstruction = AllocationConstruction::new();
+static mut RECYCLE_STORE: MaybeUninit<Store> = MaybeUninit::uninit();
+static mut RECYCLE_BRANCHES: [Branch; NODES] = [const { Branch::EMPTY }; NODES];
 
 pub(super) fn range() -> PhysicalRange {
     extent(BASE, BASE + PAGES * PAGE)
@@ -68,7 +73,7 @@ pub(super) struct Trees {
 }
 
 impl Trees {
-    pub(super) fn qualify(boot: &Boot<'_>) -> Self {
+    pub(super) fn qualify(boot: &Boot<'_>, early: Option<RegionDescription>) -> Self {
         let evidence = retirement(boot, range());
         let mut descriptions = [None];
         let mut regions = boot
@@ -80,11 +85,12 @@ impl Trees {
                 .map(|region| region.physical)
                 .eq([range()])
         );
+        let delayed = early.map_or(0, |region| region.physical.length().get() / PAGE);
         let config = Config {
             granule: ByteLength::new(PAGE),
-            maximum: range().length(),
-            regions: 1,
-            grains: PAGES as usize,
+            maximum: ByteLength::new((PAGES + delayed) * PAGE),
+            regions: 1 + usize::from(early.is_some()),
+            grains: (PAGES + delayed) as usize,
             roots: 8,
             allocations: NODES + 1,
             returns: NODES + 1,
@@ -289,7 +295,38 @@ pub(super) struct Owner {
 fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
     let start = BASE + (ROOT_PAGES + slot as u64) * PAGE;
     let physical = extent(start, start + PAGE);
-    let construction = &BUILD[slot];
+    let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
+    let branches = unsafe { &mut *(&raw mut BRANCHES).cast::<[Branch; NODES]>().add(slot) };
+    let branches = if level == 0 {
+        &mut branches[..0]
+    } else {
+        &mut branches[..]
+    };
+    let (table, id) = construct(
+        allowance.source(),
+        handle,
+        physical,
+        &BUILD[slot],
+        &CELLS[slot],
+        store.write(Store::for_level(InternalFormat::Riscv64(FORMAT), level, branches).unwrap()),
+    );
+    Node {
+        level,
+        prefix,
+        table,
+        id,
+        physical: physical.start(),
+    }
+}
+
+fn construct(
+    source: &'static Allocator,
+    handle: Handle,
+    physical: PhysicalRange,
+    construction: &'static AllocationConstruction,
+    cell: &'static CellStorage,
+    table: &'static Store,
+) -> (&'static Store, TableId) {
     let request = Request::new(
         ByteLength::new(PAGE),
         Alignment::new(PAGE).unwrap(),
@@ -298,11 +335,8 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
         RamPurpose::PageTable,
     )
     .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
-        .unwrap();
+    let mut observations = [LookupObservation::EMPTY; 2];
+    let mut lookup = source.lookup(request, None, &mut observations).unwrap();
     let candidate = loop {
         match lookup.step().unwrap() {
             Search::Candidate(candidate) => break candidate,
@@ -318,16 +352,7 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
     let material = unsafe { MappedStorage::prepare(received.take().unwrap(), mapped(physical)) }
         .ok()
         .unwrap();
-    let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
-    let branches = unsafe { &mut *(&raw mut BRANCHES).cast::<[Branch; NODES]>().add(slot) };
-    let branches = if level == 0 {
-        &mut branches[..0]
-    } else {
-        &mut branches[..]
-    };
-    let table =
-        store.write(Store::for_level(InternalFormat::Riscv64(FORMAT), level, branches).unwrap());
-    let id = table::publish(table, &CELLS[slot], handle, material, Fast)
+    let id = table::publish(table, cell, handle, material, Fast)
         .ok()
         .unwrap();
     table.prepare(id, Fast).unwrap();
@@ -335,16 +360,94 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
     table.initialize(id, Fast).unwrap();
     assert_eq!(table.locate(allocation), Ok(Some(id)));
     assert_eq!(table.material(id).unwrap().1, physical);
-    Node {
-        level,
-        prefix,
-        table,
-        id,
-        physical: physical.start(),
+    (table, id)
+}
+
+pub(super) struct BootTables {
+    source: &'static Allocator,
+    handle: Handle,
+    description: RegionDescription,
+}
+
+impl BootTables {
+    /// The original major is on the permanent stack; the minor has yet to
+    /// start. The early root's pages are independent of the image and DTB.
+    pub(super) fn retire(self, custody: &mut super::private_stack::ResidentCustody) {
+        use limen_server::metal::memory::mmu::treaty::SwitchError;
+        use limen_server::{basis::nest, metal::memory::allocator::treaty::Error};
+
+        let Self {
+            source,
+            handle,
+            description,
+        } = self;
+        let physical = description.physical;
+        assert!(
+            source
+                .regions()
+                .all(|(_, region)| !region.physical.overlaps(physical))
+        );
+        let mut evidence = Retirement::new(physical);
+        // Native entry consumed the original borrow of the supply. The
+        // permanent dispatcher owns the remaining predecessor obligation.
+        unsafe {
+            evidence.record(Condition::NoEarlyBorrow);
+            assert!(matches!(
+                evidence.grant(source, description),
+                Err(Error::Range)
+            ));
+            assert!(matches!(
+                custody.retire_boot_predecessor(physical.end()),
+                Err(nest::Error::Switch(SwitchError::Scope))
+            ));
+            custody.retire_boot_predecessor(physical.start()).unwrap();
+            assert!(matches!(
+                custody.retire_boot_predecessor(physical.start()),
+                Err(nest::Error::Switch(SwitchError::Scope))
+            ));
+            evidence.record(Condition::TranslationRetired);
+            assert!(matches!(
+                evidence.grant(source, description),
+                Err(Error::Range)
+            ));
+            // The virt fixture never gives this private extent to a device.
+            evidence.record(Condition::DevicesIsolated);
+        }
+        let mut grant = unsafe { evidence.grant(source, description) }.unwrap();
+        let region = grant.admit(Fast).unwrap();
+        assert_eq!(grant.admit(Fast), Ok(region));
+        assert!(
+            source
+                .regions()
+                .filter(|(_, value)| value.physical.overlaps(physical))
+                .eq([(region, description)])
+        );
+
+        let old_root = extent(physical.start().get(), physical.start().get() + PAGE);
+        let table = unsafe { &mut *(&raw mut RECYCLE_STORE) };
+        let branches = unsafe { &mut *(&raw mut RECYCLE_BRANCHES) };
+        let (table, id) = construct(
+            source,
+            handle,
+            old_root,
+            &RECYCLE_BUILD,
+            &RECYCLE_CELL,
+            table.write(Store::for_level(InternalFormat::Riscv64(FORMAT), 2, branches).unwrap()),
+        );
+        // Prove the original physical root now belongs to a fresh owner.
+        let _retained = unsafe { QualifiedRoot::prepare(table, id, Fast) }.unwrap();
     }
 }
 
 impl Owner {
+    pub(super) fn boot_tables(&self, description: RegionDescription) -> BootTables {
+        BootTables {
+            source: self.allowance.source(),
+            handle: self.handle,
+            description,
+        }
+    }
+
     /// Prepare one still-private branch and its leaf table from the original
     /// allocator. The caller publishes the whole branch through Custody.
     pub(super) fn prepare_path(

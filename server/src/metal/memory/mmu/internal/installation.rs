@@ -313,6 +313,25 @@ mod bound {
             Ok(())
         }
 
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        pub(in crate::metal::memory::mmu::internal) unsafe fn release_boot_predecessor(
+            &mut self,
+            previous: Context,
+            current: Context,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            if previous.root != Some(root)
+                || self.native.boot_predecessor() != Some(previous.controls)
+            {
+                return Err(SwitchError::Scope);
+            }
+            // Complete all local walks and invalidate all translations for
+            // the original ASID-zero tree before dropping its restore path.
+            unsafe { self.synchronize_tree(current) }?;
+            self.native.forget_boot_predecessor();
+            Ok(self.describe(Controls::BARE))
+        }
+
         /// Qualify the supplied owned table using the selected native scope.
         ///
         /// # Safety
