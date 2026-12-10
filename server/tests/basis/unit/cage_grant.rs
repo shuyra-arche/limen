@@ -39,7 +39,7 @@ struct Inputs {
 }
 
 fn creator(current: &mut Current) -> u64 {
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     let watermark = {
         let mark = core::hint::black_box(0u8);
         let range = super::unit_stack((&raw const mark).addr());
@@ -74,7 +74,7 @@ fn creator(current: &mut Current) -> u64 {
         super::trace_stack("delegated Cage prepare returned");
         current.yield_now().unwrap();
     }
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     watermark.report("delegated-cage-creator");
     83
 }
