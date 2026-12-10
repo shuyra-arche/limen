@@ -23,10 +23,14 @@ use crate::metal::{
     processor::{execution::runtime::RuntimeTrap, treaty::ProcessorId},
 };
 
+#[cfg(limen_firmware = "sbi")]
+use super::doorbell::UserIpiStorage;
 use super::{
-    appointment::{NativeUserStep, UserAppointment},
-    external::{ExternalEntryError, UserExternalReturn, UserPlicCapture},
-    user::{UserCapture, UserContinuation, UserReport},
+    appointment::{Appointment as TimerAppointment, NativeUserStep, UserTimerStorage},
+    external::{ExternalEntryError, UserExternalReturn, UserPlicCapture, before_window, captured},
+    user::{
+        UserCapture, UserContinuation, UserReport, UserSource, UserTimedReturn, UserTimerCapture,
+    },
 };
 
 /// Borrow the original retained PLIC mapping without exporting its ownership.
@@ -105,10 +109,11 @@ pub struct UserPlicLease {
 impl UserPlicLease {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
-            && matches!(
-                unsafe { *self.runtime.material.user_appointment.get() },
-                Some(UserAppointment::External(storage)) if ptr::eq(storage, self.storage)
-            )
+            && self
+                .runtime
+                .user_appointment()
+                .external
+                .is_some_and(|storage| ptr::eq(storage, self.storage))
     }
 
     pub fn observe(&self) -> Option<UserPlicObservation> {
@@ -158,7 +163,7 @@ impl UserPlicLease {
             return Err(self);
         }
         let original = position.take().expect("qualified external appointment");
-        unsafe { *self.runtime.material.user_appointment.get() = None };
+        unsafe { (*self.runtime.material.user_appointment.get()).external = None };
         self.storage.used.store(false, Ordering::Release);
         Ok(original.resources)
     }
@@ -192,7 +197,7 @@ impl RuntimeTrap {
         if !self.material.sources.external()
             || !supervisor::all_masked()
             || resources.pending().is_err()
-            || unsafe { (*self.material.user_appointment.get()).is_some() }
+            || self.user_appointment().external.is_some()
         {
             return Err(resources);
         }
@@ -209,7 +214,7 @@ impl RuntimeTrap {
                 observed: UserPlicObservation::default(),
                 debt: None,
             });
-            *self.material.user_appointment.get() = Some(UserAppointment::External(storage));
+            (*self.material.user_appointment.get()).external = Some(storage);
         }
         Ok(UserPlicLease {
             runtime: self,
@@ -223,13 +228,70 @@ impl RuntimeTrap {
         &'static self,
         continuation: UserContinuation,
         storage: &'static UserPlicStorage,
+        timer: Option<&'static UserTimerStorage>,
     ) -> Option<NativeUserStep> {
         let owner = unsafe { (*storage.position.get()).as_mut() }.expect("original PLIC owner");
-        assert!(
-            owner.debt.is_none(),
-            "unsettled external IRQ cannot reenter"
-        );
-        Some(unsafe { owner.step(self, continuation) })
+        let mut timer = timer.map(|storage| {
+            unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
+        });
+        let result = unsafe {
+            owner.step(
+                self,
+                continuation,
+                timer.as_deref_mut(),
+                UserSource::EXTERNAL,
+            )
+        };
+        owner.finish(result, timer)
+    }
+
+    #[cfg(limen_firmware = "sbi")]
+    pub(super) unsafe fn step_external_software(
+        &'static self,
+        continuation: UserContinuation,
+        external: &'static UserPlicStorage,
+        timer: Option<&'static UserTimerStorage>,
+        software: &'static UserIpiStorage,
+    ) -> Option<NativeUserStep> {
+        let (step, notice, recheck) = {
+            let software =
+                unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
+            let (step, notice) = match software.open() {
+                Ok(()) => {
+                    let external = unsafe { (*external.position.get()).as_mut() }
+                        .expect("original PLIC owner");
+                    let mut timer = timer.map(|storage| {
+                        unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
+                    });
+                    let result = unsafe {
+                        external.step(
+                            self,
+                            continuation,
+                            timer.as_deref_mut(),
+                            UserSource::EXTERNAL_SOFTWARE,
+                        )
+                    };
+                    match result {
+                        Step::Trap(capture) => software.settle(capture),
+                        other => {
+                            // A timer or PLIC trap cannot acknowledge SSIP.
+                            // The original mailbox still owns a pending hint.
+                            if software.mask().is_err() {
+                                external.debt = Some(other.retain());
+                                unconfirmed()
+                            }
+                            (external.finish(other, timer)?, None)
+                        }
+                    }
+                }
+                Err(error) => software.refused(continuation, error),
+            };
+            (step, notice, software.recheck)
+        };
+        if let Some(notice) = notice {
+            recheck(notice);
+        }
+        Some(step)
     }
 }
 
@@ -238,7 +300,10 @@ impl Appointment {
         &mut self,
         trap: &'static RuntimeTrap,
         continuation: UserContinuation,
-    ) -> NativeUserStep {
+        timer: Option<&mut TimerAppointment>,
+        sources: UserSource,
+    ) -> Step {
+        assert!(self.debt.is_none(), "unsettled external IRQ cannot reenter");
         let resources = &mut self.resources;
         let index = resources.destination.number();
         let mut mapping = resources.mapping.window();
@@ -263,21 +328,43 @@ impl Appointment {
                     _unentered: continuation,
                 });
             };
-            match unsafe { trap.enter_user_external(continuation, &mut receiver) } {
-                Ok(UserExternalReturn::Trap(capture)) => Step::Trap(capture),
-                Ok(UserExternalReturn::External(capture)) => native(capture, &resources.device),
-                Err((original, ExternalEntryError::Pending)) => {
+            // A pending hint observed before the native entry still belongs
+            // to the device. It cannot label a capture from another source.
+            match before_window(&receiver) {
+                Ok(()) => {}
+                Err(ExternalEntryError::Pending) => {
                     if settle_older(&mut receiver, &resources.device).is_ok() {
-                        Step::Older(original)
-                    } else {
-                        Step::Retained(Debt::Entry {
+                        return Step::Older(continuation);
+                    }
+                    return Step::Retained(Debt::Entry {
+                        _unentered: continuation,
+                    });
+                }
+                Err(ExternalEntryError::Rejected(_)) => {
+                    return Step::Retained(Debt::Entry {
+                        _unentered: continuation,
+                    });
+                }
+            }
+            let capture = if let Some(timer) = timer {
+                match unsafe { timer.enter(trap, continuation, sources) } {
+                    Ok(UserTimedReturn::Timer(capture)) => return Step::Timed(capture),
+                    Ok(UserTimedReturn::Trap(capture)) => capture,
+                    Err(original) => return Step::Refused(original),
+                }
+            } else {
+                match unsafe { trap.capture_user(continuation, sources) } {
+                    Ok(capture) => capture,
+                    Err((original, _)) => {
+                        return Step::Retained(Debt::Entry {
                             _unentered: original,
-                        })
+                        });
                     }
                 }
-                Err((original, ExternalEntryError::Rejected(_))) => Step::Retained(Debt::Entry {
-                    _unentered: original,
-                }),
+            };
+            match captured(&mut receiver, capture) {
+                UserExternalReturn::Trap(capture) => Step::Trap(capture),
+                UserExternalReturn::External(capture) => native(capture, &resources.device),
             }
         })();
 
@@ -289,7 +376,15 @@ impl Appointment {
             self.debt = Some(result.retain());
             unconfirmed()
         }
-        match result {
+        result
+    }
+
+    fn finish(
+        &mut self,
+        result: Step,
+        timer: Option<&mut TimerAppointment>,
+    ) -> Option<NativeUserStep> {
+        Some(match result {
             Step::Trap(capture) => NativeUserStep::Trap(capture),
             Step::Older(original) => {
                 self.observed.before_entry = self.observed.before_entry.saturating_add(1);
@@ -304,8 +399,10 @@ impl Appointment {
                     pc: report.pc,
                 }
             }
+            Step::Timed(capture) => timer.expect("original timer owner").interrupted(capture),
+            Step::Refused(_) => return None,
             Step::Retained(_) => unreachable!("unconfirmed source cannot resume"),
-        }
+        })
     }
 }
 
@@ -313,6 +410,8 @@ enum Step {
     Trap(UserCapture),
     Older(UserContinuation),
     Captured(super::external::UserExternalCapture),
+    Timed(UserTimerCapture),
+    Refused(UserContinuation),
     Retained(Debt),
 }
 
@@ -323,7 +422,7 @@ impl Step {
                 _frame: frame,
                 _claim: None,
             },
-            Self::Older(original) => Debt::Entry {
+            Self::Older(original) | Self::Refused(original) => Debt::Entry {
                 _unentered: original,
             },
             Self::Captured(capture) => {
@@ -333,6 +432,10 @@ impl Step {
                     _claim: Some(claim),
                 }
             }
+            Self::Timed(capture) => Debt::Trap {
+                _frame: capture.capture,
+                _claim: None,
+            },
             Self::Retained(debt) => debt,
         }
     }

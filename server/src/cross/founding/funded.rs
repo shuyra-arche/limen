@@ -109,6 +109,69 @@ pub unsafe fn create_funded_peer(
     permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
     installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
+    unsafe {
+        create_peer(
+            units, room, fund, entry, tail, None, home, target, permit, installed,
+        )
+    }
+}
+
+/// Publish one fixed-local Unit with a recoverable timer span on the exact T
+/// Peer. It uses the original K Fund and the same local timer in either root.
+///
+/// # Safety
+/// Both roots retain the original dispatcher, trap stack, timing source, code
+/// and any borrowed mappings. T retains the whole Unit stack and captured
+/// values across suspension and any replacement Peer for the same binding.
+/// The trusted body must satisfy the interrupt and suspension contract of
+/// [create_funded]. The tail bounds entry into its covered span after the
+/// final sample. The Fund's stop bounds must cover capture, K restoration,
+/// and closing the original Meter, including the masked tail on normal return.
+#[cfg(limen_target)]
+pub unsafe fn create_preemptible_funded_peer(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: FundId,
+    entry: fn() -> u64,
+    tail: core::time::Duration,
+    span: Range<usize>,
+    home: crate::cross::custody::internal::Binding,
+    target: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
+) -> Result<UnitId, Error> {
+    if span.is_empty() {
+        return Err(Error::State);
+    }
+    unsafe {
+        create_peer(
+            units,
+            room,
+            fund,
+            entry,
+            tail,
+            Some((span.start, span.end)),
+            home,
+            target,
+            permit,
+            installed,
+        )
+    }
+}
+
+#[cfg(limen_target)]
+unsafe fn create_peer(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: FundId,
+    entry: fn() -> u64,
+    tail: core::time::Duration,
+    span: Option<(usize, usize)>,
+    home: crate::cross::custody::internal::Binding,
+    target: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
+) -> Result<UnitId, Error> {
     use crate::{
         cross::continuation::{ExecutionEntry, FundedPeerEntry},
         metal::processor::treaty,
@@ -134,6 +197,7 @@ pub unsafe fn create_funded_peer(
         Some(processor),
     );
     binding.class = Class::Funded(fund);
+    binding.span = span;
     super::immediate::publish_funded_peer(
         units,
         binding,

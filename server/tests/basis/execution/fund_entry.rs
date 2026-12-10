@@ -148,8 +148,8 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     unsafe { alternate.install() }.unwrap();
     assert_eq!(Context::current(), Some(native));
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, witness);
-    let appeared = clock.sample().unwrap().count();
-    assert!(appeared < armed_count);
+    let appeared = clock.sample().unwrap();
+    assert!(appeared.count() < armed_count);
     assert_eq!(sstc_comparison(), armed_count);
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     // Neither attempt can publish a Leave on the actual T hardware root.
@@ -167,7 +167,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     // Keep a positive native interval attributable to real target
     // preparation. It stays well inside the same measured coverage.
     let minimum = clock.frequency().get() / 1_000;
-    while clock.sample().unwrap().count() < appeared + minimum {
+    while clock.sample().unwrap().count() < appeared.count() + minimum {
         spin_loop();
     }
     match exhaustion {
@@ -188,7 +188,6 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
             assert_eq!(dispatchers.pending_leave(), Ok(None));
         }
     }
-    let before_restore = clock.sample().unwrap();
     unsafe { alternate.restore() }.unwrap();
     assert_eq!(Context::current(), Some(kernel));
     assert_eq!(sstc_comparison(), armed_count);
@@ -212,19 +211,25 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
         }
         Exhaustion::PendingOnTarget => assert!(supervisor_timer_pending()),
     }
+    // Both samples are inside the original live Meter, spanning T work
+    // and K restoration. Compare conservative bounds from the same clock.
+    let before_denial = clock.sample().unwrap();
+    let restoration = local
+        .accounting()
+        .qualification()
+        .unwrap()
+        .timing
+        .measure(appeared, before_denial)
+        .unwrap();
     assert!(matches!(
         measuring.enter(&local),
         Ok(EntryOutcome::PreparationDenied(occupancy, Error::Timing)) if occupancy == original
     ));
-    let closed_by = clock.sample().unwrap();
     assert_eq!(dispatchers.pending_leave(), Ok(Some(original)));
     assert!(local.stopped().unwrap().preparation_denied());
     let settlement = vacate_funded(units, room, dispatchers, fund, original).unwrap();
     assert_eq!(settlement.occupancy, original);
-    // The evidence must include more than the entire interval since before
-    // K was restored. A restarted Meter on K cannot explain this receipt.
-    let restore_tail = closed_by.elapsed_since(before_restore).unwrap();
-    assert!(settlement.evidence.minimum > restore_tail);
+    assert!(settlement.evidence.minimum >= restoration.minimum);
     assert_eq!(
         vacate_funded(units, room, dispatchers, fund, original),
         Err(FundError::Execution(Error::Gone))

@@ -1,9 +1,9 @@
-//! Two real harts prove exclusive supply without simulating a terminal stop.
+//! Two real harts prove exclusive supply and contend for Emergency.
 use core::{
-    arch::asm,
+    arch::{asm, naked_asm},
     sync::atomic::{
-        AtomicBool,
-        Ordering::{Acquire, Release},
+        AtomicBool, AtomicU64, AtomicUsize,
+        Ordering::{AcqRel, Acquire, Release},
     },
 };
 use limen_server::{
@@ -25,6 +25,10 @@ static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static FIRST: PanicStack = PanicStack::new();
 static SECOND: PanicStack = PanicStack::new();
 static READY: AtomicBool = AtomicBool::new(false);
+static CONTEND: AtomicBool = AtomicBool::new(false);
+static RACING: AtomicBool = AtomicBool::new(false);
+static ENTERED: AtomicUsize = AtomicUsize::new(0);
+static FAULT_AT: AtomicU64 = AtomicU64::new(0);
 static RECEIVED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
 static HOOK: Binding<()> = Binding::new((), receive);
 static MAJOR_RUNTIME: RuntimeTrap =
@@ -66,11 +70,73 @@ fn wait(ready: &AtomicBool) {
 fn receive(_: &(), interrupt: Interrupt<'_>) {
     assert_eq!(interrupt.cause(), Cause::Software);
     unsafe { asm!("csrci sip, 2", options(nostack)) };
-    RECEIVED[interrupt.processor().get()].store(true, Release);
+    let hart = interrupt.processor().get();
+    if RACING.load(Acquire) {
+        assert_eq!(controls().1, 0, "Runtime still owns the first trap frame");
+        if ENTERED.fetch_add(1, AcqRel) == 1 {
+            FAULT_AT.store(now() + 500_000, Release);
+        }
+        await_fault(if hart == 0 { hart0_fault } else { hart1_fault });
+    }
+    RECEIVED[hart].store(true, Release);
 }
 
-fn round(hart: usize) {
-    let prior = controls();
+fn race_requested(boot: &Boot<'_>) -> bool {
+    let tree = boot.device_tree_description().expect("test DTB");
+    let mut nodes = tree.nodes();
+    let root = nodes.next().expect("test DTB root").id();
+    nodes
+        .find(|node| node.parent_id() == Some(root) && node.name() == b"chosen")
+        .and_then(|chosen| chosen.property(b"bootargs").unwrap())
+        == Some(b"limen.runtime-panic-ownership=race\0")
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn hart0_fault() -> ! {
+    naked_asm!(
+        "mv sp, zero",
+        ".balign 4",
+        ".global limen_emergency_hart0_fault",
+        "limen_emergency_hart0_fault:",
+        ".4byte 0",
+        "j limen_emergency_hart0_fault",
+    );
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn hart1_fault() -> ! {
+    naked_asm!(
+        "mv sp, zero",
+        ".balign 4",
+        ".global limen_emergency_hart1_fault",
+        "limen_emergency_hart1_fault:",
+        ".4byte 0",
+        "j limen_emergency_hart1_fault",
+    );
+}
+
+fn await_fault(fault: unsafe extern "C" fn() -> !) -> ! {
+    let start = now();
+    let count = loop {
+        let count = FAULT_AT.load(Acquire);
+        if count != 0 {
+            break count;
+        }
+        assert!(
+            now().wrapping_sub(start) < 60_000_000,
+            "other Runtime did not capture"
+        );
+        core::hint::spin_loop();
+    };
+    while now() < count {
+        core::hint::spin_loop();
+    }
+    // With no returnable stack and scratch busy, the real Runtime vector
+    // must contend for the Emergency stack. No test trap handler is installed.
+    unsafe { fault() }
+}
+
+fn raise_software_interrupt() {
     unsafe {
         asm!(
             "csrsi sie, 2",
@@ -79,6 +145,16 @@ fn round(hart: usize) {
             options(nostack)
         );
     }
+}
+
+fn race() -> ! {
+    raise_software_interrupt();
+    panic!("nested terminal fault returned")
+}
+
+fn round(hart: usize) {
+    let prior = controls();
+    raise_software_interrupt();
     wait(&RECEIVED[hart]);
     unsafe { asm!("csrci sstatus, 2", "csrci sie, 2", options(nostack)) };
     assert_eq!(controls(), prior);
@@ -98,12 +174,18 @@ fn minor(hart: usize, expected: usize) -> ! {
     assert_eq!(after.2, before.2);
     round(hart);
     READY.store(true, Release);
+    if CONTEND.load(Acquire) {
+        wait(&RACING);
+        race();
+    }
     loop {
         unsafe { asm!("wfi", options(nostack, nomem)) };
     }
 }
 
 pub(super) fn check(boot: Boot<'_>) {
+    let contend = race_requested(&boot);
+    CONTEND.store(contend, Release);
     let major = boot.processor();
     let peer = (0..2).find(|hart| *hart != major).unwrap();
     assert!(boot.riscv_cpus().cpu(peer as u64).unwrap().enabled());
@@ -125,6 +207,11 @@ pub(super) fn check(boot: Boot<'_>) {
     assert!(RECEIVED[peer].load(Acquire));
     assert_eq!(controls(), after);
     round(major);
+    if contend {
+        write("OBS runtime-terminal Emergency contention: both Runtime vectors installed\n");
+        RACING.store(true, Release);
+        race();
+    }
     write(
         "PASS runtime-panic-ownership: real duplicate refused; both independent runtimes returned\n",
     );

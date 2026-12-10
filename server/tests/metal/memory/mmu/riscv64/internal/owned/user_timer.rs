@@ -52,12 +52,32 @@ pub(super) fn take_lines(current: &limen_server::cross::continuation::Current) -
     unsafe { (&mut *LINES.0.get()).take().unwrap() }
 }
 
-pub(super) fn with_external(use_line: impl FnOnce(Reception, &DeviceTree<'static>) -> Reception) {
+pub(super) fn with_timer_and_external(
+    use_lines: impl FnOnce(
+        Timer<'static>,
+        Reception,
+        &DeviceTree<'static>,
+    ) -> (Timer<'static>, Reception),
+) {
     // This is still the same ordinary peer, before its Kernel fixture
     // consumes the original lines. The User service does not access LINES.
-    let owner = unsafe { (&mut *LINES.0.get()).as_mut().unwrap() };
-    let line = owner.external.take().unwrap();
-    owner.external = Some(use_line(line, &owner.description));
+    let owner = unsafe { &mut *LINES.0.get() };
+    let mut lines = owner.take().unwrap();
+    let (timer, line) = use_lines(
+        lines.timer,
+        lines.external.take().unwrap(),
+        &lines.description,
+    );
+    lines.timer = timer;
+    lines.external = Some(line);
+    *owner = Some(lines);
+}
+
+pub(super) fn with_timer(use_timer: impl FnOnce(Timer<'static>) -> Timer<'static>) {
+    let owner = unsafe { &mut *LINES.0.get() };
+    let mut lines = owner.take().unwrap();
+    lines.timer = use_timer(lines.timer);
+    *owner = Some(lines);
 }
 
 #[inline(never)]

@@ -51,7 +51,7 @@ impl From<ReceptionError> for SoftwareEntryError {
 /// together. Observing a trap alone does not grant a new User continuation.
 #[must_use]
 pub struct UserIpiCapture<'receiver> {
-    receiver: &'receiver mut Receiver,
+    pub(super) receiver: &'receiver mut Receiver,
     pub(super) capture: UserCapture,
 }
 
@@ -132,7 +132,7 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         receiver: &'receiver mut Receiver,
     ) -> Result<UserIpiCapture<'receiver>, (UserContinuation, SoftwareEntryError)> {
-        if let Err(error) = self.check_user(&continuation, UserSource::Masked) {
+        if let Err(error) = self.check_user(&continuation, UserSource::MASKED) {
             return Err((continuation, error.into()));
         }
         if !self.material.sources.software() {
@@ -141,15 +141,10 @@ impl RuntimeTrap {
                 SoftwareEntryError::Rejected(UserIpiError::Source),
             ));
         }
-        match receiver.pending() {
-            Ok(false) => {}
-            Ok(true) => return Err((continuation, SoftwareEntryError::Pending)),
-            Err(error) => return Err((continuation, error.into())),
+        if let Err(error) = open(receiver) {
+            return Err((continuation, error));
         }
-        if let Err(error) = receiver.open() {
-            return Err((continuation, receiver.mask().err().unwrap_or(error).into()));
-        }
-        match unsafe { self.capture_user(continuation, UserSource::Software) } {
+        match unsafe { self.capture_user(continuation, UserSource::SOFTWARE) } {
             Ok(capture) => Ok(UserIpiCapture { receiver, capture }),
             Err((continuation, error)) => Err((
                 continuation,
@@ -157,4 +152,13 @@ impl RuntimeTrap {
             )),
         }
     }
+}
+
+pub(super) fn open(receiver: &mut Receiver) -> Result<(), SoftwareEntryError> {
+    if receiver.pending()? {
+        return Err(SoftwareEntryError::Pending);
+    }
+    receiver
+        .open()
+        .map_err(|error| receiver.mask().err().unwrap_or(error).into())
 }

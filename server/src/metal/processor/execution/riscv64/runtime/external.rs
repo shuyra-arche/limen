@@ -141,17 +141,10 @@ impl RuntimeTrap {
                 ExternalEntryError::Rejected(UserExternalError::Source),
             ));
         }
-        match receiver.user_window_pending() {
-            Ok(false) => {}
-            Ok(true) => return Err((continuation, ExternalEntryError::Pending)),
-            Err(error) => {
-                return Err((
-                    continuation,
-                    ExternalEntryError::Rejected(UserExternalError::Controller(error)),
-                ));
-            }
+        if let Err(error) = before_window(receiver) {
+            return Err((continuation, error));
         }
-        let capture = unsafe { self.capture_user(continuation, UserSource::External) }.map_err(
+        let capture = unsafe { self.capture_user(continuation, UserSource::EXTERNAL) }.map_err(
             |(original, error)| {
                 (
                     original,
@@ -159,14 +152,31 @@ impl RuntimeTrap {
                 )
             },
         )?;
-        if capture.report().cause == EXTERNAL_CAUSE {
-            Ok(UserExternalReturn::External(UserPlicCapture {
-                receiver,
-                capture,
-                original: None,
-            }))
-        } else {
-            Ok(UserExternalReturn::Trap(capture))
-        }
+        Ok(captured(receiver, capture))
+    }
+}
+
+pub(super) fn before_window(receiver: &Receiver<'_, '_, '_, '_>) -> Result<(), ExternalEntryError> {
+    match receiver.user_window_pending() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(ExternalEntryError::Pending),
+        Err(error) => Err(ExternalEntryError::Rejected(UserExternalError::Controller(
+            error,
+        ))),
+    }
+}
+
+pub(super) fn captured<'run, 'scope, 'access, 'storage, 'tree>(
+    receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
+    capture: UserCapture,
+) -> UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree> {
+    if capture.report().cause == EXTERNAL_CAUSE {
+        UserExternalReturn::External(UserPlicCapture {
+            receiver,
+            capture,
+            original: None,
+        })
+    } else {
+        UserExternalReturn::Trap(capture)
     }
 }

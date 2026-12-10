@@ -336,7 +336,11 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             super::charge::entry::end_peer(&current, start.terminal, (entry.body)())
         }
         crate::cross::continuation::ExecutionEntry::User8004(image) => {
-            crate::cross::continuation::user::run(&mut current, image)
+            let result = crate::cross::continuation::user::run(&mut current, image, start.terminal);
+            if start.funded.is_some() {
+                super::charge::entry::end_user(&current, start.terminal, result);
+            }
+            result
         }
     };
     if let Err(error) = current.leave_end(Some(result)) {

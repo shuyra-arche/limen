@@ -151,6 +151,14 @@ fn settle_funded<const N: usize>(
         (None, false, true, false, false) => FundedDeparture::Unused,
         (None, false, false, true, false) => FundedDeparture::PreparationDenied,
         (Some(MeterExit::Returned(_)), false, false, false, false) => FundedDeparture::Returned,
+        #[cfg(limen_target)]
+        (Some(MeterExit::UserFault { .. }), false, false, false, false) if leave.cooperative() => {
+            FundedDeparture::Returned
+        }
+        #[cfg(limen_target)]
+        (Some(MeterExit::UserYielded), false, false, false, false) if leave.cooperative() => {
+            FundedDeparture::UserYielded
+        }
         // Cooperative Wait already published its exact destination with
         // Sign before physically leaving the Unit.
         (None, false, false, false, false) => FundedDeparture::PublishedWait,
@@ -167,9 +175,26 @@ fn settle_funded<const N: usize>(
             return Err(Error::Gone);
         }
         let result = room.settle_funded(fund, leave, &closed.receipt, departure)?;
-        if let Some(MeterExit::Returned(value)) = closed.result {
+        let end = match closed.result {
+            Some(MeterExit::Returned(value)) => Some(End::Returned { value }),
+            #[cfg(limen_target)]
+            Some(MeterExit::UserFault { pc, page }) => {
+                use crate::basis::unit::{ExecutionCause, ExecutionFault, FaultReason};
+                Some(End::Faulted(ExecutionFault {
+                    instruction: pc.map(limen_treaty::model::InternalAddress::new),
+                    cause: if page {
+                        ExecutionCause::Page
+                    } else {
+                        ExecutionCause::Other
+                    },
+                    reason: FaultReason::NoRecoveryPath,
+                }))
+            }
+            _ => None,
+        };
+        if let Some(end) = end {
             units
-                .begin_end(occupancy.unit(), End::Returned { value })
+                .begin_end(occupancy.unit(), end)
                 .expect("original live Unit");
         }
         drop(closed);

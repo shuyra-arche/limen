@@ -209,10 +209,31 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     );
 
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
-    super::user_timer::with_external(|line, tree| {
-        super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line)
+    let receiver = unsafe {
+        limen_server::metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer())
+    }
+    .unwrap();
+    let mut software = Some(receiver);
+    super::user_timer::with_timer_and_external(|timer, line, tree| {
+        super::user_plic::check(
+            execution,
+            &input,
+            &shared_stop::TRAP,
+            tree,
+            line,
+            timer,
+            &mut software,
+        )
     });
-    super::user_doorbell::check(execution, &input, &shared_stop::TRAP);
+    super::user_timer::with_timer(|timer| {
+        super::user_doorbell::check(
+            execution,
+            &input,
+            &shared_stop::TRAP,
+            timer,
+            software.take().unwrap(),
+        )
+    });
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -479,6 +500,7 @@ pub(super) fn check(
     });
     let mut notifications =
         limen_server::metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    shared_stop::notify_plic_user(boot, &mut notifications);
     shared_stop::notify_published_user(boot, &mut notifications);
     shared_stop::notify_user(boot, &mut notifications);
     wait(Step::PeerYielded);

@@ -10,11 +10,17 @@ use limen_treaty::{
 };
 
 use crate::{
-    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason, fault::FaultStep},
-    metal::processor::treaty::user::{self, Image},
+    basis::{
+        room::Class,
+        unit::{End, ExecutionCause, ExecutionFault, FaultReason, fault::FaultStep},
+    },
+    metal::processor::treaty::{
+        self, Continuation, MeterExit, Terminal,
+        user::{self, FundedStep, Image},
+    },
 };
 
-use super::{Current, Error, with_unit_room};
+use super::{Current, Error, ExecutionEntry, current::Running, with_unit_room};
 
 const UNKNOWN: u64 = 1;
 const INVALID: u64 = 2;
@@ -22,6 +28,7 @@ const BUSY: u64 = 5;
 const EXPIRED: u64 = 7;
 const ALREADY_PUBLISHED: u64 = 8;
 const INVALID_SEQUENCE: u64 = 9;
+const UNSUPPORTED: u64 = 12;
 const DONE: u64 = 4 << 16;
 const FORGOTTEN: u64 = 6 << 16;
 
@@ -67,13 +74,47 @@ fn fault(pc: Option<u64>) -> End {
     })
 }
 
-pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
-    let Ok(context) = current.user_context() else {
+fn funded_execution<'a>(
+    current: &'a Current,
+    continuing: bool,
+) -> Result<(Running<'a>, &'static Continuation), Error> {
+    let fund = current.fund_entry().ok_or(Error::Unsupported)?;
+    let running = current.running()?;
+    let occupancy = running.occupancy;
+    if !running.native.is_some_and(user::funded_supported) || !treaty::can_switch() {
+        return Err(Error::Protection);
+    }
+    let context = with_unit_room(current.units, current.room, |units, room| {
+        room.check_funded(fund.id, occupancy)?;
+        if continuing {
+            room.check_continuing(occupancy)?;
+        }
+        let (binding, context) = units.live(occupancy.unit())?;
+        if !matches!(binding.entry, ExecutionEntry::User8004(_))
+            || binding.class != Class::Funded(fund.id)
+            || !running.local.on_stack(units.stack_range(occupancy.unit())?)
+        {
+            return Err(Error::Protection);
+        }
+        Ok(context)
+    })?;
+    Ok((running, context))
+}
+
+pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Terminal) -> End {
+    let funded = current.is_funded();
+    let context = if funded {
+        funded_execution(current, true)
+            .and_then(|(running, _)| running.native.ok_or(Error::Protection))
+    } else {
+        current.user_context()
+    };
+    let Ok(context) = context else {
         return fault(None);
     };
     // Only a trusted founder could have published the image variant. The
     // original Seat and Cage retain the exact authorized native addresses.
-    let Some(mut ready) = (unsafe { user::prepare(image, context) }) else {
+    let Some(mut ready) = (unsafe { user::prepare(image, context, funded) }) else {
         return fault(None);
     };
     let mut yielding = Yield {
@@ -82,11 +123,38 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
     };
     let mut pc = Some(image.entry as u64);
     loop {
-        let Ok(step) = current.user_step() else {
-            return fault(pc);
-        };
-        let Ok(Some(observed)) = current.enter_user_step(step, || unsafe { ready.enter() }) else {
-            return fault(pc);
+        let observed = if funded {
+            let Ok((running, context)) = funded_execution(current, true) else {
+                return fault(pc);
+            };
+            match unsafe { ready.enter_funded(&running.local, running.occupancy) } {
+                Some(FundedStep::Trap(frame)) => user::Step::Trap(frame),
+                Some(FundedStep::Interrupted { next, pc: captured }) => {
+                    pc = Some(captured);
+                    let Some(next) = next else {
+                        return fault(pc);
+                    };
+                    // The native step retained the exact User frame and
+                    // drained the original expiry before this physical Leave.
+                    unsafe {
+                        running
+                            .local
+                            .leave_funded_user_stop(running.occupancy, context)
+                    };
+                    ready = next;
+                    continue;
+                }
+                None => terminal.reject(format_args!("FAIL original Fund User coverage")),
+            }
+        } else {
+            let Ok(step) = current.user_step() else {
+                return fault(pc);
+            };
+            let Ok(Some(observed)) = current.enter_user_step(step, || unsafe { ready.enter() })
+            else {
+                return fault(pc);
+            };
+            observed
         };
         let frame = match observed {
             user::Step::Trap(frame) => frame,
@@ -119,7 +187,8 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
                 cause: ExecutionCause::Page,
                 reason: FaultReason::NoRecoveryPath,
             });
-            if let Ok(running) = current.running()
+            if !funded
+                && let Ok(running) = current.running()
                 && running.check_leave().is_ok()
                 && let Ok((context, source)) =
                     with_unit_room(current.units, current.room, |units, room| {
@@ -161,9 +230,11 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
             return fault(pc);
         };
         let reply = match decode(selector, words) {
+            Err(DecodeError::Routed) if funded => [UNSUPPORTED, 0, 0],
             Err(DecodeError::Routed) => routed(current, selector, words),
             decoded => [
                 match decoded {
+                    Ok(Control::Exit(value)) if funded => return End::Returned { value },
                     Ok(Control::Exit(value)) => match current.exit_user(value) {
                         Ok(never) => match never {},
                         Err(_) => return fault(pc),
@@ -175,7 +246,18 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image) -> End {
                             // Room Yield supplies the next occupied continuation.
                             yielding.watermark = sequence.get();
                             yielding.retained = true;
-                            if current.yield_now().is_err() {
+                            if funded {
+                                let Ok((running, _)) = funded_execution(current, false) else {
+                                    return fault(pc);
+                                };
+                                let Some(context) = running
+                                    .local
+                                    .record_metered_exit(running.occupancy, MeterExit::UserYielded)
+                                else {
+                                    return fault(pc);
+                                };
+                                unsafe { running.local.leave(running.occupancy, context) };
+                            } else if current.yield_now().is_err() {
                                 return fault(pc);
                             }
                             DONE

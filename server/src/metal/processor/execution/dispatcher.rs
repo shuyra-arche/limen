@@ -339,14 +339,28 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .observed()
             .map_err(|()| DispatchError::Context)?;
         #[cfg(target_arch = "riscv64")]
-        if let Some(native) = local
+        if let Some(home) = local
             .accounting()
             .qualification()
             .and_then(|proof| proof.native)
         {
-            let exact = active
-                .is_none_or(|occupancy| local.running_context() == Some((occupancy, Some(native))))
-                && native.is_current_on_interrupt(&interrupt);
+            let native = match (active, local.record.state.get()) {
+                (None, _) => Some(home),
+                (
+                    Some(active),
+                    State::Running {
+                        occupancy,
+                        native: Some(native),
+                    },
+                ) if active == occupancy && native == home => Some(home),
+                (Some(active), State::RunningFundedPeer { occupancy, native })
+                    if active == occupancy =>
+                {
+                    Some(native)
+                }
+                _ => None,
+            };
+            let exact = native.is_some_and(|current| current.is_current_on_interrupt(&interrupt));
             if !exact {
                 if active.is_some() {
                     terminal.reject(format_args!("FAIL Fund original native context"));
@@ -418,6 +432,10 @@ enum State<Occupancy> {
     Running {
         occupancy: Occupancy,
         native: Option<NativeContext>,
+    },
+    RunningFundedPeer {
+        occupancy: Occupancy,
+        native: NativeContext,
     },
     Restoring(LeaveReceipt<Occupancy>),
     Stopped(LeaveReceipt<Occupancy>),
@@ -549,6 +567,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) fn running_context(&self) -> Option<(Occupancy, Option<NativeContext>)> {
         match self.record.state.get() {
             State::Running { occupancy, native } => Some((occupancy, native)),
+            State::RunningFundedPeer { occupancy, native } => Some((occupancy, Some(native))),
             _ => None,
         }
     }
@@ -617,13 +636,39 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
-    pub(crate) fn arm_funded_peer(&self, occupancy: Occupancy, native: NativeContext) {
+    /// Enter the exact target after the original K Meter has started. The
+    /// caller owns the installed peer and the checked native stop span.
+    pub(crate) unsafe fn enter_funded_peer(
+        &self,
+        occupancy: Occupancy,
+        native: NativeContext,
+        context: &'static Continuation,
+        argument: *const (),
+        span: Option<Range<usize>>,
+    ) {
+        assert!(can_switch());
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(matches!(self.record.stop.get(), Stop::Closed));
         assert!(self.accounting().observed() == Ok(Some(occupancy)));
-        self.record.state.set(State::Running {
-            occupancy,
-            native: Some(native),
+        let saved = if let Some(span) = span {
+            self.record.stop.set(Stop::Allowed {
+                start: span.start,
+                end: span.end,
+                retain: Some(TimerRecovery::Targeted(context)),
+            });
+            unsafe { context.take_suspension() }
+        } else {
+            assert!(!unsafe { context.suspended() });
+            None
+        };
+        self.record
+            .state
+            .set(State::RunningFundedPeer { occupancy, native });
+        self.switch_peer(occupancy, |dispatcher| unsafe {
+            match saved {
+                Some(frame) => frame.resume(dispatcher),
+                None => dispatcher.switch(context, argument),
+            }
         });
     }
 
@@ -637,7 +682,13 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ) {
         assert!(self.running() == Some(occupancy) && can_switch());
         assert!(!unsafe { context.suspended() });
-        unsafe { self.record.dispatcher.switch(context, argument) };
+        self.switch_peer(occupancy, |dispatcher| unsafe {
+            dispatcher.switch(context, argument)
+        });
+    }
+
+    fn switch_peer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
+        enter(&self.record.dispatcher);
         // Receipt is real, but ordinary Room settlement is still closed
         // until this processor proves the predecessor is current again.
         self.record
@@ -712,6 +763,20 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         assert!(self.running() == Some(occupancy));
         assert!(can_switch());
         unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
+    }
+
+    /// The User frame is retained by its original supervisor continuation.
+    /// The caller settled the exact captured expiry against the Fund timer
+    /// and holds no protected state across this physical departure.
+    pub(crate) unsafe fn leave_funded_user_stop(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+    ) {
+        assert!(self.accounting().observed() == Ok(Some(occupancy)));
+        assert!(matches!(self.record.stop.get(), Stop::Closed));
+        self.record.stop.set(Stop::Returning(Departure::Suspended));
+        unsafe { self.leave(occupancy, context) };
     }
 
     /// The User trap has already returned to its original supervisor
