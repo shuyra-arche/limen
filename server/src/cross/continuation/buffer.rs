@@ -46,6 +46,14 @@ impl Current {
 
     /// Requalify this Unit and exact original appointed output before copying.
     pub fn write_boot_words(&self, output: BootOutput, words: [u64; 5]) -> Result<(), Error> {
+        self.write_boot_output(output, words)
+    }
+
+    pub(in crate::cross) fn write_boot_output<const N: usize>(
+        &self,
+        output: BootOutput,
+        words: [u64; N],
+    ) -> Result<(), Error> {
         let (source, native, link) = self.boot_word_source()?;
         if self.id() != output.unit
             || link != output.link

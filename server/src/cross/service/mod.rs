@@ -29,6 +29,19 @@ pub struct RouteTarget<'a> {
 }
 
 impl ExecutionProvider {
+    fn describe_route(id: crate::basis::service::RouteId) -> limen_treaty::routing::InspectedRoute {
+        use core::num::NonZeroU64;
+        use limen_treaty::{routing::InspectedRoute, start::RouteClass};
+        // This provider issues only the Execution business provision.
+        InspectedRoute {
+            identity: id.words(),
+            contract: NonZeroU64::new(4097).expect("Execution contract"),
+            major: 1,
+            minor: 0,
+            class: RouteClass::Business,
+        }
+    }
+
     pub fn new(units: &'static UnitPool) -> Result<Self, Error> {
         Ok(Self {
             units,
@@ -54,6 +67,28 @@ impl ExecutionProvider {
             target.receive,
             target.rights,
         )?;
+        let native = self
+            .units
+            .state
+            .acquire(|units| {
+                units
+                    .live(target.unit)
+                    .map(|(binding, _)| binding.memory.native())
+            })
+            .map_err(Error::from)??;
+        // Aperture appointment is write-once for the original Source. A
+        // provision does not gain the operation after it has been published.
+        let inspect = if let Some(binding) = native {
+            let mut probe = TurnWorkspace::<3>::new();
+            let mut plan = probe.plan();
+            binding.plan(&mut plan).map_err(|_| Error::Protection)?;
+            plan.acquire(mode, |held| {
+                binding.boot_words(held).map(|words| words.is_some())
+            })?
+            .map_err(|_| Error::Protection)?
+        } else {
+            false
+        };
         let mut workspace = TurnWorkspace::<7>::new();
         let mut plan = workspace.plan();
         let _ = plan.insert(&self.units.state);
@@ -70,7 +105,12 @@ impl ExecutionProvider {
             {
                 return Err(Error::Denied);
             }
-            route.publish(held, &self.supply, target.unit.binding())
+            if binding.memory.native().map(|binding| binding.original.id)
+                != native.map(|binding| binding.original.id)
+            {
+                return Err(Error::Protection);
+            }
+            route.publish(held, &self.supply, target.unit.binding(), inspect)
         })?
     }
 }

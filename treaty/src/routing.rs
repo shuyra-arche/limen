@@ -126,7 +126,8 @@ pub struct Buffer {
 }
 
 impl Buffer {
-    fn decode(address: u64, bytes: u64) -> Result<Option<Self>, Error> {
+    /// Decode a span's integer geometry, without authorizing any access.
+    pub fn decode(address: u64, bytes: u64) -> Result<Option<Self>, Error> {
         if address == 0 || bytes == 0 {
             return if address == 0 && bytes == 0 {
                 Ok(None)

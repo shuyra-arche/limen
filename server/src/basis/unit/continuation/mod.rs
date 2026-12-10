@@ -7,6 +7,8 @@ use crate::{
 
 #[cfg(limen_target)]
 mod call;
+#[cfg(limen_target)]
+pub(crate) use call::CallResult;
 mod exit;
 pub mod fault;
 mod stack;

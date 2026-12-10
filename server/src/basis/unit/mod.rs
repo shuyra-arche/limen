@@ -16,6 +16,8 @@ pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
 pub use binding::KernelBinding;
 pub(crate) use binding::{Affinity, ExecutionMemory};
+#[cfg(limen_target)]
+pub(crate) use continuation::CallResult;
 pub(crate) use continuation::{
     FundedWaitOutcome, FundedWaitReply, UnitReservation, Units, WaitDestination,
 };

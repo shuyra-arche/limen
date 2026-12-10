@@ -82,7 +82,10 @@ impl BootWords {
 
     /// # Safety
     /// Same as read, for this exact originally appointed writable position.
-    pub(crate) unsafe fn write(&self, context: Context, words: [u64; 5]) -> bool {
+    pub(crate) unsafe fn write<const N: usize>(&self, context: Context, words: [u64; N]) -> bool {
+        if N == 0 || N > 5 {
+            return false;
+        }
         #[cfg(target_arch = "riscv64")]
         {
             use super::riscv64::user::words::{copy_profile, store_words};

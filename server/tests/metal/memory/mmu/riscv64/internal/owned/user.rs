@@ -21,6 +21,8 @@ use limen_treaty::{
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
 const ARGUMENTS: u64 = 0x4000_5000;
+const BOOT_INPUT: u64 = ROUTE_CASES + 4000;
+const BOOT_OUTPUT: u64 = STACK + 64;
 const DYNAMIC: u64 = ARGUMENTS + PAGE;
 const ROUTE_CASES: u64 = 0x4000_8000;
 const DYNAMIC_WORD: u64 = 0x17b1_95aa_7941;
@@ -265,6 +267,7 @@ limen_user_identify_start:
 limen_user_submit_start:
     ld s0, 0(a0)
     ld s1, 8(a0)
+    addi s2, a0, 16
 .Lsubmit_case:
     ld a7, 0(s0)
     ld a0, 8(s0)
@@ -280,6 +283,23 @@ limen_user_submit_start:
     bne a1, t0, .Lbad_unit
     ld t0, 72(s0)
     bne a2, t0, .Lbad_unit
+    li t0, 0x40000
+    bne a0, t0, .Lsubmit_next
+    li t0, 40
+    bne a1, t0, .Lsubmit_next
+    li t0, {inspect_output}
+    mv t1, s2
+    addi t2, s2, 40
+.Linspect_words:
+    ld t3, 0(t0)
+    ld t4, 0(t1)
+    bne t3, t4, .Lbad_unit
+    addi t0, t0, 8
+    addi t1, t1, 8
+    bne t1, t2, .Linspect_words
+    // Reset the exact output so the next successful transfer must write.
+    sd zero, -40(t0)
+.Lsubmit_next:
     addi s0, s0, 80
     addi s1, s1, -1
     bnez s1, .Lsubmit_case
@@ -464,6 +484,7 @@ limen_published_plic_wait_second_end:
 "#,
     doorbell_word = const STACK + 8,
     plic_word = const STACK + 16,
+    inspect_output = const BOOT_OUTPUT,
     start_bytes = const START_BYTES,
     magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     profile = const PROFILE,
@@ -525,11 +546,22 @@ pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
     use limen_server::metal::memory::mmu::internal::BootWords;
     static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
     static mut SECOND: MaybeUninit<BootWords> = MaybeUninit::uninit();
-    let input = (&raw const START).addr() as u64;
+    // The case table never reaches this separate, immutable input position.
+    let cases = ROUTES.0.get().cast::<u8>();
+    unsafe {
+        cases
+            .add((BOOT_INPUT - ROUTE_CASES) as usize)
+            .cast::<[u64; 2]>()
+            .write(limen_treaty::routing::InspectRoute::INPUT);
+    }
+    let input = cases.addr() as u64;
     let output = USER_STACK.0.get().addr() as u64;
-    let input = (InternalAddress::new(ARGUMENTS), extent(input, input + PAGE));
+    let input = (
+        InternalAddress::new(BOOT_INPUT),
+        extent(input, input + PAGE),
+    );
     let output = (
-        InternalAddress::new(STACK + 64),
+        InternalAddress::new(BOOT_OUTPUT),
         extent(output, output + PAGE),
     );
     unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut WORDS), Fast) }
@@ -548,11 +580,11 @@ pub(super) fn boot_words_on_peer(
     limen_server::basis::room::Occupancy,
 ) {
     assert_eq!(
-        current.read_boot_words(ARGUMENTS),
-        Ok([ARGUMENTS + 16, START_BYTES])
+        current.read_boot_words(BOOT_INPUT),
+        Ok(limen_treaty::routing::InspectRoute::INPUT)
     );
     assert_eq!(
-        current.read_boot_words(ARGUMENTS + 8),
+        current.read_boot_words(BOOT_INPUT + 8),
         Err(ContinuationError::Protection)
     );
     assert!(matches!(
@@ -1251,7 +1283,7 @@ pub(super) fn check_route(
     cases(
         &[
             [receipt, route, 7, 0, 0, low, high],
-            [receipt, route, 7, 1, 12, 0, 0],
+            [receipt, route, 7, 1, 0, low, high],
             [receipt, route, 1, 1, 2, 0, 0],
             [
                 limited_receipt,
@@ -1371,6 +1403,7 @@ pub(super) fn check_submit(
     static SUBJECTS: CageStorage = CageStorage::new();
     static SUBJECT: ObjectSlot<UnitCustody> = ObjectSlot::new();
     static ROUTE: RouteSlot = RouteSlot::new();
+    static STATUS_ROUTE: RouteSlot = RouteSlot::new();
     static SUBMIT: HoldingSlot<UnitPermit> = HoldingSlot::new();
     static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
 
@@ -1450,6 +1483,10 @@ pub(super) fn check_submit(
     let (inspect_handle, inspect) = install(UnitRights::INSPECT, &INSPECT);
     const DONE: u64 = 4 << 16;
     const FORGOTTEN: u64 = 6 << 16;
+    const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
+    const BUFFER_RECALL: u64 = RECALL | (1 << 32);
+    let [low, high] = route.id().words();
+    let alias = USER_STACK.0.get().addr() as u64 + 64;
     let cases = [
         [REQUEST, route_word, 0, 4, submit, 0, 0, 9, 0, 0],
         [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
@@ -1465,18 +1502,92 @@ pub(super) fn check_submit(
         [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
         [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
         [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
-        [REQUEST, route_word, 3, 4, submit, 0, 0, 3 << 16, 2, 0],
-        [RECALL, receipt, 3, 0, 0, 0, 0, 3, 0, 0],
+        [RECALL, receipt, 0, 2, route_word, 7, 1, 0, low, high],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            3,
+            BOOT_INPUT + 8,
+            16,
+            BOOT_OUTPUT,
+            40,
+            10,
+            0,
+            0,
+        ],
+        [RECALL, receipt, 3, 0, 0, 0, 0, 9, 0, 0],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            3,
+            BOOT_INPUT,
+            16,
+            BOOT_OUTPUT,
+            16,
+            DONE | 11,
+            40,
+            0,
+        ],
+        [BUFFER_REQUEST, route_word, 3, u64::MAX, 3, 1, 5, 8, 0, 0],
+        [RECALL, receipt, 3, 0, 0, 0, 0, DONE | 11, 40, 0],
+        [BUFFER_RECALL, receipt, 3, 0, alias, 40, 0, DONE | 10, 0, 0],
+        [
+            BUFFER_RECALL,
+            receipt,
+            3,
+            0,
+            BOOT_OUTPUT,
+            40,
+            0,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 3, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [BUFFER_RECALL, receipt, 3, 0, BOOT_OUTPUT, 40, 0, 7, 0, 0],
+        [BUFFER_REQUEST, route_word, 3, u64::MAX, 3, 1, 5, 7, 0, 0],
+        [
+            BUFFER_REQUEST,
+            route_word,
+            4,
+            BOOT_INPUT,
+            16,
+            BOOT_OUTPUT,
+            40,
+            DONE,
+            40,
+            0,
+        ],
+        [
+            BUFFER_RECALL,
+            receipt,
+            4,
+            1,
+            BOOT_OUTPUT,
+            40,
+            0,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 4, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [REQUEST, route_word, 5, 4, submit, 0, 0, 3 << 16, 2, 0],
+        [RECALL, receipt, 5, 0, 0, 0, 0, 3, 0, 0],
     ];
-    let words = ROUTES.0.get().cast::<u64>();
-    unsafe {
-        words.write(ROUTE_CASES + 16);
-        words.add(1).write(cases.len() as u64);
-        words
-            .add(2)
-            .cast::<[u64; 10]>()
-            .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
-    }
+    let table = |cases: &[[u64; 10]], expected: [u64; 5]| {
+        assert!(56 + cases.len() as u64 * 80 <= BOOT_INPUT - ROUTE_CASES);
+        let words = ROUTES.0.get().cast::<u64>();
+        unsafe {
+            words.write(ROUTE_CASES + 56);
+            words.add(1).write(cases.len() as u64);
+            words.add(2).cast::<[u64; 5]>().write(expected);
+            words
+                .add(7)
+                .cast::<[u64; 10]>()
+                .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
+        }
+    };
+    table(&cases, [low, high, 4097, 1 << 16, 1]);
     let depart = |unit| {
         let occupied = entry::enter(
             &execution.units,
@@ -1498,7 +1609,7 @@ pub(super) fn check_submit(
         )
         .unwrap()
     };
-    let service = || provider.service_submit(&route, &execution.room, &execution.dispatchers);
+    let service = || provider.service_call(&route, &execution.room, &execution.dispatchers);
     admission::submit(&execution.units, &execution.room, caller).unwrap();
     let first = depart(caller);
     assert_eq!(RAN.load(Relaxed), 0);
@@ -1531,7 +1642,20 @@ pub(super) fn check_submit(
     assert_eq!(service(), Ok(false));
 
     let third = depart(caller);
+    assert_ne!(third, second);
     vacate(third);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let fourth = depart(caller);
+    assert_ne!(fourth, third);
+    vacate(fourth);
+    assert_eq!(service(), Ok(true));
+    assert_eq!(service(), Ok(false));
+
+    let fifth = depart(caller);
+    assert_ne!(fifth, fourth);
+    vacate(fifth);
     route.revoke(Fast).unwrap();
     assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
     assert_eq!(
@@ -1588,26 +1712,135 @@ pub(super) fn check_submit(
     assert_eq!(returned.take().unwrap().unit(), original);
     returned.retire(Fast).unwrap();
 
-    let mut cursor = RecordCursor::default();
-    let mut retired = 0;
-    for _ in 0..16 {
-        match route.discover_root(route_records, &mut cursor, 64).unwrap() {
-            RecordDiscovery::Found(root) => {
-                root.reclaim(Fast).unwrap();
-                retired += 1;
+    let retire = |access: &limen_server::basis::service::RouteAccess| {
+        let mut cursor = RecordCursor::default();
+        let mut retired = 0;
+        for _ in 0..16 {
+            match access
+                .discover_root(route_records, &mut cursor, 64)
+                .unwrap()
+            {
+                RecordDiscovery::Found(root) => {
+                    root.reclaim(Fast).unwrap();
+                    retired += 1;
+                }
+                RecordDiscovery::More => {}
+                RecordDiscovery::End => break,
             }
-            RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
         }
+        assert_eq!(retired, 2);
+        access.retire(Fast).unwrap();
+    };
+    retire(&route);
+
+    // Exercise the restricted Receipt on a separately published User
+    // binding without increasing the original Cage's four prepaid slots.
+    let observer = unsafe {
+        create_user_local(
+            &execution.units,
+            image,
+            binding,
+            permit,
+            consumer.reference(),
+        )
     }
-    assert_eq!(retired, 2);
-    route.retire(Fast).unwrap();
+    .unwrap();
+    let status_receive = consumer.reserve_initial(2).unwrap();
+    let status = provider
+        .open(
+            &issuer,
+            &STATUS_ROUTE,
+            route_records,
+            RouteTarget {
+                unit: observer,
+                cage: &consumer,
+                receive: status_receive,
+                rights: ReceiptRights::STATUS,
+            },
+            Fast,
+        )
+        .unwrap();
+    let status_handles = consumer
+        .receipts()
+        .initial_result(status_receive)
+        .unwrap()
+        .unwrap();
+    consumer.receipts().forget(status_receive).unwrap();
+    let status_route = consumer
+        .expose_handle(status_handles.as_slice()[0])
+        .unwrap()
+        .word();
+    let status_receipt = consumer
+        .expose_handle(status_handles.as_slice()[1])
+        .unwrap()
+        .word();
+    table(
+        &[
+            [RECALL, status_receipt, 0, 2, status_route, 7, 1, 3, 0, 0],
+            [
+                BUFFER_REQUEST,
+                status_route,
+                1,
+                BOOT_INPUT,
+                16,
+                0,
+                0,
+                DONE | 11,
+                40,
+                0,
+            ],
+            [BUFFER_RECALL, status_receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+            [
+                BUFFER_RECALL,
+                status_receipt,
+                1,
+                0,
+                BOOT_OUTPUT,
+                40,
+                0,
+                2,
+                0,
+                0,
+            ],
+            [RECALL, status_receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
+            [FORGET, status_receipt, 1, 0, 0, 0, 0, 3, 0, 0],
+        ],
+        [0; 5],
+    );
+    admission::submit(&execution.units, &execution.room, observer).unwrap();
+    let observing = depart(observer);
+    vacate(observing);
+    assert_eq!(
+        provider.service_call(&status, &execution.room, &execution.dispatchers),
+        Ok(true)
+    );
+    assert_eq!(
+        provider.service_call(&status, &execution.room, &execution.dispatchers),
+        Ok(false)
+    );
+    let resumed = depart(observer);
+    assert_ne!(resumed, observing);
+    vacate(resumed);
+    ending::finish_end(&execution.units, &execution.room, observer).unwrap();
+    assert_eq!(
+        execution.units.reap(observer),
+        Ok(End::Returned { value: 0x759 })
+    );
+    for handle in status_handles.as_slice() {
+        source.release(*handle, Fast).unwrap();
+    }
+    status.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| status.advance(Fast).unwrap() == ObjectProgress::Detached));
+    retire(&status);
     for cage in [&consumer, &issuer, &subjects] {
         cage.begin_close().unwrap();
         assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     }
     write(
         "PASS routed User Submit: real Call leave, one admitted Unit, replay, Recall, Forget and detached return\n",
+    );
+    write(
+        "PASS routed User InspectRoute: exact U-mode result, size, address, retained Recall, status-only, replay and Forget\n",
     );
 }
 

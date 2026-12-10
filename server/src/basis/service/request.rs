@@ -1,4 +1,4 @@
-//! The one reserved request and inline result of a fixed local Route.
+//! The single reserved request and retained result of a fixed local Route.
 use super::{Error, Grant, Provision, Role, Route, RouteAccess, RouteRef};
 use crate::{
     basis::{
@@ -9,15 +9,24 @@ use crate::{
     },
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
-use limen_treaty::model::Handle;
+use limen_treaty::{
+    model::Handle,
+    routing::{InspectRoute, InspectedRoute},
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct Submit {
+pub(crate) struct Incoming {
     pub(crate) call: Occupancy,
     pub(crate) cage: CageLocator,
     pub(crate) entry: LocalHandle,
     pub(crate) pend: PendId,
-    pub(crate) target: Handle,
+    pub(crate) operation: Operation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Operation {
+    Submit(Handle),
+    Inspect,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,13 +40,14 @@ pub(crate) enum History {
 
 #[derive(Clone, Copy)]
 enum Entry {
-    Received(Submit),
+    Received(Incoming),
     Resolved(Decision),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Decision {
     Done,
+    Inspected(InspectedRoute),
     Rejected(Rejection),
 }
 
@@ -56,6 +66,8 @@ impl Decision {
     pub(crate) fn words(self, body: bool) -> [u64; 3] {
         match self {
             Self::Done => [4 << 16, 0, 0],
+            Self::Inspected(_) if body => [(4 << 16) | 11, InspectRoute::OUTPUT_BYTES, 0],
+            Self::Inspected(_) => [4 << 16, 0, 0],
             Self::Rejected(reason) => [3 << 16, if body { reason as u64 } else { 0 }, 0],
         }
     }
@@ -129,13 +141,17 @@ impl Grant {
 pub(crate) struct Next<'a>(&'a mut Slot, u64);
 
 impl Next<'_> {
-    pub(crate) fn publish(self, request: Submit) {
+    pub(crate) fn publish(self, request: Incoming) {
         self.0.watermark = self.1;
         self.0.current = Some(Entry::Received(request));
     }
 }
 
 impl Route {
+    pub(crate) fn supports_inspect(&self) -> bool {
+        self.inspect
+    }
+
     pub(crate) fn next(&mut self, sequence: u64) -> Result<Next<'_>, History> {
         let slot = &mut self.requests;
         if sequence == 0 {
@@ -165,10 +181,17 @@ impl Route {
         wait: bool,
         body: bool,
     ) -> Result<[u64; 3], History> {
+        Ok(match self.observe(sequence, wait)? {
+            Some(decision) => decision.words(body),
+            None => [1 << 16, 0, 0],
+        })
+    }
+
+    pub(crate) fn observe(&self, sequence: u64, wait: bool) -> Result<Option<Decision>, History> {
         match self.requests.present(sequence)? {
             Entry::Received(_) if wait => Err(History::Busy),
-            Entry::Received(_) => Ok([1 << 16, 0, 0]),
-            Entry::Resolved(decision) => Ok(decision.words(body)),
+            Entry::Received(_) => Ok(None),
+            Entry::Resolved(decision) => Ok(Some(decision)),
         }
     }
 
@@ -182,7 +205,7 @@ impl Route {
         }
     }
 
-    pub(crate) fn pending(&self) -> Option<(u64, Submit)> {
+    pub(crate) fn pending(&self) -> Option<(u64, Incoming)> {
         match self.requests.current? {
             Entry::Received(request) => Some((self.requests.watermark, request)),
             Entry::Resolved(_) => None,
@@ -193,7 +216,7 @@ impl Route {
         self.open.then_some(()).ok_or(Rejection::Closed)
     }
 
-    pub(crate) fn resolve(&mut self, original: (u64, Submit), decision: Decision) {
+    pub(crate) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
         assert!(self.pending() == Some(original), "original request");
         self.requests.current = Some(Entry::Resolved(decision));
     }

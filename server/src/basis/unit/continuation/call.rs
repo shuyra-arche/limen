@@ -1,14 +1,22 @@
 //! A fixed result in the original physical stack lease's prepaid metadata.
 use super::{Resume, State, Units};
 use crate::basis::{room::Occupancy, unit::Error};
+use limen_treaty::routing::InspectedRoute;
 
 /// Backends without native User entry do not pay for this metadata.
 pub(super) const POSITIONS: usize = crate::metal::processor::treaty::user::supported() as usize;
 
 #[derive(Clone, Copy)]
+pub(crate) enum CallResult {
+    Register([u64; 3]),
+    Inspected(InspectedRoute),
+    RejectedBuffer(u64),
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Call {
     Parked(Occupancy),
-    Returning(Occupancy, [u64; 3]),
+    Returning(Occupancy, CallResult),
 }
 
 pub(crate) struct CallPark<'a> {
@@ -27,8 +35,8 @@ impl CallPark<'_> {
 pub(crate) struct CallRecipient<'a>(&'a mut Option<Call>, Occupancy);
 
 impl CallRecipient<'_> {
-    pub(crate) fn publish(self, words: [u64; 3]) {
-        *self.0 = Some(Call::Returning(self.1, words));
+    pub(crate) fn publish(self, result: CallResult) {
+        *self.0 = Some(Call::Returning(self.1, result));
     }
 }
 
@@ -59,15 +67,15 @@ impl<Binding: 'static> Units<Binding> {
         }
     }
 
-    pub(crate) fn take_call(&mut self, call: Occupancy) -> Result<[u64; 3], Error> {
+    pub(crate) fn take_call(&mut self, call: Occupancy) -> Result<CallResult, Error> {
         let State::Living(bound) = &mut self.record(call.unit())?.state else {
             return Err(Error::NotLive);
         };
         let slot = bound.material.stack.call()?;
         match *slot {
-            Some(Call::Returning(original, words)) if original == call => {
+            Some(Call::Returning(original, result)) if original == call => {
                 *slot = None;
-                Ok(words)
+                Ok(result)
             }
             _ => Err(Error::WaitResult),
         }

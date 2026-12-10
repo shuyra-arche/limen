@@ -2,7 +2,7 @@
 //! and issuance; installed grants are only references to this relationship.
 
 mod request;
-pub(crate) use request::{Decision, History, Rejection, Submit};
+pub(crate) use request::{Decision, History, Incoming, Operation, Rejection};
 
 use core::{
     num::NonZeroU64,
@@ -94,6 +94,7 @@ pub(crate) struct Route {
     id: RouteId,
     origin: ExecutionBindingId,
     open: bool,
+    inspect: bool,
     requests: request::Slot,
 }
 
@@ -165,9 +166,7 @@ impl RouteRef {
         if route.origin != current || inspect && !route.open {
             return Err(Error::Denied);
         }
-        if inspect {
-            // No InspectRoute Buffer execution yet. Never advertise a form
-            // merely because the pair and current admission are valid.
+        if inspect && !route.supports_inspect() {
             return Err(Error::Unsupported);
         }
         Ok(route.id)
@@ -289,6 +288,7 @@ impl<'a> PreparedRoute<'a> {
         held: &mut TurnAccess<'_>,
         provider: &Provision,
         binding: ExecutionBindingId,
+        inspect: bool,
     ) -> Result<RouteAccess, Error> {
         let [route, receipt] = self.pair;
         let (publication, (id, route_revoker, receipt_revoker)) = self.position.publish_group(
@@ -336,6 +336,7 @@ impl<'a> PreparedRoute<'a> {
                         id,
                         origin: binding,
                         open: true,
+                        inspect,
                         requests: request::Slot::EMPTY,
                     },
                     (id, route_revoker, receipt_revoker),
