@@ -4,9 +4,10 @@ use core::{
     arch::asm,
     mem::MaybeUninit,
     sync::atomic::{
-        AtomicU32,
-        Ordering::{Acquire, Release},
+        AtomicBool, AtomicU32,
+        Ordering::{AcqRel, Acquire, Release},
     },
+    time::Duration,
 };
 use guest::execution::Resident;
 use limen_server::{
@@ -30,7 +31,11 @@ use limen_server::{
                         Source, SourceSlot, State,
                     },
                 },
-                internal::supervisor::Reception,
+                internal::{
+                    ipi::Receiver,
+                    supervisor::Reception,
+                    timer::{State as TimerState, Timer},
+                },
             },
             treaty::{ClaimConfirmation, ClaimId, RouteControl},
         },
@@ -40,7 +45,8 @@ use limen_server::{
         },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{
-            PlicService, RiscvCpus, RuntimeTrap, UserPlicResources, UserPlicStorage,
+            PlicService, RiscvCpus, RuntimeTrap, UserDoorbell, UserIpiStorage, UserPlicResources,
+            UserPlicStorage, UserTimerStorage,
         },
     },
 };
@@ -54,6 +60,33 @@ mod rtc;
 type Mapping = RegisterMapping<&'static HartPeer>;
 static mut RTC: MaybeUninit<Mapping> = MaybeUninit::uninit();
 static SOURCE: AtomicU32 = AtomicU32::new(0);
+// Space native events apart on QEMU virt even when the host deschedules a hart.
+// The RTC alarm lands between two ordinary Sstc windows.
+const TIMER_PERIOD: Duration = Duration::from_millis(96);
+const RTC_DELAY_NS: u64 = 150_000_000;
+pub(super) const FIRST_TIMER_TICKS: u64 = 1_280_000;
+pub(super) static USER_READY: AtomicBool = AtomicBool::new(false);
+pub(super) static IPI_CAPTURED: AtomicBool = AtomicBool::new(false);
+pub(super) static OLDER_HINT: AtomicBool = AtomicBool::new(false);
+
+fn mailbox(event: UserDoorbell) {
+    let enabled: usize;
+    unsafe { asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem)) };
+    assert_eq!(
+        enabled, 0,
+        "mailbox service after all three sources are masked"
+    );
+    match event {
+        UserDoorbell::Interrupted => {
+            assert!(!IPI_CAPTURED.swap(true, AcqRel));
+            // Arm the independent device after the original software capture.
+            // The same User occupancy is still live and waiting for RTC.
+            arm();
+        }
+        UserDoorbell::BeforeEntry => assert!(!OLDER_HINT.swap(true, AcqRel)),
+        UserDoorbell::OutsideUser => panic!("unexpected late mixed-window notification"),
+    }
+}
 
 fn with_rtc<R>(f: impl FnOnce(&mut RegisterWindow<'_>) -> R) -> R {
     // Only this original local peer has the device grant. Each use ends
@@ -63,7 +96,7 @@ fn with_rtc<R>(f: impl FnOnce(&mut RegisterWindow<'_>) -> R) -> R {
 }
 
 fn arm() {
-    with_rtc(|alarm| rtc::arm(alarm, 60_000_000));
+    with_rtc(|alarm| rtc::arm(alarm, RTC_DELAY_NS));
 }
 
 fn service(claim: ClaimId) -> Result<(), Failure> {
@@ -89,8 +122,12 @@ pub(super) fn check(
     trap: &'static RuntimeTrap,
     tree: &DeviceTree<'static>,
     mut line: Reception,
-) -> Reception {
+    timer: Timer<'static>,
+    software: &mut Option<Receiver>,
+) -> (Timer<'static>, Reception) {
     static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
+    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
     static mut CONTEXTS: [ContextSlot; 1] = [ContextSlot::EMPTY];
@@ -158,6 +195,9 @@ pub(super) fn check(
     let lease = unsafe { trap.appoint_user_plic(&STORAGE, resources) }
         .ok()
         .unwrap();
+    let timed = unsafe { trap.appoint_user_timer(&TIMER, timer, TIMER_PERIOD) }
+        .ok()
+        .unwrap();
     let phase = user::published_plic_phase();
     assert_eq!(phase.load(Acquire), 0);
     let cage = CAGE.create().unwrap();
@@ -173,10 +213,20 @@ pub(super) fn check(
     }
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let mut ipi = Some(
+        unsafe { trap.appoint_user_ipi(&SOFTWARE, software.take().unwrap(), mailbox) }
+            .ok()
+            .unwrap(),
+    );
 
     let mut past = None;
+    let mut timer_count = 0;
     for (ordinal, wait) in user::published_plic_waits().into_iter().enumerate() {
-        arm();
+        if ordinal == 0 {
+            USER_READY.store(true, Release);
+        } else {
+            arm();
+        }
         let occupied = entry::enter(
             &execution.units,
             &execution.room,
@@ -202,6 +252,27 @@ pub(super) fn check(
         assert_eq!(claim.controller(), controller.registers().start());
         assert_eq!(claim.context(), index as u64);
         assert_eq!(claim.source(), source.number());
+        let timer_observation = timed.observe().unwrap();
+        assert!(timer_observation.completed > timer_count);
+        let (_, timer_report) = timer_observation.last.unwrap();
+        assert_eq!(timer_report.cause, (1 << (usize::BITS - 1)) | 5);
+        assert_eq!(
+            (timer_report.stack, timer_report.tp, timer_report.gp),
+            (image.stack, 0x54, 0x72)
+        );
+        timer_count = timer_observation.completed;
+        if let Some(first) = ipi.take() {
+            let observed = first.observe().unwrap();
+            assert_eq!(observed.interruptions, 1);
+            let report = observed.last.unwrap();
+            assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 1);
+            assert!(wait.contains(&report.pc));
+            assert_eq!(
+                (report.stack, report.tp, report.gp),
+                (image.stack, 0x54, 0x72)
+            );
+            *software = Some(first.retire().ok().unwrap());
+        }
         if let Some((prior, old_round)) = past {
             assert_ne!(prior, occupied);
             assert!(claim.round() > old_round);
@@ -246,6 +317,10 @@ pub(super) fn check(
     assert_eq!(phase.load(Acquire), 3);
 
     let mut returned = lease.retire().ok().unwrap();
+    assert_eq!(timed.observe().unwrap().completed, timer_count);
+    let timer = timed.retire().ok().unwrap();
+    assert_eq!(timer.state(), TimerState::Idle);
+    assert_eq!(timer.pending(), Ok(false));
     let mut mapping = returned.mapping.window();
     let mut access =
         unsafe { returned.controller.access(&mut mapping, Barrier::native()) }.unwrap();
@@ -265,6 +340,8 @@ pub(super) fn check(
     );
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
-    write("PASS published User8004 receives real RTC PLIC twice and drains the late exact route\n");
-    returned.local
+    write(
+        "PASS published User8004 receives Sstc, SBI and RTC PLIC in one occupancy and drains the late exact route\n",
+    );
+    (timer, returned.local)
 }

@@ -2,7 +2,10 @@
 //! and issuance; installed grants are only references to this relationship.
 
 mod request;
-pub(crate) use request::{Decision, History, Incoming, Operation, Rejection};
+pub(crate) use request::{
+    AdmittedWait, Decision, History, Incoming, Observed, Operation, RecallWait, Rejection,
+    WaitTarget,
+};
 
 use core::{
     num::NonZeroU64,
@@ -90,10 +93,17 @@ impl Provision {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Contract {
+    Execution = 4097,
+    Sign = 4104,
+}
+
 pub(crate) struct Route {
     id: RouteId,
     origin: ExecutionBindingId,
     open: bool,
+    pub(crate) contract: Contract,
     inspect: bool,
     requests: request::Slot,
 }
@@ -117,7 +127,10 @@ pub struct Grant {
 #[derive(Clone, Copy)]
 enum Role {
     Route,
-    Receipt(ReceiptRights),
+    Receipt {
+        rights: ReceiptRights,
+        audience: ExecutionBindingId,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -136,7 +149,7 @@ impl Grant {
     pub(crate) fn request_route(self) -> Result<RouteRef, Error> {
         match self.role {
             Role::Route => Ok(self.reference),
-            Role::Receipt(_) => Err(Error::Denied),
+            Role::Receipt { .. } => Err(Error::Denied),
         }
     }
 }
@@ -154,15 +167,13 @@ impl RouteRef {
         required: u8,
         inspect: bool,
     ) -> Result<RouteId, Error> {
-        let Role::Receipt(rights) = receipt.role else {
+        let Role::Receipt { rights, audience } = receipt.role else {
             return Err(Error::Denied);
         };
-        if receipt.reference != self || rights.0 & required != required {
+        if receipt.reference != self || audience != current || rights.0 & required != required {
             return Err(Error::Denied);
         }
         let route = self.storage.resident_at(held, self.origin)?;
-        // In this first issuance profile both grants have the original
-        // execution binding as audience, even if multiple Units share its Cage.
         if route.origin != current || inspect && !route.open {
             return Err(Error::Denied);
         }
@@ -224,7 +235,7 @@ impl RouteAccess {
         let (returned, material) = self
             .reference
             .storage
-            .take_returned_if(self.reference.origin, |route| route.pending().is_none())?;
+            .take_returned_if(self.reference.origin, |route| !route.owes_work())?;
         drop(material);
         Ok(returned.retire(mode)?)
     }
@@ -252,6 +263,7 @@ pub(crate) struct PreparedRoute<'a> {
     records: &'static PendPool<Grant>,
     pair: [InitialDelivery; 2],
     rights: ReceiptRights,
+    observer: Option<(InitialDelivery, ExecutionBindingId, ReceiptRights)>,
 }
 
 impl<'a> PreparedRoute<'a> {
@@ -273,7 +285,23 @@ impl<'a> PreparedRoute<'a> {
             records,
             pair: [route, receiver.initial_delivery(consent, 1)?],
             rights,
+            observer: None,
         })
+    }
+
+    pub(crate) fn with_observer(
+        mut self,
+        receiver: &CageOwner,
+        consent: InitialReceive,
+        audience: ExecutionBindingId,
+        rights: ReceiptRights,
+    ) -> Result<Self, Error> {
+        let delivery = receiver.initial_delivery(consent, 0)?;
+        if delivery.count() != 1 {
+            return Err(cage::Error::TypeMismatch.into());
+        }
+        self.observer = Some((delivery, audience, rights));
+        Ok(self)
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
@@ -281,6 +309,9 @@ impl<'a> PreparedRoute<'a> {
             .plan_publication(self.issuer.directory(), plan);
         self.records.plan_publication(plan);
         self.pair[0].plan(plan);
+        if let Some((observer, _, _)) = self.observer {
+            observer.plan(plan);
+        }
     }
 
     pub(crate) fn publish(
@@ -288,72 +319,98 @@ impl<'a> PreparedRoute<'a> {
         held: &mut TurnAccess<'_>,
         provider: &Provision,
         binding: ExecutionBindingId,
+        contract: Contract,
         inspect: bool,
-    ) -> Result<RouteAccess, Error> {
+    ) -> Result<(RouteAccess, Option<BranchRevoker>), Error> {
         let [route, receipt] = self.pair;
-        let (publication, (id, route_revoker, receipt_revoker)) = self.position.publish_group(
-            self.issuer.directory(),
-            held,
-            2,
-            |held, _| {
-                route.check(held)?;
-                receipt.check(held)?;
-                self.records.check_publications(held, 2)?;
-                let last = held.access(&provider.ordinal).ok_or(Error::Protection)?;
-                let ordinal = last.checked_add(1).ok_or(Error::IdentityExhausted)?;
-                Ok::<_, Error>(RouteId {
-                    provider: provider.namespace,
-                    ordinal: NonZeroU64::new(ordinal).expect("nonzero route ordinal"),
-                })
-            },
-            |held, group, origin, id| {
-                let reference = RouteRef {
-                    storage: self.position,
-                    origin,
-                };
-                let (_, route_revoker) = route.issue_root(
-                    held,
-                    self.records,
-                    Grant {
-                        reference,
-                        role: Role::Route,
-                    },
-                    group,
-                );
-                let (_, receipt_revoker) = receipt.issue_root(
-                    held,
-                    self.records,
-                    Grant {
-                        reference,
-                        role: Role::Receipt(self.rights),
-                    },
-                    group,
-                );
-                receipt.publish_receipt(held, group);
-                *held.access(&provider.ordinal).expect("original provider") = id.ordinal.get();
-                (
-                    Route {
-                        id,
-                        origin: binding,
-                        open: true,
-                        inspect,
-                        requests: request::Slot::EMPTY,
-                    },
-                    (id, route_revoker, receipt_revoker),
-                )
-            },
-            FoundingSeal(()),
-        )?;
+        let roots = 2 + usize::from(self.observer.is_some());
+        let (publication, (id, route_revoker, receipt_revoker, observer_revoker)) =
+            self.position.publish_group(
+                self.issuer.directory(),
+                held,
+                roots,
+                |held, _| {
+                    route.check(held)?;
+                    receipt.check(held)?;
+                    if let Some((observer, _, _)) = self.observer {
+                        observer.check(held)?;
+                    }
+                    self.records.check_publications(held, roots)?;
+                    let last = held.access(&provider.ordinal).ok_or(Error::Protection)?;
+                    let ordinal = last.checked_add(1).ok_or(Error::IdentityExhausted)?;
+                    Ok::<_, Error>(RouteId {
+                        provider: provider.namespace,
+                        ordinal: NonZeroU64::new(ordinal).expect("nonzero route ordinal"),
+                    })
+                },
+                |held, group, origin, id| {
+                    let reference = RouteRef {
+                        storage: self.position,
+                        origin,
+                    };
+                    let (_, route_revoker) = route.issue_root(
+                        held,
+                        self.records,
+                        Grant {
+                            reference,
+                            role: Role::Route,
+                        },
+                        group,
+                    );
+                    let (_, receipt_revoker) = receipt.issue_root(
+                        held,
+                        self.records,
+                        Grant {
+                            reference,
+                            role: Role::Receipt {
+                                rights: self.rights,
+                                audience: binding,
+                            },
+                        },
+                        group,
+                    );
+                    let observer_revoker = self.observer.map(|(observer, audience, rights)| {
+                        let (_, revoker) = observer.issue_root(
+                            held,
+                            self.records,
+                            Grant {
+                                reference,
+                                role: Role::Receipt { rights, audience },
+                            },
+                            group,
+                        );
+                        observer.publish_receipt(held, group);
+                        revoker
+                    });
+                    receipt.publish_receipt(held, group);
+                    *held.access(&provider.ordinal).expect("original provider") = id.ordinal.get();
+                    (
+                        Route {
+                            id,
+                            origin: binding,
+                            open: true,
+                            contract,
+                            inspect,
+                            requests: request::Slot::EMPTY,
+                        },
+                        (id, route_revoker, receipt_revoker, observer_revoker),
+                    )
+                },
+                FoundingSeal(()),
+            )?;
         let reference = RouteRef {
             storage: self.position,
             origin: publication.origin(),
         };
-        Ok(RouteAccess {
-            id,
-            reference,
-            publication,
-            route_revoker,
-            receipt_revoker,
-        })
+        Ok((
+            RouteAccess {
+                id,
+                reference,
+                publication,
+                route_revoker,
+                receipt_revoker,
+            },
+            observer_revoker,
+        ))
     }
 }

@@ -23,8 +23,12 @@ const STACK: u64 = 0x4000_3000;
 const ARGUMENTS: u64 = 0x4000_5000;
 const BOOT_INPUT: u64 = ROUTE_CASES + 4000;
 const BOOT_OUTPUT: u64 = STACK + 64;
+const PAGEABLE_INPUT: u64 = 0x4000_7100;
+const PAGEABLE_OUTPUT: u64 = PAGEABLE_INPUT + 128;
 const DYNAMIC: u64 = ARGUMENTS + PAGE;
 const ROUTE_CASES: u64 = 0x4000_8000;
+const OBSERVER_CASES: u64 = ROUTE_CASES + 3000;
+const OBSERVER_STACK: u64 = 0x4000_a000;
 const DYNAMIC_WORD: u64 = 0x17b1_95aa_7941;
 const START_BYTES: u64 = 88;
 const APP_WORD: u64 = 0x4c69_6d65_6e;
@@ -37,6 +41,7 @@ struct Stack(UnsafeCell<[u8; PAGE as usize]>);
 unsafe impl Sync for Stack {}
 
 static ROUTES: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
+static OBSERVATION_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 
 #[repr(C, align(4096))]
@@ -74,8 +79,11 @@ unsafe extern "C" {
     static limen_faulting_user_unit: u8;
     static limen_user_pager_start: u8;
     static limen_user_pager_load: u8;
+    static limen_user_pager_writer: u8;
+    static limen_user_pager_store: u8;
     static limen_user_identify_start: u8;
     static limen_user_submit_start: u8;
+    static limen_user_pageable_call: u8;
     static limen_user_timer_start: u8;
     static limen_user_timer_wait: u8;
     static limen_user_timer_done: u8;
@@ -89,6 +97,7 @@ unsafe extern "C" {
     static limen_published_wait_second: u8;
     static limen_published_wait_second_end: u8;
     static limen_published_doorbell: u8;
+    static limen_peer_funded_user: u8;
     static limen_published_doorbell_wait_first: u8;
     static limen_published_doorbell_wait_first_end: u8;
     static limen_published_doorbell_wait_second: u8;
@@ -222,6 +231,16 @@ limen_user_pager_load:
     ecall
     unimp
 
+    .globl limen_user_pager_writer
+limen_user_pager_writer:
+    li t0, 0x400071e0
+    li t1, 0x746
+    .globl limen_user_pager_store
+limen_user_pager_store:
+    sd t1, 0(t0)
+    ld a3, 0(t0)
+    j .Lexit_unit
+
     .globl limen_user_identify_start
 limen_user_identify_start:
     mv s2, a0
@@ -263,6 +282,12 @@ limen_user_identify_start:
     li a3, 0x723
     j .Lexit_unit
 
+    .globl limen_user_pageable_call
+limen_user_pageable_call:
+    li t0, {pageable_input}
+    li t1, {inspect_operation}
+    sd t1, 0(t0)
+    sd zero, 8(t0)
     .globl limen_user_submit_start
 limen_user_submit_start:
     ld s0, 0(a0)
@@ -278,16 +303,35 @@ limen_user_submit_start:
     ld a5, 48(s0)
     ecall
     ld t0, 56(s0)
-    bne a0, t0, .Lbad_unit
+    bne a0, t0, .Lsubmit_bad_tag
     ld t0, 64(s0)
     bne a1, t0, .Lbad_unit
     ld t0, 72(s0)
     bne a2, t0, .Lbad_unit
+    li t0, 0x4000a
+    bne a0, t0, .Lsubmit_copied
+    ld t0, 40(s0)
+    li t1, {pageable_output}
+    bne t0, t1, .Lsubmit_next
+    ld t1, 0(t0)
+    bnez t1, .Lbad_unit
+.Lsubmit_copied:
     li t0, 0x40000
     bne a0, t0, .Lsubmit_next
+    li t0, 16
+    beq a1, t0, .Lsubmit_wait_words
     li t0, 40
     bne a1, t0, .Lsubmit_next
-    li t0, {inspect_output}
+    ld t0, 0(s0)
+    srli t0, t0, 40
+    andi t0, t0, 255
+    li t1, 2
+    beq t0, t1, .Linspect_recall
+    ld t0, 40(s0)
+    j .Linspect_begin
+.Linspect_recall:
+    ld t0, 32(s0)
+.Linspect_begin:
     mv t1, s2
     addi t2, s2, 40
 .Linspect_words:
@@ -299,11 +343,24 @@ limen_user_submit_start:
     bne t1, t2, .Linspect_words
     // Reset the exact output so the next successful transfer must write.
     sd zero, -40(t0)
+    j .Lsubmit_next
+.Lsubmit_wait_words:
+    ld t0, 32(s0)
+    ld t1, 0(t0)
+    li t2, 1
+    bne t1, t2, .Lbad_unit
+    ld t1, 8(t0)
+    bnez t1, .Lbad_unit
+    sd zero, 0(t0)
 .Lsubmit_next:
     addi s0, s0, 80
     addi s1, s1, -1
     bnez s1, .Lsubmit_case
     li a3, 0x759
+    j .Lexit_unit
+.Lsubmit_bad_tag:
+    slli a3, s1, 32
+    or a3, a3, a0
     j .Lexit_unit
     .globl limen_user_timer_start
 limen_user_timer_start:
@@ -395,6 +452,23 @@ limen_published_wait_second_end:
     bne gp, t0, .Lbad_unit
     li a3, 0x74a
     j .Lexit_unit
+    .globl limen_peer_funded_user
+limen_peer_funded_user:
+    li s7, 0x762
+    li tp, 0x63
+    li s0, {doorbell_word}
+    li t0, 1
+    amoswap.d.rl zero, t0, (s0)
+.Lpeer_user_wait:
+    ld t0, 0(s0)
+    li t1, 2
+    bne t0, t1, .Lpeer_user_wait
+    li t0, 0x762
+    bne s7, t0, .Lbad_unit
+    li t0, 0x63
+    bne tp, t0, .Lbad_unit
+    li a3, 0x762
+    j .Lexit_unit
     .globl limen_published_doorbell
 limen_published_doorbell:
     li tp, 0x64
@@ -484,7 +558,9 @@ limen_published_plic_wait_second_end:
 "#,
     doorbell_word = const STACK + 8,
     plic_word = const STACK + 16,
-    inspect_output = const BOOT_OUTPUT,
+    pageable_input = const PAGEABLE_INPUT,
+    pageable_output = const PAGEABLE_OUTPUT,
+    inspect_operation = const limen_treaty::routing::InspectRoute::OPERATION,
     start_bytes = const START_BYTES,
     magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     profile = const PROFILE,
@@ -500,6 +576,11 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     for (address, physical, access) in [
         (TEXT, text, LeafAccess::ReadExecute),
         (STACK, stack, LeafAccess::ReadWrite),
+        (
+            OBSERVER_STACK,
+            OBSERVATION_STACK.0.get().addr() as u64,
+            LeafAccess::ReadWrite,
+        ),
         (
             ROUTE_CASES,
             ROUTES.0.get().addr() as u64,
@@ -991,6 +1072,24 @@ pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Ima
     }
 }
 
+pub(super) fn unit_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_unit_start),
+        ..pager_image()
+    }
+}
+
+pub(super) fn pager_writer() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_pager_writer),
+        ..pager_image()
+    }
+}
+
+pub(super) fn pager_store() -> u64 {
+    user_address(&raw const limen_user_pager_store) as u64
+}
+
 pub(super) fn pager_load() -> u64 {
     user_address(&raw const limen_user_pager_load) as u64
 }
@@ -1018,15 +1117,7 @@ pub(super) fn check_unit(
 
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
-    let image = Image {
-        entry: user_address(&raw const limen_user_unit_start),
-        stack: TOP,
-        arguments: ARGUMENTS as usize,
-        argument_count: 2,
-        executable: (TEXT as usize, (TEXT + PAGE) as usize),
-        writable_stack: (STACK as usize, TOP),
-        readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
-    };
+    let image = unit_image();
     // An invalid pointer is refused before taking a Seat or binding a Cage.
     let bad = Image {
         arguments: TOP - 8,
@@ -1624,9 +1715,12 @@ pub(super) fn check_submit(
         ),
         Ok(None)
     );
-    assert_eq!(service(), Ok(true));
-    assert_eq!(service(), Ok(false));
+    let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
+    let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(commit(), Ok(false));
 
+    // Submit is already effective while the original caller remains parked.
     vacate(depart(original));
     assert_eq!(RAN.load(Relaxed), 1);
     ending::finish_end(&execution.units, &execution.room, original).unwrap();
@@ -1635,6 +1729,17 @@ pub(super) fn check_submit(
         Ok(Lifecycle::Ended(End::Returned { value: 0x761 }))
     );
 
+    assert_eq!(
+        entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     let second = depart(caller);
     assert_ne!(first, second);
     vacate(second);
@@ -1844,6 +1949,324 @@ pub(super) fn check_submit(
     );
 }
 
+fn set_case_table(address: u64, cases: &[[u64; 10]], limit: u64) {
+    assert!(56 + cases.len() as u64 * 80 <= limit - address);
+    let offset = ((address - ROUTE_CASES) / 8) as usize;
+    unsafe {
+        let words = ROUTES.0.get().cast::<u64>().add(offset);
+        words.write(address + 56);
+        words.add(1).write(cases.len() as u64);
+        words
+            .add(7)
+            .cast::<[u64; 10]>()
+            .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
+    }
+}
+
+#[path = "user_sign.rs"]
+pub(super) mod sign_call;
+
+#[inline(never)]
+pub(super) fn check_recall_wait(
+    execution: &'static guest::execution::Resident,
+    binding: limen_server::cross::custody::internal::Binding,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    records: &'static super::PendPool<super::RouteGrant>,
+) {
+    use limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress},
+            pend::{RecordCursor, RecordDiscovery},
+            room,
+            service::{ReceiptRights, RouteSlot},
+            unit::End,
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            holding::CageSource,
+            occupancy::{entry, leave},
+            service::{ExecutionProvider, RouteTarget, ServiceError},
+        },
+        metal::processor::treaty::user::Image,
+    };
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+    static ISSUER: CageStorage = CageStorage::new();
+    static CALLER: CageStorage = CageStorage::new();
+    static OBSERVER: CageStorage = CageStorage::new();
+    static ROUTE: RouteSlot = RouteSlot::new();
+
+    let issuer = ISSUER.create().unwrap();
+    let caller = CALLER.create().unwrap();
+    let observer = OBSERVER.create().unwrap();
+    let image = Image {
+        entry: user_address(&raw const limen_user_submit_start),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    };
+    let requestor =
+        unsafe { create_user_local(&execution.units, image, binding, permit, caller.reference()) }
+            .unwrap();
+    let watcher = unsafe {
+        create_user_local(
+            &execution.units,
+            Image {
+                stack: (OBSERVER_STACK + PAGE) as usize,
+                writable_stack: (OBSERVER_STACK as usize, (OBSERVER_STACK + PAGE) as usize),
+                arguments: OBSERVER_CASES as usize,
+                ..image
+            },
+            binding,
+            permit,
+            observer.reference(),
+        )
+    }
+    .unwrap();
+    let provider = ExecutionProvider::new(&execution.units).unwrap();
+    let receive = caller.reserve_initial(2).unwrap();
+    let watch = observer.reserve_initial(1).unwrap();
+    let (route, revoke) = provider
+        .open_with_observer(
+            &issuer,
+            &ROUTE,
+            records,
+            RouteTarget {
+                unit: requestor,
+                cage: &caller,
+                receive,
+                rights: ReceiptRights::FULL,
+            },
+            RouteTarget {
+                unit: watcher,
+                cage: &observer,
+                receive: watch,
+                rights: ReceiptRights::STATUS,
+            },
+            Fast,
+        )
+        .unwrap();
+
+    let caller_slots = caller.receipts().initial_result(receive).unwrap().unwrap();
+    let observer_slots = observer.receipts().initial_result(watch).unwrap().unwrap();
+    caller.receipts().forget(receive).unwrap();
+    observer.receipts().forget(watch).unwrap();
+    let request = caller
+        .expose_handle(caller_slots.as_slice()[0])
+        .unwrap()
+        .word();
+    let receipt = caller
+        .expose_handle(caller_slots.as_slice()[1])
+        .unwrap()
+        .word();
+    let observation = observer
+        .expose_handle(observer_slots.as_slice()[0])
+        .unwrap()
+        .word();
+    const DONE: u64 = 4 << 16;
+    const FORGOTTEN: u64 = 6 << 16;
+    const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
+    const BUFFER_RECALL: u64 = RECALL | (1 << 32);
+
+    set_case_table(
+        ROUTE_CASES,
+        &[
+            [
+                BUFFER_REQUEST,
+                request,
+                1,
+                BOOT_INPUT,
+                16,
+                0,
+                0,
+                DONE | 11,
+                40,
+                0,
+            ],
+            [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
+            [BUFFER_REQUEST, request, 2, BOOT_INPUT, 16, 0, 0, 5, 0, 0],
+            [REQUEST, 0, 1, 1, 0, 0, 0, DONE, 0, 0],
+            [BUFFER_REQUEST, request, 2, BOOT_INPUT, 16, 0, 0, 13, 0, 0],
+            [RECALL, receipt, 2, 1, 0, 0, 0, DONE | 11, 40, 0],
+            [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        ],
+        OBSERVER_CASES,
+    );
+    set_case_table(
+        OBSERVER_CASES,
+        &[
+            [RECALL, observation, 1, 0, 0, 0, 0, 1 << 16, 0, 0],
+            [BUFFER_RECALL, observation, 1, 1, 0, 0, 0, DONE, 0, 0],
+            [RECALL, observation, 2, 1, 0, 0, 0, 3, 0, 0],
+        ],
+        BOOT_INPUT,
+    );
+
+    let enter = || {
+        entry::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+    };
+    let depart = |unit| {
+        let occupied = enter().unwrap().unwrap();
+        assert_eq!(occupied.unit(), unit);
+        leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+        occupied
+    };
+    let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
+    let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    admission::submit(&execution.units, &execution.room, requestor).unwrap();
+    let first = depart(requestor);
+    admission::submit(&execution.units, &execution.room, watcher).unwrap();
+    let observation_park = depart(watcher);
+    assert_ne!(first, observation_park);
+    assert_eq!(
+        execution.units.lifecycle(watcher),
+        Ok(limen_server::basis::unit::Lifecycle::Living)
+    );
+    assert_eq!(recover(), Ok(false));
+    assert_eq!(enter(), Ok(None));
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(commit(), Ok(false));
+    assert_eq!(recover(), Ok(true));
+    // The caller forgets before the observer acquires its already reserved result.
+    depart(requestor);
+    assert_eq!(recover(), Ok(true));
+    let second = depart(requestor);
+    assert_ne!(first, second);
+
+    let revoked = depart(watcher);
+    assert_ne!(observation_park, revoked);
+    revoke.revoke().unwrap();
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
+    depart(watcher);
+    ending::finish_end(&execution.units, &execution.room, watcher).unwrap();
+    assert_eq!(
+        execution.units.reap(watcher),
+        Ok(End::Returned { value: 0x759 })
+    );
+    provider
+        .withdraw_call(&route, &execution.room, second)
+        .unwrap();
+    assert_eq!(
+        provider.withdraw_call(&route, &execution.room, second),
+        Err(ServiceError::Room(room::Error::Gone))
+    );
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(recover(), Ok(false));
+    admission::submit(&execution.units, &execution.room, requestor).unwrap();
+    depart(requestor);
+    ending::finish_end(&execution.units, &execution.room, requestor).unwrap();
+    assert_eq!(
+        execution.units.reap(requestor),
+        Ok(End::Returned { value: 0x759 })
+    );
+
+    for (cage, handles) in [(&caller, caller_slots), (&observer, observer_slots)] {
+        let source = CageSource::from_owner(cage);
+        for handle in handles.as_slice() {
+            source.release(*handle, Fast).unwrap();
+        }
+    }
+    route.revoke(Fast).unwrap();
+    assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
+    let mut cursor = RecordCursor::default();
+    for _ in 0..3 {
+        let RecordDiscovery::Found(root) = route.discover_root(records, &mut cursor, 64).unwrap()
+        else {
+            panic!("missing original route root");
+        };
+        root.reclaim(Fast).unwrap();
+    }
+    route.retire(Fast).unwrap();
+    for cage in [&caller, &observer, &issuer] {
+        cage.begin_close().unwrap();
+        assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    }
+    write(
+        "PASS Recall Wait: independent User Park, shared result after Forget, and revoked observation settled\n",
+    );
+}
+
+pub(super) fn configure_pageable_calls(route: u64, receipt: u64, id: [u64; 2]) {
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+    const DONE: u64 = 4 << 16;
+    const REQUEST_BUFFER: u64 = REQUEST | (1 << 32);
+    const RECALL_BUFFER: u64 = RECALL | (1 << 32);
+    let cases = [
+        [
+            REQUEST_BUFFER,
+            route,
+            1,
+            PAGEABLE_INPUT,
+            16,
+            PAGEABLE_OUTPUT,
+            40,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 1, 0, 0, 0, 0, 6 << 16, 0, 0],
+        [
+            REQUEST_BUFFER,
+            route,
+            2,
+            PAGEABLE_INPUT,
+            16,
+            PAGEABLE_OUTPUT,
+            40,
+            DONE | 10,
+            0,
+            0,
+        ],
+        [
+            RECALL_BUFFER,
+            receipt,
+            2,
+            1,
+            PAGEABLE_OUTPUT,
+            40,
+            0,
+            DONE,
+            40,
+            0,
+        ],
+        [FORGET, receipt, 2, 0, 0, 0, 0, 6 << 16, 0, 0],
+    ];
+    let words = ROUTES.0.get().cast::<u64>();
+    let [low, high] = id;
+    unsafe {
+        words.write(ROUTE_CASES + 56);
+        words.add(1).write(cases.len() as u64);
+        words
+            .add(2)
+            .cast::<[u64; 5]>()
+            .write([low, high, 4097, 1 << 16, 1]);
+        words.add(7).cast::<[[u64; 10]; 5]>().write(cases);
+    }
+}
+
+pub(super) fn pageable_call_entry() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_pageable_call),
+        arguments: ROUTE_CASES as usize,
+        readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
+        ..pager_image()
+    }
+}
+
 pub(super) fn user_wait(ready: bool) {
     let flag = ROUTES.0.get().cast::<u64>();
     unsafe { flag.write_volatile(u64::from(ready)) };
@@ -1889,6 +2312,13 @@ pub(super) fn published_plic_waits() -> [core::ops::Range<usize>; 2] {
 
 pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {
     unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(2)) }
+}
+
+pub(super) fn funded_peer_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_peer_funded_user),
+        ..pager_image()
+    }
 }
 
 pub(super) fn published_doorbell_image() -> limen_server::metal::processor::treaty::user::Image {

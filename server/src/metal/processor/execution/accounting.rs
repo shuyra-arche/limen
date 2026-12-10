@@ -21,6 +21,13 @@ pub(crate) enum MeterExit {
     )]
     Returned(u64),
     Deadline(u64),
+    #[cfg(limen_target)]
+    UserFault {
+        pc: Option<u64>,
+        page: bool,
+    },
+    #[cfg(limen_target)]
+    UserYielded,
 }
 
 struct Active<Occupancy> {

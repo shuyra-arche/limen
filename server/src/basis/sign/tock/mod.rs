@@ -36,7 +36,7 @@ impl TockId {
 
 pub(crate) const DEADLINE_MEMBER: u8 = 32;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Member {
     pub(crate) wait: TockId,
     pub(crate) index: u8,

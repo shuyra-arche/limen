@@ -250,14 +250,14 @@ impl NestLocator {
 /// authority together with the caller's other admission and hardware state.
 #[derive(Clone, Copy)]
 pub(crate) struct ViewAdmission {
-    id: ViewId,
+    pub(super) id: ViewId,
     slot: &'static cell::CellStorage,
     grants: [Option<Registration>; 4],
     recovery: Option<&'static Nest>,
     revision: u64,
     access: UseId,
     phase: ViewPhase,
-    qualification: &'static Qualification,
+    pub(super) qualification: &'static Qualification,
     target: Option<(u64, Rights, Option<UseId>)>,
 }
 
@@ -342,7 +342,7 @@ impl ViewAdmission {
         })
     }
 
-    fn join<R>(
+    pub(super) fn join<R>(
         &self,
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,

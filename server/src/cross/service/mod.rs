@@ -3,22 +3,30 @@
 pub(super) mod call;
 pub(super) mod identify;
 pub use call::ServiceError;
+mod sign;
+pub use sign::SignProvider;
 
 use crate::{
     basis::{
         cage::{CageOwner, InitialReceive},
-        pend::PendPool,
-        service::{Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot},
+        pend::{BranchRevoker, PendPool},
+        service::{
+            Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot,
+        },
         unit::UnitId,
     },
     cross::continuation::{ExecutionEntry, UnitPool},
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::{
+        memory::mmu::internal::supports_user_buffer,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
 };
 
 /// Trusted fixed-local scope over the actual Execution provider's records.
 pub struct ExecutionProvider {
     units: &'static UnitPool,
     supply: Provision,
+    contract: Contract,
 }
 
 pub struct RouteTarget<'a> {
@@ -29,13 +37,15 @@ pub struct RouteTarget<'a> {
 }
 
 impl ExecutionProvider {
-    fn describe_route(id: crate::basis::service::RouteId) -> limen_treaty::routing::InspectedRoute {
+    fn describe_route(
+        &self,
+        id: crate::basis::service::RouteId,
+    ) -> limen_treaty::routing::InspectedRoute {
         use core::num::NonZeroU64;
         use limen_treaty::{routing::InspectedRoute, start::RouteClass};
-        // This provider issues only the Execution business provision.
         InspectedRoute {
             identity: id.words(),
-            contract: NonZeroU64::new(4097).expect("Execution contract"),
+            contract: NonZeroU64::new(self.contract as u64).expect("business contract"),
             major: 1,
             minor: 0,
             class: RouteClass::Business,
@@ -43,9 +53,14 @@ impl ExecutionProvider {
     }
 
     pub fn new(units: &'static UnitPool) -> Result<Self, Error> {
+        Self::for_contract(units, Contract::Execution)
+    }
+
+    fn for_contract(units: &'static UnitPool, contract: Contract) -> Result<Self, Error> {
         Ok(Self {
             units,
             supply: Provision::new()?,
+            contract,
         })
     }
 
@@ -59,7 +74,38 @@ impl ExecutionProvider {
         target: RouteTarget<'_>,
         mode: TurnMode,
     ) -> Result<RouteAccess, Error> {
-        let route = PreparedRoute::new(
+        self.publish_route(issuer, slot, records, target, None, mode)
+            .map(|(route, _)| route)
+    }
+
+    /// Publish one separately authorized Receipt for a different User Unit.
+    /// Its receive reservation has one position and carries no Route grant.
+    pub fn open_with_observer(
+        &self,
+        issuer: &CageOwner,
+        slot: &'static RouteSlot,
+        records: &'static PendPool<Grant>,
+        target: RouteTarget<'_>,
+        observer: RouteTarget<'_>,
+        mode: TurnMode,
+    ) -> Result<(RouteAccess, BranchRevoker), Error> {
+        if target.unit == observer.unit {
+            return Err(Error::Denied);
+        }
+        self.publish_route(issuer, slot, records, target, Some(observer), mode)
+            .map(|(route, revoker)| (route, revoker.expect("published observer")))
+    }
+
+    fn publish_route(
+        &self,
+        issuer: &CageOwner,
+        slot: &'static RouteSlot,
+        records: &'static PendPool<Grant>,
+        target: RouteTarget<'_>,
+        observer: Option<RouteTarget<'_>>,
+        mode: TurnMode,
+    ) -> Result<(RouteAccess, Option<BranchRevoker>), Error> {
+        let mut route = PreparedRoute::new(
             issuer,
             slot,
             records,
@@ -67,29 +113,15 @@ impl ExecutionProvider {
             target.receive,
             target.rights,
         )?;
-        let native = self
-            .units
-            .state
-            .acquire(|units| {
-                units
-                    .live(target.unit)
-                    .map(|(binding, _)| binding.memory.native())
-            })
-            .map_err(Error::from)??;
-        // Aperture appointment is write-once for the original Source. A
-        // provision does not gain the operation after it has been published.
-        let inspect = if let Some(binding) = native {
-            let mut probe = TurnWorkspace::<3>::new();
-            let mut plan = probe.plan();
-            binding.plan(&mut plan).map_err(|_| Error::Protection)?;
-            plan.acquire(mode, |held| {
-                binding.boot_words(held).map(|words| words.is_some())
-            })?
-            .map_err(|_| Error::Protection)?
-        } else {
-            false
-        };
-        let mut workspace = TurnWorkspace::<7>::new();
+        if let Some(observer) = &observer {
+            route = route.with_observer(
+                observer.cage,
+                observer.receive,
+                observer.unit.binding(),
+                observer.rights,
+            )?;
+        }
+        let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
         let _ = plan.insert(&self.units.state);
         self.supply.plan(&mut plan);
@@ -105,12 +137,26 @@ impl ExecutionProvider {
             {
                 return Err(Error::Denied);
             }
-            if binding.memory.native().map(|binding| binding.original.id)
-                != native.map(|binding| binding.original.id)
-            {
-                return Err(Error::Protection);
+            // Each Buffer invocation qualifies its actual User mapping.
+            let inspect = supports_user_buffer() && binding.memory.native().is_some();
+            if let Some(observer) = &observer {
+                let (binding, _) = units.live(observer.unit)?;
+                if !matches!(binding.entry, ExecutionEntry::User8004(_))
+                    || binding
+                        .cage
+                        .as_ref()
+                        .is_none_or(|cage| cage.reference() != observer.cage.reference())
+                {
+                    return Err(Error::Denied);
+                }
             }
-            route.publish(held, &self.supply, target.unit.binding(), inspect)
+            route.publish(
+                held,
+                &self.supply,
+                target.unit.binding(),
+                self.contract,
+                inspect,
+            )
         })?
     }
 }

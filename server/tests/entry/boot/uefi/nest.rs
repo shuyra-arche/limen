@@ -45,7 +45,7 @@ use limen_server::{
             internal::x86_64::{context::Controls, format::Format, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        processor::treaty::Dispatchers,
+        processor::treaty::{Dispatchers, Stack},
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
@@ -89,6 +89,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static PROBE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
@@ -984,6 +985,12 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         .range
         .start()
         .get();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    assert!(
+        dispatchers
+            .supply(0, unsafe { &mut *(&raw mut DISPATCH_STACK) })
+            .is_ok()
+    );
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
@@ -992,7 +999,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .unwrap();
@@ -1158,6 +1165,8 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
 }
 
 fn schedule(initial: &'static Initial) -> ! {
+    let range = execution().dispatchers.resident_stack_range().unwrap();
+    let watermark = unsafe { crate::stack::Watermark::paint(range) };
     finish_probe(initial);
     check_original_probe(
         &initial.owner.borrow(),
@@ -1168,6 +1177,7 @@ fn schedule(initial: &'static Initial) -> ! {
     exercise_members(initial);
     unsafe { initial.reserve.borrow_mut().take().unwrap().finish() };
     drain_nest(initial);
+    watermark.report("nest-lifecycle-dispatcher");
     (initial.complete)()
 }
 

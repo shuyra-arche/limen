@@ -749,6 +749,9 @@ pub(crate) unsafe fn check(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
+    #[cfg(target_arch = "riscv64")] route_records: &'static PendPool<
+        limen_server::basis::service::Grant,
+    >,
 ) {
     write("BEGIN recoverable flat\n");
     let before = allowance.balance().unwrap();
@@ -930,6 +933,8 @@ pub(crate) unsafe fn check(
                 #[cfg(target_arch = "riscv64")]
                 reserve_supply,
                 delivery_supplies,
+                #[cfg(target_arch = "riscv64")]
+                route_records,
             );
         }
         let resident_access = flat

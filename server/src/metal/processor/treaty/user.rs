@@ -53,7 +53,7 @@ pub(crate) const fn supported() -> bool {
 #[cfg(limen_target)]
 mod live {
     use super::Image;
-    use crate::metal::memory::mmu::treaty::Context;
+    use crate::metal::{memory::mmu::treaty::Context, processor::treaty::LocalExecution};
 
     #[cfg(target_arch = "riscv64")]
     use crate::metal::{
@@ -91,6 +91,28 @@ mod live {
         Interrupted { next: Option<Ready>, pc: u64 },
     }
 
+    #[cfg_attr(
+        not(target_arch = "riscv64"),
+        expect(dead_code, reason = "no native Funded User window")
+    )]
+    pub(crate) enum FundedStep {
+        Trap(Capture),
+        Interrupted { next: Option<Ready>, pc: u64 },
+    }
+
+    pub(crate) fn funded_supported(context: Context) -> bool {
+        #[cfg(target_arch = "riscv64")]
+        {
+            context_supported(context)
+                && RuntimeTrap::current().is_some_and(RuntimeTrap::supports_funded_user)
+        }
+        #[cfg(not(target_arch = "riscv64"))]
+        {
+            let _ = context;
+            false
+        }
+    }
+
     pub(crate) fn context_supported(context: Context) -> bool {
         #[cfg(target_arch = "riscv64")]
         {
@@ -109,7 +131,7 @@ mod live {
     /// # Safety
     /// The original continuing owner holds the validated User image and
     /// its original address ranges through every native use.
-    pub(crate) unsafe fn prepare(image: Image, context: Context) -> Option<Ready> {
+    pub(crate) unsafe fn prepare(image: Image, context: Context, funded: bool) -> Option<Ready> {
         #[cfg(target_arch = "riscv64")]
         {
             if !context.is_current() {
@@ -117,31 +139,82 @@ mod live {
             }
             let root = NativeContext::current()?;
             let runtime = RuntimeTrap::current()?;
+            let memory = UserMemory {
+                root,
+                executable: image.executable.0..image.executable.1,
+                stack: image.writable_stack.0..image.writable_stack.1,
+            };
+            let start = UserStart {
+                entry: image.entry,
+                stack: image.stack,
+                arguments: [image.arguments, image.argument_count],
+            };
             let native = unsafe {
-                runtime.prepare_user(
-                    UserMemory {
-                        root,
-                        executable: image.executable.0..image.executable.1,
-                        stack: image.writable_stack.0..image.writable_stack.1,
-                    },
-                    UserStart {
-                        entry: image.entry,
-                        stack: image.stack,
-                        arguments: [image.arguments, image.argument_count],
-                    },
-                )
+                if funded {
+                    runtime.prepare_funded_user(memory, start)
+                } else {
+                    runtime.prepare_user(memory, start)
+                }
             }
             .ok()?;
             Some(Ready { native })
         }
         #[cfg(not(target_arch = "riscv64"))]
         {
-            let _ = (image, context);
+            let _ = (image, context, funded);
             None
         }
     }
 
     impl Ready {
+        /// The caller holds the original execution gate for this paid User
+        /// step. The timer remains in the dispatcher throughout the step.
+        pub(crate) unsafe fn enter_funded<O: Copy + Eq>(
+            self,
+            local: &LocalExecution<'_, O>,
+            occupancy: O,
+        ) -> Option<FundedStep> {
+            #[cfg(target_arch = "riscv64")]
+            {
+                if local.accounting().observed() != Ok(Some(occupancy))
+                    || local.running() != Some(occupancy)
+                {
+                    return None;
+                }
+                let clock = local.accounting().qualification()?.timing.clock();
+                let comparison = {
+                    let mut timer = local.accounting().timer()?;
+                    clock.count_for(timer.coverage().ok()?)?
+                };
+                let runtime = RuntimeTrap::current()?;
+                let capture = unsafe { runtime.capture_funded_user(self.native) }?;
+                if !capture.timer_interrupted() {
+                    return Some(FundedStep::Trap(Capture { native: capture }));
+                }
+                // Require a real U-origin timer trap, live pending delivery,
+                // and the exact, still-covered original hardware comparison.
+                let mut timer = local.accounting().timer()?;
+                if clock.count_for(timer.coverage().ok()?)? != comparison
+                    || !capture.original_timer_pending()
+                    || !timer.due().ok()?
+                {
+                    return None;
+                }
+                unsafe { timer.stop_due() }.ok()?;
+                let pc = capture.report().pc as u64;
+                let next = capture
+                    .resume_interrupt()
+                    .ok()
+                    .map(|native| Ready { native });
+                Some(FundedStep::Interrupted { next, pc })
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            {
+                let _ = (local, occupancy);
+                match self.unavailable {}
+            }
+        }
+
         /// # Safety
         /// Caller revalidated the exact running execution and actual image
         /// authorization. Its trusted storage survives the native step.
@@ -243,4 +316,4 @@ mod live {
 }
 
 #[cfg(limen_target)]
-pub(crate) use live::{Step, context_supported, prepare};
+pub(crate) use live::{FundedStep, Step, context_supported, funded_supported, prepare};

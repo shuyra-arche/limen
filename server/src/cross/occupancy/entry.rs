@@ -333,10 +333,26 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
                     .terminal
                     .reject(format_args!("FAIL unqualified Funded Peer"));
             }
-            super::charge::entry::end_peer(&current, start.terminal, (entry.body)())
+            use crate::cross::continuation::FundedPeerBody;
+            match entry.body {
+                FundedPeerBody::Kernel(body) => super::charge::entry::end_peer(
+                    &current,
+                    start.terminal,
+                    crate::metal::processor::treaty::MeterExit::Returned(body()),
+                ),
+                FundedPeerBody::User(image) => {
+                    let result =
+                        crate::cross::continuation::user::run(&mut current, *image, start.terminal);
+                    super::charge::entry::end_user(&current, start.terminal, result, true)
+                }
+            }
         }
         crate::cross::continuation::ExecutionEntry::User8004(image) => {
-            crate::cross::continuation::user::run(&mut current, image)
+            let result = crate::cross::continuation::user::run(&mut current, image, start.terminal);
+            if start.funded.is_some() {
+                super::charge::entry::end_user(&current, start.terminal, result, false);
+            }
+            result
         }
     };
     if let Err(error) = current.leave_end(Some(result)) {

@@ -98,12 +98,9 @@ use limen_server::{
 };
 
 static mut STACKS: Stacks = Stacks::new();
-// The delegated-creation witness includes protected source discovery and a
-// compiler Debug frame that touches more than the 16 KiB default supply.
-// Pay for the scenario in this trusted image, not in every resident Unit.
-#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+// The delegated-creation and Tick witnesses use protected source discovery
+// with large Debug frames. This image supplies the two workload stacks.
 const UNIT_STACK_BYTES: usize = 32 * 1024;
-#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
 static mut UNIT_STACKS: [limen_server::metal::processor::treaty::Stack<UNIT_STACK_BYTES>; 2] =
     [const { limen_server::metal::processor::treaty::Stack::new() }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -137,16 +134,8 @@ fn trace_stack(stage: &str) {
 
 #[inline(never)]
 fn trace_storage() {
-    #[cfg(target_arch = "riscv64")]
-    let (units, unit_end) = {
-        let start = (&raw const UNIT_STACKS).addr();
-        (start, start + 2 * UNIT_STACK_BYTES)
-    };
-    #[cfg(not(target_arch = "riscv64"))]
-    let (units, unit_end) = {
-        let start = (&raw const STACKS).addr();
-        (start, start + size_of::<Stacks>())
-    };
+    let units = (&raw const UNIT_STACKS).addr();
+    let unit_end = units + 2 * UNIT_STACK_BYTES;
     let dispatcher = (&raw const DISPATCHERS).addr();
     let dispatcher_end =
         dispatcher + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
@@ -220,7 +209,6 @@ fn trace_layout() {
     }
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
 fn unit_stack(address: usize) -> Range<usize> {
     let start = (&raw const UNIT_STACKS).addr();
     let index = address.checked_sub(start).expect("supplied Unit stack") / UNIT_STACK_BYTES;
@@ -231,13 +219,7 @@ fn unit_stack(address: usize) -> Range<usize> {
 
 fn stack_address(value: &usize) -> usize {
     let address = core::ptr::from_ref(black_box(value)).addr();
-    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     let original = unit_stack(address);
-    #[cfg(not(any(target_arch = "riscv64", target_arch = "x86_64")))]
-    let original = {
-        let base = (&raw const STACKS).addr();
-        base..base + size_of::<Stacks>()
-    };
     assert!(original.contains(&address));
     address
 }
@@ -397,7 +379,6 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let scratch = retirement::prepare(&boot);
     // Each executable owns its resident supplies for exactly one admission.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
-    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     {
         let [first, second] = unsafe { &mut *(&raw mut UNIT_STACKS) };
         assert!(stacks.supply(0, first).is_ok());

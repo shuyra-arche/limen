@@ -52,6 +52,8 @@ static READY: AtomicBool = AtomicBool::new(false);
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 pub(super) static FUND_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static FUND_INTERRUPT_ROOT: AtomicUsize = AtomicUsize::new(0);
+pub(super) static FUND_INTERRUPT_COMPARISON: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn funded_receiver(execution: &'static Resident) {
     // The actual peer owns the hook slot and interrupts are still masked.
@@ -62,11 +64,18 @@ fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
     use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
     if interrupt.cause() == Cause::Timer {
         let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
+        let (root, comparison): (usize, usize);
+        unsafe {
+            asm!("csrr {}, satp", "csrr {}, 0x14d",
+                out(reg) root, out(reg) comparison, options(nostack, nomem));
+        }
         assert!(
             exec.dispatchers
                 .funded_interrupt(exec.terminal, interrupt)
                 .unwrap()
         );
+        FUND_INTERRUPT_ROOT.store(root, core::sync::atomic::Ordering::Relaxed);
+        FUND_INTERRUPT_COMPARISON.store(comparison, core::sync::atomic::Ordering::Relaxed);
         FUND_INTERRUPTS.fetch_add(1, Release);
         return;
     }
@@ -148,11 +157,50 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 
+pub(super) fn notify_plic_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    use super::user_plic::{FIRST_TIMER_TICKS, IPI_CAPTURED, OLDER_HINT, USER_READY};
+    smp::await_condition(|| USER_READY.load(Acquire), "mixed User receive window");
+    let start: u64;
+    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
+    smp::await_condition(
+        || {
+            let current: u64;
+            unsafe { asm!("rdtime {}", out(reg) current, options(nostack, nomem)) };
+            current.wrapping_sub(start) >= FIRST_TIMER_TICKS
+        },
+        "first Sstc window before SBI delivery",
+    );
+    for _ in 0..4 {
+        send(boot, state);
+        smp::await_condition(
+            || IPI_CAPTURED.load(Acquire) || OLDER_HINT.load(Acquire),
+            "original SBI source settled or rechecked before User entry",
+        );
+        if IPI_CAPTURED.load(Acquire) {
+            return;
+        }
+        assert!(OLDER_HINT.swap(false, core::sync::atomic::Ordering::AcqRel));
+    }
+    panic!("no native software interrupt in the mixed window");
+}
+
 pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
     let phase = super::user::published_doorbell_phase();
     smp::await_condition(
         || phase.load(Acquire) == 1,
         "first published User receive window",
+    );
+    // The same Unit keeps running on the peer for several of its 15 ms
+    // native timer windows before the original SBI sender interrupts it.
+    let start: u64;
+    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
+    smp::await_condition(
+        || {
+            let now: u64;
+            unsafe { asm!("rdtime {}", out(reg) now, options(nostack, nomem)) };
+            now.wrapping_sub(start) >= 530_000
+        },
+        "Sstc observation interval before the first SBI send",
     );
     let first = send(boot, state);
     smp::await_condition(

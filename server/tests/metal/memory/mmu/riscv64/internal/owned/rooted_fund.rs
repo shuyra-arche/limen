@@ -16,6 +16,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::{
     basis::{
+        cage::{CageStorage, CloseProgress},
         cell::table::CellPage,
         room::{FundId, Occupancy, PeriodRecord},
         sign::Sign,
@@ -24,7 +25,7 @@ use limen_server::{
     cross::{
         admission,
         continuation::{Current, ending},
-        founding::create_funded_in_context,
+        founding::{create_funded_in_context, create_funded_user_local},
         occupancy::charge::{
             self,
             entry::enter_funded,
@@ -37,7 +38,7 @@ use limen_server::{
         chrono::treaty::{Clock, LocalTiming, StopBounds, TimingBounds},
         interrupt::{
             riscv64::internal::timer::{Failure, Timer},
-            treaty::{StopFailure, StopSource},
+            treaty::{StopFailure, StopSource, StopTimer},
         },
         memory::mmu::internal::{QualifiedRoot, SharedInstallation, riscv64::context::Context},
         platform::boot::treaty::write,
@@ -453,7 +454,8 @@ pub(super) fn check(
             "rooted Fund comparison still owns a native effect"
         );
     }
-    let _original_supply = funded::detach_fund(room, set, fund, sign).unwrap();
+    let original_supply = funded::detach_fund(room, set, fund, sign).unwrap();
+    check_funded_user(execution, input, clock, sign, original_supply.comparator);
     participation::attach_in(room, set, input.binding).unwrap();
     assert!(matches!(
         funded::detach_fund(room, set, fund, sign),
@@ -473,6 +475,131 @@ pub(super) fn check(
         "PASS RV64 cross-root Fund preparation: original Meter spans K-T-K, denied Entry is paid, K restored before Leave\n",
     );
     returned
+}
+
+#[inline(never)]
+fn check_funded_user(
+    execution: &'static Resident,
+    input: &Peer,
+    clock: &'static Clock,
+    sign: &'static Sign<'static, 1, Occupancy>,
+    timer: &'static mut dyn StopTimer<Failure = StopFailure>,
+) {
+    static CAGE: CageStorage = CageStorage::new();
+    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    let now = clock.sample().unwrap();
+    let hz = clock.frequency();
+    let timing = unsafe {
+        LocalTiming::admit(
+            clock,
+            TimingBounds {
+                minimum_hertz: hz,
+                maximum_hertz: hz,
+                count_error: 1,
+                valid: 0..=now.count() + 3 * hz.get(),
+            },
+        )
+    }
+    .unwrap();
+    let quota = Duration::from_millis(800);
+    let prepared = unsafe {
+        funded::PreparedFund::new(
+            timer,
+            timing,
+            funded::FundConfig {
+                opens: clock.deadline(now.count()),
+                shuts: now.after(Duration::from_millis(1400)).unwrap(),
+                quota,
+                ceiling: Duration::from_millis(260),
+                stop: StopBounds {
+                    elapsed: Duration::from_millis(120),
+                    charged: Duration::from_millis(120),
+                    start: Duration::from_millis(20),
+                },
+            },
+            sign,
+            &mut *(&raw mut PERIODS),
+        )
+    }
+    .unwrap();
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let fund =
+        unsafe { funded::attach_fund_in_context(room, set, prepared, input.binding) }.unwrap();
+    let root = Context::current().unwrap();
+    let cage = CAGE.create().unwrap();
+    let phase = super::user::published_doorbell_phase();
+    phase.store(0, Release);
+    let unit = unsafe {
+        create_funded_user_local(
+            units,
+            room,
+            fund,
+            super::user::published_doorbell_image(),
+            input.binding,
+            input.permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    admission::submit(units, room, unit).unwrap();
+    let period = room.funded_period(set, fund).unwrap();
+    let before = shared_stop::FUND_INTERRUPTS.load(Acquire);
+    let mut previous: Option<Occupancy> = None;
+    let mut spent = Duration::ZERO;
+    // Each wait is unbounded in U. Only after its native budget stop has
+    // produced a settled Charge does the dispatcher allow it to proceed.
+    for (wanted, release, interrupted) in [(1, 2, true), (2, 5, false), (6, 7, true), (7, 7, false)]
+    {
+        let occupied = enter_funded(units, room, set, execution.terminal, fund, sign)
+            .unwrap()
+            .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        assert_eq!(occupied.processor(), smp::peer());
+        assert_eq!(phase.load(Acquire), wanted);
+        assert_eq!(Context::current(), Some(root));
+        assert_eq!(set.pending_leave(), Ok(Some(occupied)));
+        assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+        if let Some(old) = previous {
+            assert_ne!(old, occupied);
+            assert_eq!(old.admission(), occupied.admission());
+            assert_eq!(
+                vacate_funded(units, room, set, fund, old),
+                Err(charge::FundError::Execution(charge::Reason::Gone))
+            );
+        }
+        let paid = vacate_funded(units, room, set, fund, occupied).unwrap();
+        assert_eq!((paid.period, paid.occupancy), (period, occupied));
+        assert_eq!(paid.spent, spent + paid.evidence.maximum);
+        assert_eq!(paid.free + paid.spent, quota);
+        assert_eq!(paid.excess, Duration::ZERO);
+        if interrupted {
+            assert!(paid.evidence.minimum > Duration::from_millis(80));
+            // No supervisor timer capture may substitute for the U capture.
+            assert_eq!(shared_stop::FUND_INTERRUPTS.load(Acquire), before);
+            assert_eq!(comparison(), u64::MAX);
+        }
+        previous = Some(occupied);
+        spent = paid.spent;
+        assert_eq!(set.pending_leave(), Ok(None));
+        phase.store(release, Release);
+    }
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x751 }));
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
+    funded::begin_fund_detach(room, fund).unwrap();
+    let until = clock.sample().unwrap().count() + hz.get();
+    loop {
+        match service(execution, fund, sign, clock, until) {
+            DeadlineProgress::Idle => break,
+            DeadlineProgress::AwaitInterrupt => receive_idle(until),
+            other => panic!("Funded User left an unsettled comparison: {other:?}"),
+        }
+    }
+    funded::detach_fund(room, set, fund, sign).unwrap();
+    write(
+        "PASS funded User8004: original Sstc stopped two U windows, fresh Charges resumed the same frame, native Yield and Exit settled\n",
+    );
 }
 
 fn comparison() -> u64 {

@@ -11,6 +11,7 @@ pub(crate) enum CallResult {
     Register([u64; 3]),
     Inspected(InspectedRoute),
     RejectedBuffer(u64),
+    WaitBuffer([u64; 2]),
 }
 
 #[derive(Clone, Copy)]

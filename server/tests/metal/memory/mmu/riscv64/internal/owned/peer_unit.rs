@@ -54,6 +54,11 @@ static HIGH_ENTRY: RuntimeEntry<()> = RuntimeEntry::new(run_high, ());
 static FUNDED_FOUNDED: AtomicU64 = AtomicU64::new(0);
 static FUNDED_RUNS: AtomicU64 = AtomicU64::new(0);
 static FUNDED_COMPARE: AtomicU64 = AtomicU64::new(0);
+static STOP_PHASE: AtomicU64 = AtomicU64::new(0);
+static STOP_STARTED: AtomicU64 = AtomicU64::new(0);
+static STOP_COMPARE: AtomicU64 = AtomicU64::new(0);
+static STOP_RETURNED: AtomicU64 = AtomicU64::new(0);
+static STOP_RELEASE: AtomicU64 = AtomicU64::new(0);
 static ORDINARY_DONE: AtomicU64 = AtomicU64::new(0);
 static HIGH_DONE: AtomicU64 = AtomicU64::new(0);
 static TARGET_ISSUED: AtomicU64 = AtomicU64::new(0);
@@ -178,6 +183,16 @@ static mut NEXT: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut PAID: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut FUNDED: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut STOP_FOUNDING: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut STOP_ENTER: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut STOP_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut USER_FOUNDING: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut USER_ENTER: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut USER_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_ENTER: MaybeUninit<Peer> = MaybeUninit::uninit();
+static mut ORDINARY_USER_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
+static ORDINARY_USER_PHASE: AtomicU64 = AtomicU64::new(0);
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
     let mut scratch = SharedAssociations::<2>::new();
@@ -307,6 +322,21 @@ pub(super) fn check(
             "ordinary Unit ended at K",
         );
         assert!(resumed.returned());
+        for (slot, phase) in [
+            (&raw mut ORDINARY_USER_FIRST, 1),
+            (&raw mut ORDINARY_USER_ENTER, 2),
+            (&raw mut ORDINARY_USER_RESUME, 3),
+        ] {
+            let fresh = offer(owner, unsafe { &mut *slot });
+            OFFER
+                .acquire(|position| assert!(position.replace(fresh).is_none()))
+                .unwrap();
+            smp::await_condition(
+                || ORDINARY_USER_PHASE.load(Acquire) >= phase,
+                "ordinary User returned its exact T Peer",
+            );
+            assert!(fresh.returned());
+        }
         let funded = offer(owner, unsafe { &mut *(&raw mut FUNDED) });
         OFFER
             .acquire(|slot| assert!(slot.replace(funded).is_none()))
@@ -320,6 +350,29 @@ pub(super) fn check(
         OFFER
             .acquire(|slot| assert!(slot.replace(paid).is_none()))
             .unwrap();
+        smp::await_condition(
+            || STOP_PHASE.load(Acquire) == 1,
+            "finite T execution completed before the stop witness",
+        );
+        assert!(paid.returned());
+        for (position, stage) in [
+            (&raw mut STOP_FOUNDING, 2),
+            (&raw mut STOP_ENTER, 3),
+            (&raw mut STOP_RESUME, 4),
+            (&raw mut USER_FOUNDING, 5),
+            (&raw mut USER_ENTER, 6),
+            (&raw mut USER_RESUME, 7),
+        ] {
+            let fresh = offer(owner, unsafe { &mut *position });
+            OFFER
+                .acquire(|slot| assert!(slot.replace(fresh).is_none()))
+                .unwrap();
+            smp::await_condition(
+                || STOP_PHASE.load(Acquire) >= stage,
+                "funded stop witness returned to the original K root",
+            );
+            assert!(fresh.returned());
+        }
         smp::await_condition(
             || HIGH_DONE.load(Acquire) == 1,
             "high Dispatcher finished at K",
@@ -526,6 +579,8 @@ fn run_high(_: &'static ()) -> ! {
     let (target, permit) = (run.binding, run.permit);
     drive(execution, &mut Predecessor::Owned(&mut kernel), run);
     ORDINARY_DONE.store(1, Release);
+    unsafe { super::shared_stop::TRAP.install() }.unwrap();
+    check_ordinary_user(execution, &mut kernel, target, permit);
     check_funded_peer(execution, &firmware, &mut kernel, target, permit);
     HIGH_DONE.store(1, Release);
     // The original high stack and both roots remain live through the
@@ -534,6 +589,81 @@ fn run_high(_: &'static ()) -> ! {
         core::hint::black_box(&kernel);
         core::hint::spin_loop();
     }
+}
+
+#[inline(never)]
+fn check_ordinary_user(
+    execution: &'static Resident,
+    kernel: &mut Custody<'_, '_>,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+) {
+    use limen_server::{basis::cage::CloseProgress, cross::founding::create_user_local};
+
+    static USER_CAGE: CageStorage = CageStorage::new();
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let cage = USER_CAGE.create().unwrap();
+    let original = Context::current().unwrap();
+    let home = kernel.execution_binding();
+    let founding = wait_offer();
+    let mut target_use = unsafe { kernel.bind_successor(home, target, founding) }.unwrap();
+    unsafe { target_use.install() }.unwrap();
+    assert_ne!(Context::current(), Some(original));
+    let unit = unsafe {
+        create_user_local(
+            units,
+            super::user::unit_image(),
+            target,
+            permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
+    unsafe { target_use.withdraw() }.unwrap();
+    drop(target_use);
+    observe(original, REPLACEMENT.0[0]);
+    admission::submit(units, room, unit).unwrap();
+    ORDINARY_USER_PHASE.store(1, Release);
+
+    let mut enter = || {
+        let fresh = wait_offer();
+        let mut dispatch = unsafe { peer::prepare_owned(units, room, set, kernel, home, fresh) }
+            .unwrap()
+            .unwrap();
+        let occupancy = dispatch.occupancy();
+        assert_eq!(occupancy.unit(), unit);
+        dispatch.install().unwrap();
+        assert_ne!(Context::current(), Some(original));
+        dispatch.enter(execution.terminal).unwrap();
+        assert_eq!(set.pending_leave(), Ok(None));
+        assert_eq!(
+            leave::vacate(units, room, set, occupancy),
+            Err(occupancy::Error::Busy)
+        );
+        dispatch.restore().unwrap();
+        observe(original, REPLACEMENT.0[0]);
+        assert!(fresh.returned());
+        assert_eq!(
+            dispatch.finish().map_err(|(error, _)| error),
+            Ok(Some(occupancy))
+        );
+        leave::vacate(units, room, set, occupancy).unwrap();
+        occupancy
+    };
+    let yielded = enter();
+    ORDINARY_USER_PHASE.store(2, Release);
+    let exited = enter();
+    assert_ne!(yielded, exited);
+    assert_eq!(yielded.admission(), exited.admission());
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x6d5 }));
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    ORDINARY_USER_PHASE.store(3, Release);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS ordinary T User: native Yield and Exit, two fresh Peers, K restored before each Leave
+",
+    );
 }
 
 #[inline(never)]
@@ -562,7 +692,6 @@ fn check_funded_peer(
                 entry::{enter_funded, enter_funded_peer},
                 settlement::vacate_funded,
             },
-            park::DeadlineProgress,
             participation::funded,
         },
         metal::{
@@ -584,7 +713,6 @@ fn check_funded_peer(
     let ordinary = room.local_participation(set).unwrap();
     assert_eq!(room.begin_detach(ordinary), Ok(None));
     room.detach(set, ordinary).unwrap();
-    unsafe { shared_stop::TRAP.install() }.unwrap();
     shared_stop::funded_receiver(execution);
 
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
@@ -759,8 +887,27 @@ fn check_funded_peer(
             value: WITNESS.0[0]
         })
     );
+    drain_fund_comparison(execution, fund, sign, clock);
+    STOP_PHASE.store(1, Release);
+    check_funded_stop(execution, kernel, target, permit, fund, sign);
+    drain_fund_comparison(execution, fund, sign, clock);
+    check_funded_user(execution, kernel, target, permit, fund, sign);
     funded::begin_fund_detach(room, fund).unwrap();
-    let until = clock.sample().unwrap().count() + hertz.get() / 2;
+    drain_fund_comparison(execution, fund, sign, clock);
+    funded::detach_fund(room, set, fund, sign).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS funded T execution: original comparison, real T Unit, K restored, original Charge paid once\n",
+    );
+}
+
+fn drain_fund_comparison(
+    execution: &'static Resident,
+    fund: limen_server::basis::room::FundId,
+    sign: &limen_server::basis::sign::Sign<'_, 1, limen_server::basis::room::Occupancy>,
+    clock: &limen_server::metal::chrono::treaty::Clock,
+) {
+    use limen_server::cross::park::DeadlineProgress;
+    let until = clock.sample().unwrap().count() + clock.frequency().get() / 2;
     loop {
         match super::rooted_fund::service(execution, fund, sign, clock, until) {
             DeadlineProgress::Idle => break,
@@ -768,10 +915,306 @@ fn check_funded_peer(
             other => panic!("original Fund comparison not settled: {other:?}"),
         }
     }
-    funded::detach_fund(room, set, fund, sign).unwrap();
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS funded T execution: original comparison, real T Unit, K restored, original Charge paid once\n",
+}
+
+#[inline(never)]
+fn check_funded_stop(
+    execution: &'static Resident,
+    kernel: &mut Custody<'_, '_>,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    fund: limen_server::basis::room::FundId,
+    sign: &limen_server::basis::sign::Sign<'_, 1, limen_server::basis::room::Occupancy>,
+) {
+    use core::time::Duration;
+    use limen_server::{
+        basis::unit::Lifecycle,
+        cross::{
+            founding::create_preemptible_funded_peer,
+            occupancy::charge::{self, entry::enter_funded_peer, settlement::vacate_funded},
+        },
+    };
+
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let home = kernel.execution_binding();
+    let original = Context::current().unwrap();
+    let target_root = Context::from_bits(TARGET.load(Acquire)).unwrap();
+    let founding = wait_offer();
+    let mut installed = unsafe { kernel.bind_successor(home, target, founding) }.unwrap();
+    unsafe { installed.install() }.unwrap();
+    let span = (&raw const limen_peer_stop_span_start).addr()
+        ..(&raw const limen_peer_stop_span_end).addr();
+    let unit = unsafe {
+        create_preemptible_funded_peer(
+            units,
+            room,
+            fund,
+            work_until_stopped,
+            Duration::from_millis(10),
+            span,
+            home,
+            target,
+            permit,
+            &installed,
+        )
+    }
+    .unwrap();
+    unsafe { installed.withdraw() }.unwrap();
+    drop(installed);
+    observe(original, REPLACEMENT.0[0]);
+    admission::submit(units, room, unit).unwrap();
+    STOP_PHASE.store(2, Release);
+
+    let period = room.funded_period(set, fund).unwrap();
+    let before = super::shared_stop::FUND_INTERRUPTS.load(Acquire);
+    let first = wait_offer();
+    let interrupted = unsafe {
+        enter_funded_peer(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            kernel,
+            target,
+            first,
+        )
+    }
+    .unwrap()
+    .unwrap();
+    observe(original, REPLACEMENT.0[0]);
+    assert!(first.returned());
+    assert_eq!(interrupted.unit(), unit);
+    assert_eq!(STOP_STARTED.load(Acquire), 1);
+    assert_eq!(STOP_RETURNED.load(Acquire), 0);
+    assert_eq!(
+        super::shared_stop::FUND_INTERRUPTS.load(Acquire),
+        before + 1
     );
+    assert_eq!(
+        super::shared_stop::FUND_INTERRUPT_ROOT.load(Acquire) as u64,
+        target_root.bits()
+    );
+    assert_eq!(
+        super::shared_stop::FUND_INTERRUPT_COMPARISON.load(Acquire) as u64,
+        STOP_COMPARE.load(Acquire),
+    );
+    assert_eq!(set.pending_leave(), Ok(Some(interrupted)));
+    let charged = vacate_funded(units, room, set, fund, interrupted).unwrap();
+    assert_eq!((charged.period, charged.occupancy), (period, interrupted));
+    assert!(charged.evidence.minimum > Duration::ZERO && charged.spent > Duration::ZERO);
+    assert_eq!(charged.excess, Duration::ZERO);
+    assert_eq!(charged.free + charged.spent, Duration::from_millis(800));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert_eq!(
+        vacate_funded(units, room, set, fund, interrupted),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+
+    STOP_RELEASE.store(1, Release);
+    STOP_PHASE.store(3, Release);
+    let next = wait_offer();
+    let completed = unsafe {
+        enter_funded_peer(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            kernel,
+            target,
+            next,
+        )
+    }
+    .unwrap()
+    .unwrap();
+    observe(original, REPLACEMENT.0[0]);
+    assert!(next.returned());
+    assert_ne!(completed, interrupted);
+    assert_eq!(completed.unit(), unit);
+    assert_eq!(STOP_STARTED.load(Acquire), 1);
+    assert_eq!(STOP_RETURNED.load(Acquire), 1);
+    let settled = vacate_funded(units, room, set, fund, completed).unwrap();
+    assert_eq!((settled.period, settled.occupancy), (period, completed));
+    assert_eq!(settled.excess, Duration::ZERO);
+    assert_eq!(settled.spent, charged.spent + settled.evidence.maximum);
+    assert_eq!(charged.free, settled.free + settled.evidence.maximum);
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x752 }));
+    STOP_PHASE.store(4, Release);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS funded T stop: exact timer trap on T, K restored before settlement, original frame resumed on fresh peer\n",
+    );
+}
+
+#[inline(never)]
+fn check_funded_user(
+    execution: &'static Resident,
+    kernel: &mut Custody<'_, '_>,
+    target: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    fund: limen_server::basis::room::FundId,
+    sign: &limen_server::basis::sign::Sign<'_, 1, limen_server::basis::room::Occupancy>,
+) {
+    use core::time::Duration;
+    use limen_server::{
+        basis::{cage::CloseProgress, unit::Lifecycle},
+        cross::{
+            founding::create_funded_user_peer,
+            occupancy::charge::{self, entry::enter_funded_peer, settlement::vacate_funded},
+        },
+        metal::processor::treaty::user::Image,
+    };
+
+    static USER_CAGE: CageStorage = CageStorage::new();
+    static mut IMAGE: MaybeUninit<Image> = MaybeUninit::uninit();
+    let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+    let home = kernel.execution_binding();
+    let original = Context::current().unwrap();
+    let cage = USER_CAGE.create().unwrap();
+    let image = unsafe { (&mut *(&raw mut IMAGE)).write(super::user::funded_peer_image()) };
+    let phase = super::user::published_doorbell_phase();
+    phase.store(0, Release);
+
+    let founding = wait_offer();
+    let mut installed = unsafe { kernel.bind_successor(home, target, founding) }.unwrap();
+    unsafe { installed.install() }.unwrap();
+    assert_ne!(Context::current(), Some(original));
+    let unit = unsafe {
+        create_funded_user_peer(
+            units,
+            room,
+            fund,
+            image,
+            cage.reference(),
+            Duration::from_millis(10),
+            home,
+            target,
+            permit,
+            &installed,
+        )
+    }
+    .unwrap();
+    unsafe { installed.withdraw() }.unwrap();
+    drop(installed);
+    observe(original, REPLACEMENT.0[0]);
+    admission::submit(units, room, unit).unwrap();
+    STOP_PHASE.store(5, Release);
+
+    let period = room.funded_period(set, fund).unwrap();
+    let supervisor_interrupts = super::shared_stop::FUND_INTERRUPTS.load(Acquire);
+    let busy = wait_offer();
+    let interrupted = unsafe {
+        enter_funded_peer(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            kernel,
+            target,
+            busy,
+        )
+    }
+    .unwrap()
+    .unwrap();
+    observe(original, REPLACEMENT.0[0]);
+    assert!(busy.returned());
+    assert_eq!(interrupted.unit(), unit);
+    assert_eq!(phase.load(Acquire), 1);
+    assert_eq!(
+        super::shared_stop::FUND_INTERRUPTS.load(Acquire),
+        supervisor_interrupts
+    );
+    assert_eq!(comparison(), u64::MAX);
+    assert_eq!(set.pending_leave(), Ok(Some(interrupted)));
+    let charged = vacate_funded(units, room, set, fund, interrupted).unwrap();
+    assert_eq!((charged.occupancy, charged.period), (interrupted, period));
+    assert!(charged.evidence.minimum > Duration::from_millis(80));
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
+    assert_eq!(set.pending_leave(), Ok(None));
+
+    // The restarted image would overwrite this release with 1 and wait again.
+    phase.store(2, Release);
+    STOP_PHASE.store(6, Release);
+    let next = wait_offer();
+    let completed = unsafe {
+        enter_funded_peer(
+            units,
+            room,
+            set,
+            execution.terminal,
+            fund,
+            sign,
+            kernel,
+            target,
+            next,
+        )
+    }
+    .unwrap()
+    .unwrap();
+    observe(original, REPLACEMENT.0[0]);
+    assert!(next.returned());
+    assert_ne!(completed, interrupted);
+    assert_eq!(completed.admission(), interrupted.admission());
+    assert_eq!(
+        vacate_funded(units, room, set, fund, interrupted),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+    let finished = vacate_funded(units, room, set, fund, completed).unwrap();
+    assert_eq!((finished.occupancy, finished.period), (completed, period));
+    assert_eq!(finished.spent, charged.spent + finished.evidence.maximum);
+    assert_eq!(charged.free, finished.free + finished.evidence.maximum);
+    assert_eq!(finished.excess, Duration::ZERO);
+    ending::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x762 }));
+    cage.begin_close().unwrap();
+    assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    STOP_PHASE.store(7, Release);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS funded T User: original Sstc in U, K restored before Charge, same User frame on fresh peer\n",
+    );
+}
+
+unsafe extern "C" {
+    static limen_peer_stop_span_start: u8;
+    static limen_peer_stop_span_end: u8;
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn wait_for_stop(_release: *const u64) -> u64 {
+    core::arch::naked_asm!(
+        "li a1, 0x752",
+        ".global limen_peer_stop_span_start",
+        "limen_peer_stop_span_start:",
+        "csrsi sstatus, 2",
+        "2: ld t0, 0(a0)",
+        "beqz t0, 2b",
+        "fence r, rw",
+        "csrci sstatus, 2",
+        ".global limen_peer_stop_span_end",
+        "limen_peer_stop_span_end:",
+        "mv a0, a1",
+        "ret",
+    );
+}
+
+fn work_until_stopped() -> u64 {
+    let target = Context::from_bits(TARGET.load(Acquire)).unwrap();
+    observe(target, WITNESS.0[0]);
+    assert_eq!(STOP_STARTED.fetch_add(1, Release), 0);
+    assert_eq!(smp::execution().dispatchers.pending_leave(), Ok(None));
+    STOP_COMPARE.store(comparison(), Release);
+    let marker = core::hint::black_box([FRAME_WORD; 8]);
+    let result = unsafe { wait_for_stop(STOP_RELEASE.as_ptr()) };
+    observe(target, WITNESS.0[0]);
+    assert_eq!(core::hint::black_box(marker), [FRAME_WORD; 8]);
+    assert_eq!(STOP_RETURNED.fetch_add(1, Release), 0);
+    result
 }
 
 fn comparison() -> u64 {

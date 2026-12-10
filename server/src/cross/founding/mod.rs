@@ -31,17 +31,17 @@ use crate::{
     },
 };
 pub use error::Error;
-#[cfg(limen_target)]
-pub use funded::create_funded_peer;
 pub use funded::{create_funded, create_funded_in_context, create_funded_segment};
 #[cfg(limen_target)]
-pub use immediate::create_migratable_in_context;
+pub use funded::{create_funded_peer, create_funded_user_peer, create_preemptible_funded_peer};
 use immediate::ordinary_binding;
 pub use immediate::{
     UserFaultSource, create, create_bound, create_in_cage, create_in_cpu_context, create_local,
     create_migratable, create_preemptible, create_segment, create_stoppable, create_supervised,
     create_user_local, create_user_local_recoverable, create_with_context_permit,
 };
+#[cfg(limen_target)]
+pub use immediate::{create_funded_user_local, create_migratable_in_context};
 use materials::Materials;
 use request::Stage;
 pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};

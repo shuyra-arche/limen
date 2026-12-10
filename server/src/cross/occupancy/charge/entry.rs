@@ -25,6 +25,33 @@ use core::{num::NonZeroUsize, ops::Range};
 
 #[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
+    end_metered(current, terminal, MeterExit::Returned(value))
+}
+
+#[cfg(limen_target)]
+pub(in crate::cross) fn end_user(
+    current: &Current,
+    terminal: Terminal,
+    end: crate::basis::unit::End,
+    peer: bool,
+) -> ! {
+    use crate::basis::unit::{End, ExecutionCause};
+    let result = match end {
+        End::Returned { value } => MeterExit::Returned(value),
+        End::Faulted(fault) => MeterExit::UserFault {
+            pc: fault.instruction.map(|address| address.get()),
+            page: fault.cause == ExecutionCause::Page,
+        },
+        End::Cancelled => terminal.reject(format_args!("FAIL unexpected Fund User End")),
+    };
+    if peer {
+        end_peer(current, terminal, result);
+    }
+    end_metered(current, terminal, result)
+}
+
+#[cfg(limen_target)]
+fn end_metered(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     };
@@ -39,10 +66,7 @@ pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -
     if !treaty::stop_ready_in(native) || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
     }
-    let Some(context) = running
-        .local
-        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
-    else {
+    let Some(context) = running.local.record_metered_exit(running.occupancy, result) else {
         terminal.reject(format_args!("FAIL Fund terminal occupation"));
     };
     unsafe { running.local.leave(running.occupancy, context) };
@@ -50,17 +74,14 @@ pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -
 }
 
 #[cfg(limen_target)]
-pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, value: u64) -> ! {
+pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL funded peer terminal gate"));
     };
     if !treaty::stop_ready_in(running.native) || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL funded peer terminal profile"));
     }
-    let Some(context) = running
-        .local
-        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
-    else {
+    let Some(context) = running.local.record_metered_exit(running.occupancy, result) else {
         terminal.reject(format_args!("FAIL funded peer terminal occupation"));
     };
     unsafe { running.local.leave(running.occupancy, context) };
@@ -203,8 +224,11 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             .acquire(|units| {
                 let (binding, _) = units.live(candidate.unit())?;
                 match binding.entry {
-                    ExecutionEntry::Kernel(_) => Ok::<_, Error>(binding.memory.native()),
-                    _ => Err(Error::Unsupported),
+                    ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
+                        Ok::<_, Error>(binding.memory.native())
+                    }
+                    #[cfg(limen_target)]
+                    ExecutionEntry::FundedPeer(_) => Err(Error::Unsupported),
                 }
             })
             .map_err(Error::from)??,
@@ -281,6 +305,16 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     (Some(span), binding.extension.is_some())
                 }
                 #[cfg(limen_target)]
+                (Route::Local, ExecutionEntry::User8004(_)) => {
+                    if !native.is_some_and(treaty::user::funded_supported)
+                        || binding.memory.native().map(|memory| memory.original.id) != link
+                        || unsafe { context.suspended() }
+                    {
+                        return Err(Error::Unsupported);
+                    }
+                    (None, false)
+                }
+                #[cfg(limen_target)]
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
                     if bounded.home != home.original.id
                         || binding.memory.native().map(|memory| memory.original.id)
@@ -289,13 +323,12 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                         return Err(Error::Protection);
                     }
                     if bounded.tail > stop.start
-                        || unsafe { context.suspended() }
-                        || binding.span.is_some()
                         || binding.extension.is_some()
+                        || (binding.span.is_none() && unsafe { context.suspended() })
                     {
                         return Err(Error::Unsupported);
                     }
-                    (None, false)
+                    (binding.span.map(|(start, end)| start..end), false)
                 }
                 _ => return Err(Error::Unsupported),
             };
@@ -498,13 +531,23 @@ impl Measuring {
             ..
         } = self.0;
         unsafe {
-            local.enter_recoverable(
-                occupancy,
-                native,
-                TimerRecovery::Targeted(context),
-                (&raw const start).cast(),
-                span.expect("same-root recoverable entry"),
-            )
+            if let Some(span) = span {
+                local.enter_recoverable(
+                    occupancy,
+                    native,
+                    TimerRecovery::Targeted(context),
+                    (&raw const start).cast(),
+                    span,
+                );
+            } else {
+                #[cfg(limen_target)]
+                {
+                    assert!(matches!(start.entry, ExecutionEntry::User8004(_)));
+                    local.enter(occupancy, native, context, (&raw const start).cast());
+                }
+                #[cfg(not(limen_target))]
+                unreachable!("native Funded User entry")
+            }
         };
         Self::close(local, occupancy);
         Ok(EntryOutcome::Entered(occupancy))
@@ -521,14 +564,15 @@ impl Measuring {
 }
 
 #[cfg(limen_target)]
-/// Run one finite trusted Unit through the exact published T Peer, using
+/// Run one trusted Unit through the exact published T Peer, using
 /// one original K Meter. The caller settles the returned original Leave.
 ///
 /// # Safety
 /// Both roots retain the exact Dispatcher and Unit mappings, trap state
-/// and local timing source. The finite T entry and total masked tail must
-/// satisfy the original certification. An unconfirmed K restoration is
-/// fatal to this dispatcher; it cannot allow another occupancy.
+/// and local timing source. A finite body stays masked; a recoverable
+/// body opens interrupts in its admitted span. The original certification
+/// covers entry, the stop or masked return, and verified K restoration.
+/// An unconfirmed K restoration is fatal to this dispatcher.
 pub unsafe fn enter_funded_peer<const N: usize>(
     units: &'static UnitPool,
     room: &'static Room,
@@ -586,13 +630,19 @@ pub unsafe fn enter_funded_peer<const N: usize>(
                 return Err(Error::Protection);
             }
             measuring.0.check_peer_entry(home, target, peer, native)?;
+            if let Some(span) = &measuring.0.span {
+                if !unsafe { local.permits_recovery_in(measuring.0.context, span, Some(native)) } {
+                    return Err(Error::Unsupported);
+                }
+            }
             measuring.0.opening(&local).ok_or(Error::Timing)?;
-            local.arm_funded_peer(occupancy, native);
             unsafe {
-                local.enter_peer(
+                local.enter_funded_peer(
                     occupancy,
+                    native,
                     measuring.0.context,
                     (&raw const measuring.0.start).cast(),
+                    measuring.0.span.clone(),
                 )
             };
             Ok(())
@@ -670,6 +720,13 @@ impl Prepared {
             let ExecutionEntry::FundedPeer(entry) = binding.entry else {
                 return Err(Error::Protection);
             };
+            if matches!(
+                entry.body,
+                crate::cross::continuation::FundedPeerBody::User(_)
+            ) && !treaty::user::funded_supported(native)
+            {
+                return Err(Error::Unsupported);
+            }
             let processor =
                 crate::metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)

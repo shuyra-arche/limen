@@ -193,6 +193,14 @@ impl RoomState {
     }
 
     #[cfg(limen_target)]
+    pub(crate) fn withdraw_call(&mut self, call: Occupancy) -> Result<(), Error> {
+        self.call_departed(call)?;
+        let slot = self.admission_slot(call.unit(), call.admission())?;
+        self.admissions.get_mut(slot).gate = Gate::Closed;
+        self.settle_call(call)
+    }
+
+    #[cfg(limen_target)]
     pub(crate) fn settle_call(&mut self, call: Occupancy) -> Result<(), Error> {
         self.settle_wait(call, Park::Call)
     }

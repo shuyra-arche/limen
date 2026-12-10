@@ -137,7 +137,7 @@ pub enum UserTimedReturn {
 /// This can return to User but cannot request a Kernel dispatcher stop.
 #[must_use]
 pub struct UserTimerCapture {
-    capture: UserCapture,
+    pub(super) capture: UserCapture,
     comparison: u64,
 }
 
@@ -217,6 +217,16 @@ impl TimedFrame {
 }
 
 impl UserCapture {
+    pub(crate) fn timer_interrupted(&self) -> bool {
+        self.cause == TIMER_CAUSE
+    }
+
+    pub(crate) fn original_timer_pending(&self) -> bool {
+        let pending: usize;
+        unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
+        self.timer_interrupted() && pending & (1 << 5) != 0
+    }
+
     pub fn report(&self) -> UserReport {
         let frame = &self.continuation.frame;
         UserReport {
@@ -230,7 +240,7 @@ impl UserCapture {
         }
     }
 
-    pub(super) fn resume_interrupt(self) -> Result<UserContinuation, UserError> {
+    pub(crate) fn resume_interrupt(self) -> Result<UserContinuation, UserError> {
         self.continuation.check_position()?;
         Ok(self.continuation)
     }
@@ -317,11 +327,35 @@ impl UserContinuation {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum UserSource {
-    Masked,
-    Timer,
-    Software,
-    External,
+pub(super) struct UserSource {
+    software: bool,
+    timer: bool,
+    external: bool,
+}
+
+impl UserSource {
+    pub(super) const MASKED: Self = Self {
+        software: false,
+        timer: false,
+        external: false,
+    };
+    const TIMER: Self = Self {
+        timer: true,
+        ..Self::MASKED
+    };
+    pub(super) const SOFTWARE: Self = Self {
+        software: true,
+        ..Self::MASKED
+    };
+    pub(super) const EXTERNAL: Self = Self {
+        external: true,
+        ..Self::MASKED
+    };
+    #[cfg(limen_firmware = "sbi")]
+    pub(super) const EXTERNAL_SOFTWARE: Self = Self {
+        external: true,
+        ..Self::SOFTWARE
+    };
 }
 
 pub(super) struct Window {
@@ -332,6 +366,22 @@ pub(super) struct Window {
 }
 
 impl RuntimeTrap {
+    pub(crate) fn supports_funded_user(&self) -> bool {
+        self.material.sources.timer() && supervisor::enabled_covered(false, true, false)
+    }
+
+    /// The original Fund arming remains resident. No mutable borrowing of
+    /// its comparator crosses the actual User instructions.
+    pub(crate) unsafe fn capture_funded_user(
+        &'static self,
+        continuation: UserContinuation,
+    ) -> Option<UserCapture> {
+        if !self.supports_funded_user() {
+            return None;
+        }
+        unsafe { self.capture_user(continuation, UserSource::TIMER) }.ok()
+    }
+
     /// Prepare integer User entry on the exact installed runtime and root.
     ///
     /// # Safety
@@ -344,7 +394,24 @@ impl RuntimeTrap {
         memory: UserMemory,
         start: UserStart,
     ) -> Result<UserContinuation, UserError> {
-        let (processor, status) = self.user_context(memory.root, UserSource::Masked)?;
+        self.prepare_user_in(memory, start, UserSource::MASKED)
+    }
+
+    pub(crate) unsafe fn prepare_funded_user(
+        &'static self,
+        memory: UserMemory,
+        start: UserStart,
+    ) -> Result<UserContinuation, UserError> {
+        self.prepare_user_in(memory, start, UserSource::TIMER)
+    }
+
+    fn prepare_user_in(
+        &'static self,
+        memory: UserMemory,
+        start: UserStart,
+        source: UserSource,
+    ) -> Result<UserContinuation, UserError> {
+        let (processor, status) = self.user_context(memory.root, source)?;
         let low = |range: &Range<usize>| {
             0 < range.start && range.start < range.end && range.end <= USER_END
         };
@@ -384,7 +451,7 @@ impl RuntimeTrap {
         &'static self,
         continuation: UserContinuation,
     ) -> Result<UserCapture, UserError> {
-        unsafe { self.capture_user(continuation, UserSource::Masked) }.map_err(|(_, error)| error)
+        unsafe { self.capture_user(continuation, UserSource::MASKED) }.map_err(|(_, error)| error)
     }
 
     /// Run one User window with an exclusively appointed local timer.
@@ -399,7 +466,8 @@ impl RuntimeTrap {
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
     ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
-        unsafe { self.enter_user_timer(continuation, timer, deadline) }.map_err(|(_, error)| error)
+        unsafe { self.enter_user_timer(continuation, timer, deadline, UserSource::MASKED) }
+            .map_err(|(_, error)| error)
     }
 
     // Appointed callers keep an unentered continuation on any refusal. The
@@ -409,8 +477,9 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
+        admitted: UserSource,
     ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {
-        let (processor, _) = match self.user_context(continuation.memory.root, UserSource::Masked) {
+        let (processor, _) = match self.user_context(continuation.memory.root, admitted) {
             Ok(context) => context,
             Err(error) => return Err((continuation, error.into())),
         };
@@ -436,7 +505,11 @@ impl RuntimeTrap {
                 .map_or(UserTimerError::Source, Into::into);
             return Err((continuation, error));
         }
-        let capture = match unsafe { self.capture_user(continuation, UserSource::Timer) } {
+        let sources = UserSource {
+            timer: true,
+            ..admitted
+        };
+        let capture = match unsafe { self.capture_user(continuation, sources) } {
             Ok(capture) => capture,
             Err((continuation, error)) => {
                 let error = unsafe { timer.clear() }
@@ -514,11 +587,7 @@ impl RuntimeTrap {
         let status = machine::status();
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
             || !profile::integer(status)
-            || !supervisor::enabled_covered(
-                matches!(source, UserSource::Software),
-                matches!(source, UserSource::Timer),
-                matches!(source, UserSource::External),
-            )
+            || !supervisor::enabled_covered(source.software, source.timer, source.external)
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()
             || !treaty::can_switch()

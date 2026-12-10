@@ -23,6 +23,8 @@ pub(crate) enum FundedDeparture {
     DeferredWait(DeadlineId),
     PublishedWait,
     Returned,
+    #[cfg(limen_target)]
+    UserYielded,
 }
 
 impl RoomState {
@@ -91,6 +93,11 @@ impl RoomState {
                 (None, Some(FundedStack::Deadline))
             }
             FundedDeparture::Returned => (Some(LeaveDestination::Release), None),
+            #[cfg(limen_target)]
+            FundedDeparture::UserYielded => (
+                Some(LeaveDestination::Ready),
+                Some(FundedStack::Interrupted),
+            ),
         };
         if let Some(destination) = destination {
             self.request_leave(occupancy, destination)?;
