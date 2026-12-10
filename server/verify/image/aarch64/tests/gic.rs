@@ -9,6 +9,9 @@ use guest::platform;
 #[path = "../../../../tests/metal/interrupt/aarch64/gic/native/mod.rs"]
 mod native;
 
+#[path = "../../../../tests/metal/processor/execution/runtime_terminal/arm_guest.rs"]
+mod terminal;
+
 guest::entry! {
     platform: platform::Platform {
         serial: platform::Serial::Second,
@@ -16,6 +19,12 @@ guest::entry! {
     },
     test: |boot| {
         assert_ne!(uefi_fixture::target(), uefi_fixture::processor());
+        match option_env!("LIMEN_ARM_BAD_STACK") {
+            Some("sp-el1") => terminal::check(false),
+            Some("sp-el0") => terminal::check(true),
+            Some(_) => panic!("unknown EL1 terminal observation"),
+            None => {}
+        }
         native::check(boot, platform::Vector::Default);
     },
 }
