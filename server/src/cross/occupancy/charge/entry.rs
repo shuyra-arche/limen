@@ -138,17 +138,25 @@ fn prepare_funded<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<(LocalExecution<'static, Occupancy>, Prepared)>, FundError> {
-    prepare_for(units, room, dispatchers, terminal, fund, sign, Route::Local)
+    prepare_for::<N, 5>(
+        units,
+        room,
+        dispatchers,
+        terminal,
+        fund,
+        sign,
+        &Route::Local,
+    )
 }
 
-fn prepare_for<const N: usize>(
+fn prepare_for<const N: usize, const TURNS: usize>(
     units: &'static UnitPool,
     room: &'static Room,
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
-    route: Route,
+    route: &Route,
 ) -> Result<Option<(LocalExecution<'static, Occupancy>, Prepared)>, FundError> {
     room.check_scope(units.scope).map_err(Error::from)?;
     let (processor, local) = dispatcher(room, dispatchers, fund)?;
@@ -201,7 +209,7 @@ fn prepare_for<const N: usize>(
             })
             .map_err(Error::from)??,
         #[cfg(limen_target)]
-        Route::Peer { home, .. } => Some(home),
+        Route::Peer { home, .. } => Some(*home),
     };
     if native.is_some() != memory.is_some() {
         return Err(Error::Protection.into());
@@ -274,7 +282,7 @@ fn prepare_for<const N: usize>(
                 }
                 #[cfg(limen_target)]
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
-                    if bounded.home.original.id != home.original.id
+                    if bounded.home != home.original.id
                         || binding.memory.native().map(|memory| memory.original.id)
                             != Some(target.original.id)
                     {
@@ -302,7 +310,7 @@ fn prepare_for<const N: usize>(
             local.arm_meter(occupancy);
             Ok((occupancy, context, entry, span, segment, wait_reply))
         };
-        let mut workspace = TurnWorkspace::<8>::new();
+        let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(&units.state).expect("Fund Unit");
         plan.insert(&room.state).expect("Fund Room");
@@ -536,14 +544,14 @@ pub unsafe fn enter_funded_peer<const N: usize>(
         return Err(Error::Unsupported.into());
     }
     let home = kernel.execution_binding();
-    let Some((local, prepared)) = prepare_for(
+    let Some((local, prepared)) = prepare_for::<N, 8>(
         units,
         room,
         set,
         terminal,
         fund,
         sign,
-        Route::Peer { home, target, peer },
+        &Route::Peer { home, target, peer },
     )?
     else {
         return Ok(None);
@@ -666,7 +674,7 @@ impl Prepared {
                 crate::metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)
                 || binding.class != Class::Funded(fund)
-                || entry.home.original.id != home.original.id
+                || entry.home != home.original.id
                 || room.fund(processor, fund)?.link != Some(home.original.id)
                 || binding.memory.native().map(|memory| memory.original.id)
                     != Some(target.original.id)

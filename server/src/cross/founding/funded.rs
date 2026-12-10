@@ -127,7 +127,7 @@ pub unsafe fn create_funded_peer(
     }
     let mut binding = KernelBinding::new(
         ExecutionEntry::FundedPeer(FundedPeerEntry {
-            home,
+            home: home.original.id,
             body: entry,
             tail,
         }),
