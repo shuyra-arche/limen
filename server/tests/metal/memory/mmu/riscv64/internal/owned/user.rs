@@ -79,6 +79,8 @@ unsafe extern "C" {
     static limen_faulting_user_unit: u8;
     static limen_user_pager_start: u8;
     static limen_user_pager_load: u8;
+    static limen_user_pager_writer: u8;
+    static limen_user_pager_store: u8;
     static limen_user_identify_start: u8;
     static limen_user_submit_start: u8;
     static limen_user_pageable_call: u8;
@@ -95,6 +97,7 @@ unsafe extern "C" {
     static limen_published_wait_second: u8;
     static limen_published_wait_second_end: u8;
     static limen_published_doorbell: u8;
+    static limen_peer_funded_user: u8;
     static limen_published_doorbell_wait_first: u8;
     static limen_published_doorbell_wait_first_end: u8;
     static limen_published_doorbell_wait_second: u8;
@@ -227,6 +230,16 @@ limen_user_pager_load:
     mv a5, zero
     ecall
     unimp
+
+    .globl limen_user_pager_writer
+limen_user_pager_writer:
+    li t0, 0x400071e0
+    li t1, 0x746
+    .globl limen_user_pager_store
+limen_user_pager_store:
+    sd t1, 0(t0)
+    ld a3, 0(t0)
+    j .Lexit_unit
 
     .globl limen_user_identify_start
 limen_user_identify_start:
@@ -427,6 +440,23 @@ limen_published_wait_second_end:
     li t0, 0x5d
     bne gp, t0, .Lbad_unit
     li a3, 0x74a
+    j .Lexit_unit
+    .globl limen_peer_funded_user
+limen_peer_funded_user:
+    li s7, 0x762
+    li tp, 0x63
+    li s0, {doorbell_word}
+    li t0, 1
+    amoswap.d.rl zero, t0, (s0)
+.Lpeer_user_wait:
+    ld t0, 0(s0)
+    li t1, 2
+    bne t0, t1, .Lpeer_user_wait
+    li t0, 0x762
+    bne s7, t0, .Lbad_unit
+    li t0, 0x63
+    bne tp, t0, .Lbad_unit
+    li a3, 0x762
     j .Lexit_unit
     .globl limen_published_doorbell
 limen_published_doorbell:
@@ -1029,6 +1059,17 @@ pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Ima
         writable_stack: (STACK as usize, TOP),
         readonly: (ARGUMENTS as usize, (ARGUMENTS + PAGE) as usize),
     }
+}
+
+pub(super) fn pager_writer() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_user_pager_writer),
+        ..pager_image()
+    }
+}
+
+pub(super) fn pager_store() -> u64 {
+    user_address(&raw const limen_user_pager_store) as u64
 }
 
 pub(super) fn pager_load() -> u64 {
@@ -2257,6 +2298,13 @@ pub(super) fn published_plic_waits() -> [core::ops::Range<usize>; 2] {
 
 pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {
     unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(2)) }
+}
+
+pub(super) fn funded_peer_image() -> limen_server::metal::processor::treaty::user::Image {
+    limen_server::metal::processor::treaty::user::Image {
+        entry: user_address(&raw const limen_peer_funded_user),
+        ..pager_image()
+    }
 }
 
 pub(super) fn published_doorbell_image() -> limen_server::metal::processor::treaty::user::Image {

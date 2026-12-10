@@ -184,6 +184,32 @@ impl PageableCall {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum UserAccess {
+    Read,
+    Write,
+}
+
+impl UserAccess {
+    fn image(self) -> limen_server::metal::processor::treaty::user::Image {
+        match self {
+            Self::Read => super::user::pager_image(),
+            Self::Write => super::user::pager_writer(),
+        }
+    }
+
+    fn fault(self) -> (PageFaultCause, u64, u64) {
+        match self {
+            Self::Read => (PageFaultCause::Load, super::user::pager_load(), 0x4000_7008),
+            Self::Write => (
+                PageFaultCause::Store,
+                super::user::pager_store(),
+                0x4000_71e0,
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
     Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
@@ -193,7 +219,7 @@ pub(crate) enum Step {
         pend::HoldingAccess<NestReserve>,
         usize,
     ),
-    StartUser(nest::DeckId, Permit, nest::SpanId),
+    StartUser(nest::DeckId, Permit, nest::SpanId, UserAccess),
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
     CheckUserOrdinaryEntry,
@@ -355,14 +381,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|original| assert!(original.replace(span).is_none()))
                 .unwrap();
         }
-        Step::StartUser(context, permit, span) => {
+        Step::StartUser(context, permit, span, access) => {
             let clock = smp::fault_clock();
             let count = clock.sample().unwrap().count() + 6 * clock.frequency().get();
             let cage = USER_CAGE.create().unwrap();
             let unit = unsafe {
                 limen_server::cross::founding::create_user_local_recoverable(
                     &exec.units,
-                    super::user::pager_image(),
+                    access.image(),
                     slot.execution_binding(context).unwrap(),
                     permit,
                     cage.reference(),
@@ -386,9 +412,11 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             assert_eq!(leave.unit(), unit);
             let report = exec.dispatchers.pending_page_fault(leave).unwrap().unwrap();
             assert_eq!(report.origin, PageFaultOrigin::User);
-            assert_eq!(report.pc.get(), super::user::pager_load());
-            assert_eq!(report.address.get(), 0x4000_7008);
-            assert_eq!(report.cause, PageFaultCause::Load);
+            let (cause, pc, address) = access.fault();
+            assert_eq!(
+                (report.cause, report.pc.get(), report.address.get()),
+                (cause, pc, address)
+            );
             LEAVE
                 .acquire(|original| assert!(original.replace(leave).is_none()))
                 .unwrap();
@@ -628,7 +656,12 @@ pub(super) fn check_user(
         &'static PendPool<delivery::Pull>,
     ),
     expected: u64,
-    publish_and_resume: impl FnOnce(nest::SpanId, nest::RecoveryAttempt, &mut dyn FnMut()),
+    mut publish_and_resume: impl FnMut(
+        UserAccess,
+        nest::SpanId,
+        nest::RecoveryAttempt,
+        &mut dyn FnMut(),
+    ),
 ) -> nest::SpanId {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
@@ -660,22 +693,47 @@ pub(super) fn check_user(
     let span = USER_SPAN.acquire(Option::take).unwrap().unwrap();
     nest.configure_fault_route(span, reserve, push, Fast)
         .unwrap();
-    smp::fault_work(Step::StartUser(peer.0, peer.1, span));
-    let attempt = deliver().unwrap();
-    let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(queue.receive(claim), Ok(notice));
-    assert_eq!(notice.attempt, attempt);
-    assert_eq!(notice.target.span, span);
-    assert_eq!(notice.target.context, peer.0);
-    assert_eq!(notice.pc.get(), super::user::pager_load());
-    smp::fault_work(Step::Park);
-    smp::fault_work(Step::Wake(false));
-    smp::fault_work(Step::Resume(None));
-    publish_and_resume(span, attempt, &mut || {
-        smp::fault_work(Step::Wake(true));
-        smp::fault_work(Step::CheckUserOrdinaryEntry);
-        smp::fault_work(Step::Resume(Some(expected)));
-    });
+    let mut previous = None;
+    for (access, expected, rights) in [
+        (
+            UserAccess::Read,
+            expected,
+            limen_server::basis::cell::Rights::READ,
+        ),
+        (
+            UserAccess::Write,
+            0x746,
+            limen_server::basis::cell::Rights::WRITE,
+        ),
+    ] {
+        smp::fault_work(Step::StartUser(peer.0, peer.1, span, access));
+        let attempt = deliver().unwrap();
+        assert_ne!(Some(attempt), previous);
+        let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(queue.receive(claim), Ok(notice));
+        assert_eq!(notice.attempt, attempt);
+        assert_eq!(notice.target.span, span);
+        assert_eq!(notice.target.context, peer.0);
+        let (_, pc, address) = access.fault();
+        assert_eq!(
+            (
+                notice.pc.get(),
+                notice.target.address.get(),
+                notice.target.access
+            ),
+            (pc, address, rights)
+        );
+        smp::fault_work(Step::Park);
+        smp::fault_work(Step::Wake(false));
+        smp::fault_work(Step::Resume(None));
+        publish_and_resume(access, span, attempt, &mut || {
+            smp::fault_work(Step::Wake(true));
+            smp::fault_work(Step::CheckUserOrdinaryEntry);
+            smp::fault_work(Step::Resume(Some(expected)));
+        });
+        assert_eq!(ORIGINAL.request(), Ok(None));
+        previous = Some(attempt);
+    }
     let sweep = revoke.revoke().unwrap();
     for _ in 0..8 {
         nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();

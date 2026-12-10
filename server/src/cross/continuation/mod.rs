@@ -94,11 +94,18 @@ pub enum ExecutionEntry {
 #[derive(Clone, Copy)]
 pub struct FundedPeerEntry {
     pub(in crate::cross) home: crate::basis::nest::LinkId,
-    pub(in crate::cross) body: fn() -> u64,
+    pub(in crate::cross) body: FundedPeerBody,
     pub(in crate::cross) tail: core::time::Duration,
 }
 
-// A finite paid peer needs only its retained home's identity, not a
+#[cfg(limen_target)]
+#[derive(Clone, Copy)]
+pub(in crate::cross) enum FundedPeerBody {
+    Kernel(fn() -> u64),
+    User(&'static treaty::user::Image),
+}
+
+// A paid peer needs only its retained home's identity, not a
 // second table owner. Keep the common saved entry and Unit record bounded
 // by the already supported User image.
 #[cfg(limen_target)]

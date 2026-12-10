@@ -230,7 +230,7 @@ fn check_user_retry(
         source,
         delivery_supplies,
         INITIAL_WORD,
-        |span, attempt, resume| {
+        |access, span, attempt, resume| {
             let prepare = || RecoveryInput {
                 held,
                 publication,
@@ -255,11 +255,13 @@ fn check_user_retry(
             let view = remote::publish(peer.0, attempt, input, &INPUT, peer.1).unwrap();
             remote::advance(view, ViewProgress::Active);
             resume();
-            smp::fault_work(fault_delivery::Step::StartPageableCall(
-                peer.0,
-                peer.1,
-                route_records,
-            ));
+            if access == fault_delivery::UserAccess::Read {
+                smp::fault_work(fault_delivery::Step::StartPageableCall(
+                    peer.0,
+                    peer.1,
+                    route_records,
+                ));
+            }
             nest.retract_recovery(attempt, view.mapping()).unwrap();
             remote::advance(view, ViewProgress::Removed);
             nest.acknowledge_recovery(
@@ -271,6 +273,9 @@ fn check_user_retry(
                 },
             )
             .unwrap();
+            if access == fault_delivery::UserAccess::Write {
+                return;
+            }
             let replacement = nest
                 .request_recovery(
                     RecoveryAddress {
@@ -311,7 +316,7 @@ fn check_user_retry(
         "PASS pageable Call Buffer: live copy, same-address replacement rejected, original result recovered by Recall\n",
     );
     write(
-        "PASS original User load left through Pager, blocked ordinary entry and retried before Exit\n",
+        "PASS original User load/store left through Pager, blocked ordinary entry and retried exact PCs before Exit\n",
     );
 }
 

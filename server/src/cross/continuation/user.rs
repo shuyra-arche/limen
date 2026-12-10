@@ -90,7 +90,14 @@ fn funded_execution<'a>(
             room.check_continuing(occupancy)?;
         }
         let (binding, context) = units.live(occupancy.unit())?;
-        if !matches!(binding.entry, ExecutionEntry::User8004(_))
+        let user = match binding.entry {
+            ExecutionEntry::User8004(_) => true,
+            ExecutionEntry::FundedPeer(peer) => {
+                matches!(peer.body, super::FundedPeerBody::User(_))
+            }
+            _ => false,
+        };
+        if !user
             || binding.class != Class::Funded(fund.id)
             || !running.local.on_stack(units.stack_range(occupancy.unit())?)
         {

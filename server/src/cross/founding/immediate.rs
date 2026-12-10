@@ -547,15 +547,16 @@ pub(super) struct FundedPeer<'a> {
 pub(super) fn publish_funded_peer(
     units: &UnitPool,
     binding: KernelBinding,
+    space: Option<CageLocator>,
     target: Binding,
     permit: HoldingAccess<DeckPermit>,
     fund: FundedPeer<'_>,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<{ 8 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 9 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
     publish_context(
         units,
         binding,
-        None,
+        space.map(CageTarget::Existing),
         target,
         ContextAdmission::FundedPeer(permit, &fund),
         Origin::default(),

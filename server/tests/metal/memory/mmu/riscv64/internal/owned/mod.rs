@@ -1516,6 +1516,11 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
                 user_irq::map_devices(tree, &boot.device_tree_description().unwrap());
             },
         )
+    } else if crate::HIGH_PEER_STACK {
+        prepare_tree(&mut tree, boot, range, None, &WITNESS, |tree, writable| {
+            peer_unit::map_high_stack(tree, writable);
+            user::map(tree);
+        })
     } else {
         prepare_working_tree(&mut tree, boot, range, device_registers, &WITNESS)
     };

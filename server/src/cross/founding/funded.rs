@@ -172,8 +172,82 @@ unsafe fn create_peer(
     permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
     installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
+    use crate::cross::continuation::FundedPeerBody;
+    unsafe {
+        publish_peer(
+            units,
+            room,
+            fund,
+            FundedPeerBody::Kernel(entry),
+            tail,
+            span,
+            None,
+            home,
+            target,
+            permit,
+            installed,
+        )
+    }
+}
+
+/// Publish a fixed-local funded User image in T against the original K Fund.
+///
+/// # Safety
+/// The trusted founder retains the original User code, stack and immutable
+/// argument mappings through End, including on every replacement T Peer.
+/// The admitted K Fund bounds cover installation, actual User entry, timer
+/// capture, the protected continuation and restoration of K.
+#[cfg(limen_target)]
+pub unsafe fn create_funded_user_peer(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: FundId,
+    image: &'static crate::metal::processor::treaty::user::Image,
+    cage: crate::basis::cage::CageLocator,
+    tail: core::time::Duration,
+    home: crate::cross::custody::internal::Binding,
+    target: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
+) -> Result<UnitId, Error> {
+    use crate::cross::continuation::FundedPeerBody;
+
+    if !image.valid() {
+        return Err(Error::State);
+    }
+    unsafe {
+        publish_peer(
+            units,
+            room,
+            fund,
+            FundedPeerBody::User(image),
+            tail,
+            None,
+            Some(cage),
+            home,
+            target,
+            permit,
+            installed,
+        )
+    }
+}
+
+#[cfg(limen_target)]
+unsafe fn publish_peer(
+    units: &UnitPool,
+    room: &'static Room,
+    fund: FundId,
+    body: crate::cross::continuation::FundedPeerBody,
+    tail: core::time::Duration,
+    span: Option<(usize, usize)>,
+    space: Option<crate::basis::cage::CageLocator>,
+    home: crate::cross::custody::internal::Binding,
+    target: crate::cross::custody::internal::Binding,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    installed: &crate::metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
+) -> Result<UnitId, Error> {
     use crate::{
-        cross::continuation::{ExecutionEntry, FundedPeerEntry},
+        cross::continuation::{ExecutionEntry, FundedPeerBody, FundedPeerEntry},
         metal::processor::treaty,
     };
     if !treaty::funded_peer_supported() {
@@ -182,7 +256,9 @@ unsafe fn create_peer(
     room.check_scope(units.scope)?;
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let (previous, peer, native) = installed.installed_pair().ok_or(Error::Protection)?;
-    if !treaty::stop_ready_in(Some(native)) {
+    if !treaty::stop_ready_in(Some(native))
+        || matches!(body, FundedPeerBody::User(_)) && !treaty::user::funded_supported(native)
+    {
         return Err(Error::Unsupported);
     }
     if tail.is_zero() || home.context() == target.context() || previous == native {
@@ -191,7 +267,7 @@ unsafe fn create_peer(
     let mut binding = KernelBinding::new(
         ExecutionEntry::FundedPeer(FundedPeerEntry {
             home: home.original.id,
-            body: entry,
+            body,
             tail,
         }),
         Some(processor),
@@ -201,6 +277,7 @@ unsafe fn create_peer(
     super::immediate::publish_funded_peer(
         units,
         binding,
+        space,
         target,
         permit,
         super::immediate::FundedPeer {

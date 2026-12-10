@@ -33,6 +33,7 @@ pub(in crate::cross) fn end_user(
     current: &Current,
     terminal: Terminal,
     end: crate::basis::unit::End,
+    peer: bool,
 ) -> ! {
     use crate::basis::unit::{End, ExecutionCause};
     let result = match end {
@@ -43,6 +44,9 @@ pub(in crate::cross) fn end_user(
         },
         End::Cancelled => terminal.reject(format_args!("FAIL unexpected Fund User End")),
     };
+    if peer {
+        end_peer(current, terminal, result);
+    }
     end_metered(current, terminal, result)
 }
 
@@ -70,17 +74,14 @@ fn end_metered(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
 }
 
 #[cfg(limen_target)]
-pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, value: u64) -> ! {
+pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL funded peer terminal gate"));
     };
     if !treaty::stop_ready_in(running.native) || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL funded peer terminal profile"));
     }
-    let Some(context) = running
-        .local
-        .record_metered_exit(running.occupancy, MeterExit::Returned(value))
-    else {
+    let Some(context) = running.local.record_metered_exit(running.occupancy, result) else {
         terminal.reject(format_args!("FAIL funded peer terminal occupation"));
     };
     unsafe { running.local.leave(running.occupancy, context) };
@@ -719,6 +720,13 @@ impl Prepared {
             let ExecutionEntry::FundedPeer(entry) = binding.entry else {
                 return Err(Error::Protection);
             };
+            if matches!(
+                entry.body,
+                crate::cross::continuation::FundedPeerBody::User(_)
+            ) && !treaty::user::funded_supported(native)
+            {
+                return Err(Error::Unsupported);
+            }
             let processor =
                 crate::metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)
