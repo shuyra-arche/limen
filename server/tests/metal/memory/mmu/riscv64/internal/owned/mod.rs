@@ -1540,9 +1540,11 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
 
     if !VIEW_ONLY {
         let context = Context::paged(FORMAT, physical).unwrap();
+        user::check_buffer_words(&mut active);
         let saved = user::check(context);
         user::check_live_translation(&mut active, context);
         unsafe { active.restore() }.unwrap();
+        user::reject_inactive_buffer(&mut active);
         let retained = active.detach(Fast).ok().unwrap();
         user::reject_wrong_root(saved);
         active = unsafe { retained.bind(&mut control, Fast) }.ok().unwrap();

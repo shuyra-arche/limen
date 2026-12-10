@@ -94,3 +94,35 @@ fn identify_is_a_candidate_for_exact_pair_check_not_a_request() {
         Err(Error::Invalid)
     );
 }
+
+#[test]
+fn inspect_route_has_exact_ordinary_resolved_header_and_result() {
+    use core::num::NonZeroU64;
+    use limen_treaty::{
+        routing::{InspectRoute, InspectedRoute},
+        start::RouteClass,
+    };
+    assert!(InspectRoute::capture(&[65283, 0]).is_ok());
+    for invalid in [
+        &[65282, 0][..],
+        &[65283, 1],
+        &[65283, 2],
+        &[65283, 4],
+        &[65283, 0, 0],
+        &[65283],
+    ] {
+        assert!(matches!(
+            InspectRoute::capture(invalid),
+            Err(Error::Invalid)
+        ));
+    }
+    let route = InspectedRoute {
+        identity: [0x1234, 0x5678],
+        contract: NonZeroU64::new(15).unwrap(),
+        major: 5,
+        minor: 17,
+        class: RouteClass::Control,
+    };
+    assert_eq!(route.words(), [0x1234, 0x5678, 15, 0x0005_0011, 2]);
+    assert_eq!(InspectRoute::OUTPUT_BYTES, 40);
+}

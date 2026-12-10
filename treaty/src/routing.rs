@@ -154,6 +154,48 @@ pub struct Buffers {
     pub output: Option<Buffer>,
 }
 
+/// Public service-local operation 65283, in the exact Buffer/Ordinary/
+/// Resolved form. The two captured words contain no service operands.
+pub struct InspectRoute;
+
+impl InspectRoute {
+    pub const OPERATION: u64 = 65283;
+    pub const INPUT: [u64; 2] = [Self::OPERATION, 0];
+    pub const OUTPUT_BYTES: u64 = 5 * 8;
+
+    /// Decode an already captured fixed request, not addresses or authority.
+    pub fn capture(words: &[u64]) -> Result<Self, Error> {
+        if words == Self::INPUT {
+            Ok(Self)
+        } else {
+            Err(Error::Invalid)
+        }
+    }
+}
+
+/// Five-word InspectRoute result. It conveys only a description and never a
+/// local handle, a new capability, or proof of a Route/Receipt pairing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InspectedRoute {
+    pub identity: [u64; 2],
+    pub contract: NonZeroU64,
+    pub major: u16,
+    pub minor: u16,
+    pub class: crate::start::RouteClass,
+}
+
+impl InspectedRoute {
+    pub const fn words(self) -> [u64; 5] {
+        [
+            self.identity[0],
+            self.identity[1],
+            self.contract.get(),
+            ((self.major as u64) << 16) | self.minor as u64,
+            self.class as u64,
+        ]
+    }
+}
+
 /// A candidate pair only. The caller must still resolve both words through
 /// the same actual current binding and check the original typed rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

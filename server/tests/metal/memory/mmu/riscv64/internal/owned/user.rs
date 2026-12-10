@@ -520,6 +520,93 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     assert_eq!(read_private(leaf.store, leaf.id, guard, Fast).unwrap(), 0);
 }
 
+pub(super) fn check_buffer_words(active: &mut Usage<'_, '_, CellPage>) {
+    use core::arch::asm;
+    use limen_server::metal::memory::mmu::table::TableError;
+    let reading = (&raw const START).addr() as u64;
+    let writing = USER_STACK.0.get().addr() as u64;
+    let input = extent(reading, reading + PAGE);
+    let output = extent(writing, writing + PAGE);
+    let argument = InternalAddress::new(ARGUMENTS);
+    let address = InternalAddress::new(STACK + PAGE - 48);
+    assert_eq!(
+        unsafe { active.read_user_words::<6>(InternalAddress::new(STACK), output, Fast) },
+        Err(TableError::Layout),
+    );
+    let original = unsafe { active.read_user_words::<5>(address, output, Fast) }.unwrap();
+    let words = [0x1283, 0x4576, 0x9801, 0x3004, 0x2205];
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(argument, input, Fast) },
+        Ok([ARGUMENTS + 16, START_BYTES]),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(argument, output, Fast) },
+        Err(TableError::Scope),
+    );
+    // The same physical bytes additionally have a supervisor-only alias.
+    // SUM would let software read it. The original PTE gate must refuse it.
+    assert_eq!(
+        unsafe { active.read_user_words::<2>(InternalAddress::new(reading), input, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.write_user_words(argument, input, words, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<1>(InternalAddress::new(STACK - PAGE), output, Fast) },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe {
+            active.read_user_words::<2>(InternalAddress::new(STACK + PAGE - 8), output, Fast)
+        },
+        Err(TableError::Scope),
+    );
+    assert_eq!(
+        unsafe { active.read_user_words::<1>(InternalAddress::new(STACK + 4), output, Fast) },
+        Err(TableError::Layout),
+    );
+    let status = || {
+        let value: usize;
+        unsafe { asm!("csrr {}, sstatus", out(reg) value, options(nomem, nostack)) };
+        value & ((1 << 18) | 2)
+    };
+    assert_eq!(status(), 0);
+    unsafe { active.write_user_words(address, output, words, Fast) }.unwrap();
+    let physical = USER_STACK.0.get().cast::<u8>();
+    for (index, expected) in words.into_iter().enumerate() {
+        let offset = PAGE as usize - 48 + index * 8;
+        let actual = unsafe { physical.add(offset).cast::<u64>().read_volatile() };
+        assert_eq!(u64::from_le(actual), expected);
+    }
+    assert_eq!(
+        unsafe { active.read_user_words::<5>(address, output, Fast) },
+        Ok(words)
+    );
+    assert_eq!(status(), 0);
+    unsafe { active.write_user_words(address, output, original, Fast) }.unwrap();
+    write(
+        "PASS exact User buffer words: owned Sv39 leaf, supervisor alias and readonly/guard/cross-page denied, SUM restored\n",
+    );
+}
+
+pub(super) fn reject_inactive_buffer(active: &mut Usage<'_, '_, CellPage>) {
+    use limen_server::metal::memory::mmu::table::TableError;
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let reading = (&raw const START).addr() as u64;
+    assert_eq!(
+        unsafe {
+            active.read_user_words::<2>(
+                InternalAddress::new(ARGUMENTS),
+                extent(reading, reading + PAGE),
+                Fast,
+            )
+        },
+        Err(TableError::State),
+    );
+}
+
 fn user_address(symbol: *const u8) -> usize {
     TEXT as usize + symbol.addr() - (&raw const limen_user_witness).addr()
 }
