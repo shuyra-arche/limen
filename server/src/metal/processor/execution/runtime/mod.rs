@@ -9,8 +9,8 @@ pub use installation::{InstallError, RuntimeTrap};
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{
-    Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
-    UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
+    PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
+    UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
 #[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
 pub use super::backend::runtime::{

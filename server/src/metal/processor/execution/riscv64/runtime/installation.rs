@@ -60,6 +60,14 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
         if resident == 0 {
             return Err(InstallError::Context);
         }
+        if self
+            .material
+            .panic
+            .as_ref()
+            .is_some_and(|panic| !panic.admit())
+        {
+            return Err(InstallError::Context);
+        }
         // The common installer holds the one-time claim on this ordinary
         // Executor. Bind its actual resident before any control is written.
         unsafe { self.material.bind_resident(resident) };

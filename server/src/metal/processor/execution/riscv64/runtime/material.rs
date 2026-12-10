@@ -7,6 +7,7 @@ use crate::metal::processor::{
     treaty::Stack,
 };
 
+use super::panic_stack::{Binding, PanicStack};
 use super::{appointment::UserAppointment, user::Window};
 
 const STACK_BYTES: usize = 16 * 1024;
@@ -42,6 +43,7 @@ pub(in crate::metal::processor::execution) struct Material {
     user: UnsafeCell<*mut Window>,
     pub(super) sources: Sources,
     pub(super) user_appointment: UnsafeCell<Option<UserAppointment>>,
+    pub(super) panic: Option<Binding>,
 }
 
 // The native capture reads this word from the installed stack top. The
@@ -73,9 +75,18 @@ impl RuntimeTrap {
                 user: UnsafeCell::new(ptr::null_mut()),
                 sources,
                 user_appointment: UnsafeCell::new(None),
+                panic: None,
             },
             entry,
         )
+    }
+
+    /// Supply independent Panic material for this Runtime only. The stack is
+    /// armed by successful installation, not by building this value.
+    pub const fn with_panic(entry: Entry, sources: Sources, stack: &'static PanicStack) -> Self {
+        let mut runtime = Self::new(entry, sources);
+        runtime.material.panic = Some(Binding::new(stack));
+        runtime
     }
 
     pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {

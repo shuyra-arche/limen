@@ -46,6 +46,12 @@ impl RuntimeTrap {
     /// permitting delivery. The handler keeps interrupts masked, fits its
     /// stack and settles or retains the original native obligations.
     ///
+    /// If supplied, retain the independent Panic stack and its metadata
+    /// as supervisor writable storage in the installation root. The stack
+    /// must not alias any live ordinary, trap, or emergency material.
+    /// Retain that root's identity and mapping for this binding's lifetime;
+    /// another root will not use this stack.
+    ///
     /// Retain the admitted save shape while these vectors or retained
     /// continuations can be reached. On RV64 retain supervisor tp and use
     /// only configured supervisor sources. Extensions remain Off in the

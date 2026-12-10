@@ -98,8 +98,8 @@ pub(crate) use super::execution::runtime::{Capture, Handler};
 pub use super::execution::runtime::{Entry, InstallError, Interrupt, PageFault, RuntimeTrap};
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use super::execution::runtime::{
-    Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport, UserStart,
-    UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
+    PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
+    UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
 #[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
 pub use super::execution::runtime::{

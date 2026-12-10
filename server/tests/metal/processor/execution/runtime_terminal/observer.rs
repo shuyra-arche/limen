@@ -14,6 +14,7 @@ const NORMAL: &str = "PASS runtime-terminal ordinary: actual capture, restored v
 const DIRECT: &str =
     "OBS runtime-terminal direct: installed vector, original normal stack available";
 const NESTED: &str = "OBS runtime-terminal nested: original software capture, scratch busy";
+const LOCAL: &str = "OBS runtime-terminal local: installed supervisor Panic material";
 
 fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
@@ -60,7 +61,7 @@ fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
     artifact.image.canonicalize().unwrap()
 }
 
-fn fault_pc(image: &Path) -> u64 {
+fn linked_positions(image: &Path) -> (u64, std::ops::Range<u64>) {
     let data = fs::read(image).unwrap();
     let file = object::File::parse(data.as_slice()).unwrap();
     assert_eq!(file.architecture(), object::Architecture::Riscv64);
@@ -75,14 +76,23 @@ fn fault_pc(image: &Path) -> u64 {
     let pc = symbol("limen_runtime_terminal_fault_pc");
     let pc_section = file.section_by_index(pc.section_index().unwrap()).unwrap();
     assert_eq!(pc_section.kind(), object::SectionKind::Text);
-    pc.address()
+    let panic = symbol("limen_runtime_terminal_panic");
+    assert!(panic.address().is_multiple_of(16));
+    assert!(panic.size() >= 16 * 1024);
+    (pc.address(), panic.address()..panic.address() + 16 * 1024)
 }
 
-fn verify_fault(directory: &Path, marker: &str, pc: u64) {
+fn verify_fault(directory: &Path, marker: &str, pc: u64, panic: Option<&std::ops::Range<u64>>) {
     let logs = ["serial.log", "semihost.log", "console.log"]
         .map(|name| fs::read_to_string(directory.join(name)).unwrap());
-    let expected =
-        format!("FAIL Limen boot trap: cause=0x2 pc={pc:#x} value=0x0 stack=0x0 status=");
+    let kind = if panic.is_some() {
+        "local panic"
+    } else {
+        "boot trap"
+    };
+    let expected = format!("FAIL Limen {kind}: cause=0x2 pc={pc:#x} value=0x0 stack=0x0 status=");
+    let hexadecimal =
+        |value: &str| u64::from_str_radix(value.strip_prefix("0x").unwrap(), 16).unwrap();
     let mut diagnostics = Vec::new();
     let mut markers = Vec::new();
     for (index, log) in logs.iter().enumerate() {
@@ -94,8 +104,17 @@ fn verify_fault(directory: &Path, marker: &str, pc: u64) {
                 markers.push((index, line));
             }
             if trimmed.starts_with("FAIL ") {
-                let status = trimmed.strip_prefix(&expected).unwrap();
-                let status = u64::from_str_radix(status.strip_prefix("0x").unwrap(), 16).unwrap();
+                let properties = trimmed.strip_prefix(&expected).unwrap();
+                let status = if let Some(range) = panic {
+                    let (status, sp) = properties.split_once(" panic-sp=").unwrap();
+                    assert!(
+                        range.contains(&hexadecimal(sp)),
+                        "diagnostic SP is outside the Panic stack"
+                    );
+                    hexadecimal(status)
+                } else {
+                    hexadecimal(properties)
+                };
                 assert_ne!(status & (1 << 8), 0, "original supervisor fault");
                 assert_eq!(status & 2, 0, "the machine masked SIE at entry");
                 assert!(record.ends_with('\n'), "truncated terminal diagnostic");
@@ -185,7 +204,7 @@ fn installed_runtime_uses_independent_terminal_path_for_invalid_stack() {
     evidence::fresh(&evidence).unwrap();
     let image = linked_guest(&root, &evidence);
     let hash = evidence::digest(&image).unwrap();
-    let pc = fault_pc(&image);
+    let (pc, panic) = linked_positions(&image);
     let normal = native::run(
         &image,
         platform::Purpose::Test,
@@ -198,7 +217,12 @@ fn installed_runtime_uses_independent_terminal_path_for_invalid_stack() {
             .unwrap()
             .contains(NORMAL)
     );
-    for (name, marker) in [("direct", DIRECT), ("nested", NESTED)] {
+    for (name, marker, local) in [
+        ("direct", DIRECT, None),
+        ("nested", NESTED, None),
+        ("local", LOCAL, Some(&panic)),
+        ("local-nested", NESTED, None),
+    ] {
         let fault = evidence.join(name);
         evidence::fresh(&fault).unwrap();
         let mut command = machine::prepare(&image, platform::Purpose::Test, &fault, true).unwrap();
@@ -206,7 +230,7 @@ fn installed_runtime_uses_independent_terminal_path_for_invalid_stack() {
         let shutdown = run_fault(&mut command, &fault);
         assert!(shutdown.guest);
         assert_eq!(shutdown.reason, "guest-shutdown");
-        verify_fault(&fault, marker, pc);
+        verify_fault(&fault, marker, pc, local);
         assert_eq!(evidence::digest(&image).unwrap(), hash);
         evidence::json(
             &fault.join("observation.json"),

@@ -8,7 +8,7 @@ use limen_server::{
     metal::{
         interrupt::riscv64::internal::supervisor::Cause,
         platform::boot::treaty::write,
-        processor::treaty::{Interrupt, RuntimeTrap, Sources},
+        processor::treaty::{Interrupt, PanicStack, RuntimeTrap, Sources},
     },
 };
 
@@ -17,6 +17,8 @@ enum Mode {
     Ordinary,
     Direct,
     Nested,
+    Local,
+    LocalNested,
 }
 
 static NESTED: AtomicBool = AtomicBool::new(false);
@@ -24,6 +26,13 @@ static NESTED: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static HOOK: Binding<()> = Binding::new((), receive);
 static RUNTIME: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
+#[unsafe(no_mangle)]
+static limen_runtime_terminal_panic: PanicStack = PanicStack::new();
+static LOCAL: RuntimeTrap = RuntimeTrap::with_panic(
+    HOOK.entry(),
+    Sources::Software,
+    &limen_runtime_terminal_panic,
+);
 
 fn receive(_: &(), interrupt: Interrupt<'_>) {
     assert_eq!(interrupt.cause(), Cause::Software);
@@ -72,6 +81,8 @@ fn mode(boot: &Boot<'_>) -> Mode {
         None | Some(b"\0") => Mode::Ordinary,
         Some(b"limen.runtime-terminal=direct\0") => Mode::Direct,
         Some(b"limen.runtime-terminal=nested\0") => Mode::Nested,
+        Some(b"limen.runtime-terminal=local\0") => Mode::Local,
+        Some(b"limen.runtime-terminal=local-nested\0") => Mode::LocalNested,
         Some(_) => panic!("unexpected runtime-terminal bootargs"),
     }
 }
@@ -79,7 +90,16 @@ fn mode(boot: &Boot<'_>) -> Mode {
 pub(super) fn check(boot: Boot<'_>) {
     let mode = mode(&boot);
     let old = controls();
-    unsafe { RUNTIME.install() }.unwrap();
+    let local = matches!(mode, Mode::Local | Mode::LocalNested);
+    if local {
+        let extent = limen_runtime_terminal_panic.range();
+        let image = boot.image();
+        let boot_stack = boot.stack_range();
+        assert!(extent.start >= image.start().get() as usize);
+        assert!(extent.end <= image.end().get() as usize);
+        assert!(extent.end <= boot_stack.start || boot_stack.end <= extent.start);
+    }
+    unsafe { if local { &LOCAL } else { &RUNTIME }.install() }.unwrap();
     let installed = controls();
     assert_ne!(installed.0, old.0);
     assert_ne!(installed.1, 0);
@@ -88,7 +108,11 @@ pub(super) fn check(boot: Boot<'_>) {
         write("OBS runtime-terminal direct: installed vector, original normal stack available\n");
         unsafe { invalid_stack() };
     }
-    NESTED.store(mode == Mode::Nested, Relaxed);
+    if mode == Mode::Local {
+        write("OBS runtime-terminal local: installed supervisor Panic material\n");
+        unsafe { invalid_stack() };
+    }
+    NESTED.store(matches!(mode, Mode::Nested | Mode::LocalNested), Relaxed);
     // Pend the local SSIP in the test; the admitted native entry handles it.
     unsafe {
         asm!(

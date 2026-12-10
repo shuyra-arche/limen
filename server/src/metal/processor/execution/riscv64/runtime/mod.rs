@@ -4,11 +4,13 @@ mod capture;
 mod fault;
 mod installation;
 mod material;
+mod panic_stack;
 
 pub(in crate::metal::processor) use capture::request_return;
 pub(in crate::metal::processor::execution) use capture::{Native, request_ipi_return};
 pub(in crate::metal::processor::execution) use material::Material;
 pub use material::Sources;
+pub use panic_stack::PanicStack;
 
 #[cfg(limen_firmware = "sbi")]
 mod software;

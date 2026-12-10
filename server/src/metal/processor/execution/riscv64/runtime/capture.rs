@@ -240,7 +240,7 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         // original instruction nor any other extension is re-executed here.
         "7: li t0, {illegal}",
         "bne a1, t0, 3f",
-        "beqz a0, 3f",
+        "beqz a0, 20f",
         "ld a1, {pc}(sp)",
         "call {first_use}",
         "beqz a0, 3f",
@@ -263,6 +263,16 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "addi t0, sp, {size}",
         "csrw sscratch, t0",
         "tail {resume_frame}",
+        // Only this complete, supervisor-owned illegal-instruction capture
+        // with no registered extension Window tries the local Panic stack.
+        // Keep sscratch busy. A fault during selection or diagnosis must
+        // still enter the system Emergency path rather than reset this stack.
+        "20: call {panic_stack}",
+        "beqz a0, 3f",
+        "ld a1, 2*8(sp)",
+        "mv sp, a0",
+        "mv a0, a1",
+        "tail {local_panic}",
         "3: ld sp, 2*8(sp)",
         "tail {terminal}",
         "4: csrrw sp, sscratch, zero",
@@ -282,6 +292,8 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         first_use = sym first_use,
         dispatch = sym dispatch,
         capture_user = sym super::user::capture,
+        panic_stack = sym super::panic_stack::select,
+        local_panic = sym super::super::terminal::panic_capture,
         enter_frame = sym enter_frame,
         resume_frame = sym resume_frame,
         terminal = sym terminal,
