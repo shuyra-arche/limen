@@ -42,7 +42,7 @@ pub(in crate::metal::processor::execution) struct Material {
     resident: UnsafeCell<usize>,
     user: UnsafeCell<*mut Window>,
     pub(super) sources: Sources,
-    pub(super) user_appointment: UnsafeCell<Option<UserAppointment>>,
+    pub(super) user_appointment: UnsafeCell<UserAppointment>,
     pub(super) panic: Option<Binding>,
 }
 
@@ -53,7 +53,7 @@ const _: () = assert!(offset_of!(Material, resident) == STACK_BYTES);
 // RuntimeInstallation claims the material once; only that owner writes the
 // entrance word, before it can be reached by a native capture. The local
 // User window is only accessed by that masked hart or its saved entry;
-// the appointed timer pointer belongs only to the original ordinary hart.
+// the appointed source pointers belong only to the original ordinary hart.
 unsafe impl Sync for Material {}
 
 impl Material {
@@ -74,7 +74,7 @@ impl RuntimeTrap {
                 resident: UnsafeCell::new(0),
                 user: UnsafeCell::new(ptr::null_mut()),
                 sources,
-                user_appointment: UnsafeCell::new(None),
+                user_appointment: UnsafeCell::new(UserAppointment::EMPTY),
                 panic: None,
             },
             entry,

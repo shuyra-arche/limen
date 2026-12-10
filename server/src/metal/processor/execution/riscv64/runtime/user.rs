@@ -137,7 +137,7 @@ pub enum UserTimedReturn {
 /// This can return to User but cannot request a Kernel dispatcher stop.
 #[must_use]
 pub struct UserTimerCapture {
-    capture: UserCapture,
+    pub(super) capture: UserCapture,
     comparison: u64,
 }
 
@@ -320,6 +320,7 @@ impl UserContinuation {
 pub(super) enum UserSource {
     Masked,
     Timer,
+    TimerSoftware,
     Software,
     External,
 }
@@ -399,7 +400,8 @@ impl RuntimeTrap {
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
     ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
-        unsafe { self.enter_user_timer(continuation, timer, deadline) }.map_err(|(_, error)| error)
+        unsafe { self.enter_user_timer(continuation, timer, deadline, false) }
+            .map_err(|(_, error)| error)
     }
 
     // Appointed callers keep an unentered continuation on any refusal. The
@@ -409,8 +411,14 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         timer: &'timer mut Timer<'source>,
         deadline: Deadline<'_>,
+        software: bool,
     ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {
-        let (processor, _) = match self.user_context(continuation.memory.root, UserSource::Masked) {
+        let admission = if software {
+            UserSource::Software
+        } else {
+            UserSource::Masked
+        };
+        let (processor, _) = match self.user_context(continuation.memory.root, admission) {
             Ok(context) => context,
             Err(error) => return Err((continuation, error.into())),
         };
@@ -436,7 +444,12 @@ impl RuntimeTrap {
                 .map_or(UserTimerError::Source, Into::into);
             return Err((continuation, error));
         }
-        let capture = match unsafe { self.capture_user(continuation, UserSource::Timer) } {
+        let source = if software {
+            UserSource::TimerSoftware
+        } else {
+            UserSource::Timer
+        };
+        let capture = match unsafe { self.capture_user(continuation, source) } {
             Ok(capture) => capture,
             Err((continuation, error)) => {
                 let error = unsafe { timer.clear() }
@@ -515,8 +528,8 @@ impl RuntimeTrap {
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
             || !profile::integer(status)
             || !supervisor::enabled_covered(
-                matches!(source, UserSource::Software),
-                matches!(source, UserSource::Timer),
+                matches!(source, UserSource::Software | UserSource::TimerSoftware),
+                matches!(source, UserSource::Timer | UserSource::TimerSoftware),
                 matches!(source, UserSource::External),
             )
             || status.bits() & SUPERVISOR_USER_MEMORY != 0

@@ -212,7 +212,9 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     super::user_timer::with_external(|line, tree| {
         super::user_plic::check(execution, &input, &shared_stop::TRAP, tree, line)
     });
-    super::user_doorbell::check(execution, &input, &shared_stop::TRAP);
+    super::user_timer::with_timer(|timer| {
+        super::user_doorbell::check(execution, &input, &shared_stop::TRAP, timer)
+    });
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,

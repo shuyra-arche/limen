@@ -60,6 +60,13 @@ pub(super) fn with_external(use_line: impl FnOnce(Reception, &DeviceTree<'static
     owner.external = Some(use_line(line, &owner.description));
 }
 
+pub(super) fn with_timer(use_timer: impl FnOnce(Timer<'static>) -> Timer<'static>) {
+    let owner = unsafe { &mut *LINES.0.get() };
+    let mut lines = owner.take().unwrap();
+    lines.timer = use_timer(lines.timer);
+    *owner = Some(lines);
+}
+
 #[inline(never)]
 pub(super) fn check_and_supply(
     execution: &'static Resident,

@@ -154,6 +154,18 @@ pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendS
         || phase.load(Acquire) == 1,
         "first published User receive window",
     );
+    // The same Unit keeps running on the peer for several of its 15 ms
+    // native timer windows before the original SBI sender interrupts it.
+    let start: u64;
+    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
+    smp::await_condition(
+        || {
+            let now: u64;
+            unsafe { asm!("rdtime {}", out(reg) now, options(nostack, nomem)) };
+            now.wrapping_sub(start) >= 530_000
+        },
+        "Sstc observation interval before the first SBI send",
+    );
     let first = send(boot, state);
     smp::await_condition(
         || phase.load(Acquire) == 3,

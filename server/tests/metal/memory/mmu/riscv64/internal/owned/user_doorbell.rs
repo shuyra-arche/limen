@@ -1,8 +1,9 @@
-//! A published User receives two native software IRQs and one old mailbox hint.
+//! A published User receives Sstc and SBI IRQs and settles an old mailbox hint.
 
 use core::{
     arch::asm,
     sync::atomic::Ordering::{Acquire, Release},
+    time::Duration,
 };
 
 use guest::execution::Resident;
@@ -18,15 +19,24 @@ use limen_server::{
         occupancy::{entry, leave},
     },
     metal::{
-        interrupt::riscv64::internal::ipi::Receiver,
+        interrupt::riscv64::internal::{
+            ipi::Receiver,
+            timer::{State, Timer},
+        },
         platform::boot::treaty::write,
-        processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage},
+        processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},
     },
 };
 
 use super::{shared::Peer, smp, user};
 
 fn recheck(received: UserDoorbell) {
+    let enabled: usize;
+    unsafe { asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem)) };
+    assert_eq!(
+        enabled, 0,
+        "mailbox service runs after both sources are masked"
+    );
     let phase = user::published_doorbell_phase();
     let next = match (received, phase.load(Acquire)) {
         (UserDoorbell::Interrupted, 1) => 2,
@@ -52,8 +62,14 @@ fn wait_for_older(delivered: u64) {
 }
 
 #[inline(never)]
-pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static RuntimeTrap) {
+pub(super) fn check(
+    execution: &'static Resident,
+    input: &Peer,
+    trap: &'static RuntimeTrap,
+    timer: Timer<'static>,
+) -> Timer<'static> {
     static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
+    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_doorbell_image();
@@ -74,7 +90,11 @@ pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static R
     let lease = unsafe { trap.appoint_user_ipi(&SOURCE, receiver, recheck) }
         .ok()
         .unwrap();
+    let timed = unsafe { trap.appoint_user_timer(&TIMER, timer, Duration::from_millis(15)) }
+        .ok()
+        .unwrap();
     assert_eq!(lease.observe().unwrap().interruptions, 0);
+    assert_eq!(timed.observe().unwrap().completed, 0);
 
     let enter = || {
         entry::enter(
@@ -94,6 +114,14 @@ pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static R
     assert_eq!((first.before_entry, first.interruptions), (0, 1));
     assert_eq!(phase.load(Acquire), 2);
     assert!(first_wait.contains(&first.last.unwrap().pc));
+    let timer_capture = timed.observe().unwrap();
+    assert!(timer_capture.completed > 0);
+    let (_, trap_report) = timer_capture.last.unwrap();
+    assert_eq!(trap_report.cause, (1 << (usize::BITS - 1)) | 5);
+    assert_eq!(
+        (trap_report.stack, trap_report.tp, trap_report.gp),
+        (image.stack, 0x64, 0x71)
+    );
     leave::vacate(
         &execution.units,
         &execution.room,
@@ -140,6 +168,11 @@ pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static R
     let mut receiver = lease.retire().ok().unwrap();
     assert_eq!(receiver.pending(), Ok(false));
     unsafe { receiver.shut() }.unwrap();
+    // Retiring software leaves the original timer appointment reachable.
+    assert!(timed.observe().unwrap().completed >= timer_capture.completed);
+    let timer = timed.retire().ok().unwrap();
+    assert_eq!(timer.state(), State::Idle);
+    assert_eq!(timer.pending(), Ok(false));
     leave::vacate(
         &execution.units,
         &execution.room,
@@ -156,6 +189,7 @@ pub(super) fn check(execution: &'static Resident, input: &Peer, trap: &'static R
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(super::Fast).unwrap() == CloseProgress::Retired));
     write(
-        "PASS published User8004 receives two real SBI IRQs, old hint stays an ordinary recheck\n",
+        "PASS published User8004 receives Sstc and SBI in one occupancy, old hint stays an ordinary recheck\n",
     );
+    timer
 }

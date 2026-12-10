@@ -24,7 +24,7 @@ use crate::metal::{
 };
 
 use super::{
-    appointment::{NativeUserStep, UserAppointment},
+    appointment::NativeUserStep,
     external::{ExternalEntryError, UserExternalReturn, UserPlicCapture},
     user::{UserCapture, UserContinuation, UserReport},
 };
@@ -105,10 +105,11 @@ pub struct UserPlicLease {
 impl UserPlicLease {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
-            && matches!(
-                unsafe { *self.runtime.material.user_appointment.get() },
-                Some(UserAppointment::External(storage)) if ptr::eq(storage, self.storage)
-            )
+            && self
+                .runtime
+                .user_appointment()
+                .external
+                .is_some_and(|storage| ptr::eq(storage, self.storage))
     }
 
     pub fn observe(&self) -> Option<UserPlicObservation> {
@@ -158,7 +159,7 @@ impl UserPlicLease {
             return Err(self);
         }
         let original = position.take().expect("qualified external appointment");
-        unsafe { *self.runtime.material.user_appointment.get() = None };
+        unsafe { (*self.runtime.material.user_appointment.get()).external = None };
         self.storage.used.store(false, Ordering::Release);
         Ok(original.resources)
     }
@@ -192,7 +193,7 @@ impl RuntimeTrap {
         if !self.material.sources.external()
             || !supervisor::all_masked()
             || resources.pending().is_err()
-            || unsafe { (*self.material.user_appointment.get()).is_some() }
+            || !self.user_appointment().external_available()
         {
             return Err(resources);
         }
@@ -209,7 +210,7 @@ impl RuntimeTrap {
                 observed: UserPlicObservation::default(),
                 debt: None,
             });
-            *self.material.user_appointment.get() = Some(UserAppointment::External(storage));
+            (*self.material.user_appointment.get()).external = Some(storage);
         }
         Ok(UserPlicLease {
             runtime: self,

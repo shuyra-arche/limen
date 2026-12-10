@@ -1,4 +1,4 @@
-//! One explicitly appointed local source for the published User runner.
+//! Explicitly appointed local interrupt sources for the published User runner.
 
 use core::{
     cell::UnsafeCell,
@@ -19,14 +19,14 @@ use crate::metal::{
 
 use super::user::{
     TimedFrame, UserCapture, UserContinuation, UserReport, UserSource, UserTimedCapture,
-    UserTimedReturn, UserTimerError,
+    UserTimedReturn, UserTimerCapture, UserTimerError,
 };
 
 /// Original resident source supply. Its storage is separate from the vector
 /// so unused platforms do not reserve retained-frame storage on each hart.
 pub struct UserTimerStorage {
     used: AtomicBool,
-    position: UnsafeCell<Option<Appointment>>,
+    pub(super) position: UnsafeCell<Option<Appointment>>,
 }
 
 // Atomic admission grants at most one installed Runtime the position. None
@@ -41,14 +41,31 @@ impl UserTimerStorage {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum UserAppointment {
-    Timer(&'static UserTimerStorage),
-    External(&'static super::ext_appointment::UserPlicStorage),
+pub(super) struct UserAppointment {
+    pub(super) timer: Option<&'static UserTimerStorage>,
+    pub(super) external: Option<&'static super::ext_appointment::UserPlicStorage>,
     #[cfg(limen_firmware = "sbi")]
-    Software(&'static super::doorbell::UserIpiStorage),
+    pub(super) software: Option<&'static super::doorbell::UserIpiStorage>,
 }
 
-struct Appointment {
+impl UserAppointment {
+    pub(super) const EMPTY: Self = Self {
+        timer: None,
+        external: None,
+        #[cfg(limen_firmware = "sbi")]
+        software: None,
+    };
+
+    pub(super) fn external_available(self) -> bool {
+        #[cfg(limen_firmware = "sbi")]
+        if self.software.is_some() {
+            return false;
+        }
+        self.timer.is_none() && self.external.is_none()
+    }
+}
+
+pub(super) struct Appointment {
     timer: Timer<'static>,
     period: Duration,
     observed: UserTimerObservation,
@@ -80,10 +97,11 @@ pub struct UserTimerLease {
 impl UserTimerLease {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
-            && matches!(
-                unsafe { *self.runtime.material.user_appointment.get() },
-                Some(UserAppointment::Timer(storage)) if ptr::eq(storage, self.storage)
-            )
+            && self
+                .runtime
+                .user_appointment()
+                .timer
+                .is_some_and(|storage| ptr::eq(storage, self.storage))
     }
 
     /// Diagnostics from completed comparisons only, never entry authority.
@@ -104,7 +122,7 @@ impl UserTimerLease {
             return Err(self);
         }
         let owner = position.take().expect("qualified original User timer");
-        unsafe { *self.runtime.material.user_appointment.get() = None };
+        unsafe { (*self.runtime.material.user_appointment.get()).timer = None };
         self.storage.used.store(false, Ordering::Release);
         Ok(owner.timer)
     }
@@ -115,6 +133,50 @@ impl Appointment {
         self.debt.is_none()
             && self.timer.state() == State::Idle
             && self.timer.pending() == Ok(false)
+    }
+
+    pub(super) unsafe fn enter(
+        &mut self,
+        runtime: &'static RuntimeTrap,
+        continuation: UserContinuation,
+        software: bool,
+    ) -> Result<UserTimedReturn, UserContinuation> {
+        assert!(self.debt.is_none(), "unresolved User timer cannot reenter");
+        let clock = self.timer.source_clock();
+        let Some(deadline) = clock.sample().and_then(|now| now.after(self.period)) else {
+            return Err(continuation);
+        };
+        let frame = match unsafe {
+            runtime.enter_user_timer(continuation, &mut self.timer, deadline, software)
+        } {
+            Ok(capture) => capture,
+            Err((unentered, error)) => {
+                if self.idle() {
+                    return Err(unentered);
+                }
+                self.debt = Some(Debt::Entry {
+                    _unentered: unentered,
+                });
+                unconfirmed(error)
+            }
+        };
+        match frame.settle() {
+            Ok(settled) => Ok(settled),
+            Err((UserTimedCapture { frame, .. }, error)) => {
+                self.debt = Some(Debt::Return { _captured: frame });
+                unconfirmed(error)
+            }
+        }
+    }
+
+    pub(super) fn interrupted(&mut self, capture: UserTimerCapture) -> NativeUserStep {
+        let report = capture.report();
+        self.observed.completed = self.observed.completed.saturating_add(1);
+        self.observed.last = Some((capture.comparison(), report));
+        NativeUserStep::Interrupted {
+            next: capture.resume().ok(),
+            pc: report.pc,
+        }
     }
 }
 
@@ -128,6 +190,10 @@ pub(in crate::metal::processor) enum NativeUserStep {
 }
 
 impl RuntimeTrap {
+    pub(super) fn user_appointment(&self) -> UserAppointment {
+        unsafe { *self.material.user_appointment.get() }
+    }
+
     pub(super) fn appointment_owner(&self) -> Option<ProcessorId> {
         RuntimeTrap::current().filter(|runtime| ptr::eq(self, *runtime))?;
         try_current_processor()
@@ -158,7 +224,8 @@ impl RuntimeTrap {
                 .and_then(|now| now.after(period))
                 .is_none()
             || period.is_zero()
-            || unsafe { (*self.material.user_appointment.get()).is_some() }
+            || self.user_appointment().timer.is_some()
+            || self.user_appointment().external.is_some()
         {
             return Err(timer);
         }
@@ -176,7 +243,7 @@ impl RuntimeTrap {
                 observed: UserTimerObservation::default(),
                 debt: None,
             });
-            *self.material.user_appointment.get() = Some(UserAppointment::Timer(storage));
+            (*self.material.user_appointment.get()).timer = Some(storage);
         }
         Ok(UserTimerLease {
             runtime: self,
@@ -192,21 +259,23 @@ impl RuntimeTrap {
         continuation: UserContinuation,
     ) -> Option<NativeUserStep> {
         self.check_user(&continuation, UserSource::Masked).ok()?;
-        match unsafe { *self.material.user_appointment.get() } {
-            Some(UserAppointment::Timer(storage)) => unsafe {
-                self.step_timer(continuation, storage)
-            },
-            Some(UserAppointment::External(storage)) => unsafe {
-                self.step_external(continuation, storage)
-            },
-            #[cfg(limen_firmware = "sbi")]
-            Some(UserAppointment::Software(storage)) => unsafe {
-                self.step_doorbell(continuation, storage)
-            },
-            None => unsafe { self.enter_user(continuation) }
-                .ok()
-                .map(NativeUserStep::Trap),
+        let sources = self.user_appointment();
+        #[cfg(limen_firmware = "sbi")]
+        if let Some(software) = sources.software {
+            return match sources.timer {
+                Some(timer) => unsafe { self.step_timer_software(continuation, timer, software) },
+                None => unsafe { self.step_doorbell(continuation, software) },
+            };
         }
+        if let Some(storage) = sources.external {
+            return unsafe { self.step_external(continuation, storage) };
+        }
+        if let Some(storage) = sources.timer {
+            return unsafe { self.step_timer(continuation, storage) };
+        }
+        unsafe { self.enter_user(continuation) }
+            .ok()
+            .map(NativeUserStep::Trap)
     }
 
     unsafe fn step_timer(
@@ -214,44 +283,14 @@ impl RuntimeTrap {
         continuation: UserContinuation,
         storage: &'static UserTimerStorage,
     ) -> Option<NativeUserStep> {
-        // The real User trap only fills the separate Window and returns to
-        // this caller. Neither its vector nor User instructions can reborrow
-        // the appointment. No ordinary Turn or other Unit runs within it.
         let owner = unsafe { (*storage.position.get()).as_mut() }
             .expect("registered source on the current runtime");
-        assert!(owner.debt.is_none(), "unresolved User timer cannot reenter");
-        let clock = owner.timer.source_clock();
-        let deadline = clock.sample()?.after(owner.period)?;
-        let frame = match unsafe { self.enter_user_timer(continuation, &mut owner.timer, deadline) }
-        {
-            Ok(capture) => capture,
-            Err((unentered, error)) => {
-                if owner.idle() {
-                    return None;
-                }
-                owner.debt = Some(Debt::Entry {
-                    _unentered: unentered,
-                });
-                unconfirmed(error)
-            }
-        };
-        match frame.settle() {
-            Ok(UserTimedReturn::Trap(capture)) => Some(NativeUserStep::Trap(capture)),
-            Ok(UserTimedReturn::Timer(capture)) => {
-                let report = capture.report();
-                owner.observed.completed = owner.observed.completed.saturating_add(1);
-                owner.observed.last = Some((capture.comparison(), report));
-                let next = capture.resume().ok();
-                Some(NativeUserStep::Interrupted {
-                    next,
-                    pc: report.pc,
-                })
-            }
-            Err((UserTimedCapture { frame, .. }, error)) => {
-                owner.debt = Some(Debt::Return { _captured: frame });
-                unconfirmed(error)
-            }
-        }
+        Some(
+            match unsafe { owner.enter(self, continuation, false) }.ok()? {
+                UserTimedReturn::Trap(capture) => NativeUserStep::Trap(capture),
+                UserTimedReturn::Timer(capture) => owner.interrupted(capture),
+            },
+        )
     }
 }
 

@@ -17,9 +17,9 @@ use crate::metal::{
 };
 
 use super::{
-    appointment::{NativeUserStep, UserAppointment},
-    software::{SoftwareEntryError, UserIpiCapture, UserIpiReturn},
-    user::{UserCapture, UserContinuation, UserReport},
+    appointment::{NativeUserStep, UserTimerStorage},
+    software::{SoftwareEntryError, UserIpiCapture, UserIpiReturn, open},
+    user::{UserCapture, UserContinuation, UserReport, UserTimedReturn},
 };
 
 /// The observation says where reception occurred, not which sender or
@@ -77,10 +77,11 @@ pub struct UserIpiLease {
 impl UserIpiLease {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
-            && matches!(
-                unsafe { *self.runtime.material.user_appointment.get() },
-                Some(UserAppointment::Software(storage)) if ptr::eq(storage, self.storage)
-            )
+            && self
+                .runtime
+                .user_appointment()
+                .software
+                .is_some_and(|storage| ptr::eq(storage, self.storage))
     }
 
     pub fn observe(&self) -> Option<UserIpiObservation> {
@@ -128,7 +129,7 @@ impl UserIpiLease {
             return Err(self);
         }
         let owner = position.take().expect("qualified software appointment");
-        unsafe { *self.runtime.material.user_appointment.get() = None };
+        unsafe { (*self.runtime.material.user_appointment.get()).software = None };
         self.storage.used.store(false, Ordering::Release);
         Ok(owner.receiver)
     }
@@ -154,7 +155,8 @@ impl RuntimeTrap {
         if !self.material.sources.software()
             || receiver.pending().is_err()
             || !supervisor::all_masked()
-            || unsafe { (*self.material.user_appointment.get()).is_some() }
+            || self.user_appointment().software.is_some()
+            || self.user_appointment().external.is_some()
         {
             return Err(receiver);
         }
@@ -172,7 +174,7 @@ impl RuntimeTrap {
                 observed: UserIpiObservation::default(),
                 debt: None,
             });
-            *self.material.user_appointment.get() = Some(UserAppointment::Software(storage));
+            (*self.material.user_appointment.get()).software = Some(storage);
         }
         Ok(UserIpiLease {
             runtime: self,
@@ -195,6 +197,63 @@ impl RuntimeTrap {
         // Drop the appointment borrow before invoking the actual mailbox.
         let recheck = owner.recheck;
         let (step, notice) = unsafe { owner.step(self, continuation) };
+        if let Some(notice) = notice {
+            recheck(notice);
+        }
+        Some(step)
+    }
+
+    pub(super) unsafe fn step_timer_software(
+        &'static self,
+        continuation: UserContinuation,
+        timer: &'static UserTimerStorage,
+        software: &'static UserIpiStorage,
+    ) -> Option<NativeUserStep> {
+        let (step, notice, recheck) = {
+            let software =
+                unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
+            let timer = unsafe { (*timer.position.get()).as_mut() }.expect("original timer owner");
+            assert!(
+                software.debt.is_none(),
+                "unsettled software IRQ cannot reenter"
+            );
+            let result = match open(&mut software.receiver) {
+                Ok(()) => match unsafe { timer.enter(self, continuation, true) } {
+                    Ok(UserTimedReturn::Timer(capture)) => {
+                        // Only the timer interrupted User. A concurrent SSIP
+                        // remains the software owner's ordinary pending hint.
+                        if software.receiver.mask().is_err() {
+                            software.debt = Some(Debt::Return {
+                                _captured: capture.capture,
+                            });
+                            unconfirmed()
+                        }
+                        (timer.interrupted(capture), None)
+                    }
+                    Ok(UserTimedReturn::Trap(capture)) => {
+                        // The unused comparison is closed. Only a real SSIP
+                        // capture can acknowledge the original software line.
+                        let settled = settle_original(UserIpiCapture {
+                            receiver: &mut software.receiver,
+                            capture,
+                        })
+                        .map_err(|original| original.capture);
+                        software.finish(settled)
+                    }
+                    Err(unentered) => {
+                        if software.receiver.mask().is_err() {
+                            software.debt = Some(Debt::Entry {
+                                _unentered: unentered,
+                            });
+                            unconfirmed()
+                        }
+                        return None;
+                    }
+                },
+                Err(error) => software.refused(continuation, error),
+            };
+            (result.0, result.1, software.recheck)
+        };
         if let Some(notice) = notice {
             recheck(notice);
         }
@@ -236,27 +295,35 @@ impl Appointment {
     ) -> (NativeUserStep, Option<UserDoorbell>) {
         let capture = match unsafe { trap.enter_user_software(continuation, &mut self.receiver) } {
             Ok(capture) => capture,
-            Err((unentered, SoftwareEntryError::Pending)) => {
-                if !clear_older(&mut self.receiver) {
-                    self.debt = Some(Debt::Entry {
-                        _unentered: unentered,
-                    });
-                    unconfirmed()
-                }
-                self.observed.before_entry = self.observed.before_entry.saturating_add(1);
-                return (
-                    NativeUserStep::Recheck(unentered),
-                    Some(UserDoorbell::BeforeEntry),
-                );
-            }
-            Err((unentered, SoftwareEntryError::Rejected(_))) => {
-                self.debt = Some(Debt::Entry {
-                    _unentered: unentered,
-                });
-                unconfirmed()
-            }
+            Err((unentered, error)) => return self.refused(unentered, error),
         };
-        match settle_original(capture) {
+        let settled = settle_original(capture).map_err(|original| original.capture);
+        self.finish(settled)
+    }
+
+    fn refused(
+        &mut self,
+        unentered: UserContinuation,
+        error: SoftwareEntryError,
+    ) -> (NativeUserStep, Option<UserDoorbell>) {
+        if matches!(error, SoftwareEntryError::Pending) && clear_older(&mut self.receiver) {
+            self.observed.before_entry = self.observed.before_entry.saturating_add(1);
+            return (
+                NativeUserStep::Recheck(unentered),
+                Some(UserDoorbell::BeforeEntry),
+            );
+        }
+        self.debt = Some(Debt::Entry {
+            _unentered: unentered,
+        });
+        unconfirmed()
+    }
+
+    fn finish(
+        &mut self,
+        settled: Result<UserIpiReturn, UserCapture>,
+    ) -> (NativeUserStep, Option<UserDoorbell>) {
+        match settled {
             Ok(UserIpiReturn::Trap(capture)) => (NativeUserStep::Trap(capture), None),
             Ok(UserIpiReturn::Software(capture)) => {
                 let report = capture.report();
@@ -270,7 +337,7 @@ impl Appointment {
                     Some(UserDoorbell::Interrupted),
                 )
             }
-            Err(UserIpiCapture { capture, .. }) => {
+            Err(capture) => {
                 self.debt = Some(Debt::Return { _captured: capture });
                 unconfirmed()
             }
