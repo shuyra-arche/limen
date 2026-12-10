@@ -83,6 +83,7 @@ impl Retirement {
     }
 
     /// The completed native handoff covers the original major stack only.
+    #[cfg(limen_target)]
     pub(super) fn record_stack_departure(&mut self, stack: PhysicalRange) -> bool {
         if !stack.covers(self.physical) {
             return false;
