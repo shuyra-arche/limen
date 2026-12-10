@@ -183,35 +183,35 @@ global_asm!(
     .global limen_seal_first_user
 limen_seal_first_user:
     li t0, 2
-    bne a1, t0, .Lbad
+    bne a1, t0, .Lseal_start_bad
     ld s0, 0(a0)
     ld t0, 8(a0)
     li t1, 160
-    bne t0, t1, .Lbad
+    bne t0, t1, .Lseal_start_bad
     ld t0, 0(s0)
     li t1, {start_magic}
-    bne t0, t1, .Lbad
+    bne t0, t1, .Lseal_start_bad
     ld t0, 8(s0)
     li t1, 2
-    bne t0, t1, .Lbad
+    bne t0, t1, .Lseal_start_bad
     ld t0, 32(s0)
     li t1, {clock}
-    bne t0, t1, .Lbad
+    bne t0, t1, .Lseal_start_bad
     ld s3, 80(s0)
     ld s1, 128(s0)
     ld s2, 136(s0)
     ld t0, 144(s0)
     li t1, {manifest}
-    bne t0, t1, .Lbad
+    bne t0, t1, .Lseal_start_bad
     ld t1, 152(s0)
     li t2, 32
-    bne t1, t2, .Lbad
+    bne t1, t2, .Lseal_start_bad
     ld t1, 0(t0)
     li t2, {manifest_magic}
-    bne t1, t2, .Lbad
+    bne t1, t2, .Lseal_start_bad
     ld t1, 8(t0)
     li t2, 0x2000200002
-    bne t1, t2, .Lbad
+    bne t1, t2, .Lseal_start_bad
     // Authenticated Recall Identify checks the actual delivered pair.
     li a7, {recall}
     mv a0, s2
@@ -221,11 +221,11 @@ limen_seal_first_user:
     li a4, 7
     li a5, 0
     ecall
-    bnez a0, .Lbad
+    bnez a0, .Lseal_start_bad
     ld t0, 112(s0)
-    bne a1, t0, .Lbad
+    bne a1, t0, .Lseal_start_bad
     ld t0, 120(s0)
-    bne a2, t0, .Lbad
+    bne a2, t0, .Lseal_start_bad
     // Submit the original authorized work and block for its true return.
     li a7, {request}
     mv a0, s1
@@ -236,7 +236,7 @@ limen_seal_first_user:
     li a5, 0
     ecall
     li t0, 0x40000
-    bne a0, t0, .Lbad
+    bne a0, t0, .Lseal_start_bad
     li a7, {recall}
     mv a0, s2
     li a1, 1
@@ -246,19 +246,19 @@ limen_seal_first_user:
     li a5, 0
     ecall
     li t0, 0x40000
-    bne a0, t0, .Lbad
+    bne a0, t0, .Lseal_start_bad
     li a7, {forget}
     mv a0, s2
     li a1, 1
     li a2, 0
     ecall
     li t0, 0x60000
-    bne a0, t0, .Lbad
+    bne a0, t0, .Lseal_start_bad
     li a3, {value}
-    j .Lexit
-.Lbad:
+    j .Lseal_start_exit
+.Lseal_start_bad:
     li a3, 0
-.Lexit:
+.Lseal_start_exit:
     li a7, {request}
     li a0, 0
     li a1, 0
