@@ -1644,7 +1644,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         if PAIRED {
             paired_unit::check(&mut owner, &tree, boot, range, bootstrap);
         } else if crate::PEER_UNIT_SWITCH {
-            peer_unit::check(&mut owner, &tree, boot, range, bootstrap);
+            peer_unit::check(&mut owner, &tree, boot, range, bootstrap, context_supply);
         } else {
             view_withdrawal::check(&mut owner, &tree, boot, range, cell_pend, context_supply);
         }

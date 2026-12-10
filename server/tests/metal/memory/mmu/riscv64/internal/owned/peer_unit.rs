@@ -31,6 +31,7 @@ struct Input {
     kernel: QualifiedRoot<CellPage>,
     firmware: Range<usize>,
     run: Run,
+    context_supply: &'static PendPool<DeckPermit>,
 }
 
 struct Run {
@@ -57,6 +58,7 @@ static CLOSED_WHILE_ISSUED: AtomicU64 = AtomicU64::new(0);
 struct High {
     kernel: Usage<'static, 'static, CellPage>,
     run: Run,
+    context_supply: &'static PendPool<DeckPermit>,
 }
 
 /// Both roots install the same exclusively owned stack bytes, not two copies
@@ -192,6 +194,7 @@ pub(super) fn check(
     boot: &mut Boot<'_>,
     range: PhysicalRange,
     permit: HoldingAccess<DeckPermit>,
+    context_supply: &'static PendPool<DeckPermit>,
 ) {
     let original = tree.allowance.balance().unwrap();
     let mut kernel = Tree {
@@ -224,6 +227,7 @@ pub(super) fn check(
     let input = Input {
         kernel: root,
         firmware: boot.device_tree().unwrap(),
+        context_supply,
         run: Run {
             kernel_satp,
             target_satp,
@@ -309,6 +313,9 @@ pub(super) fn check(
         assert!(RETURNED.acquire(|slot| slot.is_none()).unwrap());
         limen_server::metal::platform::boot::treaty::write(
             "PASS high Dispatcher: two owned roots, exact shared stack, native Guard and NX, yielded frame, K restored, both roots retained\n",
+        );
+        limen_server::metal::platform::boot::treaty::write(
+            "PASS published predecessor: wrong home and same Deck refused; exact fresh T Peer used; closed Peer restored before release\n",
         );
         guest::finish()
     }
@@ -399,6 +406,7 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
         kernel,
         firmware,
         run,
+        context_supply,
     } = input.unwrap();
     let native = describe(&firmware);
     // This original CPU is the only accessor. The control is not on the
@@ -410,7 +418,13 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
         .unwrap();
     unsafe { kernel.install() }.unwrap();
     assert_eq!(Context::current(), Some(run.kernel_satp));
-    unsafe { (&raw mut HIGH_RUNTIME).write(MaybeUninit::new(High { kernel, run })) };
+    unsafe {
+        (&raw mut HIGH_RUNTIME).write(MaybeUninit::new(High {
+            kernel,
+            run,
+            context_supply,
+        }))
+    };
     unsafe {
         smp::execution()
             .dispatchers
@@ -419,12 +433,69 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
     .unwrap()
 }
 
+fn publish_home(
+    kernel: Usage<'static, 'static, CellPage>,
+    supply: &'static PendPool<DeckPermit>,
+) -> Custody<'static, 'static> {
+    use limen_server::{
+        basis::{
+            cage::ObjectRoots,
+            nest::{LinkStorage, NestClose, NestDestination},
+        },
+        cross::custody::internal::{Effects, Source},
+    };
+    static HOME: CageStorage = CageStorage::new();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static SOURCE: Source = Source::new(&QUALIFICATION);
+    static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
+    static CLOSE: DeckClose = DeckClose::new();
+    static mut ROOTS: ObjectRoots<1> = ObjectRoots::new();
+    static OWNER: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut SPANS: SpanStorage<0> = SpanStorage::new();
+    static mut MAPPINGS: MemoStorage<0> = MemoStorage::new();
+    static mut VIEWS: ViewStorage<0> = ViewStorage::new();
+    static mut DECKS: DeckStorage<1> = DeckStorage::new();
+    static mut LINKS: LinkStorage<1> = LinkStorage::new();
+    static mut EFFECTS: Effects<0> = Effects::new();
+    let nest = unsafe {
+        (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
+                &mut *(&raw mut LINKS),
+            )
+            .unwrap(),
+        )
+    };
+    let home = HOME.create().unwrap();
+    let (custody, _, _, _) = nest
+        .publish(
+            NestDestination::new(home.directory(), &OWNER),
+            kernel,
+            unsafe { &mut *(&raw mut EFFECTS) },
+            &SOURCE,
+            DeckPublication::new(RootSupply::new(supply, &HOLDING), &CLOSE),
+            Fast,
+        )
+        .map_err(|(_, _, error)| error)
+        .unwrap();
+    custody
+}
+
 fn run_high(_: &'static ()) -> ! {
-    let High { mut kernel, run } = unsafe { (&raw mut HIGH_RUNTIME).read().assume_init() };
+    let High {
+        kernel,
+        run,
+        context_supply,
+    } = unsafe { (&raw mut HIGH_RUNTIME).read().assume_init() };
     let execution = smp::execution();
     inspect_dispatcher(execution);
     high_permissions();
-    drive(execution, &mut kernel, run);
+    let mut kernel = publish_home(kernel, context_supply);
+    drive(execution, &mut Predecessor::Owned(&mut kernel), run);
     HIGH_DONE.store(1, Release);
     // The original high stack and both roots remain live through the
     // terminal witness. This case never switches the active stack to Bare.
@@ -440,13 +511,14 @@ pub(super) fn run(execution: &'static Resident) {
         kernel,
         firmware,
         run,
+        ..
     } = INPUT.acquire(|slot| slot.take().unwrap()).unwrap();
     let mut control = unsafe { admit_context(describe(&firmware)) }.unwrap();
     let mut kernel = unsafe { kernel.bind(&mut control, Fast) }
         .map_err(|(_, e)| e)
         .unwrap();
     unsafe { kernel.install() }.unwrap();
-    drive(execution, &mut kernel, run);
+    drive(execution, &mut Predecessor::Usage(&mut kernel), run);
     unsafe { kernel.restore() }.unwrap();
     let kernel = kernel.detach(Fast).map_err(|(_, e)| e).unwrap();
     RETURNED
@@ -455,8 +527,30 @@ pub(super) fn run(execution: &'static Resident) {
     assert_eq!(Context::current(), Some(Context::BARE));
 }
 
+enum Predecessor<'local, 'control, 'scope> {
+    Usage(&'local mut Usage<'control, 'scope, CellPage>),
+    Owned(&'local mut Custody<'control, 'scope>),
+}
+
+impl<'scope> Predecessor<'_, '_, 'scope> {
+    fn prepare<'local>(
+        &'local mut self,
+        execution: &'static Resident,
+        offered: &'static Peer,
+    ) -> Result<Option<peer::PeerDispatch<'local, 'scope>>, occupancy::Error> {
+        let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
+        match self {
+            Self::Usage(usage) => unsafe { peer::prepare(units, room, set, usage, offered) },
+            Self::Owned(home) => {
+                let binding = home.execution_binding();
+                unsafe { peer::prepare_owned(units, room, set, home, binding, offered) }
+            }
+        }
+    }
+}
+
 #[inline(never)]
-fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run: Run) {
+fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run: Run) {
     let Run {
         kernel_satp,
         target_satp,
@@ -473,7 +567,22 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
         assert!(original_stack.contains(&shared_word.addr()));
     }
     let unit = {
-        let mut target = unsafe { founding.bind_over(&mut *kernel) }.unwrap();
+        let mut target = match kernel {
+            Predecessor::Usage(usage) => unsafe { founding.bind_over(usage) }.unwrap(),
+            Predecessor::Owned(home) => {
+                let original = home.execution_binding();
+                assert!(matches!(
+                    unsafe { home.bind_successor(binding, original, founding) },
+                    Err(nest::Error::Scope)
+                ));
+                assert!(matches!(
+                    unsafe { home.bind_successor(original, original, founding) },
+                    Err(nest::Error::Scope)
+                ));
+                assert_eq!(Context::current(), Some(kernel_satp));
+                unsafe { home.bind_successor(original, binding, founding) }.unwrap()
+            }
+        };
         unsafe { target.install() }.unwrap();
         observe(target_satp, WITNESS.0[0]);
         inspect_dispatcher(execution);
@@ -502,9 +611,7 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
     // Even after a real target install, closing its exact Peer defeats the
     // final entry check. K must be restored before Room can recycle Ready.
     let closing = wait_offer();
-    let mut withdrawn = unsafe { peer::prepare(units, room, set, &mut *kernel, closing) }
-        .unwrap()
-        .unwrap();
+    let mut withdrawn = kernel.prepare(execution, closing).unwrap().unwrap();
     let unused = withdrawn.occupancy();
     if crate::HIGH_PEER_STACK {
         // The real write has run, but the original LocalContext has not
@@ -559,9 +666,7 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
     WITHDRAWN.store(1, Release);
 
     let offered = wait_offer();
-    let mut duty = unsafe { peer::prepare(units, room, set, &mut *kernel, offered) }
-        .unwrap()
-        .unwrap();
+    let mut duty = kernel.prepare(execution, offered).unwrap().unwrap();
     let occupancy = duty.occupancy();
     assert_eq!(occupancy.unit(), unit);
     assert_eq!(occupancy.admission(), unused.admission());
@@ -608,15 +713,13 @@ fn drive(execution: &'static Resident, kernel: &mut Usage<'_, '_, CellPage>, run
     );
     assert_eq!(set.pending_leave(), Ok(None));
     assert!(matches!(
-        unsafe { peer::prepare(units, room, set, &mut *kernel, offered) },
+        kernel.prepare(execution, offered),
         Err(occupancy::Error::Nest(nest::Error::Shut))
     ));
     YIELDED.store(1, Release);
 
     let next_offer = wait_offer();
-    let mut resumed = unsafe { peer::prepare(units, room, set, &mut *kernel, next_offer) }
-        .unwrap()
-        .unwrap();
+    let mut resumed = kernel.prepare(execution, next_offer).unwrap().unwrap();
     let next = resumed.occupancy();
     assert_eq!(next.unit(), unit);
     assert_eq!(next.admission(), occupancy.admission());

@@ -8,7 +8,7 @@ use crate::{
     },
     cross::{
         continuation::{UnitPool, with_unit_room},
-        custody::internal::Binding,
+        custody::internal::{Binding, Custody},
     },
     metal::{
         memory::mmu::{
@@ -16,6 +16,7 @@ use crate::{
             treaty::SwitchError,
         },
         processor::treaty::{DispatchSet, LocalExecution, Terminal, cooperative_ready_in},
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
 
@@ -48,11 +49,55 @@ pub unsafe fn prepare<'local, 'scope>(
     kernel: &'local mut Usage<'_, 'scope, CellPage>,
     peer: &'static Peer,
 ) -> Result<Option<PeerDispatch<'local, 'scope>>, Error> {
+    unsafe { prepare_over(units, room, dispatchers, Predecessor::Usage(kernel), peer) }
+}
+
+/// Prepare the ordinary Unit while retaining its independently published
+/// predecessor. The original home binding is checked before claiming T.
+///
+/// # Safety
+/// The same native continuity, dispatcher ownership, and recovery
+/// requirements as [prepare] apply.
+pub unsafe fn prepare_owned<'local, 'scope>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &'local DispatchSet<Occupancy>,
+    kernel: &'local mut Custody<'_, 'scope>,
+    home: Binding,
+    peer: &'static Peer,
+) -> Result<Option<PeerDispatch<'local, 'scope>>, Error> {
+    unsafe {
+        prepare_over(
+            units,
+            room,
+            dispatchers,
+            Predecessor::Owned(kernel, home),
+            peer,
+        )
+    }
+}
+
+enum Predecessor<'local, 'control, 'scope> {
+    Usage(&'local mut Usage<'control, 'scope, CellPage>),
+    Owned(&'local mut Custody<'control, 'scope>, Binding),
+}
+
+unsafe fn prepare_over<'local, 'scope>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &'local DispatchSet<Occupancy>,
+    kernel: Predecessor<'local, '_, 'scope>,
+    peer: &'static Peer,
+) -> Result<Option<PeerDispatch<'local, 'scope>>, Error> {
     let (processor, local) = prepared::dispatcher(units, room, dispatchers)?;
     if !local.can_prepare() {
         return Err(Error::Busy);
     }
-    let (_, predecessor) = kernel.installed().ok_or(Error::Protection)?;
+    let usage = match &kernel {
+        Predecessor::Usage(usage) => &**usage,
+        Predecessor::Owned(custody, _) => custody.installed_usage(),
+    };
+    let (_, predecessor) = usage.installed().ok_or(Error::Protection)?;
     // Check the actual dispatcher profile before any Turn supplies masking.
     if !cooperative_ready_in(Some(predecessor)) {
         return Err(Error::Unsupported);
@@ -69,22 +114,40 @@ pub unsafe fn prepare<'local, 'scope>(
     else {
         return Ok(None);
     };
-    let (occupancy, installation) = prepared::joint(units, room, target, |held| {
-        target.check_peer(held, peer)?;
-        let (units, room) = held
+    let mut workspace = TurnWorkspace::<8>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("original Unit");
+    plan.insert(&room.state).expect("original Room");
+    target.plan(&mut plan)?;
+    if let Predecessor::Owned(_, home) = &kernel {
+        home.plan(&mut plan)?;
+    }
+    let (occupancy, installation) = plan.acquire(TurnMode::Slow, |held| {
+        if matches!(&kernel, Predecessor::Usage(_)) {
+            target.check_peer(held, peer)?;
+        }
+        let (unit_records, room_state) = held
             .access_pair(&units.state, &room.state)
             .expect("original Unit and Room");
-        room.check_preparation(candidate)?;
-        prepared::original(units, candidate.unit(), target)?;
-        let installation =
-            unsafe { peer.bind_over(kernel) }.map_err(crate::basis::nest::Error::Switch)?;
+        room_state.check_preparation(candidate)?;
+        prepared::original(unit_records, candidate.unit(), target)?;
+        let installation = match kernel {
+            Predecessor::Usage(usage) => {
+                unsafe { peer.bind_over(usage) }.map_err(crate::basis::nest::Error::Switch)?
+            }
+            Predecessor::Owned(custody, home) => {
+                unsafe { custody.claim_successor(held, home, target, peer) }?
+            }
+        };
         // Nothing can reject the unchanged nomination under this Turn.
-        let occupancy = room
+        let occupancy = held
+            .access(&room.state)
+            .expect("original Room")
             .prepare_occupancy(candidate)
             .expect("validated preparation");
         local.prepare_peer(occupancy);
-        Ok((occupancy, installation))
-    })?;
+        Ok::<_, Error>((occupancy, installation))
+    })??;
     Ok(Some(PeerDispatch {
         units,
         room,
