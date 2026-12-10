@@ -78,6 +78,59 @@ impl<'c, 's> Custody<'c, 's> {
         unsafe { peer.bind_over(&mut self.payload.root) }.map_err(Error::Switch)
     }
 
+    /// Publish the exact pair of fixed initial buffers once. An unaccepted
+    /// request returns its original empty position.
+    ///
+    /// # Safety
+    /// Own both ordinary RAM pages and retain their backing until all
+    /// ordinary Unit and peer duties have ended. Exclude conflicting writers
+    /// and Rust references. The initial translations may not be changed.
+    #[cfg(limen_target)]
+    pub unsafe fn appoint_boot_words(
+        &mut self,
+        input: (
+            limen_treaty::model::InternalAddress,
+            limen_treaty::model::PhysicalRange,
+        ),
+        output: (
+            limen_treaty::model::InternalAddress,
+            limen_treaty::model::PhysicalRange,
+        ),
+        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let page = match unsafe { self.payload.root.boot_words(input, output, mode) } {
+            Ok(page) => page,
+            Err(error) => return Err((slot, Error::Table(error))),
+        };
+        let binding = self.execution_binding();
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        if let Err(error) = binding.plan(&mut plan) {
+            return Err((slot, error));
+        }
+        let mut supplied = Some(slot);
+        match plan.acquire(mode, |held| {
+            binding.check_admission(held)?;
+            let state = binding.original.state(held)?;
+            if state.boot_words.is_some() {
+                return Err(Error::Busy);
+            }
+            state.boot_words = Some(supplied.take().expect("original slot").write(page));
+            Ok(())
+        }) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err((supplied.expect("unconsumed slot"), error)),
+            Err(error) => Err((supplied.expect("unconsumed slot"), error.into())),
+        }
+    }
+
     pub fn qualification(&self) -> &'static Qualification {
         self.payload.source.source.qualification()
     }

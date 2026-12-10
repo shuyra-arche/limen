@@ -520,6 +520,81 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     assert_eq!(read_private(leaf.store, leaf.id, guard, Fast).unwrap(), 0);
 }
 
+pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
+    use core::mem::MaybeUninit;
+    use limen_server::metal::memory::mmu::internal::BootWords;
+    static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    static mut SECOND: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    let input = (&raw const START).addr() as u64;
+    let output = USER_STACK.0.get().addr() as u64;
+    let input = (InternalAddress::new(ARGUMENTS), extent(input, input + PAGE));
+    let output = (
+        InternalAddress::new(STACK + 64),
+        extent(output, output + PAGE),
+    );
+    unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut WORDS), Fast) }
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert!(matches!(
+        unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut SECOND), Fast) },
+        Err((_, limen_server::basis::nest::Error::Busy))
+    ));
+}
+
+pub(super) fn boot_words_on_peer(
+    current: &mut Current,
+) -> (
+    limen_server::cross::continuation::BootOutput,
+    limen_server::basis::room::Occupancy,
+) {
+    assert_eq!(
+        current.read_boot_words(ARGUMENTS),
+        Ok([ARGUMENTS + 16, START_BYTES])
+    );
+    assert_eq!(
+        current.read_boot_words(ARGUMENTS + 8),
+        Err(ContinuationError::Protection)
+    );
+    assert!(matches!(
+        current.prepare_boot_output(STACK),
+        Err(ContinuationError::Protection)
+    ));
+    (
+        current.prepare_boot_output(STACK + 64).unwrap(),
+        current.occupancy().unwrap(),
+    )
+}
+
+pub(super) fn boot_words_after_dispatch(
+    current: &mut Current,
+    returned: (
+        limen_server::cross::continuation::BootOutput,
+        limen_server::basis::room::Occupancy,
+    ),
+) {
+    let (output, previous) = returned;
+    let resumed = current.occupancy().unwrap();
+    assert_eq!(resumed.unit(), previous.unit());
+    assert_ne!(resumed, previous);
+    let words = [0x441, 0x442, 0x443, 0x444, 0x445];
+    current.write_boot_words(output, words).unwrap();
+    let kernel_alias = USER_STACK.0.get().cast::<u8>();
+    for (index, expected) in words.into_iter().enumerate() {
+        let found = unsafe {
+            kernel_alias
+                .add(64 + index * 8)
+                .cast::<u64>()
+                .read_volatile()
+        };
+        assert_eq!(u64::from_le(found), expected);
+    }
+    let original = current.prepare_boot_output(STACK + 64).unwrap();
+    current.write_boot_words(original, [0; 5]).unwrap();
+    write(
+        "PASS boot Buffer binding: actual shared Peer read, exact output reacquired after a real new Room occupancy\n",
+    );
+}
+
 pub(super) fn check_buffer_words(active: &mut Usage<'_, '_, CellPage>) {
     use core::arch::asm;
     use limen_server::metal::memory::mmu::table::TableError;

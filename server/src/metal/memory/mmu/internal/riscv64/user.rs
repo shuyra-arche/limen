@@ -42,7 +42,7 @@ pub unsafe fn map_user_page<M: TableMaterial>(
 }
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-mod words {
+pub(in crate::metal::memory::mmu::internal) mod words {
     use super::{PAGE_BYTES, PhysicalAddress, PhysicalRange, TableError};
     use crate::metal::{
         memory::mmu::{
@@ -82,26 +82,8 @@ mod words {
             owned: PhysicalRange,
             mode: TurnMode,
         ) -> Result<[u64; N], TableError<M::Error>> {
-            let address = self.user_words::<N>(address, owned, false, mode)?;
-            let mut words = [0; N];
-            for (index, word) in words.iter_mut().enumerate() {
-                let value: u64;
-                // No lock or callback in the SUM window. A/NX/U and the
-                // actual retained RAM backing were checked before accessing it.
-                unsafe {
-                    asm!(
-                        "csrs sstatus, {sum}",
-                        "ld {value}, 0({address})",
-                        "csrc sstatus, {sum}",
-                        sum = in(reg) SUM,
-                        address = in(reg) address + index * size_of::<u64>(),
-                        value = out(reg) value,
-                        options(nostack),
-                    );
-                }
-                *word = u64::from_le(value);
-            }
-            Ok(words)
+            let address = self.user_words::<N>(address, owned, false, false, mode)?;
+            Ok(unsafe { load_words(address) })
         }
 
         /// Write bounded ordinary User data to one exact retained Sv39 leaf.
@@ -118,28 +100,17 @@ mod words {
             words: [u64; N],
             mode: TurnMode,
         ) -> Result<(), TableError<M::Error>> {
-            let address = self.user_words::<N>(address, owned, true, mode)?;
-            for (index, word) in words.into_iter().enumerate() {
-                unsafe {
-                    asm!(
-                        "csrs sstatus, {sum}",
-                        "sd {value}, 0({address})",
-                        "csrc sstatus, {sum}",
-                        sum = in(reg) SUM,
-                        address = in(reg) address + index * size_of::<u64>(),
-                        value = in(reg) word.to_le(),
-                        options(nostack),
-                    );
-                }
-            }
+            let address = self.user_words::<N>(address, owned, true, false, mode)?;
+            unsafe { store_words(address, words) };
             Ok(())
         }
 
-        fn user_words<const N: usize>(
+        pub(in crate::metal::memory::mmu::internal) fn user_words<const N: usize>(
             &self,
             address: InternalAddress,
             owned: PhysicalRange,
             write: bool,
+            initial: bool,
             mode: TurnMode,
         ) -> Result<usize, TableError<M::Error>> {
             let start = address.get();
@@ -157,7 +128,7 @@ mod words {
             if Context::current().and_then(Context::mode) != Some(Format::Sv39) {
                 return Err(TableError::Scope);
             }
-            let value = self.read_base_leaf(address, mode)?;
+            let value = self.read_base_leaf(address, initial, mode)?;
             let required = VALID | READ | USER | ACCESSED | if write { WRITE | DIRTY } else { 0 };
             // Limit to the base, non-executable, normal-memory User profile.
             // SUM is not proof of U; it also permits supervisor-only pages.
@@ -172,11 +143,60 @@ mod words {
             if !owned.covers(page) {
                 return Err(TableError::Scope);
             }
-            let state = entry::status();
-            if !state.masked() || state.bits() & SUM != 0 || !native.is_current() {
+            if !copy_profile() || !native.is_current() {
                 return Err(TableError::State);
             }
             usize::try_from(start).map_err(|_| TableError::Layout)
+        }
+    }
+    pub(in crate::metal::memory::mmu::internal) fn copy_profile() -> bool {
+        let status = entry::status();
+        status.masked() && status.bits() & SUM == 0 && treaty::can_switch()
+    }
+
+    /// The installed leaf has been qualified, and the caller retains its
+    /// normal RAM backing until these native accesses finish.
+    pub(in crate::metal::memory::mmu::internal) unsafe fn load_words<const N: usize>(
+        address: usize,
+    ) -> [u64; N] {
+        let mut words = [0; N];
+        for (index, word) in words.iter_mut().enumerate() {
+            let value: u64;
+            // No lock or callback in the SUM window. A/NX/U and the
+            // actual retained RAM backing were checked before accessing it.
+            unsafe {
+                asm!(
+                    "csrs sstatus, {sum}",
+                    "ld {value}, 0({address})",
+                    "csrc sstatus, {sum}",
+                    sum = in(reg) SUM,
+                    address = in(reg) address + index * size_of::<u64>(),
+                    value = out(reg) value,
+                    options(nostack),
+                );
+            }
+            *word = u64::from_le(value);
+        }
+        words
+    }
+
+    /// Same proof as load_words, and the retained leaf must be writable.
+    pub(in crate::metal::memory::mmu::internal) unsafe fn store_words<const N: usize>(
+        address: usize,
+        words: [u64; N],
+    ) {
+        for (index, word) in words.into_iter().enumerate() {
+            unsafe {
+                asm!(
+                    "csrs sstatus, {sum}",
+                    "sd {value}, 0({address})",
+                    "csrc sstatus, {sum}",
+                    sum = in(reg) SUM,
+                    address = in(reg) address + index * size_of::<u64>(),
+                    value = in(reg) word.to_le(),
+                    options(nostack),
+                );
+            }
         }
     }
 }

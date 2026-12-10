@@ -172,9 +172,11 @@ fn run_unit(current: &mut Current) -> u64 {
 
     super::rooted_fund::retain_timer(current, original.timer, original.clock);
     let pending = super::user::before_yield(current, &shared_stop::TRAP);
+    let output = super::user::boot_words_on_peer(current);
     current.yield_now().unwrap();
     assert_eq!(current.processor(), smp::peer());
     super::user::after_yield(current, &shared_stop::TRAP, pending);
+    super::user::boot_words_after_dispatch(current, output);
     read_only();
     WORD
 }
@@ -300,6 +302,7 @@ pub(super) fn check(
         ViewProgress::{Active, Pending, Removed},
     };
     use shared_peers::Step as PeerStep;
+    super::user::appoint_boot_words(owner);
     static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })

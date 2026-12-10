@@ -40,6 +40,8 @@ pub(super) struct SourceState {
     original: Option<LinkId>,
     pub(super) residence: Option<Residence>,
     pub(super) peers: &'static mut [Option<PeerUse>],
+    #[cfg(limen_target)]
+    pub(super) boot_words: Option<&'static crate::metal::memory::mmu::internal::BootWords>,
 }
 /// The permanent source slot uses its original Turn for generation and handoff.
 /// No native material or return position is stored in the logical Nest.
@@ -61,6 +63,8 @@ impl Source {
                 original: None,
                 residence: None,
                 peers: &mut [],
+                #[cfg(limen_target)]
+                boot_words: None,
             }),
         }
     }
@@ -121,6 +125,10 @@ impl SourceUse {
         state.residence = None;
         state.original = None;
         state.peers = &mut [];
+        #[cfg(limen_target)]
+        {
+            state.boot_words = None;
+        }
     }
     pub(super) fn reap(self, logical: DeckLocator, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let count = self.state(held)?.peers.len();
@@ -202,6 +210,14 @@ impl Binding {
             .association(self.original.id)?;
         Ok(())
     }
+    #[cfg(limen_target)]
+    pub(crate) fn boot_words(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<&'static crate::metal::memory::mmu::internal::BootWords>, Error> {
+        Ok(self.original.state(held)?.boot_words)
+    }
+
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.check_retained(held)?;
         self.logical.check_open(held)?;

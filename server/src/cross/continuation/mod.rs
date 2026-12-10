@@ -1,6 +1,10 @@
 //! The Unit's original continuation and terminal settlement.
+#[cfg(limen_target)]
+mod buffer;
 pub(in crate::cross) mod current;
 pub mod ending;
+#[cfg(limen_target)]
+pub use buffer::BootOutput;
 #[cfg(limen_target)]
 mod segment;
 #[cfg(limen_target)]
